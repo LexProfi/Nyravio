@@ -157,9 +157,9 @@ public class MemoryToolInstructionStage implements PipelineStage {
         try {
             return recheckAssembledFacts(request, route);
         } catch (Exception e) {
-            log.warn("In-flight memory recheck failed, proceeding with stale facts: {}",
-                    e.getMessage());
-            return request;
+            log.warn("In-flight memory recheck failed, removing unverified memory "
+                    + "(fail-closed): {}", e.getMessage());
+            return removeUnverifiedMemory(request);
         }
     }
 
@@ -179,31 +179,34 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return rebuildForDisabledConfig(request, memIdx, config);
         }
 
-        // Recheck filters already-assembled facts; it does not inject facts
-        // that were absent at assembly time (budget, config, or empty set).
+        // Recheck verifies already-assembled facts by content; it does not
+        // inject facts absent at assembly time (budget, config, or empty set)
+        // and does not substitute new facts for forgotten ones.
         if (memIdx < 0) {
             return request;
         }
 
-        int assembledCount = readAssembledFactsCount(request);
-        int effectiveTopK = assembledCount > 0
-                ? Math.min(config.topK(), assembledCount) : config.topK();
-
-        String query = extractLastUserQuery(request.messages());
-        List<UserFact> currentFacts = memoryService.retrieveForContext(
-                route.tenantId(), meta.userId(), meta.projectId(),
-                query, effectiveTopK);
-
-        if (currentFacts.isEmpty()) {
+        String existingBody = request.messages().get(memIdx).content();
+        List<String> assembledContents =
+                DurableUserFactsProvider.parseFactContents(existingBody);
+        if (assembledContents.isEmpty()) {
             return rebuildWithoutMemory(request, memIdx);
         }
 
-        String newBody = DurableUserFactsProvider.formatFactBlock(currentFacts, config);
-        String existing = request.messages().get(memIdx).content();
-        if (newBody.equals(existing)) {
+        List<UserFact> verifiedFacts = memoryService.verifyActiveByContent(
+                route.tenantId(), meta.userId(), meta.projectId(),
+                assembledContents);
+
+        if (verifiedFacts.isEmpty()) {
+            return rebuildWithoutMemory(request, memIdx);
+        }
+
+        if (verifiedFacts.size() == assembledContents.size()) {
             return request;
         }
-        return rebuildWithReplacedMemory(request, memIdx, newBody, currentFacts.size());
+
+        String newBody = DurableUserFactsProvider.formatFactBlock(verifiedFacts, config);
+        return rebuildWithReplacedMemory(request, memIdx, newBody, verifiedFacts.size());
     }
 
     private ChatCompletionRequest rebuildForDisabledConfig(
@@ -223,6 +226,14 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
         return rebuildWithAux(request, messages, tools, aux);
+    }
+
+    private static ChatCompletionRequest removeUnverifiedMemory(ChatCompletionRequest request) {
+        int memIdx = findMemoryFactsMessageIndex(request.messages());
+        if (memIdx < 0) {
+            return request;
+        }
+        return rebuildWithoutMemory(request, memIdx);
     }
 
     private static boolean containsToolResultMessages(List<MessageEntry> messages) {

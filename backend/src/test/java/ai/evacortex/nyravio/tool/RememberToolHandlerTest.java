@@ -26,6 +26,8 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +37,7 @@ import tools.jackson.databind.ObjectMapper;
 class RememberToolHandlerTest {
 
     private PersonalMemoryService memoryService;
+    private MemoryModuleConfigResolver configResolver;
     private RememberToolHandler handler;
 
     private final ToolDispatchContext context =
@@ -44,8 +47,10 @@ class RememberToolHandlerTest {
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
+        configResolver = mock(MemoryModuleConfigResolver.class);
+        when(configResolver.resolve("tenant")).thenReturn(enabledConfig());
         handler = new RememberToolHandler(
-                memoryService, new ObjectMapper());
+                memoryService, configResolver, new ObjectMapper());
     }
 
     @Test
@@ -90,7 +95,10 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        assertThat(((ToolCallResult.Success) result).content()).isEqualTo("ok");
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"stored\"");
+        assertThat(content).contains("\"fact\":\"Prefers Rust\"");
+        assertThat(content).contains("\"category\":\"preference\"");
     }
 
     @Test
@@ -192,5 +200,51 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, context).join();
 
         assertThat(result.toolCallId()).isEqualTo("call_42");
+    }
+
+    @Test
+    void executeReturnsFailureWhenModuleDisabled() {
+        when(configResolver.resolve("tenant")).thenReturn(disabledConfig());
+
+        var call = new AccumulatedToolCall(
+                0, "c10", "remember",
+                "{\"fact\":\"Prefers Rust\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("disabled");
+        verify(memoryService, never()).storeFact(
+                any(), any(), any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void executeReturnsFailureWhenToolExposureDisabled() {
+        when(configResolver.resolve("tenant")).thenReturn(new MemoryModuleConfig(
+                true, true, false, 500, 10, 0.0, true,
+                "instruction", "opening", ""));
+
+        var call = new AccumulatedToolCall(
+                0, "c11", "remember",
+                "{\"fact\":\"Prefers Rust\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("disabled");
+    }
+
+    private static MemoryModuleConfig enabledConfig() {
+        return new MemoryModuleConfig(
+                true, true, true, 500, 10, 0.0, true,
+                "instruction", "opening", "");
+    }
+
+    private static MemoryModuleConfig disabledConfig() {
+        return new MemoryModuleConfig(
+                false, true, true, 500, 10, 0.0, true,
+                "instruction", "opening", "");
     }
 }

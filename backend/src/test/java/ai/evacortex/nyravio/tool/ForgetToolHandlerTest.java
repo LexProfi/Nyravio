@@ -26,6 +26,8 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,7 @@ class ForgetToolHandlerTest {
     private static final String PROJECT = "proj-1";
 
     private PersonalMemoryService memoryService;
+    private MemoryModuleConfigResolver configResolver;
     private ForgetToolHandler handler;
 
     private final ToolDispatchContext globalContext =
@@ -49,8 +52,10 @@ class ForgetToolHandlerTest {
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
+        configResolver = mock(MemoryModuleConfigResolver.class);
+        when(configResolver.resolve("tenant")).thenReturn(enabledConfig());
         handler = new ForgetToolHandler(
-                memoryService, new ObjectMapper());
+                memoryService, configResolver, new ObjectMapper());
     }
 
     @Test
@@ -90,11 +95,13 @@ class ForgetToolHandlerTest {
         ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        assertThat(((ToolCallResult.Success) result).content()).isEqualTo("ok");
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"forgotten\"");
+        assertThat(content).contains("\"forgotten\":1");
     }
 
     @Test
-    void executeReturnsSuccessEvenOnZeroMatches() {
+    void executeReturnsNoMatchesOnZeroMatches() {
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("nonexistent")))
                 .thenReturn(0);
@@ -106,6 +113,9 @@ class ForgetToolHandlerTest {
         ToolCallResult result = handler.execute(call, globalContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"no_matches\"");
+        assertThat(content).contains("\"forgotten\":0");
     }
 
     @Test
@@ -199,5 +209,50 @@ class ForgetToolHandlerTest {
         handler.execute(call, globalContext).join();
 
         verify(memoryService).forgetByDescription("tenant", "user", null, "test");
+    }
+
+    @Test
+    void executeReturnsFailureWhenModuleDisabled() {
+        when(configResolver.resolve("tenant")).thenReturn(disabledConfig());
+
+        var call = new AccumulatedToolCall(
+                0, "c10", "forget",
+                "{\"description\":\"my email\"}");
+
+        ToolCallResult result = handler.execute(call, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("disabled");
+        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+    }
+
+    @Test
+    void executeReturnsFailureWhenToolExposureDisabled() {
+        when(configResolver.resolve("tenant")).thenReturn(new MemoryModuleConfig(
+                true, true, false, 500, 10, 0.0, true,
+                "instruction", "opening", ""));
+
+        var call = new AccumulatedToolCall(
+                0, "c11", "forget",
+                "{\"description\":\"my email\"}");
+
+        ToolCallResult result = handler.execute(call, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("disabled");
+    }
+
+    private static MemoryModuleConfig enabledConfig() {
+        return new MemoryModuleConfig(
+                true, true, true, 500, 10, 0.0, true,
+                "instruction", "opening", "");
+    }
+
+    private static MemoryModuleConfig disabledConfig() {
+        return new MemoryModuleConfig(
+                false, true, true, 500, 10, 0.0, true,
+                "instruction", "opening", "");
     }
 }

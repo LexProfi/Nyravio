@@ -103,6 +103,22 @@ public class DurableUserFactsProvider implements ContentProvider {
         return sb.toString();
     }
 
+    public static List<String> parseFactContents(String memoryBlockBody) {
+        if (memoryBlockBody == null || memoryBlockBody.isEmpty()) {
+            return List.of();
+        }
+        List<String> facts = new java.util.ArrayList<>();
+        for (String line : memoryBlockBody.split("\n")) {
+            if (line.startsWith("- ")) {
+                String content = line.substring(2);
+                if (!content.isBlank()) {
+                    facts.add(content);
+                }
+            }
+        }
+        return facts;
+    }
+
     private ContentBlock emptyBlock(String reason) {
         return new ContentBlock(
                 ContentClass.DURABLE_USER_FACTS,

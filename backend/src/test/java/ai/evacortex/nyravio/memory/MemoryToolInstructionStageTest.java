@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
@@ -227,7 +226,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_factsUnchanged_returnsUnchanged() {
         UserFact fact = stubFact("f1", "User likes Java");
-        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
                 .thenReturn(List.of(fact));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
@@ -244,7 +243,7 @@ class MemoryToolInstructionStageTest {
         UserFact fact2 = stubFact("f2", "User works at ACME");
 
         // Originally both facts in context, now only fact1 is active
-        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
                 .thenReturn(List.of(fact1));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
@@ -262,7 +261,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void beforeModelDispatch_allFactsForgotten_removesMemoryMessage() {
-        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
                 .thenReturn(List.of());
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -302,7 +301,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_factForgotten_updatesAuxiliaryFields() {
         UserFact fact1 = stubFact("f1", "User likes Java");
-        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
                 .thenReturn(List.of(fact1));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
@@ -316,7 +315,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void beforeModelDispatch_allFactsForgotten_removesAuxiliaryField() {
-        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
                 .thenReturn(List.of());
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -329,20 +328,23 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void beforeModelDispatch_capsTopKByAssembledCount() {
-        UserFact fact = stubFact("f1", "User likes Java");
-        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), eq(2)))
-                .thenReturn(List.of(fact));
+    void beforeModelDispatch_verifiesExistingFactsByContent_notTopK() {
+        UserFact fact1 = stubFact("f1", "User likes Java");
+        UserFact fact2 = stubFact("f2", "User works at ACME");
 
-        // Config topK=10, but only 2 facts were assembled originally
+        // verifyActiveByContent returns only fact1 (fact2 was forgotten)
+        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(),
+                eq(List.of("User likes Java", "User works at ACME"))))
+                .thenReturn(List.of(fact1));
+
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
-                List.of(fact, stubFact("f2", "User works at ACME")));
+                List.of(fact1, fact2));
 
-        stage.beforeModelDispatch(request, route);
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
-        // Verify the service was called with min(config.topK=10, assembled=2) = 2
-        verify(memoryService).retrieveForContext(
-                eq(TENANT), eq("user-1"), any(), any(), eq(2));
+        // Verify content-based verification was used, not topK re-query
+        verify(memoryService).verifyActiveByContent(
+                eq(TENANT), eq("user-1"), any(), any());
     }
 
     @Test
@@ -374,7 +376,7 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void beforeModelDispatch_recheckException_returnsOriginalRequest() {
+    void beforeModelDispatch_recheckException_removesMemory_failClosed() {
         when(configResolver.resolve(TENANT)).thenThrow(new RuntimeException("DB down"));
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -382,7 +384,11 @@ class MemoryToolInstructionStageTest {
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result).isNotSameAs(request);
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isEqualTo(-1);
+        assertThat(result.auxiliaryFields().containsKey("nyravio.memory_facts_count"))
+                .isFalse();
     }
 
     @Test

@@ -242,6 +242,38 @@ public class PersonalMemoryService {
     }
 
     @Transactional(readOnly = true)
+    public List<UserFact> verifyActiveByContent(String tenantId, String userId,
+                                                 String projectId,
+                                                 List<String> factContents) {
+        if (factContents == null || factContents.isEmpty()) {
+            return List.of();
+        }
+        List<UserFact> visibleFacts = loadVisibleFacts(tenantId, userId, projectId);
+        if (visibleFacts.isEmpty()) {
+            return List.of();
+        }
+
+        // Build a lookup from trimmed lowercase content to the active fact.
+        Map<String, UserFact> activeLookup = new LinkedHashMap<>();
+        for (UserFact fact : visibleFacts) {
+            activeLookup.putIfAbsent(
+                    fact.getContent().strip().toLowerCase(Locale.ROOT), fact);
+        }
+
+        // Preserve insertion order of the original assembled list, dropping
+        // any facts that are no longer active (forgotten or deleted).
+        List<UserFact> verified = new ArrayList<>(factContents.size());
+        for (String content : factContents) {
+            UserFact match = activeLookup.get(
+                    content.strip().toLowerCase(Locale.ROOT));
+            if (match != null) {
+                verified.add(match);
+            }
+        }
+        return verified;
+    }
+
+    @Transactional(readOnly = true)
     public long countActiveFacts(String tenantId, String userId) {
         return repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
     }
