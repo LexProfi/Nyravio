@@ -159,7 +159,7 @@ describe('runtime.html security contract', () => {
 	it('includes renderKey from URL param in ready message', () => {
 		// The ready message must include the URL's ?r= render key so the parent
 		// can reject stale ready signals from previous iframe documents.
-		// AUD-R13-03: Uses the unified parseStrictRenderKey parser.
+		// Uses the unified parseStrictRenderKey parser.
 		expect(runtimeSource).toContain('renderKey: parseStrictRenderKey(rk)');
 	});
 
@@ -171,21 +171,21 @@ describe('runtime.html security contract', () => {
 		expect(runtimeSource).toContain('normalizePath(entryDir');
 	});
 
-	it('validates sandbox-init generation against URL render key (AUD-R10-06)', () => {
+	it('validates sandbox-init generation against URL render key', () => {
 		// The runtime must compare the sandbox-init generation against the
 		// ?r= render key parsed from the URL. A stale sandbox-init from a
 		// previous renderer instance must be rejected.
 		expect(runtimeSource).toContain('e.data.generation !== expectedGen');
 	});
 
-	it('requires valid integer render key — rejects null (AUD-R11-04)', () => {
+	it('requires valid integer render key — rejects null', () => {
 		// The render key must be mandatory. When rk is null or unparseable,
 		// parseStrictRenderKey returns null and the init is rejected.
 		// Must NOT contain the old conditional guard that skipped validation.
 		expect(runtimeSource).not.toContain('if (rk !== null)');
 	});
 
-	it('uses unified strict decimal-only render key parser (AUD-R13-03)', () => {
+	it('uses unified strict decimal-only render key parser', () => {
 		// parseStrictRenderKey uses /^\d+$/ regex — rejects hex, exponential,
 		// floats, negatives, trailing junk, whitespace and overflow. Both
 		// sandbox-ready and sandbox-init use the same parser.
@@ -202,7 +202,7 @@ describe('runtime.html security contract', () => {
 		expect(matches?.length).toBeGreaterThanOrEqual(2);
 	});
 
-	it('resolveLocal handles root-relative paths without entryDir prepending (AUD-R10-07)', () => {
+	it('resolveLocal handles root-relative paths without entryDir prepending', () => {
 		// Root-relative paths (starting with /) must bypass entry-dir
 		// normalization and resolve directly against the project root.
 		// Without this, /styles.css in an entry at pages/index.html would

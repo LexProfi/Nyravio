@@ -276,12 +276,12 @@ else
 fi
 
 # ═══════════════════════════════════════════════════════════════
-# Phase 6: HTTP security headers (AUD-R16-05, AUD-R17-05, AUD-R18-06)
+# Phase 6: HTTP security headers
 # ═══════════════════════════════════════════════════════════════
 echo ""
 echo "--- Phase 6: HTTP security headers ---"
 
-# AUD-R18-06: Verify SPA page returns HTTP 200.
+# Verify SPA page returns HTTP 200.
 SPA_STATUS=$(curl -sS -o /dev/null -w '%{http_code}' "$BASE_URL/")
 if [ "$SPA_STATUS" = "200" ]; then
     pass "SPA page returns HTTP 200"
@@ -292,7 +292,7 @@ fi
 # Capture response headers from the SPA page
 SPA_HEADERS=$(curl -sS -D - -o /dev/null "$BASE_URL/")
 
-# AUD-R17-05: Verify specific CSP directives, not just presence.
+# Verify specific CSP directives, not just presence.
 echo "Content-Security-Policy directives..."
 CSP_LINE=$(echo "$SPA_HEADERS" | grep -i "Content-Security-Policy:" || true)
 if [ -z "$CSP_LINE" ]; then
@@ -300,7 +300,7 @@ if [ -z "$CSP_LINE" ]; then
 else
     pass "CSP header present on SPA page"
     # Verify critical directives exist in the CSP value
-    # AUD-R18-06: Verify CSP directive VALUES, not just presence.
+    # Verify CSP directive VALUES, not just presence.
     if echo "$CSP_LINE" | grep -q "default-src 'self'"; then
         pass "CSP default-src restricts to 'self'"
     else
@@ -320,7 +320,7 @@ else
     fail "X-Content-Type-Options header missing or incorrect on SPA page"
 fi
 
-# AUD-R17-05: Capture headers from login and verify SPECIFIC cookie names
+# Capture headers from login and verify SPECIFIC cookie names
 # and attributes. Auth cookies: nyravio_rt (refresh token), nyravio_tdt
 # (trusted device token), both with Path=/api/auth.
 LOGIN_HEADERS=$(curl -sS -D - -o /dev/null \
@@ -337,7 +337,7 @@ if [ -z "$RT_COOKIE" ]; then
 else
     pass "nyravio_rt cookie present in login response"
 
-    # HttpOnly (AUD-R17-05: verify on specific named cookie)
+    # HttpOnly (verify on specific named cookie)
     if echo "$RT_COOKIE" | grep -qi "HttpOnly"; then
         pass "nyravio_rt has HttpOnly flag"
     else
@@ -351,7 +351,7 @@ else
         fail "nyravio_rt missing SameSite=Lax"
     fi
 
-    # Path=/api/auth (AUD-R18-06: exact boundary match — rejects Path=/api/auth-admin)
+    # Path=/api/auth (exact boundary match — rejects Path=/api/auth-admin)
     if echo "$RT_COOKIE" | grep -qE "Path=/api/auth([; ]|$)"; then
         pass "nyravio_rt scoped to Path=/api/auth"
     else
@@ -384,7 +384,7 @@ echo "API Cache-Control..."
 API_HEADERS=$(curl -sS -D - -o /dev/null \
     -H "Authorization: Bearer $TOKEN2" \
     "$BASE_URL/api/threads")
-# AUD-R17-05: Real gate — no-store or no-cache must be present on API responses.
+# Real gate — no-store or no-cache must be present on API responses.
 if echo "$API_HEADERS" | grep -qi "Cache-Control:.*no-store\|Cache-Control:.*no-cache"; then
     pass "Cache-Control restrictive on API response"
 else
@@ -392,14 +392,14 @@ else
 fi
 
 echo "Server header disclosure..."
-# AUD-R17-05: Broader check — any Server header revealing technology is a disclosure.
+# Broader check — any Server header revealing technology is a disclosure.
 if echo "$SPA_HEADERS" | grep -qiE "^Server:.*Tomcat|^Server:.*Spring|^Server:.*Jetty|^Server:.*Undertow|^Server:.*Apache-Coyote"; then
     fail "Server header discloses implementation details"
 else
     pass "No server implementation disclosure"
 fi
 
-# AUD-R18-06: Verify sandbox runtime CSP (restrictive iframe policy).
+# Verify sandbox runtime CSP (restrictive iframe policy).
 echo "Sandbox runtime CSP..."
 SANDBOX_HEADERS=$(curl -sS -D - -o /dev/null "$BASE_URL/_sandbox/runtime.html")
 SANDBOX_CSP=$(echo "$SANDBOX_HEADERS" | grep -i "Content-Security-Policy:" || true)

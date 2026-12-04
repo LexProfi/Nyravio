@@ -29,7 +29,7 @@ function mockLoginResponse(overrides: Record<string, unknown> = {}) {
 		userId: 'user-1',
 		displayName: 'Test User',
 		role: 'user',
-		// AUD-R17-03: Include csrfToken by default — production login always
+		// Include csrfToken by default — production login always
 		// returns one. Tests that need to verify null-CSRF behavior can override.
 		csrfToken: 'test-csrf-token',
 		...overrides
@@ -74,7 +74,7 @@ describe('authService', () => {
 		} catch {
 			// ignore
 		}
-		// AUD-R20-03: Clear recovery-cancelled marker left by logout Path B tests
+		// Clear recovery-cancelled marker left by logout Path B tests
 		try {
 			if (typeof sessionStorage !== 'undefined') {
 				sessionStorage.removeItem('nyravio_recovery_cancelled');
@@ -123,7 +123,7 @@ describe('authService', () => {
 		// Refresh token is now an HttpOnly cookie — no localStorage usage
 	});
 
-	it('login clears sessionExpired set during failed initialization (AUD-R19-01)', async () => {
+	it('login clears sessionExpired set during failed initialization', async () => {
 		// Reproduces the production logout test failure root cause:
 		// Fresh browser context → initialize() → silentRefresh() → 401 → setSessionExpired(true)
 		// → user logs in → setSession() must clear sessionExpired.
@@ -157,7 +157,7 @@ describe('authService', () => {
 		expect(errorStore.sessionExpired).toBe(false);
 	});
 
-	it('broadcast credentials clear sessionExpired from another tab (AUD-R19-01)', async () => {
+	it('broadcast credentials clear sessionExpired from another tab', async () => {
 		// Same root cause, broadcast path: tab is in sessionExpired state,
 		// another tab logs in and broadcasts credentials → sessionExpired must clear.
 		const store: Record<string, string> = {};
@@ -590,7 +590,7 @@ describe('authService', () => {
 		expect(authService.isInitialized).toBe(true);
 	});
 
-	it('logout without session uses local cancellation Path B (AUD-R20-03)', async () => {
+	it('logout without session uses local cancellation Path B', async () => {
 		// initialize() fails silent refresh → no token, no sessionId
 		vi.mocked(fetch).mockResolvedValueOnce({
 			ok: false,
@@ -605,7 +605,7 @@ describe('authService', () => {
 
 		await authService.logout();
 
-		// AUD-R20-03 Path B: No server call — there's no target session to revoke.
+		// Path B: No server call — there's no target session to revoke.
 		// An untargeted cookie-based call could revoke another tab's valid session.
 		const logoutCall = vi
 			.mocked(fetch)
@@ -942,7 +942,7 @@ describe('authService', () => {
 	});
 });
 
-// ---- AUD-R8 Stage II: Cross-tab auth state consistency ----
+// ---- Cross-tab auth state consistency ----
 // These tests verify the shared revision mechanism, session-bound
 // broadcast handling, and coordinator coverage.
 
@@ -1033,7 +1033,7 @@ describe('cross-tab auth coordination', () => {
 		activeBroadcastChannels.length = 0;
 		vi.useRealTimers();
 		vi.unstubAllGlobals();
-		// AUD-R20-03: Clear recovery-cancelled marker left by logout Path B tests
+		// Clear recovery-cancelled marker left by logout Path B tests
 		try {
 			if (typeof sessionStorage !== 'undefined') {
 				sessionStorage.removeItem('nyravio_recovery_cancelled');
@@ -1043,12 +1043,12 @@ describe('cross-tab auth coordination', () => {
 		}
 	});
 
-	// ---- AUD-R11-03: Coordinator coverage — all auth ops use withAuthLock ----
+	// ---- Coordinator coverage — all auth ops use withAuthLock ----
 
-	it('all session-mutating operations are coordinated via withAuthLock (AUD-R11-03, AUD-R12-02)', async () => {
+	it('all session-mutating operations are coordinated via withAuthLock', async () => {
 		// Structural contract test: read the auth service source and verify
 		// that every session-mutating function wraps its logic in withAuthLock.
-		// AUD-R12-02: Split source at function boundaries so the check is
+		// Split source at function boundaries so the check is
 		// scoped to each function body — prevents false positives where
 		// withAuthLock in a later function satisfies the match.
 		const fs = await import('node:fs');
@@ -1075,7 +1075,7 @@ describe('cross-tab auth coordination', () => {
 		}
 	});
 
-	it('fallback mutex is used when Web Locks API is unavailable (AUD-R11-03)', async () => {
+	it('fallback mutex is used when Web Locks API is unavailable', async () => {
 		setupStore();
 		// jsdom does not provide navigator.locks — the fallback mutex path
 		// is what all tests in this suite exercise. Verify this explicitly:
@@ -1085,7 +1085,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(true);
 	});
 
-	// ---- AUD-R8-02: Shared revision ordering ----
+	// ---- Shared revision ordering ----
 
 	it('shared revision is stored in localStorage and increments on each auth op', async () => {
 		const store = setupStore();
@@ -1229,7 +1229,7 @@ describe('cross-tab auth coordination', () => {
 		sender.close();
 	});
 
-	// ---- AUD-R8-03: Session identity transitions ----
+	// ---- Session identity transitions ----
 
 	it('broadcast credentials with different session clears stores', async () => {
 		const store = setupStore();
@@ -1417,7 +1417,7 @@ describe('cross-tab auth coordination', () => {
 		sender.close();
 	});
 
-	// ---- AUD-R8-05: Auth coordinator coverage ----
+	// ---- Auth coordinator coverage ----
 
 	it('queued refresh skips server call when credentials arrive via broadcast', async () => {
 		const store = setupStore();
@@ -1483,7 +1483,7 @@ describe('cross-tab auth coordination', () => {
 		// recoveryGeneration. It will not dedup with p1 (different recoveryGen).
 		const p2 = authService.refresh();
 
-		// Resolve the first refresh — AUD-R22-01: p1's performRefresh
+		// Resolve the first refresh — p1's performRefresh
 		// sees recoveryGen changed but same session → NOT stale.
 		// The HTTP response is applied via setSession.
 		resolveRefresh!({
@@ -1497,7 +1497,7 @@ describe('cross-tab auth coordination', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		const r2 = await p2;
 
-		// AUD-R22-01: p1 succeeded — same-session broadcast doesn't make
+		// p1 succeeded — same-session broadcast doesn't make
 		// p1's response stale. p2 enters the lock, finds fresh credentials
 		// (p1's setSession advanced appliedRevision beyond p2's preQueueRevision),
 		// and skips the HTTP call.
@@ -1635,9 +1635,9 @@ describe('cross-tab auth coordination', () => {
 		}
 	});
 
-	// ---- AUD-R9-03/04: Storage Event / BroadcastChannel ordering ----
+	// ---- Storage Event / BroadcastChannel ordering ----
 
-	it('storage event then credentials with same revision: credentials accepted (AUD-R9-03)', async () => {
+	it('storage event then credentials with same revision: credentials accepted', async () => {
 		setupStore();
 
 		// Initialize without an existing session (refresh → 401)
@@ -1686,7 +1686,7 @@ describe('cross-tab auth coordination', () => {
 		sender.close();
 	});
 
-	it('storage event then logout broadcast with same revision: logout accepted (AUD-R9-04)', async () => {
+	it('storage event then logout broadcast with same revision: logout accepted', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -1716,7 +1716,7 @@ describe('cross-tab auth coordination', () => {
 		sender.close();
 	});
 
-	it('repeated credentials message is idempotent (AUD-R9-03)', async () => {
+	it('repeated credentials message is idempotent', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -1750,9 +1750,9 @@ describe('cross-tab auth coordination', () => {
 		sender.close();
 	});
 
-	// ---- AUD-R9-02: Logout retry classification ----
+	// ---- Logout retry classification ----
 
-	it('logout retry retires intent on permanent rejection 403 (AUD-R9-02, AUD-R10-01)', async () => {
+	it('logout retry retires intent on permanent rejection 403', async () => {
 		const store: Record<string, string> = { nyravio_logout_intent: 'dead-session@0' };
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -1777,12 +1777,12 @@ describe('cross-tab auth coordination', () => {
 
 		// Intent must be RETIRED (not cleared) — 403 means stop retrying
 		// but the user's logout intent still blocks silentRefresh on
-		// future page loads (AUD-R10-01).
+		// future page loads.
 		expect(store['nyravio_logout_intent']).toBe('retired:dead-session@0');
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('logout retry keeps intent on transient failure (AUD-R9-02)', async () => {
+	it('logout retry keeps intent on transient failure', async () => {
 		const store: Record<string, string> = { nyravio_logout_intent: 'sess-abc@0' };
 		vi.stubGlobal('localStorage', {
 			getItem: vi.fn((key: string) => store[key] ?? null),
@@ -1804,9 +1804,9 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBe('sess-abc@0');
 	});
 
-	// ---- AUD-R9-05: Coordinator — pre-queue identity ----
+	// ---- Coordinator — pre-queue identity ----
 
-	it('queued logout is skipped if session identity changed while waiting (AUD-R9-05)', async () => {
+	it('queued logout is skipped if session identity changed while waiting', async () => {
 		const store = setupStore();
 		const loginResp = mockLoginResponse();
 		let resolveRefresh: (v: Response) => void;
@@ -1891,7 +1891,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
-	it('broadcast credentials for new session clear stale logout intent (AUD-R9-03)', async () => {
+	it('broadcast credentials for new session clear stale logout intent', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -1929,7 +1929,7 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
-	it('broadcast credentials for same session are blocked by logout intent (AUD-R10-05)', async () => {
+	it('broadcast credentials for same session are blocked by logout intent', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -1961,11 +1961,11 @@ describe('cross-tab auth coordination', () => {
 		// Intent must NOT be cleared — it targets the same session.
 		expect(store['nyravio_logout_intent']).toBe('test-session-id@0');
 		// Credentials must NOT be applied — the user intended to end
-		// this session. Display name should remain unchanged (AUD-R10-05).
+		// this session. Display name should remain unchanged.
 		expect(authService.user?.displayName).toBe('Test User');
 	});
 
-	it('queued refresh proceeds when only observed revision advanced without credentials (AUD-R9-03)', async () => {
+	it('queued refresh proceeds when only observed revision advanced without credentials', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -1998,9 +1998,9 @@ describe('cross-tab auth coordination', () => {
 		expect(callsAfter).toBeGreaterThan(callsBefore);
 	});
 
-	// ---- AUD-R10-01: Retired logout intent ----
+	// ---- Retired logout intent ----
 
-	it('retired intent blocks silentRefresh on subsequent initialize (AUD-R10-01)', async () => {
+	it('retired intent blocks silentRefresh on subsequent initialize', async () => {
 		const store: Record<string, string> = {
 			nyravio_logout_intent: 'retired:old-session@0'
 		};
@@ -2037,7 +2037,7 @@ describe('cross-tab auth coordination', () => {
 		expect(logoutCalls.length).toBe(0);
 	});
 
-	it('retired intent does not trigger server retry (AUD-R10-01)', async () => {
+	it('retired intent does not trigger server retry', async () => {
 		const store: Record<string, string> = {
 			nyravio_logout_intent: 'retired:dead-session@0'
 		};
@@ -2060,7 +2060,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isInitialized).toBe(true);
 	});
 
-	it('new login clears retired intent from different session (AUD-R10-01)', async () => {
+	it('new login clears retired intent from different session', async () => {
 		const store: Record<string, string> = {
 			nyravio_logout_intent: 'retired:old-session@0'
 		};
@@ -2095,9 +2095,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(true);
 	});
 
-	// ---- AUD-R10-02: Observed revision staleness guard ----
+	// ---- Observed revision staleness guard ----
 
-	it('broadcast with revision less than observedRevision is rejected (AUD-R10-02)', async () => {
+	it('broadcast with revision less than observedRevision is rejected', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2134,7 +2134,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-1');
 	});
 
-	it('logout broadcast with revision less than observedRevision is rejected (AUD-R10-02)', async () => {
+	it('logout broadcast with revision less than observedRevision is rejected', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2162,9 +2162,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(true);
 	});
 
-	// ---- AUD-R10-03: Token expiry in queued refresh ----
+	// ---- Token expiry in queued refresh ----
 
-	it('queued refresh does not skip server call when token is expired (AUD-R10-03)', async () => {
+	it('queued refresh does not skip server call when token is expired', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2208,9 +2208,9 @@ describe('cross-tab auth coordination', () => {
 		expect(callsAfter).toBeGreaterThan(callsBefore);
 	});
 
-	// ---- AUD-R11-02: Session-bound refresh — pre-queue identity capture ----
+	// ---- Session-bound refresh — pre-queue identity capture ----
 
-	it('queued refresh returns false when session identity changes while queued (AUD-R11-02)', async () => {
+	it('queued refresh returns false when session identity changes while queued', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2267,9 +2267,9 @@ describe('cross-tab auth coordination', () => {
 		expect(result).toBe(false);
 	});
 
-	// ---- AUD-R11-01: Authoritative shared revision in post-lock freshness ----
+	// ---- Authoritative shared revision in post-lock freshness ----
 
-	it('queued refresh does not skip when authoritative revision exceeds applied (AUD-R11-01)', async () => {
+	it('queued refresh does not skip when authoritative revision exceeds applied', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2312,7 +2312,7 @@ describe('cross-tab auth coordination', () => {
 		// Externally advance localStorage beyond the broadcast revision
 		store['nyravio_auth_rev'] = String(currentRev + 5);
 
-		// AUD-R22-01: Mock a successful refresh response — the refresh must
+		// Mock a successful refresh response — the refresh must
 		// proceed to HTTP because authoritative revision (currentRev+5)
 		// exceeds applied (currentRev+1). Despite the same-session broadcast
 		// having changed recoveryGeneration, the session identity is unchanged
@@ -2324,7 +2324,7 @@ describe('cross-tab auth coordination', () => {
 			json: () => Promise.resolve(mockLoginResponse())
 		} as Response);
 
-		// AUD-R23-02: Capture call count before releasing — proves HTTP
+		// Capture call count before releasing — proves HTTP
 		// call actually happens when authoritative revision exceeds applied.
 		const callsBeforeRelease = vi.mocked(fetch).mock.calls.length;
 
@@ -2342,13 +2342,13 @@ describe('cross-tab auth coordination', () => {
 		// up to date with the authoritative revision.
 		expect(result).toBe(true);
 		expect(authService.isAuthenticated).toBe(true);
-		// AUD-R23-02: Verify at least one new fetch call was made after lock release.
+		// Verify at least one new fetch call was made after lock release.
 		// Without this assertion, the test would pass even if the freshness guard
 		// incorrectly returned true without making the required HTTP call.
 		expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(callsBeforeRelease);
 	});
 
-	it('queued refresh skips server call when authoritative revision matches applied (AUD-R11-01)', async () => {
+	it('queued refresh skips server call when authoritative revision matches applied', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2401,7 +2401,7 @@ describe('cross-tab auth coordination', () => {
 		const result = await refreshP;
 		const callsAfter = vi.mocked(fetch).mock.calls.length;
 
-		// AUD-R22-01: Same-session broadcast incremented recoveryGeneration,
+		// Same-session broadcast incremented recoveryGeneration,
 		// but the freshness check passes first (appliedRevision advanced,
 		// authoritative matches, same session) — refresh is satisfied
 		// without an HTTP call.
@@ -2409,9 +2409,9 @@ describe('cross-tab auth coordination', () => {
 		expect(result).toBe(true);
 	});
 
-	// ---- AUD-R12-01: Session identity guard — X-Expected-Session header ----
+	// ---- Session identity guard — X-Expected-Session header ----
 
-	it('refresh sends X-Expected-Session header when session is known (AUD-R12-01)', async () => {
+	it('refresh sends X-Expected-Session header when session is known', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2443,7 +2443,7 @@ describe('cross-tab auth coordination', () => {
 		expect(headers['X-Expected-Session']).toBe('test-session-id');
 	});
 
-	it('refresh does not send X-Expected-Session header on initialization (AUD-R12-01)', async () => {
+	it('refresh does not send X-Expected-Session header on initialization', async () => {
 		setupStore();
 
 		// Initialize without prior login — currentSessionId is null.
@@ -2469,7 +2469,7 @@ describe('cross-tab auth coordination', () => {
 		expect(headers['X-Expected-Session']).toBeUndefined();
 	});
 
-	it('refresh returning 409 invalidates local session state (AUD-R15-03, AUD-R16-04)', async () => {
+	it('refresh returning 409 invalidates local session state', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2486,7 +2486,7 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await authService.refresh();
 
-		// AUD-R16-04: Verify ALL state invariants after 409, not just
+		// Verify ALL state invariants after 409, not just
 		// isAuthenticated and user. clearSessionState() must clear:
 		// - accessToken → null (isAuthenticated → false)
 		// - user → null
@@ -2501,7 +2501,7 @@ describe('cross-tab auth coordination', () => {
 		expect(errorStore.sessionExpired).toBe(false);
 	});
 
-	it('reactive refresh 409 clears session without triggering error screen (AUD-R15-03, AUD-R16-04)', async () => {
+	it('reactive refresh 409 clears session without triggering error screen', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2535,7 +2535,7 @@ describe('cross-tab auth coordination', () => {
 			// Expected: HttpError 401
 		}
 
-		// AUD-R16-04: Verify 409 handler clears session WITHOUT triggering
+		// Verify 409 handler clears session WITHOUT triggering
 		// the error screen. clearSessionState() (not onAuthFailure) handles
 		// the 409 — advanceSession() aborts the signal so onAuthFailure
 		// is a no-op for the abandoned session.
@@ -2547,7 +2547,7 @@ describe('cross-tab auth coordination', () => {
 		expect(errorStore.sessionExpired).toBe(false);
 	});
 
-	it('after 409, recovery refresh establishes new session cleanly (AUD-R15-03)', async () => {
+	it('after 409, recovery refresh establishes new session cleanly', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2598,7 +2598,7 @@ describe('cross-tab auth coordination', () => {
 		expect(headers['X-Expected-Session']).toBeUndefined();
 	});
 
-	it('after 409 recovery, same-user session change is detected on next transition (AUD-R15-03)', async () => {
+	it('after 409 recovery, same-user session change is detected on next transition', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2636,7 +2636,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-1');
 	});
 
-	it('409 schedules deterministic recovery refresh after 150ms (AUD-R16-02)', async () => {
+	it('409 schedules deterministic recovery refresh after 150ms', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2675,7 +2675,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
-	it('409 recovery timer is cancelled if clearSessionState runs again (AUD-R16-02)', async () => {
+	it('409 recovery timer is cancelled if clearSessionState runs again', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -2707,7 +2707,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('normal refresh of the same session does not clear stores (AUD-R15-03)', async () => {
+	it('normal refresh of the same session does not clear stores', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2728,7 +2728,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user).toEqual(userBefore);
 	});
 
-	it('refresh returning 401 sets sessionExpired — contrast with 409 (AUD-R16-04)', async () => {
+	it('refresh returning 401 sets sessionExpired — contrast with 409', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -2756,9 +2756,9 @@ describe('cross-tab auth coordination', () => {
 		expect(errorStore.sessionExpired).toBe(true);
 	});
 
-	// ---- AUD-R10-05: Block same-session credentials during logout ----
+	// ---- Block same-session credentials during logout ----
 
-	it('broadcast credentials blocked after logout clears session (AUD-R10-05)', async () => {
+	it('broadcast credentials blocked after logout clears session', async () => {
 		const store = setupStore();
 		const loginResp = mockLoginResponse();
 		vi.mocked(fetch)
@@ -2817,7 +2817,7 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toMatch(/^test-session-id@\d+$/);
 	});
 
-	it('recovery-cancelled marker blocks broadcast credentials in this tab (AUD-R20-03)', async () => {
+	it('recovery-cancelled marker blocks broadcast credentials in this tab', async () => {
 		setupStore();
 
 		// Initialize without session (refresh → 401), then logout while
@@ -2860,9 +2860,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	// ---- AUD-R17-01: Recovery timer cancelled by credential establishment ----
+	// ---- Recovery timer cancelled by credential establishment ----
 
-	it('recovery timer is cancelled when BroadcastChannel delivers credentials (AUD-R17-01)', async () => {
+	it('recovery timer is cancelled when BroadcastChannel delivers credentials', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -2879,7 +2879,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 
 		// Before recovery timer fires (150ms), BroadcastChannel delivers credentials.
-		// This must cancel the recovery timer (AUD-R17-01).
+		// This must cancel the recovery timer.
 		const sender = new BroadcastChannel('nyravio-auth');
 		const exp = Math.floor(Date.now() / 1000) + 3600;
 		sender.postMessage({
@@ -2911,7 +2911,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
-	it('recovery timer is cancelled when setSession runs via successful refresh (AUD-R17-01)', async () => {
+	it('recovery timer is cancelled when setSession runs via successful refresh', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -2956,9 +2956,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
-	// ---- AUD-R17-02: Recovery terminal state ----
+	// ---- Recovery terminal state ----
 
-	it('recovery after network failure sets sessionExpired terminal state (AUD-R17-02)', async () => {
+	it('recovery after network failure sets sessionExpired terminal state', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -2986,7 +2986,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('recovery after 5xx sets sessionExpired terminal state (AUD-R17-02)', async () => {
+	it('recovery after 5xx sets sessionExpired terminal state', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3015,7 +3015,7 @@ describe('cross-tab auth coordination', () => {
 		expect(errorStore.sessionExpired).toBe(true);
 	});
 
-	it('repeated 409 exceeding MAX_RECOVERY_ATTEMPTS triggers terminal state (AUD-R17-02)', async () => {
+	it('repeated 409 exceeding MAX_RECOVERY_ATTEMPTS triggers terminal state', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3056,7 +3056,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('successful session establishment resets recovery attempt counter (AUD-R17-02)', async () => {
+	it('successful session establishment resets recovery attempt counter', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3128,9 +3128,9 @@ describe('cross-tab auth coordination', () => {
 		expect(errorStore.sessionExpired).toBe(false);
 	});
 
-	// ---- AUD-R18-01: In-flight recovery invalidation ----
+	// ---- In-flight recovery invalidation ----
 
-	it('in-flight recovery is invalidated when broadcast credentials arrive after timer fires (AUD-R18-01)', async () => {
+	it('in-flight recovery is invalidated when broadcast credentials arrive after timer fires', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -3191,7 +3191,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	it('recovery silentRefresh passes recoveryGeneration to in-lock check (AUD-R19-03)', async () => {
+	it('recovery silentRefresh passes recoveryGeneration to in-lock check', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -3210,7 +3210,7 @@ describe('cross-tab auth coordination', () => {
 		// the BroadcastChannel macrotask may be delivered before or after
 		// the 150ms recovery timer — either way, applyBroadcastCredentials
 		// increments recoveryGeneration. With real Web Locks (production),
-		// the in-lock check (AUD-R19-03) catches the mismatch. In the
+		// the in-lock check catches the mismatch. In the
 		// fallback mutex (test env), the pre-lock check catches it.
 		const sender = new BroadcastChannel('nyravio-auth');
 		sender.postMessage({
@@ -3258,9 +3258,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	// ---- AUD-R20-03: Logout during 409 recovery uses local cancellation ----
+	// ---- Logout during 409 recovery uses local cancellation ----
 
-	it('logout during 409 recovery window uses local cancellation Path B (AUD-R20-03)', async () => {
+	it('logout during 409 recovery window uses local cancellation Path B', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3276,7 +3276,7 @@ describe('cross-tab auth coordination', () => {
 
 		const fetchCountBefore = vi.mocked(fetch).mock.calls.length;
 
-		// AUD-R20-03 Path B: No server call — sessionId is null during
+		// Path B: No server call — sessionId is null during
 		// recovery. An untargeted server call would use the cookie and
 		// revoke whatever session it carries (possibly another tab's).
 		await authService.logout();
@@ -3290,7 +3290,7 @@ describe('cross-tab auth coordination', () => {
 		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBe('1');
 	});
 
-	it('409 recovery does not make HTTP calls when recovery timer is cancelled by broadcast (AUD-R17-03)', async () => {
+	it('409 recovery does not make HTTP calls when recovery timer is cancelled by broadcast', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -3307,7 +3307,7 @@ describe('cross-tab auth coordination', () => {
 
 		await authService.refresh();
 		expect(authService.isAuthenticated).toBe(false);
-		// AUD-R17-03: Verify CSRF was non-null before 409 (from login)
+		// Verify CSRF was non-null before 409 (from login)
 		// and is null after (cleared by clearSessionState)
 		expect(getCsrfToken()).toBeNull();
 
@@ -3348,16 +3348,16 @@ describe('cross-tab auth coordination', () => {
 				(c) => typeof c[0] === 'string' && (c[0] as string).includes('/api/auth/refresh')
 			).length;
 
-		// AUD-R17-03: Verify ABSENCE of HTTP refresh call after cancellation
+		// Verify ABSENCE of HTTP refresh call after cancellation
 		expect(refreshCallsAfter).toBe(refreshCallsBefore);
 	});
 
-	it('refresh with non-null CSRF before 409 clears CSRF after 409 (AUD-R17-03)', async () => {
+	it('refresh with non-null CSRF before 409 clears CSRF after 409', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
 		const { getCsrfToken } = await import('../../api/client');
-		// AUD-R17-03: Verify CSRF is non-null before 409 (login sets it)
+		// Verify CSRF is non-null before 409 (login sets it)
 		expect(getCsrfToken()).toBe('test-csrf-token');
 
 		vi.mocked(fetch).mockResolvedValueOnce({
@@ -3374,9 +3374,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	// ---- AUD-R20: Identity-aware refresh dedup, staleness, logout paths ----
+	// ---- Identity-aware refresh dedup, staleness, logout paths ----
 
-	it('concurrent proactive refreshes share dedup promise (AUD-R20-02)', async () => {
+	it('concurrent proactive refreshes share dedup promise', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3404,7 +3404,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(true);
 	});
 
-	it('performRefresh discards response when broadcast arrives during HTTP wait (AUD-R20-01)', async () => {
+	it('performRefresh discards response when broadcast arrives during HTTP wait', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -3476,11 +3476,11 @@ describe('cross-tab auth coordination', () => {
 		} as Response);
 		await vi.advanceTimersByTimeAsync(10);
 
-		// AUD-R20-01: Stale HTTP response must be discarded — user-B stays
+		// Stale HTTP response must be discarded — user-B stays
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	it('recovery-cancelled marker blocks scheduled recovery refresh (AUD-R20-03)', async () => {
+	it('recovery-cancelled marker blocks scheduled recovery refresh', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3527,7 +3527,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('explicit login clears recovery-cancelled marker (AUD-R20-03)', async () => {
+	it('explicit login clears recovery-cancelled marker', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3569,7 +3569,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-new');
 	});
 
-	it('targeted logout Path A sends sessionId in server call body (AUD-R20-03)', async () => {
+	it('targeted logout Path A sends sessionId in server call body', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -3597,7 +3597,7 @@ describe('cross-tab auth coordination', () => {
 		expect(sessionStorage.getItem('nyravio_recovery_cancelled')).toBeNull();
 	});
 
-	it('recovery-cancelled blocks initialize silentRefresh (AUD-R20-03)', async () => {
+	it('recovery-cancelled blocks initialize silentRefresh', async () => {
 		setupStore();
 
 		// Set recovery-cancelled marker BEFORE initialize
@@ -3634,7 +3634,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('stale recovery 401 after broadcast credentials does not clear Session B (AUD-R20-01)', async () => {
+	it('stale recovery 401 after broadcast credentials does not clear Session B', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -3695,12 +3695,12 @@ describe('cross-tab auth coordination', () => {
 		} as Response);
 		await vi.advanceTimersByTimeAsync(10);
 
-		// AUD-R20-01: Stale 401 must NOT clear Session B or set sessionExpired
+		// Stale 401 must NOT clear Session B or set sessionExpired
 		expect(authService.isAuthenticated).toBe(true);
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	it('late recovery success after logout cancellation does not restore session (AUD-R20-03)', async () => {
+	it('late recovery success after logout cancellation does not restore session', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3760,9 +3760,9 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	// ---- AUD-R21-01..04: RefreshOpContext, pre-lock cancellation, recoveryCancelled, LogoutResult ----
+	// ---- RefreshOpContext, pre-lock cancellation, recoveryCancelled, LogoutResult ----
 
-	it('RefreshOpContext is immutable through the entire refresh lifecycle (AUD-R21-01)', async () => {
+	it('RefreshOpContext is immutable through the entire refresh lifecycle', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -3825,14 +3825,14 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await refreshP;
 
-		// AUD-R21-01: The refresh response is DISCARDED (isStale() returns true
+		// The refresh response is DISCARDED (isStale() returns true
 		// because recoveryGeneration changed when broadcast arrived).
 		expect(result).toBe(false);
 		// Session should be the broadcast session, not the refresh response.
 		expect(authService.user?.id).toBe('user-B');
 	});
 
-	it('recovery refresh uses RefreshOpContext captured at schedule time (AUD-R21-01)', async () => {
+	it('recovery refresh uses RefreshOpContext captured at schedule time', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3887,7 +3887,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
-	it('pre-lock cancellation prevents queued recovery from proceeding (AUD-R21-02)', async () => {
+	it('pre-lock cancellation prevents queued recovery from proceeding', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -3947,14 +3947,14 @@ describe('cross-tab auth coordination', () => {
 		// Now logout gets the lock — Path B (no session)
 		const logoutResult = await logoutP;
 
-		// AUD-R21-02: logout Path B (no session during 409 recovery)
+		// logout Path B (no session during 409 recovery)
 		expect(logoutResult).toBe('cancelled');
 		// Must remain logged out — recovery's response was discarded
 		// because logout's pre-lock cancellation incremented recoveryGen.
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('logout() returns superseded when session identity changes while queued (AUD-R21-02, AUD-R21-04)', async () => {
+	it('logout() returns superseded when session identity changes while queued', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -4015,7 +4015,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.user?.id).toBe('user-2');
 	});
 
-	it('in-memory recoveryCancelled is primary, sessionStorage is secondary (AUD-R21-03)', async () => {
+	it('in-memory recoveryCancelled is primary, sessionStorage is secondary', async () => {
 		// Stub sessionStorage to throw on getItem
 		const originalSessionStorage = globalThis.sessionStorage;
 		vi.stubGlobal('sessionStorage', {
@@ -4077,7 +4077,7 @@ describe('cross-tab auth coordination', () => {
 		vi.stubGlobal('sessionStorage', originalSessionStorage);
 	});
 
-	it('createSessionFromSetup clears recoveryCancelled (AUD-R21-03)', async () => {
+	it('createSessionFromSetup clears recoveryCancelled', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -4151,7 +4151,7 @@ describe('cross-tab auth coordination', () => {
 		expect(unblocked).toBe(true);
 	});
 
-	it('logout() returns completed for Path A (AUD-R21-04)', async () => {
+	it('logout() returns completed for Path A', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -4169,7 +4169,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('logout() returns cancelled for Path B (AUD-R21-04)', async () => {
+	it('logout() returns cancelled for Path B', async () => {
 		setupStore();
 
 		// Initialize without login (no session)
@@ -4188,7 +4188,7 @@ describe('cross-tab auth coordination', () => {
 		expect(result).toBe('cancelled');
 	});
 
-	it('intent ownership prevents stale revision from clearing newer intent (AUD-R21-04)', async () => {
+	it('intent ownership prevents stale revision from clearing newer intent', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -4258,7 +4258,7 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
-	it('concurrent logout intent ownership — old operation cannot clear newer intent (AUD-R23-04)', async () => {
+	it('concurrent logout intent ownership — old operation cannot clear newer intent', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 
@@ -4301,7 +4301,7 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBe(`other-session@${newerRev}`);
 	});
 
-	it('intent ownership allows same-revision clearing (AUD-R21-04)', async () => {
+	it('intent ownership allows same-revision clearing', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -4320,7 +4320,7 @@ describe('cross-tab auth coordination', () => {
 		expect(store['nyravio_logout_intent']).toBeUndefined();
 	});
 
-	it('pre-lock cancellation sets recoveryCancelled before lock for Path B (AUD-R21-02)', async () => {
+	it('pre-lock cancellation sets recoveryCancelled before lock for Path B', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 
@@ -4387,7 +4387,7 @@ describe('cross-tab auth coordination', () => {
 		expect(authService.isAuthenticated).toBe(false);
 	});
 
-	it('same-session broadcast does not invalidate in-flight refresh (AUD-R22-01)', async () => {
+	it('same-session broadcast does not invalidate in-flight refresh', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -4406,7 +4406,7 @@ describe('cross-tab auth coordination', () => {
 		// While refresh is in-flight, broadcast credentials from another tab
 		// for the SAME session. This increments recoveryGeneration via
 		// applyBroadcastCredentials but does NOT change session identity.
-		// Under AUD-R22-01 three-outcome model, same-session broadcast
+		// Under the three-outcome model, same-session broadcast
 		// must NOT make an in-flight refresh stale.
 		const sender = new BroadcastChannel('nyravio-auth');
 		sender.postMessage({
@@ -4445,14 +4445,14 @@ describe('cross-tab auth coordination', () => {
 
 		const [r1, r2] = await Promise.all([p1, p2]);
 
-		// AUD-R22-01: Same-session broadcast bumps recoveryGen but
+		// Same-session broadcast bumps recoveryGen but
 		// session identity is unchanged → NOT stale → both succeed.
 		expect(r1).toBe(true);
 		expect(r2).toBe(true);
 		expect(authService.isAuthenticated).toBe(true);
 	});
 
-	it('network failure returns false even when old JWT has not expired (AUD-R24-01)', async () => {
+	it('network failure returns false even when old JWT has not expired', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -4464,12 +4464,12 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await authService.refresh();
 
-		// AUD-R24-01: genuine network failure must propagate as false,
+		// genuine network failure must propagate as false,
 		// not be swallowed by the safety net.
 		expect(result).toBe(false);
 	});
 
-	it('HTTP 500 returns false even when old JWT has not expired (AUD-R24-01)', async () => {
+	it('HTTP 500 returns false even when old JWT has not expired', async () => {
 		setupStore();
 		const authService = await initAndLogin();
 		expect(authService.isAuthenticated).toBe(true);
@@ -4484,11 +4484,11 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await authService.refresh();
 
-		// AUD-R24-01: HTTP 500 is a genuine error, not a stale response.
+		// HTTP 500 is a genuine error, not a stale response.
 		expect(result).toBe(false);
 	});
 
-	it('legacy intent snapshot prevents clearing newer intent during async retry (AUD-R24-03)', async () => {
+	it('legacy intent snapshot prevents clearing newer intent during async retry', async () => {
 		const store = setupStore();
 
 		// Set a legacy intent (no @revision suffix)
@@ -4524,12 +4524,12 @@ describe('cross-tab auth coordination', () => {
 		await vi.advanceTimersByTimeAsync(10);
 		await initPromise;
 
-		// AUD-R24-03: The newer intent must survive — the legacy operation
+		// The newer intent must survive — the legacy operation
 		// must not unconditionally clear it.
 		expect(store['nyravio_logout_intent']).toBe('new-session-id@42');
 	});
 
-	it('late HTTP 401 does not destroy session when fresh credentials exist (AUD-R23-01)', async () => {
+	it('late HTTP 401 does not destroy session when fresh credentials exist', async () => {
 		const store = setupStore();
 		const authService = await initAndLogin();
 		const currentRev = parseInt(store['nyravio_auth_rev'] ?? '0', 10);
@@ -4577,7 +4577,7 @@ describe('cross-tab auth coordination', () => {
 
 		const result = await p1;
 
-		// AUD-R23-01: The late 401 must be discarded — broadcast already
+		// The late 401 must be discarded — broadcast already
 		// delivered fresh credentials. Session must NOT be destroyed.
 		expect(authService.isAuthenticated).toBe(true);
 		// silentRefresh safety net returns true: fresh credentials exist

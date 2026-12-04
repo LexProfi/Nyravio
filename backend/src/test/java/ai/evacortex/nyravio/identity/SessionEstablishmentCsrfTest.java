@@ -198,7 +198,7 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isForbidden());
     }
 
-    // ---- MFA verify: cross-origin → 403 (AUD-R11-05) ----
+    // ---- MFA verify: cross-origin → 403 ----
 
     @Test
     void mfaVerify_crossOrigin_rejectedByCsrfFilter() throws Exception {
@@ -216,7 +216,7 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isForbidden());
     }
 
-    // ---- OIDC callback: cross-origin → 403 (AUD-R11-05) ----
+    // ---- OIDC callback: cross-origin → 403 ----
 
     @Test
     void oidcCallback_crossOrigin_rejectedByCsrfFilter() throws Exception {
@@ -233,7 +233,7 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isForbidden());
     }
 
-    // ---- SAML exchange: cross-origin → 403 (AUD-R11-05) ----
+    // ---- SAML exchange: cross-origin → 403 ----
 
     @Test
     void samlExchange_crossOrigin_rejectedByCsrfFilter() throws Exception {
@@ -249,7 +249,7 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isForbidden());
     }
 
-    // ---- SAML ACS: cross-origin → allowed (exempt by design) (AUD-R11-05) ----
+    // ---- SAML ACS: cross-origin → allowed (exempt by design) ----
 
     @Test
     void samlAcs_crossOrigin_exemptFromOriginValidation() throws Exception {
@@ -257,7 +257,7 @@ class SessionEstablishmentCsrfTest {
         // CsrfValidationFilter explicitly exempts this path. The SAMLResponse
         // is validated cryptographically (XML signature + assertion conditions).
         // The endpoint creates a one-time exchange code, not a session directly.
-        // AUD-R13-02: Verify the request reaches the SAML handler by asserting
+        // Verify the request reaches the SAML handler by asserting
         // the specific error status for a fake SAMLResponse. The handler
         // throws SsoAuthenticationException → 401 Unauthorized for invalid
         // SAML assertions. This proves the CSRF exemption works AND the
@@ -276,12 +276,12 @@ class SessionEstablishmentCsrfTest {
                             .describedAs("SAML ACS must reach the handler (expect 400 or 401, not 403)")
                             .isIn(400, 401);
                 })
-                // AUD-R14-04: Verify GlobalExceptionHandler produced the response
+                // Verify GlobalExceptionHandler produced the response
                 // (structured JSON with error field) — not a generic Spring error.
                 .andExpect(jsonPath("$.error").exists());
     }
 
-    // ---- Login: cross-origin multipart/form-data → 403 (AUD-R12-04) ----
+    // ---- Login: cross-origin multipart/form-data → 403 ----
 
     @Test
     void login_crossOrigin_multipartFormData_rejectedByCsrfFilter() throws Exception {
@@ -292,15 +292,15 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(status().isForbidden());
     }
 
-    // ---- OIDC callback: no Origin header → passes through (SameSite defense) (AUD-R12-04) ----
+    // ---- OIDC callback: no Origin header → passes through (SameSite defense) ----
 
     @Test
     void oidcCallback_noOriginHeader_passesThrough() throws Exception {
         // No Origin or Referer → OriginValidationService returns true (SameSite
         // defense). The request must NOT be blocked by the CSRF filter.
-        // AUD-R13-02: Verify the handler is reached by asserting 400 (fake
+        // Verify the handler is reached by asserting 400 (fake
         // code/state → InvalidSsoStateException).
-        // AUD-R14-04: jsonPath proves GlobalExceptionHandler handled the
+        // jsonPath proves GlobalExceptionHandler handled the
         // exception — the response is structured JSON, not a generic error.
         mockMvc.perform(post("/api/auth/sso/oidc/callback")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -311,13 +311,13 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(jsonPath("$.error").exists());
     }
 
-    // ---- SAML exchange: no Origin header → passes through (SameSite defense) (AUD-R12-04) ----
+    // ---- SAML exchange: no Origin header → passes through (SameSite defense) ----
 
     @Test
     void samlExchange_noOriginHeader_passesThrough() throws Exception {
         // No Origin header, SameSite=Lax defense. Handler reached →
         // InvalidSsoStateException for fake exchangeId → 400.
-        // AUD-R14-04: jsonPath proves GlobalExceptionHandler handled the
+        // jsonPath proves GlobalExceptionHandler handled the
         // exception — the response is structured JSON, not a generic error.
         mockMvc.perform(post("/api/auth/sso/saml/exchange")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -328,7 +328,7 @@ class SessionEstablishmentCsrfTest {
                 .andExpect(jsonPath("$.error").exists());
     }
 
-    // ---- CORS preflight: OPTIONS → 403 or no-CORS-headers (AUD-R13-02) ----
+    // ---- CORS preflight: OPTIONS → 403 or no-CORS-headers ----
 
     @Test
     void login_crossOrigin_optionsPreflight_noCorsHeaders() throws Exception {

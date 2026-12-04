@@ -194,7 +194,7 @@ describe('InteractiveComponentRenderer', () => {
 		const renderKeyFromUrl = urlRk ? parseInt(urlRk, 10) : null;
 
 		// Simulate sandbox-ready message from iframe — includes renderKey
-		// per the handshake protocol (AUD-R8-06).
+		// per the handshake protocol.
 		const readyEvent = new MessageEvent('message', {
 			data: { type: 'nyravio:sandbox-ready', renderKey: renderKeyFromUrl },
 			source: iframe.contentWindow as Window

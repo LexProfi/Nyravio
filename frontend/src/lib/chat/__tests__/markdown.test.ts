@@ -587,7 +587,7 @@ describe('inline token safety (R3-09)', () => {
 	});
 });
 
-describe('escaped delimiters (AUD-R6-11)', () => {
+describe('escaped delimiters', () => {
 	it('backslash-escaped asterisks are literal', () => {
 		const { html } = renderMarkdown('\\*not italic\\*');
 		expect(html).not.toContain('<em>');
@@ -631,7 +631,7 @@ describe('escaped delimiters (AUD-R6-11)', () => {
 		expect(html).toContain('katex');
 	});
 
-	it('escaped dollar does not consume subsequent valid math token (AUD-R8-10)', async () => {
+	it('escaped dollar does not consume subsequent valid math token', async () => {
 		await ensureKatexLoaded();
 		const { html } = renderMarkdown('\\$5 and $x$');
 		// \$5 — escaped, rendered as literal $5
@@ -646,7 +646,7 @@ describe('escaped delimiters (AUD-R6-11)', () => {
 	});
 });
 
-describe('delimiter matching correctness (AUD-R6-11)', () => {
+describe('delimiter matching correctness', () => {
 	it('bold inside italic', () => {
 		const { html } = renderMarkdown('*italic **bold** end*');
 		expect(html).toContain('<em>');
@@ -679,7 +679,7 @@ describe('delimiter matching correctness (AUD-R6-11)', () => {
 	});
 });
 
-describe('delimiter matching performance (AUD-R6-11)', () => {
+describe('delimiter matching performance', () => {
 	it('scales linearly with unmatched openers', () => {
 		// Generate inputs with increasing counts of unmatched * delimiters.
 		// If the algorithm is O(n²), time ratio T(large)/T(small) ≈ (large/small)².

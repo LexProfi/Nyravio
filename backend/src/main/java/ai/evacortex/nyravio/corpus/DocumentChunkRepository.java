@@ -89,7 +89,7 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
 
     /**
      * Update a single chunk's embedding. Used for incremental re-embedding
-     * when the embedding model or dimensions change (IT-101+).
+     * when the embedding model or dimensions change.
      */
     @Modifying
     @Transactional

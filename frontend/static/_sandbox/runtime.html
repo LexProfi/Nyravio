@@ -90,7 +90,7 @@
 					if (/^(https?:|data:|blob:)/i.test(path)) return null;
 
 					// Root-relative paths (leading /) bypass entry-dir normalization —
-					// they reference project-root files directly (AUD-R10-07).
+					// they reference project-root files directly.
 					if (path.charAt(0) === '/') {
 						var absStripped = path.replace(/^\/+/, '');
 						var absVal = files[absStripped];
@@ -209,10 +209,10 @@
 					}
 				}
 
-				// AUD-R13-03: Unified strict render key parser. Accepts only
-				// non-negative safe integers in pure decimal notation. Rejects
-				// hex (0x10), exponential (1e3), floats, negatives, whitespace,
-				// trailing junk, empty strings and overflow.
+				// Strict render key parser. Accepts only non-negative safe integers
+				// in pure decimal notation. Rejects hex (0x10), exponential (1e3),
+				// floats, negatives, whitespace, trailing junk, empty strings
+				// and overflow.
 				function parseStrictRenderKey(val) {
 					if (val === null || val === '') return null;
 					if (!/^\d+$/.test(val)) return null;
@@ -241,7 +241,7 @@
 						// One-time initialization — reject replay or stale handshake.
 						if (initialized) return;
 						if (typeof e.data.generation === 'undefined') return;
-						// Mandatory render key validation (AUD-R11-04). The parent
+						// Mandatory render key validation. The parent
 						// always includes ?r=<renderKey> in the sandbox URL. If rk
 						// is missing or unparseable, reject all init messages — the
 						// sandbox is in an unexpected state. When present, the render

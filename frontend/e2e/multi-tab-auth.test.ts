@@ -16,7 +16,7 @@ import { expect, test } from '@playwright/test';
 import { mockAuthenticatedApi } from './helpers';
 
 /**
- * Multi-tab authentication tests (AUD-R15-05).
+ * Multi-tab authentication tests.
  *
  * These tests verify cross-tab auth coordination using real
  * BroadcastChannel and Web Locks APIs in a production Chromium
@@ -60,7 +60,7 @@ test.describe('Multi-tab auth coordination', () => {
 	});
 
 	test('sequential cross-tab logout propagation does not cause errors', async ({ context }) => {
-		// AUD-R16-03: Renamed from "concurrent sign-out" — this test is
+		// This test is
 		// actually sequential (tab 1 logs out, tab 2 observes via broadcast).
 		const tab1 = await context.newPage();
 		const tab2 = await context.newPage();
@@ -99,10 +99,10 @@ test.describe('Multi-tab auth coordination', () => {
 		expect(errors).toHaveLength(0);
 	});
 
-	test('simultaneous logout proves Web Locks serialization via sync barrier (AUD-R17-04)', async ({
+	test('simultaneous logout proves Web Locks serialization via sync barrier', async ({
 		context
 	}) => {
-		// AUD-R17-04: Deterministic synchronization barrier proving Web Locks
+		// Deterministic synchronization barrier proving Web Locks
 		// serialization. The FIRST tab to reach the logout HTTP call is held —
 		// this keeps the Web Lock occupied. While the lock is held, the other
 		// tab must wait and NOT make its own logout HTTP call.
@@ -144,7 +144,7 @@ test.describe('Multi-tab auth coordination', () => {
 		await tab2.goto('/');
 		await expect(tab2.getByText(/how can i help/i)).toBeVisible();
 
-		// AUD-R18-03: Verify Web Locks API is available — this is a prerequisite
+		// Verify Web Locks API is available — this is a prerequisite
 		// for serialization. Without Web Locks, both tabs would use the in-page
 		// fallback mutex independently and both could reach the HTTP layer.
 		expect(await tab1.evaluate(() => 'locks' in navigator)).toBe(true);
@@ -166,7 +166,7 @@ test.describe('Multi-tab auth coordination', () => {
 			)
 		]);
 
-		// AUD-R18-03: Deterministic wait until exactly one tab reaches the
+		// Deterministic wait until exactly one tab reaches the
 		// logout HTTP endpoint. This replaces the previous arbitrary 2s delay
 		// with an observable event: the route handler increments totalLogoutCalls
 		// when the first request arrives. At that point, one tab holds the Web
@@ -183,7 +183,7 @@ test.describe('Multi-tab auth coordination', () => {
 		// proves a lock is serializing the logout() calls.
 		expect(totalLogoutCalls).toBe(1);
 
-		// AUD-R19-05: Direct proof via navigator.locks.query() — the
+		// Direct proof via navigator.locks.query() — the
 		// 'nyravio-auth' lock is held by the tab whose fetch is blocked
 		// on the barrier. The other tab's logout() is pending for the lock.
 		// Poll the pending count because the second tab's lock request

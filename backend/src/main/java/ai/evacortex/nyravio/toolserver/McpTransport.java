@@ -164,8 +164,8 @@ class McpTransport {
                 String requestId = UUID.randomUUID().toString();
                 ObjectNode body = buildRequestBody(method, params, requestId);
                 try {
-                    // AUD-R16-01: Single-pass serialization — buildPost serializes
-                    // once, sendJson reuses the pre-serialized body.
+                    // Single-pass serialization — buildPost serializes once,
+                    // sendJson reuses the pre-serialized body.
                     PreparedPost prepared = buildPost(body, timeout);
                     HttpResponse<InputStream> response = pinnedClient.sendJson(
                             prepared.request(), prepared.serializedBody(),
@@ -335,18 +335,16 @@ class McpTransport {
             Duration timeout) throws IOException, InterruptedException {
         PreparedPost prepared = buildPost(body, timeout);
         if (pinnedClient != null) {
-            // AUD-R16-01: Use pre-serialized body — single-pass serialization.
+            // Use pre-serialized body — single-pass serialization.
             return pinnedClient.sendJson(
                     prepared.request(), prepared.serializedBody(), timeout, null);
         }
         return httpClient.send(prepared.request(), HttpResponse.BodyHandlers.ofInputStream());
     }
 
-    // AUD-R16-01: Single-pass serialization record. The serialized body is
-    // shared between the HttpRequest body publisher (standard client path)
-    // and the pinned client's sendJson() (pinned path), eliminating the
-    // previous double serialization where buildPost and McpPinnedHttpClient
-    // each called objectMapper.writeValueAsString on the same JsonNode.
+    // Single-pass serialization record. The serialized body is shared between
+    // the HttpRequest body publisher (standard client path) and the pinned
+    // client's sendJson() (pinned path), eliminating double serialization.
     private record PreparedPost(HttpRequest request, String serializedBody) {}
 
     private PreparedPost buildPost(JsonNode body, Duration timeout)

@@ -203,7 +203,7 @@ class McpPinnedHttpClientTest {
         String endpoint = url("127.0.0.1");
         try (var client = new McpPinnedHttpClient(endpoint, true,
                 Duration.ofSeconds(2))) {
-            // AUD-R16-01: sendJson() convenience method should always use
+            // sendJson() convenience method should always use
             // application/json and faithfully transmit the pre-serialized body.
             String json = "{\"jsonrpc\":\"2.0\",\"method\":\"tools/list\"}";
             var post = HttpRequest.newBuilder(URI.create(endpoint))

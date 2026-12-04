@@ -143,8 +143,8 @@ final class McpPinnedHttpClient implements AutoCloseable {
 
     /**
      * Send with a pre-serialized JSON body. Convenience method for callers
-     * that have already serialized their payload (single-pass serialization,
-     * AUD-R16-01). Content-Type is always application/json.
+     * that have already serialized their payload (single-pass serialization).
+     * Content-Type is always application/json.
      */
     HttpResponse<InputStream> sendJson(HttpRequest request, String serializedJson,
                                        Duration timeout, ExecutionControl control)
