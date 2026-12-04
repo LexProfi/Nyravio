@@ -81,7 +81,7 @@ public class DurableUserFactsProvider implements ContentProvider {
                 LlmRole.USER, body, null, null);
 
         String factIds = facts.stream()
-                .map(UserFact::getId)
+                .map(f -> f.getId() + ":" + f.getVersion())
                 .collect(Collectors.joining(","));
 
         return new ContentBlock(

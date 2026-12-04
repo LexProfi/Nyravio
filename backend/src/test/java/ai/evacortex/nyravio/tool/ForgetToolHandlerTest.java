@@ -84,9 +84,6 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeForgetsSuccessfully() {
-        when(memoryService.countMatchesByDescription(
-                eq("tenant"), eq("user"), isNull(), eq("my email")))
-                .thenReturn(1);
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("my email")))
                 .thenReturn(1);
@@ -105,7 +102,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeReturnsNoMatchesOnZeroMatches() {
-        when(memoryService.countMatchesByDescription(
+        when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("nonexistent")))
                 .thenReturn(0);
 
@@ -171,7 +168,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.countMatchesByDescription(any(), any(), any(), any()))
+        when(memoryService.forgetByDescription(any(), any(), any(), any()))
                 .thenReturn(0);
 
         var call = new AccumulatedToolCall(
@@ -185,9 +182,6 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePassesProjectIdFromContext() {
-        when(memoryService.countMatchesByDescription(
-                eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
-                .thenReturn(1);
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
                 .thenReturn(1);
@@ -204,9 +198,6 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeWithGlobalContextPassesNullProjectId() {
-        when(memoryService.countMatchesByDescription(
-                eq("tenant"), eq("user"), isNull(), eq("test")))
-                .thenReturn(1);
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("test")))
                 .thenReturn(1);
@@ -239,8 +230,8 @@ class ForgetToolHandlerTest {
     }
 
     @Test
-    void executeReturnsNeedsClarificationWhenTooManyMatches() {
-        when(memoryService.countMatchesByDescription(
+    void executeForgetsMultipleMatchesAtomically() {
+        when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("email")))
                 .thenReturn(5);
 
@@ -252,9 +243,8 @@ class ForgetToolHandlerTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("\"status\":\"needs_clarification\"");
-        assertThat(content).contains("\"matched\":5");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+        assertThat(content).contains("\"status\":\"forgotten\"");
+        assertThat(content).contains("\"forgotten\":5");
     }
 
     @Test

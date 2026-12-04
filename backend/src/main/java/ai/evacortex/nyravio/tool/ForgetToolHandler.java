@@ -45,8 +45,6 @@ public class ForgetToolHandler implements BuiltInToolHandler {
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
 
-    static final int DISAMBIGUATION_THRESHOLD = 3;
-
     private final PersonalMemoryService memoryService;
     private final MemoryOperationPolicy operationPolicy;
     private final ObjectMapper objectMapper;
@@ -98,32 +96,16 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                                 "Missing required parameter: description"));
             }
 
-            int matchCount = memoryService.countMatchesByDescription(
-                    context.tenantId(), context.userId(),
-                    context.projectId(), descNode.asString());
-
-            if (matchCount == 0) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Success(
-                                call.toolCallId(), call.name(),
-                                "{\"status\":\"no_matches\",\"forgotten\":0}"));
-            }
-
-            if (matchCount > DISAMBIGUATION_THRESHOLD) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Success(
-                                call.toolCallId(), call.name(),
-                                "{\"status\":\"needs_clarification\",\"matched\":"
-                                        + matchCount
-                                        + ",\"message\":\"Multiple facts match this description."
-                                        + " Please be more specific.\"}"));
-            }
-
             int forgottenCount = memoryService.forgetByDescription(
                     context.tenantId(), context.userId(),
                     context.projectId(), descNode.asString());
 
-            String result = "{\"status\":\"forgotten\",\"forgotten\":" + forgottenCount + "}";
+            String result;
+            if (forgottenCount == 0) {
+                result = "{\"status\":\"no_matches\",\"forgotten\":0}";
+            } else {
+                result = "{\"status\":\"forgotten\",\"forgotten\":" + forgottenCount + "}";
+            }
 
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Success(

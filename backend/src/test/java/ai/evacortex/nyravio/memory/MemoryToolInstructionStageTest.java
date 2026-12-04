@@ -21,8 +21,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.context.DurableUserFactsProvider;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
@@ -36,7 +34,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,7 +44,7 @@ class MemoryToolInstructionStageTest {
     private static final String INSTRUCTION = "Memory tool instruction text";
 
     private MemoryModuleConfigResolver configResolver;
-    private ThreadRepository threadRepository;
+    private MemoryOperationPolicy operationPolicy;
     private PersonalMemoryService memoryService;
     private MemoryToolInstructionStage stage;
     private ProviderRoute route;
@@ -55,13 +52,15 @@ class MemoryToolInstructionStageTest {
     @BeforeEach
     void setUp() {
         configResolver = mock(MemoryModuleConfigResolver.class);
-        threadRepository = mock(ThreadRepository.class);
+        operationPolicy = mock(MemoryOperationPolicy.class);
         memoryService = mock(PersonalMemoryService.class);
-        stage = new MemoryToolInstructionStage(configResolver, threadRepository, memoryService);
+        stage = new MemoryToolInstructionStage(configResolver, operationPolicy, memoryService);
         route = new ProviderRoute(
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
         when(configResolver.resolve(TENANT)).thenReturn(enabledConfig());
+        when(operationPolicy.checkToolOperation(any(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
     }
 
     @Test
@@ -118,8 +117,10 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void stripsMemoryToolsWhenModuleDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+    void stripsMemoryToolsWhenPolicyDenies() {
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "Memory management is currently disabled"));
 
         ChatCompletionRequest request = requestWithMemoryTools();
 
@@ -132,26 +133,11 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void stripsMemoryToolsWhenToolExposureDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
-                true, true, false, 500, 10, 0.0, true,
-                INSTRUCTION, "opening", ""));
-
-        ChatCompletionRequest request = requestWithMemoryTools();
-
-        ChatCompletionRequest result = stage.preDispatch(request, route);
-
-        assertThat(result.tools()).noneMatch(
-                t -> t.name().equals("remember") || t.name().equals("forget"));
-    }
-
-    @Test
-    void stripsMemoryToolsWhenPerConversationDisabled() {
+    void stripsMemoryToolsWhenPolicyDeniesPerConversation() {
         String chatId = "thread-123";
-        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
-        thread.setMemoryExtractionEnabled(false);
-
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
+        when(operationPolicy.checkToolOperation(TENANT, chatId))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "Memory extraction is disabled for this conversation"));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -162,12 +148,8 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void injectsInstructionWhenPerConversationEnabled() {
+    void injectsInstructionWhenPolicyAllows() {
         String chatId = "thread-456";
-        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
-        thread.setMemoryExtractionEnabled(true);
-
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -180,19 +162,22 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void threadLookupFailure_stripsMemoryTools_failClosed() {
-        String chatId = "thread-err";
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
-                .thenThrow(new RuntimeException("DB error"));
-
+    void passesConversationIdToPolicy() {
+        String chatId = "thread-789";
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
-        ChatCompletionRequest result = stage.preDispatch(request, route);
+        stage.preDispatch(request, route);
 
-        assertThat(result.tools()).noneMatch(
-                t -> t.name().equals("remember") || t.name().equals("forget"));
-        assertThat(result.tools()).hasSize(1);
-        assertThat(result.tools().getFirst().name()).isEqualTo("other_tool");
+        verify(operationPolicy).checkToolOperation(TENANT, chatId);
+    }
+
+    @Test
+    void passesNullChatIdWhenNoAuxFields() {
+        ChatCompletionRequest request = requestWithMemoryTools();
+
+        stage.preDispatch(request, route);
+
+        verify(operationPolicy).checkToolOperation(eq(TENANT), any());
     }
 
     @Test
@@ -523,7 +508,9 @@ class MemoryToolInstructionStageTest {
     }
 
     private static String factIds(List<UserFact> facts) {
-        return facts.stream().map(UserFact::getId).collect(Collectors.joining(","));
+        return facts.stream()
+                .map(f -> f.getId() + ":" + f.getVersion())
+                .collect(Collectors.joining(","));
     }
 
     private static UserFact stubFact(String id, String content) {

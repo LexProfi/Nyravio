@@ -113,15 +113,6 @@ public class PersonalMemoryService {
         return fact;
     }
 
-    @Transactional(readOnly = true)
-    public int countMatchesByDescription(String tenantId, String userId,
-                                          String projectId, String description) {
-        if (description == null || description.isBlank()) {
-            return 0;
-        }
-        return findMatchesByDescription(tenantId, userId, projectId, description).size();
-    }
-
     @Transactional
     public int forgetByDescription(String tenantId, String userId,
                                    String projectId, String description) {

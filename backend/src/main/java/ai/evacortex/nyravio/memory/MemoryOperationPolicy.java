@@ -69,7 +69,7 @@ public class MemoryOperationPolicy {
         try {
             return threadRepository.findByIdAndTenantId(chatId, tenantId)
                     .map(thread -> !thread.isMemoryExtractionEnabled())
-                    .orElse(false);
+                    .orElse(true);
         } catch (Exception e) {
             log.warn("Failed to check memory extraction toggle for thread={}, "
                     + "disabling extraction (fail-closed): {}",

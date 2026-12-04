@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.memory;
 
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.context.DurableUserFactsProvider;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
@@ -44,14 +43,14 @@ public class MemoryToolInstructionStage implements PipelineStage {
     static final Set<String> MEMORY_TOOL_NAMES = Set.of("remember", "forget");
 
     private final MemoryModuleConfigResolver configResolver;
-    private final ThreadRepository threadRepository;
+    private final MemoryOperationPolicy operationPolicy;
     private final PersonalMemoryService memoryService;
 
     public MemoryToolInstructionStage(MemoryModuleConfigResolver configResolver,
-                                      ThreadRepository threadRepository,
+                                      MemoryOperationPolicy operationPolicy,
                                       PersonalMemoryService memoryService) {
         this.configResolver = configResolver;
-        this.threadRepository = threadRepository;
+        this.operationPolicy = operationPolicy;
         this.memoryService = memoryService;
     }
 
@@ -72,15 +71,17 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
+        String chatId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("chat_id") : null;
+
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkToolOperation(route.tenantId(), chatId);
+
+        if (!policy.allowed()) {
+            return stripMemoryTools(request);
+        }
+
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
-
-        if (!config.enabled() || !config.toolExposureEnabled()) {
-            return stripMemoryTools(request);
-        }
-
-        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
-            return stripMemoryTools(request);
-        }
 
         List<MessageEntry> messages = MessageInsertion.insertAfterLastSystem(
                 request.messages(),
@@ -88,27 +89,6 @@ public class MemoryToolInstructionStage implements PipelineStage {
                         config.memoryToolInstruction(), null, null));
 
         return rebuild(request, messages, request.tools());
-    }
-
-    private boolean isMemoryExtractionDisabledForThread(ChatCompletionRequest request,
-                                                         String tenantId) {
-        if (request.auxiliaryFields() == null) {
-            return false;
-        }
-        String chatId = request.auxiliaryFields().get("chat_id");
-        if (chatId == null || chatId.isBlank()) {
-            return false;
-        }
-        try {
-            return threadRepository.findByIdAndTenantId(chatId, tenantId)
-                    .map(thread -> !thread.isMemoryExtractionEnabled())
-                    .orElse(false);
-        } catch (Exception e) {
-            log.warn("Failed to check memory extraction toggle for thread={}, "
-                    + "disabling extraction (fail-closed): {}",
-                    chatId, e.getMessage());
-            return true;
-        }
     }
 
     private ChatCompletionRequest stripMemoryTools(ChatCompletionRequest request) {
@@ -162,8 +142,6 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
     private ChatCompletionRequest recheckAssembledFacts(ChatCompletionRequest request,
                                                          ProviderRoute route) {
-        int memIdx = findMemoryFactsMessageIndex(request.messages());
-
         RequestMetadata meta = request.metadata();
         if (meta == null || meta.userId() == null) {
             return request;
@@ -171,31 +149,41 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
 
+        // Read assembled fact refs (id:version) from auxiliary fields.
+        List<AssembledFactRef> assembledRefs = readAssembledFactRefs(request);
+        List<String> assembledIds = assembledRefs.stream()
+                .map(AssembledFactRef::id).toList();
+
         // Config disabled mid-loop: remove memory context and strip memory tools.
         if (!config.enabled() || !config.autoInjectionEnabled()) {
+            int memIdx = assembledIds.isEmpty() ? -1
+                    : findMemoryFactsMessageIndex(request.messages());
             return rebuildForDisabledConfig(request, memIdx, config);
         }
 
-        // No memory block was assembled — nothing to verify.
-        if (memIdx < 0) {
-            return request;
-        }
-
-        // Read assembled fact IDs from auxiliary fields (set by ContextAssembler).
-        List<String> assembledIds = readAssembledFactIds(request);
+        // No assembled facts → nothing to verify.
         if (assembledIds.isEmpty()) {
-            return rebuildWithoutMemory(request, memIdx);
+            return request;
         }
 
         List<UserFact> verifiedFacts = memoryService.verifyActiveByIds(
                 route.tenantId(), meta.userId(), assembledIds);
 
+        int memIdx = findMemoryFactsMessageIndex(request.messages());
+
         if (verifiedFacts.isEmpty()) {
-            return rebuildWithoutMemory(request, memIdx);
+            return memIdx >= 0
+                    ? rebuildWithoutMemory(request, memIdx)
+                    : clearMemoryAuxFields(request);
         }
 
-        if (verifiedFacts.size() == assembledIds.size()) {
+        if (factsMatchAssembled(verifiedFacts, assembledRefs)) {
             return request;
+        }
+
+        if (memIdx < 0) {
+            // Aux fields reference facts but message not found — clear stale aux.
+            return clearMemoryAuxFields(request);
         }
 
         String newBody = DurableUserFactsProvider.formatFactBlock(verifiedFacts, config);
@@ -229,7 +217,9 @@ public class MemoryToolInstructionStage implements PipelineStage {
         return rebuildWithoutMemory(request, memIdx);
     }
 
-    static List<String> readAssembledFactIds(ChatCompletionRequest request) {
+    record AssembledFactRef(String id, long version) {}
+
+    static List<AssembledFactRef> readAssembledFactRefs(ChatCompletionRequest request) {
         if (request.auxiliaryFields() == null) {
             return List.of();
         }
@@ -237,7 +227,51 @@ public class MemoryToolInstructionStage implements PipelineStage {
         if (idsStr == null || idsStr.isBlank()) {
             return List.of();
         }
-        return List.of(idsStr.split(","));
+        String[] parts = idsStr.split(",");
+        List<AssembledFactRef> refs = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            int colon = part.lastIndexOf(':');
+            if (colon > 0 && colon < part.length() - 1) {
+                try {
+                    refs.add(new AssembledFactRef(
+                            part.substring(0, colon),
+                            Long.parseLong(part.substring(colon + 1))));
+                    continue;
+                } catch (NumberFormatException ignored) {
+                    // fall through to id-only
+                }
+            }
+            refs.add(new AssembledFactRef(part, -1));
+        }
+        return refs;
+    }
+
+    static List<String> readAssembledFactIds(ChatCompletionRequest request) {
+        return readAssembledFactRefs(request).stream()
+                .map(AssembledFactRef::id)
+                .toList();
+    }
+
+    private static boolean factsMatchAssembled(List<UserFact> verified,
+                                                 List<AssembledFactRef> assembled) {
+        if (verified.size() != assembled.size()) {
+            return false;
+        }
+        Map<String, Long> assembledVersions = new HashMap<>(assembled.size());
+        for (AssembledFactRef ref : assembled) {
+            assembledVersions.put(ref.id(), ref.version());
+        }
+        for (UserFact fact : verified) {
+            Long expectedVersion = assembledVersions.get(fact.getId());
+            if (expectedVersion == null) {
+                return false;
+            }
+            // version -1 means legacy format without version — always recheck
+            if (expectedVersion >= 0 && expectedVersion != fact.getVersion()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     static int findMemoryFactsMessageIndex(List<MessageEntry> messages) {
@@ -292,11 +326,16 @@ public class MemoryToolInstructionStage implements PipelineStage {
         }
         if (verifiedFacts != null && !verifiedFacts.isEmpty()) {
             String ids = verifiedFacts.stream()
-                    .map(UserFact::getId)
+                    .map(f -> f.getId() + ":" + f.getVersion())
                     .collect(java.util.stream.Collectors.joining(","));
             aux.put(AUX_MEMORY_FACT_IDS, ids);
         }
         return aux;
+    }
+
+    private static ChatCompletionRequest clearMemoryAuxFields(ChatCompletionRequest src) {
+        Map<String, String> aux = updatedAuxiliaryFields(src.auxiliaryFields(), 0);
+        return rebuildWithAux(src, src.messages(), src.tools(), aux);
     }
 
     private static ChatCompletionRequest rebuildWithoutMemory(

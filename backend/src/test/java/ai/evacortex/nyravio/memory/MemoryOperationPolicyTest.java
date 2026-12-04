@@ -40,6 +40,12 @@ class MemoryOperationPolicyTest {
         policy = new MemoryOperationPolicy(configResolver, threadRepository);
 
         when(configResolver.resolve(TENANT)).thenReturn(enabledConfig());
+
+        // Default: threads exist and have extraction enabled.
+        ChatThread defaultThread = new ChatThread(TENANT, "user-1", "title", null, null, null);
+        defaultThread.setMemoryExtractionEnabled(true);
+        when(threadRepository.findByIdAndTenantId(any(), any()))
+                .thenReturn(Optional.of(defaultThread));
     }
 
     @Test
@@ -102,14 +108,15 @@ class MemoryOperationPolicyTest {
     }
 
     @Test
-    void allowsWhenChatNotFound() {
+    void deniesWhenChatNotFound_failClosed() {
         when(threadRepository.findByIdAndTenantId("unknown", TENANT))
                 .thenReturn(Optional.empty());
 
         MemoryOperationPolicy.PolicyResult result =
                 policy.checkToolOperation(TENANT, "unknown");
 
-        assertThat(result.allowed()).isTrue();
+        assertThat(result.allowed()).isFalse();
+        assertThat(result.reason()).contains("disabled");
     }
 
     @Test
