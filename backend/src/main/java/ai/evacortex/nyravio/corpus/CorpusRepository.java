@@ -14,11 +14,14 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import jakarta.persistence.LockModeType;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -79,6 +82,17 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
 
     List<Corpus> findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
             String tenantId, String projectId, CorpusScope scope);
+
+    /**
+     * Acquire a row-level exclusive lock on the corpus for the duration of
+     * the current transaction. Used by the ingestion pipeline to serialize
+     * generation sequence increments for the same corpus.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Corpus c WHERE c.id = :id")
+    Optional<Corpus> findByIdForUpdate(@Param("id") String id);
+
+    List<Corpus> findAllByIdInAndTenantId(Collection<String> ids, String tenantId);
 
     @Modifying
     @Query("UPDATE Corpus c SET c.scope = 'USER_PRIVATE', c.projectId = null "

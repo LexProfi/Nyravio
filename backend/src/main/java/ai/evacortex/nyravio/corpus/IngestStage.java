@@ -54,32 +54,38 @@ class IngestStage {
     private final ParseJobRepository parseJobRepository;
     private final FileUploadRepository fileUploadRepository;
     private final DocumentChunkRepository documentChunkRepository;
+    private final CorpusRepository corpusRepository;
     private final ChunkingConfigResolver chunkingConfigResolver;
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final VectorIndex vectorIndex;
     private final IngestionProperties config;
     private final EmbeddingProperties embeddingProperties;
+    private final KnowledgeRetrievalProperties retrievalProperties;
     private final TransactionTemplate tx;
 
     IngestStage(IngestJobRepository ingestJobRepository,
                 ParseJobRepository parseJobRepository,
                 FileUploadRepository fileUploadRepository,
                 DocumentChunkRepository documentChunkRepository,
+                CorpusRepository corpusRepository,
                 ChunkingConfigResolver chunkingConfigResolver,
                 EmbeddingAdapterResolver embeddingAdapterResolver,
                 VectorIndex vectorIndex,
                 IngestionProperties config,
                 EmbeddingProperties embeddingProperties,
+                KnowledgeRetrievalProperties retrievalProperties,
                 TransactionTemplate transactionTemplate) {
         this.ingestJobRepository = ingestJobRepository;
         this.parseJobRepository = parseJobRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.documentChunkRepository = documentChunkRepository;
+        this.corpusRepository = corpusRepository;
         this.chunkingConfigResolver = chunkingConfigResolver;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
         this.config = config;
         this.embeddingProperties = embeddingProperties;
+        this.retrievalProperties = retrievalProperties;
         this.tx = transactionTemplate;
     }
 
@@ -158,8 +164,10 @@ class IngestStage {
         // Chunking — CPU-only, no DB, no network
         ResolvedChunkingConfig chunkConfig = chunkingConfigResolver.resolve(job.getTenantId());
         Chunker chunker = ChunkingConfigResolver.chunkerFor(chunkConfig.strategy());
-        List<TextChunk> chunks = chunker.chunk(
+        List<TextChunk> rawChunks = chunker.chunk(
                 extractedText, chunkConfig.chunkSize(), chunkConfig.chunkOverlap());
+        List<TextChunk> chunks = SentenceChunker.enforceHardMax(rawChunks,
+                retrievalProperties.chunkHardMaxCodepoints());
 
         if (chunks.isEmpty()) {
             failJob(job, "Chunking produced no non-empty chunks");
@@ -168,8 +176,10 @@ class IngestStage {
 
         List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());
         int totalChunks = chunks.size();
-        boolean embeddingAdapterConfigured = embeddingAdapterResolver.resolve(job.getTenantId()).isPresent();
+        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(job.getTenantId());
+        boolean embeddingAdapterConfigured = adapterOpt.isPresent();
         int expectedDimensions = embeddingProperties.dimensions();
+        String embeddingSpaceKey = adapterOpt.map(EmbeddingAdapter::compatibilityKey).orElse(null);
 
         int gen = job.getGeneration();
         int[] embeddedCount = {0};
@@ -196,13 +206,24 @@ class IngestStage {
             vectorIndex.afterFileChunksDeleted(job.getFileId());
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
 
+            // Allocate a new generation for this ingestion cycle.
+            // Pessimistic lock serializes concurrent jobs on the same corpus.
+            Corpus corpus = corpusRepository.findByIdForUpdate(job.getCorpusId()).orElse(null);
+            Long corpusGenId = null;
+            if (corpus != null) {
+                corpusGenId = corpus.nextGeneration();
+                corpusRepository.save(corpus);
+            }
+
             List<DocumentChunk> entities = new ArrayList<>(chunks.size());
             for (int i = 0; i < chunks.size(); i++) {
                 TextChunk chunk = chunks.get(i);
                 DocumentChunk entity = new DocumentChunk(
                         job.getTenantId(), job.getFileId(), job.getCorpusId(),
                         job.getId(), chunk.index(), chunk.content(),
-                        chunk.charOffset(), chunk.charLength());
+                        chunk.charOffset(), chunk.charLength(),
+                        chunk.startCodepoint(), chunk.endCodepoint(),
+                        embeddingSpaceKey, null, corpusGenId);
 
                 if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
                     float[] vec = embeddings.get(i);
@@ -219,6 +240,12 @@ class IngestStage {
             }
             documentChunkRepository.saveAll(entities);
             vectorIndex.afterChunksStored(entities);
+
+            // Promote generation: chunks are persisted, mark as current
+            if (corpus != null && corpusGenId != null) {
+                corpus.setCurrentGenerationId(corpusGenId);
+                corpusRepository.save(corpus);
+            }
 
             // JOBS-01: Record checkpoint so recovery can skip already-persisted chunks.
             String cursor = String.valueOf(entities.size());

@@ -51,7 +51,7 @@ class SearchKnowledgeToolHandlerTest {
                     "tenant", "user", null, "corr", null);
 
     private final KnowledgeRetrievalProperties retrievalProperties =
-            new KnowledgeRetrievalProperties(null, 0, 0.0, 0, 0, null, 0);
+            new KnowledgeRetrievalProperties(null, 0, 0.0, 0, 0, null, 0, 0);
 
     @BeforeEach
     void setUp() {

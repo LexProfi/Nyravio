@@ -73,14 +73,21 @@ final class SentenceChunker implements Chunker {
         int chunkIndex = 0;
         int groupStart = sentences.get(0).start();
         int groupEnd = sentences.get(0).end();
+        int groupStartCp = text.codePointCount(0, groupStart);
 
         for (int i = 1; i < sentences.size(); i++) {
             SentenceSpan next = sentences.get(i);
             int prospectiveLength = next.end() - groupStart;
 
             if (prospectiveLength > targetSize && groupEnd > groupStart) {
-                // Current group is full — emit it
-                chunks.add(createChunk(text, chunkIndex++, groupStart, groupEnd));
+                // Emit current group
+                String content = text.substring(groupStart, groupEnd);
+                int contentCp = content.codePointCount(0, content.length());
+                chunks.add(new TextChunk(chunkIndex++, content, groupStart,
+                        content.length(), groupStartCp, groupStartCp + contentCp));
+
+                // Advance: count code points from old start to new start
+                groupStartCp += text.codePointCount(groupStart, next.start());
                 groupStart = next.start();
                 groupEnd = next.end();
             } else {
@@ -92,15 +99,66 @@ final class SentenceChunker implements Chunker {
         if (groupEnd > groupStart) {
             String remaining = text.substring(groupStart, groupEnd);
             if (!remaining.isBlank()) {
-                chunks.add(createChunk(text, chunkIndex, groupStart, groupEnd));
+                int remainingCp = remaining.codePointCount(0, remaining.length());
+                chunks.add(new TextChunk(chunkIndex, remaining, groupStart,
+                        remaining.length(), groupStartCp, groupStartCp + remainingCp));
             }
         }
         return chunks;
     }
 
-    private static TextChunk createChunk(String text, int index, int start, int end) {
-        String content = text.substring(start, end);
-        return new TextChunk(index, content, start, content.length());
+    /**
+     * Post-processes a chunk list, splitting any chunk that exceeds the hard
+     * maximum code point count into sub-chunks at code point boundaries.
+     * Re-indexes all chunks sequentially.
+     *
+     * @param chunks  original chunk list
+     * @param hardMax maximum code points per chunk
+     * @return a new list where every chunk is within the limit
+     */
+    static List<TextChunk> enforceHardMax(List<TextChunk> chunks, int hardMax) {
+        boolean anyExceeds = false;
+        for (TextChunk c : chunks) {
+            if (c.content().codePointCount(0, c.content().length()) > hardMax) {
+                anyExceeds = true;
+                break;
+            }
+        }
+        if (!anyExceeds) {
+            return chunks;
+        }
+        List<TextChunk> result = new ArrayList<>();
+        int idx = 0;
+        for (TextChunk c : chunks) {
+            int cpCount = c.content().codePointCount(0, c.content().length());
+            if (cpCount <= hardMax) {
+                result.add(new TextChunk(idx++, c.content(), c.charOffset(),
+                        c.charLength(), c.startCodepoint(), c.endCodepoint()));
+                continue;
+            }
+            // Sub-chunk at code point boundaries
+            String text = c.content();
+            int subCharStart = 0;
+            int subCpStart = c.startCodepoint();
+            while (subCharStart < text.length()) {
+                String remaining = text.substring(subCharStart);
+                int remainingCp = remaining.codePointCount(0, remaining.length());
+                if (remainingCp <= hardMax) {
+                    result.add(new TextChunk(idx++, remaining,
+                            c.charOffset() + subCharStart, remaining.length(),
+                            subCpStart, subCpStart + remainingCp));
+                    break;
+                }
+                int charLen = remaining.offsetByCodePoints(0, hardMax);
+                String sub = remaining.substring(0, charLen);
+                result.add(new TextChunk(idx++, sub,
+                        c.charOffset() + subCharStart, charLen,
+                        subCpStart, subCpStart + hardMax));
+                subCharStart += charLen;
+                subCpStart += hardMax;
+            }
+        }
+        return result;
     }
 
     record SentenceSpan(int start, int end) {}

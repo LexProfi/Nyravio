@@ -56,14 +56,30 @@ final class FixedWindowChunker implements Chunker {
         List<TextChunk> chunks = new ArrayList<>();
         int chunkIndex = 0;
         int pos = 0;
+        int cpPos = 0;
+        int lastCharPos = 0;
 
         while (pos < text.length()) {
+            cpPos += text.codePointCount(lastCharPos, pos);
+            lastCharPos = pos;
+
             int rawEnd = Math.min(pos + targetSize, text.length());
             int end = alignToWordBoundary(text, pos, rawEnd);
 
+            // Never split in the middle of a UTF-16 surrogate pair — include
+            // the low surrogate in this chunk to produce valid text and
+            // guarantee correct incremental code point counting.
+            if (end > pos && end < text.length()
+                    && Character.isHighSurrogate(text.charAt(end - 1))
+                    && Character.isLowSurrogate(text.charAt(end))) {
+                end++;
+            }
+
             String content = text.substring(pos, end);
             if (!content.isBlank()) {
-                chunks.add(new TextChunk(chunkIndex++, content, pos, content.length()));
+                int contentCp = content.codePointCount(0, content.length());
+                chunks.add(new TextChunk(chunkIndex++, content, pos, content.length(),
+                        cpPos, cpPos + contentCp));
             }
 
             if (end >= text.length()) {

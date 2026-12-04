@@ -197,7 +197,9 @@ public class VectorSearchService {
                             expected, queryVector.length, tenantId);
                     return List.of();
                 }
-                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
+                String spaceKey = adapter.compatibilityKey();
+                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector,
+                        querySize, spaceKey);
             } finally {
                 SEARCH_PERMITS.release();
             }
@@ -208,11 +210,11 @@ public class VectorSearchService {
             List<VectorSearchResult> capped = truncated
                     ? rawResults.subList(0, effectiveMax) : rawResults;
             List<VectorSearchResult> filtered = capped.stream()
-                    .filter(r -> r.similarity() >= minRelevance)
+                    .filter(r -> r.similarity() != null && r.similarity() >= minRelevance)
                     .toList();
 
             return new VectorSearchResponse(
-                    enrichWithNames(filtered), truncated, true, effectiveMax,
+                    enrichWithNames(tenantId, filtered), truncated, true, effectiveMax,
                     VectorSearchResponse.SearchStatus.SUCCESS);
         } catch (TimeoutException e) {
             pending.cancel(true);
@@ -247,7 +249,8 @@ public class VectorSearchService {
         CapacityExhaustedException() { super("Search capacity exhausted"); }
     }
 
-    private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {
+    private List<VectorSearchResult> enrichWithNames(String tenantId,
+                                                      List<VectorSearchResult> results) {
         if (results.isEmpty()) {
             return results;
         }
@@ -257,10 +260,12 @@ public class VectorSearchService {
         Set<String> fileIds = results.stream()
                 .map(VectorSearchResult::fileId).collect(Collectors.toSet());
 
-        Map<String, String> corpusNames = corpusRepository.findAllById(corpusIds).stream()
+        Map<String, String> corpusNames = corpusRepository
+                .findAllByIdInAndTenantId(corpusIds, tenantId).stream()
                 .collect(Collectors.toMap(Corpus::getId, Corpus::getName,
                         (a, b) -> a));
-        Map<String, String> fileNames = fileUploadRepository.findAllById(fileIds).stream()
+        Map<String, String> fileNames = fileUploadRepository
+                .findAllByIdInAndTenantId(fileIds, tenantId).stream()
                 .collect(Collectors.toMap(FileUpload::getId,
                         FileUpload::getOriginalFilename, (a, b) -> a));
 

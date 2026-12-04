@@ -53,7 +53,7 @@ class PgvectorVectorIndexTest {
 
         Object[] row = createRow("chunk-1", "file-1", "c1", 0, "text", 0.85);
         when(documentChunkRepository.findSimilarChunks(
-                eq(TENANT_ID), eq(corpusIds), any(String.class), eq(10)))
+                eq(TENANT_ID), eq(corpusIds), any(String.class), eq(10), any()))
                 .thenReturn(List.<Object[]>of(row));
 
         List<VectorSearchResult> results = index.findSimilar(
@@ -71,19 +71,19 @@ class PgvectorVectorIndexTest {
     void findSimilar_serializesQueryVector() {
         float[] queryVec = {0.5f, -0.3f};
         when(documentChunkRepository.findSimilarChunks(
-                any(), anyList(), eq("[0.5,-0.3]"), anyInt()))
+                any(), anyList(), eq("[0.5,-0.3]"), anyInt(), any()))
                 .thenReturn(List.of());
 
         index.findSimilar(TENANT_ID, List.of("c1"), queryVec, 5);
 
         verify(documentChunkRepository).findSimilarChunks(
-                eq(TENANT_ID), eq(List.of("c1")), eq("[0.5,-0.3]"), eq(5));
+                eq(TENANT_ID), eq(List.of("c1")), eq("[0.5,-0.3]"), eq(5), any());
     }
 
     @Test
     void findSimilar_returnsEmpty_whenNoResults() {
         when(documentChunkRepository.findSimilarChunks(
-                any(), anyList(), any(), anyInt()))
+                any(), anyList(), any(), anyInt(), any()))
                 .thenReturn(List.of());
 
         List<VectorSearchResult> results = index.findSimilar(

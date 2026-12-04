@@ -53,7 +53,7 @@ class RetrievedKnowledgeProviderTest {
     @BeforeEach
     void setUp() {
         defaultProps = new KnowledgeRetrievalProperties(
-                KnowledgeRetrievalMode.AUTOMATIC, 5, 0.3, 3, 3, null, 0);
+                KnowledgeRetrievalMode.AUTOMATIC, 5, 0.3, 3, 3, null, 0, 0);
         lenient().when(modeResolver.resolve(any(), any()))
                 .thenReturn(KnowledgeRetrievalMode.AUTOMATIC);
         provider = new RetrievedKnowledgeProvider(

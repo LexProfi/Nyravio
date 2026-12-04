@@ -37,9 +37,16 @@ class PgvectorVectorIndex implements VectorIndex {
     @Override
     public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
                                                  float[] queryVector, int maxResults) {
+        return findSimilar(tenantId, corpusIds, queryVector, maxResults, null);
+    }
+
+    @Override
+    public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
+                                                 float[] queryVector, int maxResults,
+                                                 String embeddingSpaceKey) {
         String queryVectorStr = VectorSerializer.serialize(queryVector);
         List<Object[]> rows = documentChunkRepository.findSimilarChunks(
-                tenantId, corpusIds, queryVectorStr, maxResults);
+                tenantId, corpusIds, queryVectorStr, maxResults, embeddingSpaceKey);
         return mapResults(rows);
     }
 

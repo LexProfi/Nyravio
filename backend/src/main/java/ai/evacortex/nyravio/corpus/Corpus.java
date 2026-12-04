@@ -62,6 +62,12 @@ public class Corpus {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "current_generation_id", nullable = false)
+    private long currentGenerationId;
+
+    @Column(name = "generation_sequence", nullable = false)
+    private long generationSequence;
+
     protected Corpus() {}
 
     public Corpus(String tenantId, String ownerId, String projectId,
@@ -111,6 +117,20 @@ public class Corpus {
     public void setEnabled(boolean enabled) { this.enabled = enabled; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public long getCurrentGenerationId() { return currentGenerationId; }
+    public void setCurrentGenerationId(long currentGenerationId) {
+        this.currentGenerationId = currentGenerationId;
+    }
+    public long getGenerationSequence() { return generationSequence; }
+
+    /**
+     * Allocates the next generation ID for this corpus. Each ingestion
+     * cycle increments the sequence; the caller sets
+     * {@link #setCurrentGenerationId} only after successful completion.
+     */
+    public long nextGeneration() {
+        return ++generationSequence;
+    }
 
     @Override
     public boolean equals(Object o) {

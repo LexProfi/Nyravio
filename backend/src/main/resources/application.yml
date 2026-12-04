@@ -103,7 +103,7 @@ nyravio:
     hard-compression-threshold: 0.85
     emergency-threshold: 0.95
     minimum-chat-snippet-score: 0.3
-    minimum-knowledge-score: 0.3
+    minimum-knowledge-score: 0.65
     minimum-durable-memory-score: 0.2
     default-image-token-estimate: 2000
     cache-aware-ordering-enabled: true

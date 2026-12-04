@@ -156,4 +156,101 @@ class SentenceChunkerTest {
         assertThat(chunks).hasSize(1);
         assertThat(chunks.get(0).content()).isEqualTo(text);
     }
+
+    // --- enforceHardMax ---
+
+    @Test
+    void enforceHardMax_noOpWhenAllWithinLimit() {
+        List<TextChunk> chunks = List.of(
+                new TextChunk(0, "short", 0, 5, 0, 5),
+                new TextChunk(1, "also short", 5, 10, 5, 15));
+        List<TextChunk> result = SentenceChunker.enforceHardMax(chunks, 100);
+        assertThat(result).isSameAs(chunks);
+    }
+
+    @Test
+    void enforceHardMax_splitsOversizedChunk() {
+        // 10 ASCII chars → 10 code points; hard max = 4
+        String text = "ABCDEFGHIJ";
+        List<TextChunk> input = List.of(
+                new TextChunk(0, text, 0, text.length(), 0, 10));
+        List<TextChunk> result = SentenceChunker.enforceHardMax(input, 4);
+
+        assertThat(result).hasSize(3); // 4 + 4 + 2
+        assertThat(result.get(0).content()).isEqualTo("ABCD");
+        assertThat(result.get(1).content()).isEqualTo("EFGH");
+        assertThat(result.get(2).content()).isEqualTo("IJ");
+        // Verify re-indexed sequentially
+        for (int i = 0; i < result.size(); i++) {
+            assertThat(result.get(i).index()).isEqualTo(i);
+        }
+    }
+
+    @Test
+    void enforceHardMax_codepointAwareSplitting() {
+        // Each emoji is 1 code point but 2 chars (surrogate pair)
+        String emoji4 = "\uD83D\uDE00\uD83D\uDE01\uD83D\uDE02\uD83D\uDE03";
+        assertThat(emoji4.codePointCount(0, emoji4.length())).isEqualTo(4);
+
+        List<TextChunk> input = List.of(
+                new TextChunk(0, emoji4, 0, emoji4.length(), 0, 4));
+        List<TextChunk> result = SentenceChunker.enforceHardMax(input, 2);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).content().codePointCount(0,
+                result.get(0).content().length())).isEqualTo(2);
+        assertThat(result.get(1).content().codePointCount(0,
+                result.get(1).content().length())).isEqualTo(2);
+    }
+
+    @Test
+    void enforceHardMax_preservesCodepointOffsets() {
+        String text = "ABCDEF";
+        List<TextChunk> input = List.of(
+                new TextChunk(0, text, 10, 6, 10, 16));
+        List<TextChunk> result = SentenceChunker.enforceHardMax(input, 4);
+
+        assertThat(result).hasSize(2);
+        // First sub-chunk: charOffset = 10, startCodepoint = 10
+        assertThat(result.get(0).charOffset()).isEqualTo(10);
+        assertThat(result.get(0).startCodepoint()).isEqualTo(10);
+        assertThat(result.get(0).endCodepoint()).isEqualTo(14);
+        // Second sub-chunk: charOffset = 14, startCodepoint = 14
+        assertThat(result.get(1).charOffset()).isEqualTo(14);
+        assertThat(result.get(1).startCodepoint()).isEqualTo(14);
+        assertThat(result.get(1).endCodepoint()).isEqualTo(16);
+    }
+
+    @Test
+    void enforceHardMax_mixedSizedChunks() {
+        List<TextChunk> input = List.of(
+                new TextChunk(0, "AB", 0, 2, 0, 2),       // within limit
+                new TextChunk(1, "CDEFGH", 2, 6, 2, 8),   // exceeds limit of 3
+                new TextChunk(2, "IJ", 8, 2, 8, 10));      // within limit
+        List<TextChunk> result = SentenceChunker.enforceHardMax(input, 3);
+
+        // "AB" stays, "CDEFGH" splits to "CDE"+"FGH", "IJ" stays → 4 chunks
+        assertThat(result).hasSize(4);
+        assertThat(result.get(0).content()).isEqualTo("AB");
+        assertThat(result.get(1).content()).isEqualTo("CDE");
+        assertThat(result.get(2).content()).isEqualTo("FGH");
+        assertThat(result.get(3).content()).isEqualTo("IJ");
+        // Sequential re-indexing
+        for (int i = 0; i < result.size(); i++) {
+            assertThat(result.get(i).index()).isEqualTo(i);
+        }
+    }
+
+    @Test
+    void codepointOffsets_correctForSurrogates() {
+        // "A😀é中" = 4 code points, but 5 chars (😀 is a surrogate pair)
+        String text = "A\uD83D\uDE00\u00E9\u4E2D. Next sentence.";
+        List<TextChunk> chunks = chunker.chunk(text, 5000, 0);
+
+        assertThat(chunks).hasSize(1);
+        TextChunk chunk = chunks.get(0);
+        assertThat(chunk.startCodepoint()).isZero();
+        int expectedCp = text.codePointCount(0, text.length());
+        assertThat(chunk.endCodepoint()).isEqualTo(expectedCp);
+    }
 }

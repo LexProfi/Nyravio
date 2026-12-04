@@ -47,6 +47,19 @@ public interface VectorIndex {
                                          float[] queryVector, int maxResults);
 
     /**
+     * Search for document chunks similar to the query vector, restricting
+     * the dense branch to chunks whose embedding space key matches.
+     *
+     * @param embeddingSpaceKey if non-null, only chunks with this key are
+     *                          considered; null means no filtering (all chunks)
+     */
+    default List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
+                                                  float[] queryVector, int maxResults,
+                                                  String embeddingSpaceKey) {
+        return findSimilar(tenantId, corpusIds, queryVector, maxResults);
+    }
+
+    /**
      * Called after document chunks (with embeddings) are persisted to the
      * database. Implementations that maintain a separate index structure
      * should update it here.

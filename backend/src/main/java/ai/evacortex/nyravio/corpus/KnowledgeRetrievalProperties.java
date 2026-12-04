@@ -30,16 +30,18 @@ public record KnowledgeRetrievalProperties(
         int timeoutSeconds,
         int invocationCap,
         String attributionTemplate,
-        int maxAccessibleCorpora
+        int maxAccessibleCorpora,
+        int chunkHardMaxCodepoints
 ) {
 
     static final KnowledgeRetrievalMode DEFAULT_MODE = KnowledgeRetrievalMode.AUTOMATIC;
     static final int DEFAULT_TOP_COUNT = 5;
-    static final double DEFAULT_MIN_RELEVANCE = 0.3;
+    static final double DEFAULT_MIN_RELEVANCE = 0.65;
     static final int DEFAULT_TIMEOUT_SECONDS = 3;
     static final int DEFAULT_INVOCATION_CAP = 3;
     static final String DEFAULT_ATTRIBUTION_TEMPLATE = "From \"%s\" [%s]: %s";
     static final int DEFAULT_MAX_ACCESSIBLE_CORPORA = 500;
+    static final int DEFAULT_CHUNK_HARD_MAX_CODEPOINTS = 8192;
 
     public KnowledgeRetrievalProperties {
         if (mode == null) {
@@ -62,6 +64,9 @@ public record KnowledgeRetrievalProperties(
         }
         if (maxAccessibleCorpora <= 0) {
             maxAccessibleCorpora = DEFAULT_MAX_ACCESSIBLE_CORPORA;
+        }
+        if (chunkHardMaxCodepoints <= 0) {
+            chunkHardMaxCodepoints = DEFAULT_CHUNK_HARD_MAX_CODEPOINTS;
         }
     }
 }

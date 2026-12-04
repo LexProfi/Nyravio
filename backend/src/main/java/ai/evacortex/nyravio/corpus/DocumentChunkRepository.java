@@ -62,9 +62,13 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     /**
      * Cosine similarity search using pgvector's {@code <=>} operator.
      *
-     * <p>Returns chunks ordered by descending similarity (1 - cosine distance)
-     * from corpora accessible to the caller. Only chunks with a non-null
-     * embedding are considered.
+     * <p>Returns chunks ordered by descending similarity. The score is
+     * normalized to [0, 1] via {@code (1 + cosine) / 2} so that identical
+     * vectors score 1.0 and orthogonal vectors score 0.5.
+     *
+     * <p>When {@code embeddingSpaceKey} is non-null only chunks with a
+     * matching key are considered; legacy chunks (null key) are excluded
+     * from the dense branch.
      *
      * <p><strong>PostgreSQL-only</strong> — requires the pgvector extension.
      * For H2 tests, this method is not invoked (mocked at the service layer).
@@ -73,11 +77,12 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
             SELECT dc.id, dc.tenant_id, dc.file_id, dc.corpus_id,
                    dc.ingest_job_id, dc.chunk_index, dc.text_content,
                    dc.char_offset, dc.char_length, dc.embedding, dc.created_at,
-                   1 - (dc.embedding <=> cast(:queryVector AS vector)) AS similarity
+                   (1.0 + (1.0 - (dc.embedding <=> cast(:queryVector AS vector)))) / 2.0 AS similarity
             FROM document_chunks dc
             WHERE dc.tenant_id = :tenantId
               AND dc.corpus_id IN (:corpusIds)
               AND dc.embedding IS NOT NULL
+              AND (:embeddingSpaceKey IS NULL OR dc.embedding_space_key = :embeddingSpaceKey)
             ORDER BY dc.embedding <=> cast(:queryVector AS vector)
             LIMIT :maxResults
             """, nativeQuery = true)
@@ -85,7 +90,8 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
             @Param("tenantId") String tenantId,
             @Param("corpusIds") List<String> corpusIds,
             @Param("queryVector") String queryVector,
-            @Param("maxResults") int maxResults);
+            @Param("maxResults") int maxResults,
+            @Param("embeddingSpaceKey") String embeddingSpaceKey);
 
     /**
      * Update a single chunk's embedding. Used for incremental re-embedding

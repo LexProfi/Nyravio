@@ -65,7 +65,7 @@ class VectorSearchServiceTest {
                 org.mockito.ArgumentMatchers.any())).thenReturn(true);
         org.mockito.Mockito.lenient().when(embeddingAdapter.dimensions()).thenReturn(3);
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
-                null, 0, -1.0, 0, 0, null, 0);
+                null, 0, -1.0, 0, 0, null, 0, 0);
         service = new VectorSearchService(
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
                 corpusBindingRepository, projectAccessPolicy, corpusAccessPolicy,
@@ -145,7 +145,7 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(corpus));
 
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(11)))
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(11), any()))
                 .thenReturn(List.of(
                         new VectorSearchResult("chunk-1", "file-1", "corpus-1",
                                 0, "relevant text", 0.85)));
@@ -171,7 +171,7 @@ class VectorSearchServiceTest {
 
         // VectorIndex returns both high and low similarity results
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(11)))
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(11), any()))
                 .thenReturn(List.of(
                         new VectorSearchResult("c1", "f1", "corpus-1", 0, "good", 0.8),
                         new VectorSearchResult("c2", "f1", "corpus-1", 1, "bad", 0.1)));
@@ -210,13 +210,13 @@ class VectorSearchServiceTest {
         when(corpusRepository.findByIdAndTenantId("corpus-1", TENANT_ID))
                 .thenReturn(Optional.of(corpus));
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51)))
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51), any()))
                 .thenReturn(List.of());
 
         service.search(TENANT_ID, USER_ID, "test query", "corpus-1", 100);
 
         verify(vectorIndex).findSimilar(
-                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51));
+                eq(TENANT_ID), eq(List.of("corpus-1")), eq(queryVec), eq(51), any());
     }
 
     // --- Scope resolution ---
@@ -391,16 +391,16 @@ class VectorSearchServiceTest {
                 .thenReturn(Optional.of(corpus));
 
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), anyInt()))
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), anyInt(), any()))
                 .thenReturn(List.of(new VectorSearchResult(
                         "chunk-1", "file-1", corpus.getId(), 0, "text", 0.9)));
 
-        when(corpusRepository.findAllById(any()))
+        when(corpusRepository.findAllByIdInAndTenantId(any(), eq(TENANT_ID)))
                 .thenReturn(List.of(corpus));
         var file = new ai.evacortex.nyravio.upload.FileUpload(
                 "file-1", TENANT_ID, USER_ID,
                 "report.pdf", "/path/report.pdf", 100L, "application/pdf");
-        when(fileUploadRepository.findAllById(any()))
+        when(fileUploadRepository.findAllByIdInAndTenantId(any(), eq(TENANT_ID)))
                 .thenReturn(List.of(file));
 
         List<VectorSearchResult> results = service.search(
@@ -504,7 +504,7 @@ class VectorSearchServiceTest {
         Corpus corpus = createCorpus();
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
+        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt(), any()))
                 .thenReturn(List.of(new VectorSearchResult(
                         "c1", "f1", corpus.getId(), 0, "text", 0.9)));
 
@@ -523,7 +523,7 @@ class VectorSearchServiceTest {
         when(embeddingAdapter.encode("test query"))
                 .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
         when(embeddingAdapter.dimensions()).thenReturn(3);
-        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
+        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt(), any()))
                 .thenReturn(List.of(new VectorSearchResult(
                         "c1", "f1", "corpus-1", 0, "text", 0.9)));
 

@@ -135,4 +135,37 @@ class ParagraphChunkerTest {
 
         assertThat(with).hasSameSizeAs(without);
     }
+
+    @Test
+    void codepointOffsets_correctForParagraphs() {
+        String text = "First paragraph.\n\nSecond paragraph.\n\nThird paragraph.";
+        List<TextChunk> chunks = chunker.chunk(text, 1500, 0);
+
+        assertThat(chunks).hasSize(3);
+        for (TextChunk chunk : chunks) {
+            int expectedStartCp = text.codePointCount(0, chunk.charOffset());
+            assertThat(chunk.startCodepoint()).isEqualTo(expectedStartCp);
+            int expectedEndCp = expectedStartCp
+                    + chunk.content().codePointCount(0, chunk.content().length());
+            assertThat(chunk.endCodepoint()).isEqualTo(expectedEndCp);
+        }
+    }
+
+    @Test
+    void codepointOffsets_correctForSubSplitParagraph() {
+        // Oversized paragraph forces sub-splitting; offsets must be relative
+        // to the full document, not the paragraph substring.
+        String text = "Short.\n\nSentence one. Sentence two. Sentence three. "
+                + "Sentence four. Sentence five.";
+        List<TextChunk> chunks = chunker.chunk(text, 40, 0);
+
+        assertThat(chunks).hasSizeGreaterThan(2);
+        for (TextChunk chunk : chunks) {
+            int expectedStartCp = text.codePointCount(0, chunk.charOffset());
+            assertThat(chunk.startCodepoint()).isEqualTo(expectedStartCp);
+            int expectedEndCp = expectedStartCp
+                    + chunk.content().codePointCount(0, chunk.content().length());
+            assertThat(chunk.endCodepoint()).isEqualTo(expectedEndCp);
+        }
+    }
 }

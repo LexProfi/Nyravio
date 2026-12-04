@@ -44,7 +44,7 @@ public record ContextEngineProperties(
     static final double DEFAULT_HARD_THRESHOLD = 0.85;
     static final double DEFAULT_EMERGENCY_THRESHOLD = 0.95;
     static final double DEFAULT_MIN_CHAT_SNIPPET_SCORE = 0.3;
-    static final double DEFAULT_MIN_KNOWLEDGE_SCORE = 0.3;
+    static final double DEFAULT_MIN_KNOWLEDGE_SCORE = 0.65;
     static final double DEFAULT_MIN_DURABLE_MEMORY_SCORE = 0.2;
     static final int DEFAULT_IMAGE_TOKEN_ESTIMATE = 2000;
     static final int DEFAULT_TOOL_DESCRIPTION_BUDGET = 2000;

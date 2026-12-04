@@ -145,4 +145,37 @@ class FixedWindowChunkerTest {
         assertThat(chunks.get(0).index()).isZero();
         assertThat(chunks.get(chunks.size() - 1).index()).isEqualTo(chunks.size() - 1);
     }
+
+    @Test
+    void codepointOffsets_correctForAscii() {
+        String text = "The quick brown fox jumps over the lazy dog again and again.";
+        List<TextChunk> chunks = chunker.chunk(text, 20, 0);
+
+        assertThat(chunks).hasSizeGreaterThan(1);
+        for (TextChunk chunk : chunks) {
+            // For ASCII, charOffset == startCodepoint
+            assertThat(chunk.startCodepoint()).isEqualTo(
+                    text.codePointCount(0, chunk.charOffset()));
+            int expectedEndCp = chunk.startCodepoint()
+                    + chunk.content().codePointCount(0, chunk.content().length());
+            assertThat(chunk.endCodepoint()).isEqualTo(expectedEndCp);
+        }
+    }
+
+    @Test
+    void codepointOffsets_correctWithSurrogates() {
+        // Each emoji is 1 code point but 2 chars
+        String text = "A\uD83D\uDE00B\uD83D\uDE01C\uD83D\uDE02D\uD83D\uDE03E";
+        // 9 code points, 13 chars
+        assertThat(text.codePointCount(0, text.length())).isEqualTo(9);
+
+        List<TextChunk> chunks = chunker.chunk(text, 5, 0);
+        for (TextChunk chunk : chunks) {
+            int expectedStartCp = text.codePointCount(0, chunk.charOffset());
+            assertThat(chunk.startCodepoint()).isEqualTo(expectedStartCp);
+            int expectedEndCp = expectedStartCp
+                    + chunk.content().codePointCount(0, chunk.content().length());
+            assertThat(chunk.endCodepoint()).isEqualTo(expectedEndCp);
+        }
+    }
 }

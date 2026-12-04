@@ -27,6 +27,8 @@ public record SemanticSearchResponse(
 
     /**
      * A single search hit representing a matching document chunk.
+     *
+     * <p>{@code similarity} is nullable: absent for lexical-only hits.
      */
     public record Hit(
             String chunkId,
@@ -34,7 +36,18 @@ public record SemanticSearchResponse(
             String corpusId,
             int chunkIndex,
             String textContent,
-            double similarity,
-            String fileName
-    ) {}
+            Double similarity,
+            String fileName,
+            Integer lexicalRank,
+            Double fusionScore
+    ) {
+
+        /** Backward-compatible constructor for dense-only results. */
+        public Hit(String chunkId, String fileId, String corpusId,
+                   int chunkIndex, String textContent, double similarity,
+                   String fileName) {
+            this(chunkId, fileId, corpusId, chunkIndex, textContent, similarity,
+                    fileName, null, null);
+        }
+    }
 }

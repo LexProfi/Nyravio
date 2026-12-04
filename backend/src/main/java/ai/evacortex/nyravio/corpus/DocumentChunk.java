@@ -62,6 +62,21 @@ public class DocumentChunk {
     @Column(name = "char_length", nullable = false)
     private int charLength;
 
+    @Column(name = "embedding_space_key", length = 255)
+    private String embeddingSpaceKey;
+
+    @Column(name = "extraction_version", length = 64)
+    private String extractionVersion;
+
+    @Column(name = "start_codepoint")
+    private Integer startCodepoint;
+
+    @Column(name = "end_codepoint")
+    private Integer endCodepoint;
+
+    @Column(name = "generation_id")
+    private Long generationId;
+
     // Actual column type: vector(1536) on PostgreSQL, TEXT on H2 (see V34 migration).
     // Stored as pgvector text format "[0.1,0.2,...]" — auto-cast by PostgreSQL.
     @Column(name = "embedding", columnDefinition = "TEXT")
@@ -87,6 +102,21 @@ public class DocumentChunk {
         this.createdAt = Instant.now();
     }
 
+    public DocumentChunk(String tenantId, String fileId, String corpusId,
+                         String ingestJobId, int chunkIndex, String textContent,
+                         int charOffset, int charLength,
+                         Integer startCodepoint, Integer endCodepoint,
+                         String embeddingSpaceKey, String extractionVersion,
+                         Long generationId) {
+        this(tenantId, fileId, corpusId, ingestJobId, chunkIndex, textContent,
+                charOffset, charLength);
+        this.startCodepoint = startCodepoint;
+        this.endCodepoint = endCodepoint;
+        this.embeddingSpaceKey = embeddingSpaceKey;
+        this.extractionVersion = extractionVersion;
+        this.generationId = generationId;
+    }
+
     @PrePersist
     void prePersist() {
         if (id == null) {
@@ -106,6 +136,26 @@ public class DocumentChunk {
     public String getTextContent() { return textContent; }
     public int getCharOffset() { return charOffset; }
     public int getCharLength() { return charLength; }
+    public String getEmbeddingSpaceKey() { return embeddingSpaceKey; }
+    public void setEmbeddingSpaceKey(String embeddingSpaceKey) {
+        this.embeddingSpaceKey = embeddingSpaceKey;
+    }
+    public String getExtractionVersion() { return extractionVersion; }
+    public void setExtractionVersion(String extractionVersion) {
+        this.extractionVersion = extractionVersion;
+    }
+    public Integer getStartCodepoint() { return startCodepoint; }
+    public void setStartCodepoint(Integer startCodepoint) {
+        this.startCodepoint = startCodepoint;
+    }
+    public Integer getEndCodepoint() { return endCodepoint; }
+    public void setEndCodepoint(Integer endCodepoint) {
+        this.endCodepoint = endCodepoint;
+    }
+    public Long getGenerationId() { return generationId; }
+    public void setGenerationId(Long generationId) {
+        this.generationId = generationId;
+    }
     public String getEmbedding() { return embedding; }
     public Instant getCreatedAt() { return createdAt; }
 

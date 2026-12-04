@@ -92,7 +92,15 @@ class EmbeddedVectorIndex implements VectorIndex {
     private final ReentrantReadWriteLock indexLock = new ReentrantReadWriteLock();
 
     record ChunkMeta(String chunkId, String tenantId, String corpusId,
-                     String fileId, int chunkIndex, String textContent) {}
+                     String fileId, int chunkIndex, String textContent,
+                     String embeddingSpaceKey) {
+
+        /** Backward-compatible constructor without embedding space key. */
+        ChunkMeta(String chunkId, String tenantId, String corpusId,
+                  String fileId, int chunkIndex, String textContent) {
+            this(chunkId, tenantId, corpusId, fileId, chunkIndex, textContent, null);
+        }
+    }
 
     EmbeddedVectorIndex(DocumentChunkRepository documentChunkRepository,
                         int dimensions) {
@@ -157,7 +165,8 @@ class EmbeddedVectorIndex implements VectorIndex {
                     }
                     addToIndex(chunk.getId(), chunk.getTenantId(),
                             chunk.getCorpusId(), chunk.getFileId(),
-                            chunk.getChunkIndex(), chunk.getTextContent(), vec);
+                            chunk.getChunkIndex(), chunk.getTextContent(),
+                            chunk.getEmbeddingSpaceKey(), vec);
                     loaded++;
                 }
 
@@ -178,6 +187,13 @@ class EmbeddedVectorIndex implements VectorIndex {
     @Override
     public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
                                                  float[] queryVector, int maxResults) {
+        return findSimilar(tenantId, corpusIds, queryVector, maxResults, null);
+    }
+
+    @Override
+    public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
+                                                 float[] queryVector, int maxResults,
+                                                 String embeddingSpaceKey) {
         indexLock.readLock().lock();
         try {
             if (!initialized || metaByOrdinal.isEmpty()) {
@@ -185,13 +201,20 @@ class EmbeddedVectorIndex implements VectorIndex {
             }
             VectorFloat<?> queryVec = VTS.createFloatVector(queryVector);
 
-            // Build the corpus + tenant filter as a Bits predicate
+            // Build the corpus + tenant + embedding space filter as a Bits predicate
             Set<String> corpusIdSet = Set.copyOf(corpusIds);
             Bits acceptFilter = ordinal -> {
                 ChunkMeta meta = metaByOrdinal.get(ordinal);
-                return meta != null
-                        && tenantId.equals(meta.tenantId())
-                        && corpusIdSet.contains(meta.corpusId());
+                if (meta == null
+                        || !tenantId.equals(meta.tenantId())
+                        || !corpusIdSet.contains(meta.corpusId())) {
+                    return false;
+                }
+                if (embeddingSpaceKey != null
+                        && !embeddingSpaceKey.equals(meta.embeddingSpaceKey())) {
+                    return false;
+                }
+                return true;
             };
 
             // Over-sample to account for corpus filtering
@@ -231,7 +254,7 @@ class EmbeddedVectorIndex implements VectorIndex {
         // detached or recycled after the transaction boundary.
         record ChunkSnapshot(String id, String tenantId, String corpusId,
                              String fileId, int chunkIndex, String textContent,
-                             float[] vector) {}
+                             String embeddingSpaceKey, float[] vector) {}
         List<ChunkSnapshot> snapshots = new ArrayList<>();
         for (DocumentChunk chunk : chunks) {
             if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
@@ -243,7 +266,8 @@ class EmbeddedVectorIndex implements VectorIndex {
             }
             snapshots.add(new ChunkSnapshot(chunk.getId(), chunk.getTenantId(),
                     chunk.getCorpusId(), chunk.getFileId(),
-                    chunk.getChunkIndex(), chunk.getTextContent(), vec));
+                    chunk.getChunkIndex(), chunk.getTextContent(),
+                    chunk.getEmbeddingSpaceKey(), vec));
         }
         if (snapshots.isEmpty()) {
             return;
@@ -256,7 +280,8 @@ class EmbeddedVectorIndex implements VectorIndex {
                     if (ordinalByChunkId.containsKey(snap.id())) continue;
                     addToIndex(snap.id(), snap.tenantId(), snap.corpusId(),
                             snap.fileId(), snap.chunkIndex(),
-                            snap.textContent(), snap.vector());
+                            snap.textContent(), snap.embeddingSpaceKey(),
+                            snap.vector());
                 }
             } finally {
                 indexLock.readLock().unlock();
@@ -425,12 +450,13 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     private void addToIndex(String chunkId, String tenantId, String corpusId,
                             String fileId, int chunkIndex, String textContent,
-                            float[] vec) {
+                            String embeddingSpaceKey, float[] vec) {
         int ordinal = nextOrdinal.getAndIncrement();
         VectorFloat<?> vf = VTS.createFloatVector(vec);
         vectors.put(ordinal, vf);
         metaByOrdinal.put(ordinal, new ChunkMeta(
-                chunkId, tenantId, corpusId, fileId, chunkIndex, textContent));
+                chunkId, tenantId, corpusId, fileId, chunkIndex, textContent,
+                embeddingSpaceKey));
         ordinalByChunkId.put(chunkId, ordinal);
         graphBuilder.addGraphNode(ordinal, vf);
     }

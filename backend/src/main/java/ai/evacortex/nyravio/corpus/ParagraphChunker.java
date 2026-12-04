@@ -51,17 +51,29 @@ final class ParagraphChunker implements Chunker {
 
         List<TextChunk> chunks = new ArrayList<>();
         int chunkIndex = 0;
+        int cpBase = 0;
+        int lastCharPos = 0;
 
         for (ParagraphSpan para : paragraphs) {
+            cpBase += text.codePointCount(lastCharPos, para.start());
+            lastCharPos = para.start();
+
             String content = text.substring(para.start(), para.end());
             if (content.isBlank()) {
+                cpBase += content.codePointCount(0, content.length());
+                lastCharPos = para.end();
                 continue;
             }
 
+            int contentCp = content.codePointCount(0, content.length());
+
             if (content.length() <= targetSize) {
-                chunks.add(new TextChunk(chunkIndex++, content, para.start(), content.length()));
+                chunks.add(new TextChunk(chunkIndex++, content, para.start(),
+                        content.length(), cpBase, cpBase + contentCp));
             } else {
-                // Sub-split oversized paragraph at sentence boundaries
+                // Sub-split oversized paragraph at sentence boundaries.
+                // SentenceChunker returns code point offsets relative to
+                // `content`; offset them to the full document position.
                 List<TextChunk> subChunks = SentenceChunker.INSTANCE.chunk(
                         content, targetSize, 0);
                 for (TextChunk sub : subChunks) {
@@ -69,9 +81,14 @@ final class ParagraphChunker implements Chunker {
                             chunkIndex++,
                             sub.content(),
                             para.start() + sub.charOffset(),
-                            sub.charLength()));
+                            sub.charLength(),
+                            cpBase + sub.startCodepoint(),
+                            cpBase + sub.endCodepoint()));
                 }
             }
+
+            cpBase += contentCp;
+            lastCharPos = para.end();
         }
         return chunks;
     }

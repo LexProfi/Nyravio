@@ -51,6 +51,7 @@ class IngestStageTest {
     @Mock private ParseJobRepository parseJobRepository;
     @Mock private FileUploadRepository fileUploadRepository;
     @Mock private DocumentChunkRepository documentChunkRepository;
+    @Mock private CorpusRepository corpusRepository;
     @Mock private ChunkingConfigResolver chunkingConfigResolver;
     @Mock private EmbeddingAdapterResolver embeddingAdapterResolver;
     @Mock private VectorIndex vectorIndex;
@@ -84,10 +85,13 @@ class IngestStageTest {
                 1500, 200, "sentences", 60, "auto", false, 10);
         EmbeddingProperties embeddingProps = new EmbeddingProperties(
                 3, "text-embedding-3-small", 60, 2, 100, 300);
+        KnowledgeRetrievalProperties retrievalProps =
+                new KnowledgeRetrievalProperties(null, 0, 0.0, 0, 0, null, 0, 0);
         stage = new IngestStage(ingestJobRepository, parseJobRepository,
                 fileUploadRepository, documentChunkRepository,
-                chunkingConfigResolver, embeddingAdapterResolver, vectorIndex,
-                config, embeddingProps, tx);
+                corpusRepository, chunkingConfigResolver,
+                embeddingAdapterResolver, vectorIndex,
+                config, embeddingProps, retrievalProps, tx);
     }
 
     @Test

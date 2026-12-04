@@ -51,4 +51,16 @@ public interface EmbeddingAdapter {
      * @return the dimensionality of the vectors produced by this adapter
      */
     int dimensions();
+
+    /**
+     * Immutable identifier for the encoder pair (model revision + parameters).
+     * Chunks encoded with a different key are excluded from the dense search
+     * branch to prevent cross-space comparisons.
+     *
+     * <p>Returns {@code null} by default, meaning no filtering — all chunks
+     * participate regardless of their stored key (backward-compatible).
+     */
+    default String compatibilityKey() {
+        return null;
+    }
 }

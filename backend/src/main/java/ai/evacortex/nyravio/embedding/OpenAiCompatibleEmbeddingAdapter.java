@@ -115,6 +115,11 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         return dimensions;
     }
 
+    @Override
+    public String compatibilityKey() {
+        return model + ":" + dimensions;
+    }
+
     private String buildRequestBody(List<String> texts) {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", model);
