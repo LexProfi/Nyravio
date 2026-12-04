@@ -195,7 +195,12 @@ public class MemoryToolInstructionStage implements PipelineStage {
         List<MessageEntry> messages = memIdx >= 0
                 ? withoutIndex(request.messages(), memIdx)
                 : request.messages();
-        Map<String, String> aux = memIdx >= 0
+        // Always clear memory aux fields when config is disabled,
+        // regardless of whether the memory message was found.
+        boolean hadMemoryAux = request.auxiliaryFields() != null
+                && (request.auxiliaryFields().containsKey(AUX_MEMORY_FACTS_COUNT)
+                    || request.auxiliaryFields().containsKey(AUX_MEMORY_FACT_IDS));
+        Map<String, String> aux = hadMemoryAux
                 ? updatedAuxiliaryFields(request.auxiliaryFields(), 0)
                 : request.auxiliaryFields();
         List<ToolDefinition> tools =
@@ -203,7 +208,8 @@ public class MemoryToolInstructionStage implements PipelineStage {
                         && hasMemoryTools(request.tools())
                         ? filterOutMemoryTools(request.tools())
                         : request.tools();
-        if (messages == request.messages() && tools == request.tools()) {
+        if (messages == request.messages() && tools == request.tools()
+                && aux == request.auxiliaryFields()) {
             return request;
         }
         return rebuildWithAux(request, messages, tools, aux);
@@ -230,6 +236,9 @@ public class MemoryToolInstructionStage implements PipelineStage {
         String[] parts = idsStr.split(",");
         List<AssembledFactRef> refs = new ArrayList<>(parts.length);
         for (String part : parts) {
+            if (part.isBlank()) {
+                continue;
+            }
             int colon = part.lastIndexOf(':');
             if (colon > 0 && colon < part.length() - 1) {
                 try {

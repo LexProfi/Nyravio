@@ -285,6 +285,23 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
+    void provideIncludesFactIdsWithVersionInMetadata() {
+        UserFact fact = new UserFact(TENANT, USER, "fact A", "general", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(),
+                eq(DEFAULT_TOP_K)))
+                .thenReturn(List.of(fact));
+
+        ContentBlock block = provider.provide(globalContext(), 500);
+
+        assertThat(block.metadata()).containsKey("fact_ids");
+        String factIds = block.metadata().get("fact_ids");
+        // Format: uuid:version — the version part should be a number
+        assertThat(factIds).matches("[a-f0-9\\-]+:\\d+");
+    }
+
+    @Test
     void provideUsesConfigTopK() {
         int customTopK = 5;
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(

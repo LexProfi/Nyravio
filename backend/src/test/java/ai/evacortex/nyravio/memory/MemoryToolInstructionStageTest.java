@@ -406,6 +406,95 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
+    void readAssembledFactRefs_skipsEmptySegments() {
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_fact_ids", "f1:0,,f2:1");
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(), null, null, null,
+                null, aux);
+
+        var refs = MemoryToolInstructionStage.readAssembledFactRefs(request);
+
+        assertThat(refs).hasSize(2);
+        assertThat(refs.get(0).id()).isEqualTo("f1");
+        assertThat(refs.get(0).version()).isEqualTo(0);
+        assertThat(refs.get(1).id()).isEqualTo("f2");
+        assertThat(refs.get(1).version()).isEqualTo(1);
+    }
+
+    @Test
+    void readAssembledFactRefs_parsesVersionFormat() {
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_fact_ids", "f1:3,f2:7");
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(), null, null, null,
+                null, aux);
+
+        var refs = MemoryToolInstructionStage.readAssembledFactRefs(request);
+
+        assertThat(refs).hasSize(2);
+        assertThat(refs.get(0)).isEqualTo(
+                new MemoryToolInstructionStage.AssembledFactRef("f1", 3));
+        assertThat(refs.get(1)).isEqualTo(
+                new MemoryToolInstructionStage.AssembledFactRef("f2", 7));
+    }
+
+    @Test
+    void readAssembledFactRefs_legacyFormatSetsNegativeVersion() {
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_fact_ids", "f1,f2");
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(), null, null, null,
+                null, aux);
+
+        var refs = MemoryToolInstructionStage.readAssembledFactRefs(request);
+
+        assertThat(refs).hasSize(2);
+        assertThat(refs.get(0).version()).isEqualTo(-1);
+        assertThat(refs.get(1).version()).isEqualTo(-1);
+    }
+
+    @Test
+    void beforeModelDispatch_versionMismatch_rebuildsMemoryBlock() {
+        UserFact fact = stubFactWithVersion("f1", "User likes Java", 2);
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+                .thenReturn(List.of(fact));
+
+        // Aux says version 1, but fact has version 2 → mismatch → rebuild
+        ChatCompletionRequest request = requestWithMemoryFactsAndVersions(
+                List.of(fact), "f1:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isNotSameAs(request);
+        assertThat(result.auxiliaryFields().get("nyravio.memory_fact_ids"))
+                .isEqualTo("f1:2");
+    }
+
+    @Test
+    void beforeModelDispatch_configDisabled_clearsAuxWhenMemoryMessageNotFound() {
+        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+
+        // Aux fields with memory data, but NO memory message in the messages list
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_facts_count", "1");
+        aux.put("nyravio.memory_fact_ids", "f1:0");
+        List<MessageEntry> messages = List.of(
+                new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null),
+                new MessageEntry(LlmRole.USER, "Hello", null, null));
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", messages, true, null, null, List.of(), null, null, null,
+                new RequestMetadata("user-1", null, "corr"), aux);
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.auxiliaryFields().containsKey("nyravio.memory_facts_count"))
+                .isFalse();
+        assertThat(result.auxiliaryFields().containsKey("nyravio.memory_fact_ids"))
+                .isFalse();
+    }
+
+    @Test
     void readAssembledFactsCount_missingField_returnsZero() {
         ChatCompletionRequest request = new ChatCompletionRequest(
                 "model", List.of(), true, null, null, List.of(), null, null, null,
@@ -514,15 +603,37 @@ class MemoryToolInstructionStageTest {
     }
 
     private static UserFact stubFact(String id, String content) {
+        return stubFactWithVersion(id, content, 0);
+    }
+
+    private static UserFact stubFactWithVersion(String id, String content, long version) {
         UserFact fact = new UserFact("t1", "user-1", content, "general", null, null, null);
         try {
-            var field = UserFact.class.getDeclaredField("id");
-            field.setAccessible(true);
-            field.set(fact, id);
+            var idField = UserFact.class.getDeclaredField("id");
+            idField.setAccessible(true);
+            idField.set(fact, id);
+            var versionField = UserFact.class.getDeclaredField("version");
+            versionField.setAccessible(true);
+            versionField.set(fact, version);
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
         return fact;
+    }
+
+    private ChatCompletionRequest requestWithMemoryFactsAndVersions(
+            List<UserFact> facts, String auxFactIds) {
+        List<MessageEntry> messages = new ArrayList<>();
+        messages.add(new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
+        String body = DurableUserFactsProvider.formatFactBlock(facts, enabledConfig());
+        messages.add(new MessageEntry(LlmRole.USER, body, null, null));
+        messages.add(new MessageEntry(LlmRole.USER, "Hello", null, null));
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_facts_count", String.valueOf(facts.size()));
+        aux.put("nyravio.memory_fact_ids", auxFactIds);
+        return new ChatCompletionRequest(
+                "model", messages, true, null, null, List.of(), null, null, null,
+                new RequestMetadata("user-1", null, "corr"), aux);
     }
 
     private ChatCompletionRequest requestWith(List<ToolDefinition> tools) {

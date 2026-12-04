@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.memory;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatThread;
@@ -54,6 +56,8 @@ class MemoryOperationPolicyTest {
                 policy.checkToolOperation(TENANT, "conv-1");
 
         assertThat(result.allowed()).isTrue();
+        assertThat(result.reason()).isNull();
+        assertThat(result).isSameAs(MemoryOperationPolicy.PolicyResult.OK);
     }
 
     @Test
@@ -137,6 +141,7 @@ class MemoryOperationPolicyTest {
                 policy.checkToolOperation(TENANT, null);
 
         assertThat(result.allowed()).isTrue();
+        verify(threadRepository, never()).findByIdAndTenantId(any(), any());
     }
 
     @Test
@@ -145,6 +150,7 @@ class MemoryOperationPolicyTest {
                 policy.checkToolOperation(TENANT, "  ");
 
         assertThat(result.allowed()).isTrue();
+        verify(threadRepository, never()).findByIdAndTenantId(any(), any());
     }
 
     private static MemoryModuleConfig enabledConfig() {

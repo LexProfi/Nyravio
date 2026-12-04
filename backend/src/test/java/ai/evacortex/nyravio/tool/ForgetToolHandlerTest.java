@@ -98,6 +98,7 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"forgotten\"");
         assertThat(content).contains("\"forgotten\":1");
+        verify(memoryService).forgetByDescription("tenant", "user", null, "my email");
     }
 
     @Test
@@ -116,6 +117,7 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"no_matches\"");
         assertThat(content).contains("\"forgotten\":0");
+        verify(memoryService).forgetByDescription("tenant", "user", null, "nonexistent");
     }
 
     @Test
