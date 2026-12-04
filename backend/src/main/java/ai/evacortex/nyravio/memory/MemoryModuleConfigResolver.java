@@ -107,6 +107,16 @@ public class MemoryModuleConfigResolver {
         }
         try {
             JsonNode node = objectMapper.readTree(configValue);
+            if (!node.isObject()) {
+                log.warn("Personal-memory config is not a JSON object, "
+                        + "suspending memory module (fail-closed)");
+                return SAFETY_CLOSED;
+            }
+            if (hasMistypedSafetyField(node)) {
+                log.warn("Safety-critical personal-memory config field has wrong type, "
+                        + "suspending memory module (fail-closed)");
+                return SAFETY_CLOSED;
+            }
             return new MemoryModuleConfig(
                     booleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
                     booleanField(node, "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED),
@@ -154,5 +164,24 @@ public class MemoryModuleConfigResolver {
             return value.isBlank() ? defaultValue : value;
         }
         return defaultValue;
+    }
+
+    // Safety-critical fields must be absent or correctly typed.
+    // A string "false" for a boolean or "0" for an int is a misconfiguration
+    // that would silently fall through to permissive defaults.
+    private static boolean hasMistypedSafetyField(JsonNode node) {
+        return isMistypedBoolean(node, "memoryModuleEnabled")
+                || isMistypedBoolean(node, "toolExposureEnabled")
+                || isMistypedInt(node, "maxFactsPerUser");
+    }
+
+    private static boolean isMistypedBoolean(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        return child != null && !child.isNull() && !child.isBoolean();
+    }
+
+    private static boolean isMistypedInt(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        return child != null && !child.isNull() && !child.isNumber();
     }
 }

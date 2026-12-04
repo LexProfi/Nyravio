@@ -209,6 +209,87 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
+    void resolve_jsonArrayRoot_returnsSafetyClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("[1, 2, 3]");
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
+    void resolve_stringEnabledField_returnsSafetyClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"memoryModuleEnabled": "false"}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.autoInjectionEnabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
+    void resolve_stringToolExposureField_returnsSafetyClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"toolExposureEnabled": "true"}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
+    void resolve_stringMaxFactsField_returnsSafetyClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"maxFactsPerUser": "500"}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
+    void resolve_nullSafetyFieldNotMistyped_returnsDefaults() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"memoryModuleEnabled": null, "topKRetrieval": 5}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.topK()).isEqualTo(5);
+    }
+
+    @Test
     void safetyClosedConfig_hasCorrectValues() {
         MemoryModuleConfig sc = MemoryModuleConfigResolver.SAFETY_CLOSED;
 

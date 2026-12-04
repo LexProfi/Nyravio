@@ -23,9 +23,12 @@ import ai.evacortex.nyravio.llm.MessageInsertion;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
+import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,6 +58,11 @@ public class MemoryToolInstructionStage implements PipelineStage {
     @Override
     public int priority() {
         return PRIORITY;
+    }
+
+    @Override
+    public StageCategory category() {
+        return StageCategory.REQUIRED;
     }
 
     @Override
@@ -104,10 +112,13 @@ public class MemoryToolInstructionStage implements PipelineStage {
     }
 
     private ChatCompletionRequest stripMemoryTools(ChatCompletionRequest request) {
-        List<ToolDefinition> filtered = request.tools().stream()
+        return rebuild(request, request.messages(), filterOutMemoryTools(request.tools()));
+    }
+
+    private static List<ToolDefinition> filterOutMemoryTools(List<ToolDefinition> tools) {
+        return tools.stream()
                 .filter(t -> !MEMORY_TOOL_NAMES.contains(t.name()))
                 .toList();
-        return rebuild(request, request.messages(), filtered);
     }
 
     private static ChatCompletionRequest rebuild(ChatCompletionRequest src,
@@ -134,6 +145,8 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
     // ── In-flight recheck ──────────────────────────────────────────────
 
+    static final String AUX_MEMORY_FACTS_COUNT = "nyravio.memory_facts_count";
+
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request,
                                                       ProviderRoute route) {
@@ -141,6 +154,17 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
+        try {
+            return recheckAssembledFacts(request, route);
+        } catch (Exception e) {
+            log.warn("In-flight memory recheck failed, proceeding with stale facts: {}",
+                    e.getMessage());
+            return request;
+        }
+    }
+
+    private ChatCompletionRequest recheckAssembledFacts(ChatCompletionRequest request,
+                                                         ProviderRoute route) {
         int memIdx = findMemoryFactsMessageIndex(request.messages());
 
         RequestMetadata meta = request.metadata();
@@ -150,30 +174,55 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
 
+        // Config disabled mid-loop: remove memory context and strip memory tools.
         if (!config.enabled() || !config.autoInjectionEnabled()) {
-            return memIdx >= 0 ? rebuildWithoutMessage(request, memIdx) : request;
+            return rebuildForDisabledConfig(request, memIdx, config);
         }
+
+        // Recheck filters already-assembled facts; it does not inject facts
+        // that were absent at assembly time (budget, config, or empty set).
+        if (memIdx < 0) {
+            return request;
+        }
+
+        int assembledCount = readAssembledFactsCount(request);
+        int effectiveTopK = assembledCount > 0
+                ? Math.min(config.topK(), assembledCount) : config.topK();
 
         String query = extractLastUserQuery(request.messages());
         List<UserFact> currentFacts = memoryService.retrieveForContext(
                 route.tenantId(), meta.userId(), meta.projectId(),
-                query, config.topK());
+                query, effectiveTopK);
 
         if (currentFacts.isEmpty()) {
-            return memIdx >= 0 ? rebuildWithoutMessage(request, memIdx) : request;
+            return rebuildWithoutMemory(request, memIdx);
         }
 
         String newBody = DurableUserFactsProvider.formatFactBlock(currentFacts, config);
-
-        if (memIdx >= 0) {
-            String existing = request.messages().get(memIdx).content();
-            if (newBody.equals(existing)) {
-                return request;
-            }
-            return rebuildWithReplacedMessage(request, memIdx, newBody);
+        String existing = request.messages().get(memIdx).content();
+        if (newBody.equals(existing)) {
+            return request;
         }
+        return rebuildWithReplacedMemory(request, memIdx, newBody, currentFacts.size());
+    }
 
-        return request;
+    private ChatCompletionRequest rebuildForDisabledConfig(
+            ChatCompletionRequest request, int memIdx, MemoryModuleConfig config) {
+        List<MessageEntry> messages = memIdx >= 0
+                ? withoutIndex(request.messages(), memIdx)
+                : request.messages();
+        Map<String, String> aux = memIdx >= 0
+                ? updatedAuxiliaryFields(request.auxiliaryFields(), 0)
+                : request.auxiliaryFields();
+        List<ToolDefinition> tools =
+                (!config.enabled() || !config.toolExposureEnabled())
+                        && hasMemoryTools(request.tools())
+                        ? filterOutMemoryTools(request.tools())
+                        : request.tools();
+        if (messages == request.messages() && tools == request.tools()) {
+            return request;
+        }
+        return rebuildWithAux(request, messages, tools, aux);
     }
 
     private static boolean containsToolResultMessages(List<MessageEntry> messages) {
@@ -187,9 +236,11 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
     static int findMemoryFactsMessageIndex(List<MessageEntry> messages) {
         for (int i = 0; i < messages.size(); i++) {
-            String content = messages.get(i).content();
-            if (content != null
-                    && content.contains(DurableUserFactsProvider.FACTS_BEGIN)) {
+            MessageEntry msg = messages.get(i);
+            if (msg.role() == LlmRole.USER && msg.content() != null
+                    && msg.content().startsWith(
+                            DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX)
+                    && msg.content().contains(DurableUserFactsProvider.FACTS_BEGIN)) {
                 return i;
             }
         }
@@ -200,25 +251,76 @@ public class MemoryToolInstructionStage implements PipelineStage {
         for (int i = messages.size() - 1; i >= 0; i--) {
             MessageEntry msg = messages.get(i);
             if (msg.role() == LlmRole.USER && msg.content() != null
-                    && !msg.content().contains(DurableUserFactsProvider.FACTS_BEGIN)) {
+                    && !msg.content().startsWith(
+                            DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX)) {
                 return msg.content();
             }
         }
         return null;
     }
 
-    private static ChatCompletionRequest rebuildWithoutMessage(
-            ChatCompletionRequest src, int index) {
-        List<MessageEntry> messages = new ArrayList<>(src.messages());
-        messages.remove(index);
-        return rebuild(src, messages, src.tools());
+    static int readAssembledFactsCount(ChatCompletionRequest request) {
+        if (request.auxiliaryFields() == null) {
+            return 0;
+        }
+        String countStr = request.auxiliaryFields().get(AUX_MEMORY_FACTS_COUNT);
+        if (countStr == null) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(countStr);
+        } catch (NumberFormatException e) {
+            return 0;
+        }
     }
 
-    private static ChatCompletionRequest rebuildWithReplacedMessage(
-            ChatCompletionRequest src, int index, String newContent) {
+    private static List<MessageEntry> withoutIndex(
+            List<MessageEntry> messages, int index) {
+        List<MessageEntry> result = new ArrayList<>(messages);
+        result.remove(index);
+        return result;
+    }
+
+    private static Map<String, String> updatedAuxiliaryFields(
+            Map<String, String> original, int factsCount) {
+        Map<String, String> aux = original != null
+                ? new HashMap<>(original) : new HashMap<>();
+        if (factsCount > 0) {
+            aux.put(AUX_MEMORY_FACTS_COUNT, String.valueOf(factsCount));
+        } else {
+            aux.remove(AUX_MEMORY_FACTS_COUNT);
+        }
+        return aux;
+    }
+
+    private static ChatCompletionRequest rebuildWithoutMemory(
+            ChatCompletionRequest src, int memoryMessageIndex) {
+        List<MessageEntry> messages = withoutIndex(
+                src.messages(), memoryMessageIndex);
+        Map<String, String> aux = updatedAuxiliaryFields(
+                src.auxiliaryFields(), 0);
+        return rebuildWithAux(src, messages, src.tools(), aux);
+    }
+
+    private static ChatCompletionRequest rebuildWithReplacedMemory(
+            ChatCompletionRequest src, int memoryMessageIndex,
+            String newContent, int factsCount) {
         List<MessageEntry> messages = new ArrayList<>(src.messages());
-        MessageEntry old = messages.get(index);
-        messages.set(index, new MessageEntry(old.role(), newContent, null, null));
-        return rebuild(src, messages, src.tools());
+        MessageEntry old = messages.get(memoryMessageIndex);
+        messages.set(memoryMessageIndex,
+                new MessageEntry(old.role(), newContent, null, null));
+        Map<String, String> aux = updatedAuxiliaryFields(
+                src.auxiliaryFields(), factsCount);
+        return rebuildWithAux(src, messages, src.tools(), aux);
+    }
+
+    private static ChatCompletionRequest rebuildWithAux(
+            ChatCompletionRequest src, List<MessageEntry> messages,
+            List<ToolDefinition> tools, Map<String, String> auxiliaryFields) {
+        return new ChatCompletionRequest(
+                src.modelIdentifier(), messages, src.streaming(),
+                src.samplingParameters(), src.maxOutputTokens(), tools,
+                src.responseFormat(), src.thinkingBudget(), src.routingHints(),
+                src.metadata(), auxiliaryFields);
     }
 }
