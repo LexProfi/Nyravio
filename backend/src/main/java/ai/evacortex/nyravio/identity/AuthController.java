@@ -323,7 +323,7 @@ public class AuthController {
             return unauthorized();
         }
 
-        // AUD-R12-01: Session identity guard — prevent cross-session rotation
+        // Session identity guard — prevent cross-session rotation
         // when the browser's cookie changed between tabs. The header is optional;
         // omitting it preserves backward compatibility (initialization, legacy clients).
         String expectedSession = httpRequest.getHeader("X-Expected-Session");
@@ -449,7 +449,7 @@ public class AuthController {
             // belongs to the same session. When the Bearer references a
             // different session (e.g. target A via cookie, Bearer belongs
             // to session B), revoking the Bearer JTI would damage session B
-            // — which is not the logout target (AUD-R9-01).
+            // — which is not the logout target.
             if (bearerClaims != null && !bearerClaims.jti().equals(effectiveClaims.jti())
                     && Objects.equals(bearerClaims.sessionId(), effectiveClaims.sessionId())) {
                 revocationRepository.save(new TokenRevocation(

@@ -34,7 +34,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * Integration tests for AUD-R12-01: Session identity guard on refresh.
+ * Integration tests for the session identity guard on refresh.
  *
  * <p>When a client sends the optional {@code X-Expected-Session} header with a
  * refresh request, the server compares it to the session ID embedded in the

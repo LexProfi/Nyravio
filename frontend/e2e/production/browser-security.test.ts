@@ -14,7 +14,7 @@
  */
 
 /**
- * Production browser verification tests (AUD-R17-06, AUD-R18-04/05, AUD-R22-06, AUD-R24-04).
+ * Production browser verification tests.
  *
  * These tests run against a real Docker deployment (Spring backend + PostgreSQL).
  * They verify security properties that curl-based smoke tests cannot:
@@ -87,7 +87,7 @@ test.describe('Production browser security verification', () => {
 		const cookieFromJs = await page.evaluate(() => document.cookie);
 		expect(cookieFromJs).not.toContain('nyravio_rt');
 
-		// AUD-R19-06: Mandatory cookie attribute verification via Playwright's
+		// Mandatory cookie attribute verification via Playwright's
 		// privileged CDP API (not accessible from page JS). The cookie MUST
 		// exist after successful login — a conditional check would silently
 		// pass when the server fails to set the cookie.
@@ -97,12 +97,12 @@ test.describe('Production browser security verification', () => {
 		expect(rtCookie!.httpOnly).toBe(true);
 		expect(rtCookie!.path).toBe('/api/auth');
 		expect(rtCookie!.sameSite).toBe('Lax');
-		// AUD-R25-01: Backend sets secure-cookies: true regardless of protocol
+		// Backend sets secure-cookies: true regardless of protocol
 		// (IdentityProperties default). Verify the flag is always set.
 		expect(rtCookie!.secure).toBe(true);
 	});
 
-	test('CSRF token is required for mutating API operations (AUD-R18-05)', async ({ page }) => {
+	test('CSRF token is required for mutating API operations', async ({ page }) => {
 		// Login via the browser — sets HttpOnly auth cookies and returns
 		// accessToken + csrfToken in the JSON response body.
 		await page.goto('/login');
@@ -161,7 +161,7 @@ test.describe('Production browser security verification', () => {
 		expect(withoutCsrf).toBe(403);
 	});
 
-	test('logout clears session and redirects to login (AUD-R19-01)', async ({ page }) => {
+	test('logout clears session and redirects to login', async ({ page }) => {
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
@@ -172,7 +172,7 @@ test.describe('Production browser security verification', () => {
 		const signOutButton = page.locator('button[aria-label="Sign out"]');
 		await expect(signOutButton).toBeVisible({ timeout: 10_000 });
 
-		// AUD-R19-02: Backend returns 204 No Content (AuthController.java:491).
+		// Backend returns 204 No Content for logout.
 		const [logoutResponse] = await Promise.all([
 			page.waitForResponse((r) => r.url().includes('/api/auth/logout'), { timeout: 30_000 }),
 			signOutButton.click()
@@ -182,7 +182,7 @@ test.describe('Production browser security verification', () => {
 		await expect(page).toHaveURL(/\/login/, { timeout: 15_000 });
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 15_000 });
 
-		// AUD-R19-06: Verify the refresh cookie was cleared by the server's
+		// Verify the refresh cookie was cleared by the server's
 		// Set-Cookie response (Max-Age=0 or Expires in the past).
 		const postLogoutCookies = await page.context().cookies();
 		const postLogoutRt = postLogoutCookies.find((c) => c.name === 'nyravio_rt');
@@ -194,9 +194,7 @@ test.describe('Production browser security verification', () => {
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 15_000 });
 	});
 
-	test('second tab recovers authenticated session via shared cookie (AUD-R18-05)', async ({
-		context
-	}) => {
+	test('second tab recovers authenticated session via shared cookie', async ({ context }) => {
 		const tab1 = await context.newPage();
 		const tab2 = await context.newPage();
 
@@ -222,9 +220,7 @@ test.describe('Production browser security verification', () => {
 		expect(errors).toHaveLength(0);
 	});
 
-	test('cross-tab logout propagation: tab 2 detects tab 1 logout (AUD-R21-05)', async ({
-		context
-	}) => {
+	test('cross-tab logout propagation: tab 2 detects tab 1 logout', async ({ context }) => {
 		const tab1 = await context.newPage();
 		const tab2 = await context.newPage();
 
@@ -257,7 +253,7 @@ test.describe('Production browser security verification', () => {
 		});
 	});
 
-	test('revoked credentials are rejected after logout (AUD-R22-06)', async ({ page }) => {
+	test('revoked credentials are rejected after logout', async ({ page }) => {
 		// Login and capture tokens from the response body.
 		await page.goto('/login');
 		await expect(page.getByText(/sign in/i).first()).toBeVisible({ timeout: 30_000 });
@@ -324,9 +320,7 @@ test.describe('Production browser security verification', () => {
 		expect(replayStatus).toBe(401);
 	});
 
-	test('sandbox runtime enforces CSP isolation and opaque origin (AUD-R23-05)', async ({
-		page
-	}) => {
+	test('sandbox runtime enforces CSP isolation and opaque origin', async ({ page }) => {
 		// Collect errors before navigation.
 		const errors: string[] = [];
 		page.on('pageerror', (err) => errors.push(err.message));
@@ -344,7 +338,7 @@ test.describe('Production browser security verification', () => {
 			'';
 		expect(cspHeader).toBeTruthy();
 
-		// AUD-R23-05: Strict directive matching — reject allow-same-origin.
+		// Strict directive matching — reject allow-same-origin.
 		// 'sandbox allow-scripts' must appear without allow-same-origin, otherwise
 		// the sandbox has access to the parent's origin and all its cookies/storage.
 		expect(cspHeader).toMatch(/sandbox\s+allow-scripts/);
@@ -357,7 +351,7 @@ test.describe('Production browser security verification', () => {
 		// Wait for the runtime script to execute fully.
 		await page.waitForFunction(() => document.readyState === 'complete');
 
-		// AUD-R23-05: Verify actual opaque-origin isolation — the sandbox
+		// Verify actual opaque-origin isolation — the sandbox
 		// directive creates an opaque origin that blocks storage access.
 		// localStorage.getItem() must throw SecurityError, proving the
 		// sandbox enforcement goes beyond just HTTP headers.
@@ -375,9 +369,7 @@ test.describe('Production browser security verification', () => {
 		expect(errors).toHaveLength(0);
 	});
 
-	test('concurrent tabs both recover session via shared cookie (AUD-R22-06)', async ({
-		context
-	}) => {
+	test('concurrent tabs both recover session via shared cookie', async ({ context }) => {
 		const tab1 = await context.newPage();
 
 		// Login in tab 1 — establishes the HttpOnly refresh cookie.

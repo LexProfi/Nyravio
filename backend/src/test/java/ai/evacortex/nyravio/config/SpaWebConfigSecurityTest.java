@@ -72,7 +72,7 @@ class SpaWebConfigSecurityTest {
                 .build();
     }
 
-    // --- AUD-R6-07: Sandbox runtime CSP ---
+    // --- Sandbox runtime CSP ---
 
     @Test
     void sandboxRuntimeReturnsCSPWithSandboxDirective() throws Exception {
@@ -112,7 +112,7 @@ class SpaWebConfigSecurityTest {
         assertThat(csp).contains("'unsafe-eval'");
     }
 
-    // --- AUD-R6-07: Security chain restriction ---
+    // --- Security chain restriction ---
 
     @Test
     void sandboxChainOnlyMatchesExactRuntimePath() throws Exception {
@@ -168,7 +168,7 @@ class SpaWebConfigSecurityTest {
                 .doesNotContain("sandbox");
     }
 
-    // --- AUD-R6-10: Production startup contract ---
+    // --- Production startup contract ---
 
     @Test
     void sandboxCSPConstantContainsAllRequiredDirectives() {

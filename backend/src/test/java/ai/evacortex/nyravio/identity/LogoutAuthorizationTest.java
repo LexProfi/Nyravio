@@ -210,7 +210,7 @@ class LogoutAuthorizationTest {
     // The mirror of Row 3: cookie matches the target, Bearer belongs to a
     // different session. Only session A must be revoked. Bearer B's JTI
     // must NOT be revoked — it belongs to session B, which is not the
-    // logout target (AUD-R9-01).
+    // logout target.
 
     @Test
     void bearerB_cookieA_targetA_revokesA_preservesB() throws Exception {

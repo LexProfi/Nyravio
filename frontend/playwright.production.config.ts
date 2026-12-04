@@ -14,7 +14,7 @@
  */
 
 /**
- * Playwright configuration for production browser verification (AUD-R17-06).
+ * Playwright configuration for production browser verification.
  *
  * Targets a running Docker deployment (default http://127.0.0.1:8080).
  * No web server is started — the Docker compose stack must already be up.
