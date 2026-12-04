@@ -25,17 +25,17 @@
 	const storedFacts: StoredFact[] = $derived.by(() => {
 		const facts: StoredFact[] = [];
 		for (const tc of toolCalls) {
-			if (tc.name === 'remember' && tc.status === 'completed') {
+			if (tc.name === 'remember' && tc.status === 'completed' && tc.result) {
 				try {
-					const args = JSON.parse(tc.arguments);
-					if (args.fact) {
+					const result = JSON.parse(tc.result);
+					if (result.status === 'stored' && result.fact) {
 						facts.push({
-							fact: args.fact,
-							category: args.category
+							fact: result.fact,
+							category: result.category
 						});
 					}
 				} catch {
-					// malformed args, skip
+					// malformed result, skip
 				}
 			}
 		}

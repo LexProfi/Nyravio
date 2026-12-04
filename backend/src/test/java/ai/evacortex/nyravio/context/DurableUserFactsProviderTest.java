@@ -164,7 +164,7 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReducesFactsWhenOverBudget() {
-        String longContent = "x".repeat(400);
+        String longContent = "x".repeat(100);
         UserFact a = new UserFact(TENANT, USER, longContent, "general", null, null, null);
         UserFact b = new UserFact(TENANT, USER, longContent, "general", null, null, null);
         UserFact c = new UserFact(TENANT, USER, longContent, "general", null, null, null);
@@ -174,14 +174,15 @@ class DurableUserFactsProviderTest {
                 eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b, c));
 
-        ContentBlock block = provider.provide(globalContext(), 50);
+        // Budget enough for 1 fact with formatting overhead, but not all 3
+        ContentBlock block = provider.provide(globalContext(), 150);
 
         assertThat(block.included()).isTrue();
         assertThat(block.itemCount()).isLessThan(3);
     }
 
     @Test
-    void provideSingleFactAlwaysIncludedEvenIfOverBudget() {
+    void provideSingleFactExcludedWhenOverBudget() {
         String longContent = "x".repeat(400);
         UserFact fact = new UserFact(
                 TENANT, USER, longContent, "general", null, null, null);
@@ -193,8 +194,9 @@ class DurableUserFactsProviderTest {
 
         ContentBlock block = provider.provide(globalContext(), 1);
 
-        assertThat(block.included()).isTrue();
-        assertThat(block.itemCount()).isEqualTo(1);
+        assertThat(block.included()).isFalse();
+        assertThat(block.degradationReason())
+                .isEqualTo("user facts do not fit context budget");
     }
 
     @Test

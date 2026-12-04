@@ -37,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -215,18 +216,23 @@ class MemoryToolInstructionStageTest {
     // ── beforeModelDispatch / in-flight recheck ───────────────────────
 
     @Test
-    void beforeModelDispatch_noToolResults_returnsUnchanged() {
-        ChatCompletionRequest request = requestWithMemoryFacts(List.of("fact-1"));
+    void beforeModelDispatch_firstDispatch_verifiesFactsAndReturnsUnchangedWhenAllActive() {
+        UserFact fact = stubFact("f1", "User likes Java");
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+                .thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithMemoryFacts(List.of(fact));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result).isSameAs(request);
+        verify(memoryService).verifyActiveByIds(TENANT, "user-1", List.of("f1"));
     }
 
     @Test
     void beforeModelDispatch_factsUnchanged_returnsUnchanged() {
         UserFact fact = stubFact("f1", "User likes Java");
-        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
                 .thenReturn(List.of(fact));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
@@ -242,8 +248,8 @@ class MemoryToolInstructionStageTest {
         UserFact fact1 = stubFact("f1", "User likes Java");
         UserFact fact2 = stubFact("f2", "User works at ACME");
 
-        // Originally both facts in context, now only fact1 is active
-        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"),
+                eq(List.of("f1", "f2"))))
                 .thenReturn(List.of(fact1));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
@@ -261,7 +267,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void beforeModelDispatch_allFactsForgotten_removesMemoryMessage() {
-        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
                 .thenReturn(List.of());
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -301,11 +307,13 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_factForgotten_updatesAuxiliaryFields() {
         UserFact fact1 = stubFact("f1", "User likes Java");
-        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
+        UserFact fact2 = stubFact("f2", "User works at ACME");
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"),
+                eq(List.of("f1", "f2"))))
                 .thenReturn(List.of(fact1));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
-                List.of(fact1, stubFact("f2", "User works at ACME")));
+                List.of(fact1, fact2));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
@@ -315,7 +323,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void beforeModelDispatch_allFactsForgotten_removesAuxiliaryField() {
-        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(), any()))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
                 .thenReturn(List.of());
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -328,23 +336,21 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void beforeModelDispatch_verifiesExistingFactsByContent_notTopK() {
+    void beforeModelDispatch_verifiesFactsByIds() {
         UserFact fact1 = stubFact("f1", "User likes Java");
         UserFact fact2 = stubFact("f2", "User works at ACME");
 
-        // verifyActiveByContent returns only fact1 (fact2 was forgotten)
-        when(memoryService.verifyActiveByContent(eq(TENANT), eq("user-1"), any(),
-                eq(List.of("User likes Java", "User works at ACME"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"),
+                eq(List.of("f1", "f2"))))
                 .thenReturn(List.of(fact1));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
                 List.of(fact1, fact2));
 
-        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+        stage.beforeModelDispatch(request, route);
 
-        // Verify content-based verification was used, not topK re-query
-        verify(memoryService).verifyActiveByContent(
-                eq(TENANT), eq("user-1"), any(), any());
+        verify(memoryService).verifyActiveByIds(
+                eq(TENANT), eq("user-1"), eq(List.of("f1", "f2")));
     }
 
     @Test
@@ -448,16 +454,15 @@ class MemoryToolInstructionStageTest {
                 .isEqualTo(0);
     }
 
-    private ChatCompletionRequest requestWithMemoryFacts(List<String> factContents) {
+    private ChatCompletionRequest requestWithMemoryFacts(List<UserFact> facts) {
         List<MessageEntry> messages = new ArrayList<>();
         messages.add(new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
-        List<UserFact> facts = factContents.stream()
-                .map(c -> stubFact("id", c)).toList();
         String body = DurableUserFactsProvider.formatFactBlock(facts, enabledConfig());
         messages.add(new MessageEntry(LlmRole.USER, body, null, null));
         messages.add(new MessageEntry(LlmRole.USER, "Hello", null, null));
         Map<String, String> aux = new HashMap<>();
         aux.put("nyravio.memory_facts_count", String.valueOf(facts.size()));
+        aux.put("nyravio.memory_fact_ids", factIds(facts));
         return new ChatCompletionRequest(
                 "model", messages, true, null, null, List.of(), null, null, null,
                 new RequestMetadata("user-1", null, "corr"), aux);
@@ -474,6 +479,7 @@ class MemoryToolInstructionStageTest {
         messages.add(new MessageEntry(LlmRole.TOOL, "{\"status\":\"ok\"}", "tc1", null));
         Map<String, String> aux = new HashMap<>();
         aux.put("nyravio.memory_facts_count", String.valueOf(facts.size()));
+        aux.put("nyravio.memory_fact_ids", factIds(facts));
         return new ChatCompletionRequest(
                 "model", messages, true, null, null, List.of(), null, null, null,
                 new RequestMetadata("user-1", null, "corr"), aux);
@@ -486,9 +492,11 @@ class MemoryToolInstructionStageTest {
         messages.add(new MessageEntry(LlmRole.USER, body, null, null));
         messages.add(new MessageEntry(LlmRole.USER, "Hello", null, null));
         messages.add(new MessageEntry(LlmRole.TOOL, "{\"status\":\"ok\"}", "tc1", null));
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_fact_ids", factIds(facts));
         return new ChatCompletionRequest(
                 "model", messages, true, null, null, List.of(), null, null, null,
-                null, Map.of());
+                null, aux);
     }
 
     private ChatCompletionRequest requestWithToolResultsMemoryAndTools(
@@ -503,6 +511,7 @@ class MemoryToolInstructionStageTest {
         messages.add(new MessageEntry(LlmRole.TOOL, "{\"status\":\"ok\"}", "tc1", null));
         Map<String, String> aux = new HashMap<>();
         aux.put("nyravio.memory_facts_count", String.valueOf(facts.size()));
+        aux.put("nyravio.memory_fact_ids", factIds(facts));
         return new ChatCompletionRequest(
                 "model", messages, true, null, null,
                 List.of(
@@ -513,8 +522,19 @@ class MemoryToolInstructionStageTest {
                 new RequestMetadata("user-1", null, "corr"), aux);
     }
 
+    private static String factIds(List<UserFact> facts) {
+        return facts.stream().map(UserFact::getId).collect(Collectors.joining(","));
+    }
+
     private static UserFact stubFact(String id, String content) {
         UserFact fact = new UserFact("t1", "user-1", content, "general", null, null, null);
+        try {
+            var field = UserFact.class.getDeclaredField("id");
+            field.setAccessible(true);
+            field.set(fact, id);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
         return fact;
     }
 

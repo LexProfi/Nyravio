@@ -207,6 +207,10 @@ public class CompletionService {
                 : orchestrator.execute(
                         prepared, route, adapter, toolContext, this::dispatch);
 
+        // RECALLED count is from pre-validation state. The validated request
+        // (after beforeModelDispatch) may have fewer facts, but its aux fields
+        // are not propagated back through the deferred dispatch chain. Acceptable
+        // eventual consistency: the count reflects initial assembly, not post-recheck.
         raw = prependMemoryEvent(prepared, raw);
 
         return pipeline.wrapStream(raw);

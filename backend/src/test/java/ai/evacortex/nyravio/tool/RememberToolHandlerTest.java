@@ -26,8 +26,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
-import ai.evacortex.nyravio.memory.MemoryModuleConfig;
-import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,7 +36,7 @@ import tools.jackson.databind.ObjectMapper;
 class RememberToolHandlerTest {
 
     private PersonalMemoryService memoryService;
-    private MemoryModuleConfigResolver configResolver;
+    private MemoryOperationPolicy operationPolicy;
     private RememberToolHandler handler;
 
     private final ToolDispatchContext context =
@@ -47,10 +46,11 @@ class RememberToolHandlerTest {
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
-        configResolver = mock(MemoryModuleConfigResolver.class);
-        when(configResolver.resolve("tenant")).thenReturn(enabledConfig());
+        operationPolicy = mock(MemoryOperationPolicy.class);
+        when(operationPolicy.checkToolOperation("tenant", "conv"))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         handler = new RememberToolHandler(
-                memoryService, configResolver, new ObjectMapper());
+                memoryService, operationPolicy, new ObjectMapper());
     }
 
     @Test
@@ -203,8 +203,10 @@ class RememberToolHandlerTest {
     }
 
     @Test
-    void executeReturnsFailureWhenModuleDisabled() {
-        when(configResolver.resolve("tenant")).thenReturn(disabledConfig());
+    void executeReturnsFailureWhenPolicyDenies() {
+        when(operationPolicy.checkToolOperation("tenant", "conv"))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "Memory storage is currently disabled"));
 
         var call = new AccumulatedToolCall(
                 0, "c10", "remember",
@@ -220,10 +222,10 @@ class RememberToolHandlerTest {
     }
 
     @Test
-    void executeReturnsFailureWhenToolExposureDisabled() {
-        when(configResolver.resolve("tenant")).thenReturn(new MemoryModuleConfig(
-                true, true, false, 500, 10, 0.0, true,
-                "instruction", "opening", ""));
+    void executeReturnsFailureWhenConversationExtractionDisabled() {
+        when(operationPolicy.checkToolOperation("tenant", "conv"))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "Memory extraction is disabled for this conversation"));
 
         var call = new AccumulatedToolCall(
                 0, "c11", "remember",
@@ -234,17 +236,5 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
-    }
-
-    private static MemoryModuleConfig enabledConfig() {
-        return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, true,
-                "instruction", "opening", "");
-    }
-
-    private static MemoryModuleConfig disabledConfig() {
-        return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.0, true,
-                "instruction", "opening", "");
     }
 }

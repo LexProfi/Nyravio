@@ -18,10 +18,11 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
-import ai.evacortex.nyravio.memory.MemoryModuleConfig;
-import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,14 +52,14 @@ public class RememberToolHandler implements BuiltInToolHandler {
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
 
     private final PersonalMemoryService memoryService;
-    private final MemoryModuleConfigResolver configResolver;
+    private final MemoryOperationPolicy operationPolicy;
     private final ObjectMapper objectMapper;
 
     public RememberToolHandler(PersonalMemoryService memoryService,
-                               MemoryModuleConfigResolver configResolver,
+                               MemoryOperationPolicy operationPolicy,
                                ObjectMapper objectMapper) {
         this.memoryService = memoryService;
-        this.configResolver = configResolver;
+        this.operationPolicy = operationPolicy;
         this.objectMapper = objectMapper;
     }
 
@@ -81,12 +82,13 @@ public class RememberToolHandler implements BuiltInToolHandler {
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
-        MemoryModuleConfig config = configResolver.resolve(context.tenantId());
-        if (!config.enabled() || !config.toolExposureEnabled()) {
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkToolOperation(
+                        context.tenantId(), context.conversationId());
+        if (!policy.allowed()) {
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Memory storage is currently disabled"));
+                            call.toolCallId(), call.name(), policy.reason()));
         }
 
         try {
@@ -116,13 +118,15 @@ public class RememberToolHandler implements BuiltInToolHandler {
                                 "Memory storage limit reached or invalid content"));
             }
 
-            String result = "{\"status\":\"stored\",\"id\":\""
-                    + stored.getId() + "\",\"fact\":\""
-                    + escapeJson(stored.getContent()) + "\",\"category\":\""
-                    + stored.getCategory() + "\"}";
+            Map<String, String> result = new LinkedHashMap<>();
+            result.put("status", "stored");
+            result.put("id", stored.getId());
+            result.put("fact", stored.getContent());
+            result.put("category", stored.getCategory());
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Success(
-                            call.toolCallId(), call.name(), result));
+                            call.toolCallId(), call.name(),
+                            objectMapper.writeValueAsString(result)));
         } catch (Exception ex) {
             log.error("Failed to execute remember tool", ex);
             return CompletableFuture.completedFuture(
@@ -130,14 +134,5 @@ public class RememberToolHandler implements BuiltInToolHandler {
                             call.toolCallId(), call.name(),
                             "Internal error processing remember request"));
         }
-    }
-
-    private static String escapeJson(String value) {
-        if (value == null) return "";
-        return value.replace("\\", "\\\\")
-                .replace("\"", "\\\"")
-                .replace("\n", "\\n")
-                .replace("\r", "\\r")
-                .replace("\t", "\\t");
     }
 }

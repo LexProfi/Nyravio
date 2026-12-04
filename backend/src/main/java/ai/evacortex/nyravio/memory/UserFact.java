@@ -20,6 +20,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -76,6 +77,10 @@ public class UserFact {
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
+
+    @Version
+    @Column(nullable = false)
+    private long version;
 
     protected UserFact() {}
 
@@ -207,6 +212,10 @@ public class UserFact {
 
     public void setMetadata(String metadata) {
         this.metadata = metadata;
+    }
+
+    public long getVersion() {
+        return version;
     }
 
     @Override

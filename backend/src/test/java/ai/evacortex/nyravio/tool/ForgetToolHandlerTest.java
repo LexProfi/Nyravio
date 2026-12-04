@@ -26,8 +26,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
-import ai.evacortex.nyravio.memory.MemoryModuleConfig;
-import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -38,7 +37,7 @@ class ForgetToolHandlerTest {
     private static final String PROJECT = "proj-1";
 
     private PersonalMemoryService memoryService;
-    private MemoryModuleConfigResolver configResolver;
+    private MemoryOperationPolicy operationPolicy;
     private ForgetToolHandler handler;
 
     private final ToolDispatchContext globalContext =
@@ -52,10 +51,11 @@ class ForgetToolHandlerTest {
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
-        configResolver = mock(MemoryModuleConfigResolver.class);
-        when(configResolver.resolve("tenant")).thenReturn(enabledConfig());
+        operationPolicy = mock(MemoryOperationPolicy.class);
+        when(operationPolicy.checkToolOperation("tenant", "conv"))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         handler = new ForgetToolHandler(
-                memoryService, configResolver, new ObjectMapper());
+                memoryService, operationPolicy, new ObjectMapper());
     }
 
     @Test
@@ -84,6 +84,9 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeForgetsSuccessfully() {
+        when(memoryService.countMatchesByDescription(
+                eq("tenant"), eq("user"), isNull(), eq("my email")))
+                .thenReturn(1);
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("my email")))
                 .thenReturn(1);
@@ -102,7 +105,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeReturnsNoMatchesOnZeroMatches() {
-        when(memoryService.forgetByDescription(
+        when(memoryService.countMatchesByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("nonexistent")))
                 .thenReturn(0);
 
@@ -168,7 +171,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.forgetByDescription(any(), any(), any(), any()))
+        when(memoryService.countMatchesByDescription(any(), any(), any(), any()))
                 .thenReturn(0);
 
         var call = new AccumulatedToolCall(
@@ -182,6 +185,9 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePassesProjectIdFromContext() {
+        when(memoryService.countMatchesByDescription(
+                eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
+                .thenReturn(1);
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
                 .thenReturn(1);
@@ -198,9 +204,12 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeWithGlobalContextPassesNullProjectId() {
+        when(memoryService.countMatchesByDescription(
+                eq("tenant"), eq("user"), isNull(), eq("test")))
+                .thenReturn(1);
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("test")))
-                .thenReturn(0);
+                .thenReturn(1);
 
         var call = new AccumulatedToolCall(
                 0, "c8", "forget",
@@ -212,8 +221,10 @@ class ForgetToolHandlerTest {
     }
 
     @Test
-    void executeReturnsFailureWhenModuleDisabled() {
-        when(configResolver.resolve("tenant")).thenReturn(disabledConfig());
+    void executeReturnsFailureWhenPolicyDenies() {
+        when(operationPolicy.checkToolOperation("tenant", "conv"))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "Memory management is currently disabled"));
 
         var call = new AccumulatedToolCall(
                 0, "c10", "forget",
@@ -228,10 +239,29 @@ class ForgetToolHandlerTest {
     }
 
     @Test
-    void executeReturnsFailureWhenToolExposureDisabled() {
-        when(configResolver.resolve("tenant")).thenReturn(new MemoryModuleConfig(
-                true, true, false, 500, 10, 0.0, true,
-                "instruction", "opening", ""));
+    void executeReturnsNeedsClarificationWhenTooManyMatches() {
+        when(memoryService.countMatchesByDescription(
+                eq("tenant"), eq("user"), isNull(), eq("email")))
+                .thenReturn(5);
+
+        var call = new AccumulatedToolCall(
+                0, "c12", "forget",
+                "{\"description\":\"email\"}");
+
+        ToolCallResult result = handler.execute(call, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"needs_clarification\"");
+        assertThat(content).contains("\"matched\":5");
+        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+    }
+
+    @Test
+    void executeReturnsFailureWhenConversationExtractionDisabled() {
+        when(operationPolicy.checkToolOperation("tenant", "conv"))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "Memory extraction is disabled for this conversation"));
 
         var call = new AccumulatedToolCall(
                 0, "c11", "forget",
@@ -242,17 +272,5 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
-    }
-
-    private static MemoryModuleConfig enabledConfig() {
-        return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, true,
-                "instruction", "opening", "");
-    }
-
-    private static MemoryModuleConfig disabledConfig() {
-        return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.0, true,
-                "instruction", "opening", "");
     }
 }

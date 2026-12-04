@@ -27,7 +27,12 @@ function makeToolCall(overrides: Partial<ToolCallInfo> = {}): ToolCallInfo {
 		status: 'completed',
 		startedAt: Date.now(),
 		completedAt: Date.now(),
-		result: 'ok',
+		result: JSON.stringify({
+			status: 'stored',
+			id: 'fact-1',
+			fact: 'User prefers dark mode',
+			category: 'preference'
+		}),
 		...overrides
 	};
 }
@@ -70,12 +75,22 @@ describe('MemoryStoredIndicator', () => {
 			makeToolCall({
 				index: 0,
 				id: 'tc-1',
-				arguments: JSON.stringify({ fact: 'First fact' })
+				result: JSON.stringify({
+					status: 'stored',
+					id: 'f1',
+					fact: 'First fact',
+					category: 'general'
+				})
 			}),
 			makeToolCall({
 				index: 1,
 				id: 'tc-2',
-				arguments: JSON.stringify({ fact: 'Second fact' })
+				result: JSON.stringify({
+					status: 'stored',
+					id: 'f2',
+					fact: 'Second fact',
+					category: 'general'
+				})
 			})
 		];
 		render(MemoryStoredIndicator, { props: { toolCalls } });
@@ -86,14 +101,32 @@ describe('MemoryStoredIndicator', () => {
 	it('truncates long facts in collapsed state', () => {
 		const longFact = 'A'.repeat(80);
 		const toolCalls: ToolCallInfo[] = [
-			makeToolCall({ arguments: JSON.stringify({ fact: longFact }) })
+			makeToolCall({
+				result: JSON.stringify({ status: 'stored', id: 'f1', fact: longFact, category: 'general' })
+			})
 		];
 		render(MemoryStoredIndicator, { props: { toolCalls } });
 		expect(screen.getByText(/\.\.\.$/)).toBeTruthy();
 	});
 
-	it('skips tool calls with malformed arguments', () => {
-		const toolCalls: ToolCallInfo[] = [makeToolCall({ arguments: 'not-json' })];
+	it('skips tool calls with malformed result', () => {
+		const toolCalls: ToolCallInfo[] = [makeToolCall({ result: 'not-json' })];
+		const { container } = render(MemoryStoredIndicator, { props: { toolCalls } });
+		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
+	});
+
+	it('skips tool calls with failed result status', () => {
+		const toolCalls: ToolCallInfo[] = [
+			makeToolCall({
+				result: JSON.stringify({ status: 'limit_reached' })
+			})
+		];
+		const { container } = render(MemoryStoredIndicator, { props: { toolCalls } });
+		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
+	});
+
+	it('skips tool calls without result', () => {
+		const toolCalls: ToolCallInfo[] = [makeToolCall({ result: undefined })];
 		const { container } = render(MemoryStoredIndicator, { props: { toolCalls } });
 		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
 	});

@@ -21,6 +21,8 @@ import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -72,15 +74,20 @@ public class DurableUserFactsProvider implements ContentProvider {
             tokenCount = TokenEstimator.estimate(body);
         }
 
-        if (facts.size() > 1 && tokenCount > budgetTokens) {
+        if (tokenCount > budgetTokens) {
             return emptyBlock("user facts do not fit context budget");
         }
         MessageEntry message = new MessageEntry(
                 LlmRole.USER, body, null, null);
 
+        String factIds = facts.stream()
+                .map(UserFact::getId)
+                .collect(Collectors.joining(","));
+
         return new ContentBlock(
                 ContentClass.DURABLE_USER_FACTS,
-                List.of(message), tokenCount, facts.size(), 1.0, null, true);
+                List.of(message), tokenCount, facts.size(), 1.0, null, true,
+                Map.of("fact_ids", factIds));
     }
 
     public static final String FACTS_BOUNDARY_PREFIX =
@@ -101,22 +108,6 @@ public class DurableUserFactsProvider implements ContentProvider {
         }
         sb.append('\n').append(FACTS_END);
         return sb.toString();
-    }
-
-    public static List<String> parseFactContents(String memoryBlockBody) {
-        if (memoryBlockBody == null || memoryBlockBody.isEmpty()) {
-            return List.of();
-        }
-        List<String> facts = new java.util.ArrayList<>();
-        for (String line : memoryBlockBody.split("\n")) {
-            if (line.startsWith("- ")) {
-                String content = line.substring(2);
-                if (!content.isBlank()) {
-                    facts.add(content);
-                }
-            }
-        }
-        return facts;
     }
 
     private ContentBlock emptyBlock(String reason) {

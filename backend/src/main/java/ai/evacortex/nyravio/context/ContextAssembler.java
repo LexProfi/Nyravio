@@ -123,6 +123,11 @@ public class ContextAssembler {
                     && block.included() && block.itemCount() > 0) {
                 aux.put("nyravio.memory_facts_count",
                         String.valueOf(block.itemCount()));
+                String factIds = block.metadata() != null
+                        ? block.metadata().get("fact_ids") : null;
+                if (factIds != null && !factIds.isEmpty()) {
+                    aux.put("nyravio.memory_fact_ids", factIds);
+                }
                 break;
             }
         }

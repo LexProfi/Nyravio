@@ -146,14 +146,11 @@ public class MemoryToolInstructionStage implements PipelineStage {
     // ── In-flight recheck ──────────────────────────────────────────────
 
     static final String AUX_MEMORY_FACTS_COUNT = "nyravio.memory_facts_count";
+    static final String AUX_MEMORY_FACT_IDS = "nyravio.memory_fact_ids";
 
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request,
                                                       ProviderRoute route) {
-        if (!containsToolResultMessages(request.messages())) {
-            return request;
-        }
-
         try {
             return recheckAssembledFacts(request, route);
         } catch (Exception e) {
@@ -179,34 +176,30 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return rebuildForDisabledConfig(request, memIdx, config);
         }
 
-        // Recheck verifies already-assembled facts by content; it does not
-        // inject facts absent at assembly time (budget, config, or empty set)
-        // and does not substitute new facts for forgotten ones.
+        // No memory block was assembled — nothing to verify.
         if (memIdx < 0) {
             return request;
         }
 
-        String existingBody = request.messages().get(memIdx).content();
-        List<String> assembledContents =
-                DurableUserFactsProvider.parseFactContents(existingBody);
-        if (assembledContents.isEmpty()) {
+        // Read assembled fact IDs from auxiliary fields (set by ContextAssembler).
+        List<String> assembledIds = readAssembledFactIds(request);
+        if (assembledIds.isEmpty()) {
             return rebuildWithoutMemory(request, memIdx);
         }
 
-        List<UserFact> verifiedFacts = memoryService.verifyActiveByContent(
-                route.tenantId(), meta.userId(), meta.projectId(),
-                assembledContents);
+        List<UserFact> verifiedFacts = memoryService.verifyActiveByIds(
+                route.tenantId(), meta.userId(), assembledIds);
 
         if (verifiedFacts.isEmpty()) {
             return rebuildWithoutMemory(request, memIdx);
         }
 
-        if (verifiedFacts.size() == assembledContents.size()) {
+        if (verifiedFacts.size() == assembledIds.size()) {
             return request;
         }
 
         String newBody = DurableUserFactsProvider.formatFactBlock(verifiedFacts, config);
-        return rebuildWithReplacedMemory(request, memIdx, newBody, verifiedFacts.size());
+        return rebuildWithReplacedMemory(request, memIdx, newBody, verifiedFacts);
     }
 
     private ChatCompletionRequest rebuildForDisabledConfig(
@@ -236,13 +229,15 @@ public class MemoryToolInstructionStage implements PipelineStage {
         return rebuildWithoutMemory(request, memIdx);
     }
 
-    private static boolean containsToolResultMessages(List<MessageEntry> messages) {
-        for (MessageEntry msg : messages) {
-            if (msg.role() == LlmRole.TOOL) {
-                return true;
-            }
+    static List<String> readAssembledFactIds(ChatCompletionRequest request) {
+        if (request.auxiliaryFields() == null) {
+            return List.of();
         }
-        return false;
+        String idsStr = request.auxiliaryFields().get(AUX_MEMORY_FACT_IDS);
+        if (idsStr == null || idsStr.isBlank()) {
+            return List.of();
+        }
+        return List.of(idsStr.split(","));
     }
 
     static int findMemoryFactsMessageIndex(List<MessageEntry> messages) {
@@ -256,18 +251,6 @@ public class MemoryToolInstructionStage implements PipelineStage {
             }
         }
         return -1;
-    }
-
-    private static String extractLastUserQuery(List<MessageEntry> messages) {
-        for (int i = messages.size() - 1; i >= 0; i--) {
-            MessageEntry msg = messages.get(i);
-            if (msg.role() == LlmRole.USER && msg.content() != null
-                    && !msg.content().startsWith(
-                            DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX)) {
-                return msg.content();
-            }
-        }
-        return null;
     }
 
     static int readAssembledFactsCount(ChatCompletionRequest request) {
@@ -294,12 +277,24 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
     private static Map<String, String> updatedAuxiliaryFields(
             Map<String, String> original, int factsCount) {
+        return updatedAuxiliaryFields(original, factsCount, null);
+    }
+
+    private static Map<String, String> updatedAuxiliaryFields(
+            Map<String, String> original, int factsCount, List<UserFact> verifiedFacts) {
         Map<String, String> aux = original != null
                 ? new HashMap<>(original) : new HashMap<>();
         if (factsCount > 0) {
             aux.put(AUX_MEMORY_FACTS_COUNT, String.valueOf(factsCount));
         } else {
             aux.remove(AUX_MEMORY_FACTS_COUNT);
+            aux.remove(AUX_MEMORY_FACT_IDS);
+        }
+        if (verifiedFacts != null && !verifiedFacts.isEmpty()) {
+            String ids = verifiedFacts.stream()
+                    .map(UserFact::getId)
+                    .collect(java.util.stream.Collectors.joining(","));
+            aux.put(AUX_MEMORY_FACT_IDS, ids);
         }
         return aux;
     }
@@ -315,13 +310,13 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
     private static ChatCompletionRequest rebuildWithReplacedMemory(
             ChatCompletionRequest src, int memoryMessageIndex,
-            String newContent, int factsCount) {
+            String newContent, List<UserFact> verifiedFacts) {
         List<MessageEntry> messages = new ArrayList<>(src.messages());
         MessageEntry old = messages.get(memoryMessageIndex);
         messages.set(memoryMessageIndex,
                 new MessageEntry(old.role(), newContent, null, null));
         Map<String, String> aux = updatedAuxiliaryFields(
-                src.auxiliaryFields(), factsCount);
+                src.auxiliaryFields(), verifiedFacts.size(), verifiedFacts);
         return rebuildWithAux(src, messages, src.tools(), aux);
     }
 

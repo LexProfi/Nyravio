@@ -171,6 +171,7 @@ public class MemoryModuleConfigResolver {
     // that would silently fall through to permissive defaults.
     private static boolean hasMistypedSafetyField(JsonNode node) {
         return isMistypedBoolean(node, "memoryModuleEnabled")
+                || isMistypedBoolean(node, "autoInjectionEnabled")
                 || isMistypedBoolean(node, "toolExposureEnabled")
                 || isMistypedInt(node, "maxFactsPerUser");
     }

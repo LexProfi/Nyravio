@@ -258,6 +258,23 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
+    void resolve_stringAutoInjectionField_returnsSafetyClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"autoInjectionEnabled": "false"}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.autoInjectionEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
     void resolve_stringMaxFactsField_returnsSafetyClosed() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""

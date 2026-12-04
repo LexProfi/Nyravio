@@ -113,40 +113,20 @@ public class PersonalMemoryService {
         return fact;
     }
 
-    @Transactional
-    public int forgetByDescription(String tenantId, String userId,
-                                   String projectId, String description) {
+    @Transactional(readOnly = true)
+    public int countMatchesByDescription(String tenantId, String userId,
+                                          String projectId, String description) {
         if (description == null || description.isBlank()) {
             return 0;
         }
+        return findMatchesByDescription(tenantId, userId, projectId, description).size();
+    }
 
-        List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
-
-        String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
-        List<String> keywords = new ArrayList<>();
-        for (String kw : rawKeywords) {
-            if (!kw.isEmpty()) {
-                keywords.add(kw);
-            }
-        }
-        if (keywords.isEmpty()) {
-            return 0;
-        }
-
-        List<UserFact> matches = new ArrayList<>();
-        for (UserFact fact : activeFacts) {
-            String lower = fact.getContent().toLowerCase(Locale.ROOT);
-            boolean allMatch = true;
-            for (String keyword : keywords) {
-                if (!lower.contains(keyword)) {
-                    allMatch = false;
-                    break;
-                }
-            }
-            if (allMatch) {
-                matches.add(fact);
-            }
-        }
+    @Transactional
+    public int forgetByDescription(String tenantId, String userId,
+                                   String projectId, String description) {
+        List<UserFact> matches = findMatchesByDescription(
+                tenantId, userId, projectId, description);
 
         if (matches.isEmpty()) {
             return 0;
@@ -168,6 +148,42 @@ public class PersonalMemoryService {
         }
 
         return matches.size();
+    }
+
+    List<UserFact> findMatchesByDescription(String tenantId, String userId,
+                                             String projectId, String description) {
+        if (description == null || description.isBlank()) {
+            return List.of();
+        }
+
+        List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
+
+        String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
+        List<String> keywords = new ArrayList<>();
+        for (String kw : rawKeywords) {
+            if (!kw.isEmpty()) {
+                keywords.add(kw);
+            }
+        }
+        if (keywords.isEmpty()) {
+            return List.of();
+        }
+
+        List<UserFact> matches = new ArrayList<>();
+        for (UserFact fact : activeFacts) {
+            String lower = fact.getContent().toLowerCase(Locale.ROOT);
+            boolean allMatch = true;
+            for (String keyword : keywords) {
+                if (!lower.contains(keyword)) {
+                    allMatch = false;
+                    break;
+                }
+            }
+            if (allMatch) {
+                matches.add(fact);
+            }
+        }
+        return matches;
     }
 
     @Transactional
@@ -242,35 +258,13 @@ public class PersonalMemoryService {
     }
 
     @Transactional(readOnly = true)
-    public List<UserFact> verifyActiveByContent(String tenantId, String userId,
-                                                 String projectId,
-                                                 List<String> factContents) {
-        if (factContents == null || factContents.isEmpty()) {
+    public List<UserFact> verifyActiveByIds(String tenantId, String userId,
+                                             List<String> factIds) {
+        if (factIds == null || factIds.isEmpty()) {
             return List.of();
         }
-        List<UserFact> visibleFacts = loadVisibleFacts(tenantId, userId, projectId);
-        if (visibleFacts.isEmpty()) {
-            return List.of();
-        }
-
-        // Build a lookup from trimmed lowercase content to the active fact.
-        Map<String, UserFact> activeLookup = new LinkedHashMap<>();
-        for (UserFact fact : visibleFacts) {
-            activeLookup.putIfAbsent(
-                    fact.getContent().strip().toLowerCase(Locale.ROOT), fact);
-        }
-
-        // Preserve insertion order of the original assembled list, dropping
-        // any facts that are no longer active (forgotten or deleted).
-        List<UserFact> verified = new ArrayList<>(factContents.size());
-        for (String content : factContents) {
-            UserFact match = activeLookup.get(
-                    content.strip().toLowerCase(Locale.ROOT));
-            if (match != null) {
-                verified.add(match);
-            }
-        }
-        return verified;
+        return repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
+                factIds, tenantId, userId);
     }
 
     @Transactional(readOnly = true)
