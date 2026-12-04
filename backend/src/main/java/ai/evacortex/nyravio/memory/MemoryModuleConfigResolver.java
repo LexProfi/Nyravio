@@ -61,6 +61,19 @@ public class MemoryModuleConfigResolver {
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
 
+    // Safety-critical params suspended; non-safety params use code defaults.
+    static final MemoryModuleConfig SAFETY_CLOSED = new MemoryModuleConfig(
+            false,
+            false,
+            false,
+            0,
+            DEFAULT_TOP_K,
+            DEFAULT_MIN_RELEVANCE_SCORE,
+            DEFAULT_PER_CONVERSATION_DEFAULT,
+            DEFAULT_MEMORY_TOOL_INSTRUCTION,
+            DEFAULT_USER_PROFILE_OPENING_LINE,
+            DEFAULT_USER_PROFILE_TRAILING_LINE);
+
     private final AdminConfigRepository adminConfigRepository;
     private final ObjectMapper objectMapper;
 
@@ -81,9 +94,10 @@ public class MemoryModuleConfigResolver {
                     .map(this::parseConfig)
                     .orElse(DEFAULTS);
         } catch (Exception e) {
-            log.debug("Failed to read personal-memory config for tenant={}: {}",
+            log.warn("Config store unreachable for personal-memory (tenant={}), "
+                    + "suspending memory module (fail-closed): {}",
                     tenantId, e.getMessage());
-            return DEFAULTS;
+            return SAFETY_CLOSED;
         }
     }
 
@@ -108,8 +122,9 @@ public class MemoryModuleConfigResolver {
                     stringField(node, "userProfileTrailingLine",
                             DEFAULT_USER_PROFILE_TRAILING_LINE));
         } catch (Exception e) {
-            log.debug("Failed to parse personal-memory config JSON: {}", e.getMessage());
-            return DEFAULTS;
+            log.warn("Corrupt personal-memory config JSON, "
+                    + "suspending memory module (fail-closed): {}", e.getMessage());
+            return SAFETY_CLOSED;
         }
     }
 

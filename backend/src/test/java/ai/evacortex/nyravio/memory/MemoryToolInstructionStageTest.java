@@ -16,11 +16,14 @@ package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.context.DurableUserFactsProvider;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -28,6 +31,7 @@ import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolDefinition;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -41,6 +45,7 @@ class MemoryToolInstructionStageTest {
 
     private MemoryModuleConfigResolver configResolver;
     private ThreadRepository threadRepository;
+    private PersonalMemoryService memoryService;
     private MemoryToolInstructionStage stage;
     private ProviderRoute route;
 
@@ -48,7 +53,8 @@ class MemoryToolInstructionStageTest {
     void setUp() {
         configResolver = mock(MemoryModuleConfigResolver.class);
         threadRepository = mock(ThreadRepository.class);
-        stage = new MemoryToolInstructionStage(configResolver, threadRepository);
+        memoryService = mock(PersonalMemoryService.class);
+        stage = new MemoryToolInstructionStage(configResolver, threadRepository, memoryService);
         route = new ProviderRoute(
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
@@ -165,7 +171,7 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void gracefulOnThreadLookupFailure() {
+    void threadLookupFailure_stripsMemoryTools_failClosed() {
         String chatId = "thread-err";
         when(threadRepository.findByIdAndTenantId(chatId, TENANT))
                 .thenThrow(new RuntimeException("DB error"));
@@ -174,7 +180,10 @@ class MemoryToolInstructionStageTest {
 
         ChatCompletionRequest result = stage.preDispatch(request, route);
 
-        assertThat(result.tools()).anyMatch(t -> t.name().equals("remember"));
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+        assertThat(result.tools().getFirst().name()).isEqualTo("other_tool");
     }
 
     @Test
@@ -193,6 +202,136 @@ class MemoryToolInstructionStageTest {
     void hasMemoryToolsReturnsFalseForOthers() {
         assertThat(MemoryToolInstructionStage.hasMemoryTools(
                 List.of(new ToolDefinition("search", "d", "{}")))).isFalse();
+    }
+
+    // ── beforeModelDispatch / in-flight recheck ───────────────────────
+
+    @Test
+    void beforeModelDispatch_noToolResults_returnsUnchanged() {
+        ChatCompletionRequest request = requestWithMemoryFacts(List.of("fact-1"));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void beforeModelDispatch_factsUnchanged_returnsUnchanged() {
+        UserFact fact = stubFact("f1", "User likes Java");
+        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+                .thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithToolResultsAndMemory(
+                List.of(fact));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void beforeModelDispatch_factForgotten_rebuildsMemoryBlock() {
+        UserFact fact1 = stubFact("f1", "User likes Java");
+        UserFact fact2 = stubFact("f2", "User works at ACME");
+
+        // Originally both facts in context, now only fact1 is active
+        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+                .thenReturn(List.of(fact1));
+
+        ChatCompletionRequest request = requestWithToolResultsAndMemory(
+                List.of(fact1, fact2));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isNotSameAs(request);
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isGreaterThanOrEqualTo(0);
+        String content = result.messages().get(memIdx).content();
+        assertThat(content).contains("User likes Java");
+        assertThat(content).doesNotContain("User works at ACME");
+    }
+
+    @Test
+    void beforeModelDispatch_allFactsForgotten_removesMemoryMessage() {
+        when(memoryService.retrieveForContext(eq(TENANT), eq("user-1"), any(), any(), anyInt()))
+                .thenReturn(List.of());
+
+        UserFact fact = stubFact("f1", "User likes Java");
+        ChatCompletionRequest request = requestWithToolResultsAndMemory(List.of(fact));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isNotSameAs(request);
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isEqualTo(-1);
+    }
+
+    @Test
+    void beforeModelDispatch_configDisabled_removesMemoryMessage() {
+        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+
+        UserFact fact = stubFact("f1", "User likes Java");
+        ChatCompletionRequest request = requestWithToolResultsAndMemory(List.of(fact));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isNotSameAs(request);
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isEqualTo(-1);
+    }
+
+    @Test
+    void beforeModelDispatch_noUserMetadata_returnsUnchanged() {
+        UserFact fact = stubFact("f1", "User likes Java");
+        ChatCompletionRequest request = requestWithToolResultsAndMemoryNoMeta(List.of(fact));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    private ChatCompletionRequest requestWithMemoryFacts(List<String> factContents) {
+        List<MessageEntry> messages = new ArrayList<>();
+        messages.add(new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
+        List<UserFact> facts = factContents.stream()
+                .map(c -> stubFact("id", c)).toList();
+        String body = DurableUserFactsProvider.formatFactBlock(facts, enabledConfig());
+        messages.add(new MessageEntry(LlmRole.USER, body, null, null));
+        messages.add(new MessageEntry(LlmRole.USER, "Hello", null, null));
+        return new ChatCompletionRequest(
+                "model", messages, true, null, null, List.of(), null, null, null,
+                new RequestMetadata("user-1", null, "corr"), Map.of());
+    }
+
+    private ChatCompletionRequest requestWithToolResultsAndMemory(List<UserFact> facts) {
+        List<MessageEntry> messages = new ArrayList<>();
+        messages.add(new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
+        String body = DurableUserFactsProvider.formatFactBlock(facts, enabledConfig());
+        messages.add(new MessageEntry(LlmRole.USER, body, null, null));
+        messages.add(new MessageEntry(LlmRole.USER, "Hello", null, null));
+        messages.add(new MessageEntry(LlmRole.ASSISTANT, null, null,
+                "[{\"id\":\"tc1\",\"name\":\"remember\",\"arguments\":\"{}\"}]"));
+        messages.add(new MessageEntry(LlmRole.TOOL, "{\"status\":\"ok\"}", "tc1", null));
+        return new ChatCompletionRequest(
+                "model", messages, true, null, null, List.of(), null, null, null,
+                new RequestMetadata("user-1", null, "corr"), Map.of());
+    }
+
+    private ChatCompletionRequest requestWithToolResultsAndMemoryNoMeta(List<UserFact> facts) {
+        List<MessageEntry> messages = new ArrayList<>();
+        messages.add(new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
+        String body = DurableUserFactsProvider.formatFactBlock(facts, enabledConfig());
+        messages.add(new MessageEntry(LlmRole.USER, body, null, null));
+        messages.add(new MessageEntry(LlmRole.USER, "Hello", null, null));
+        messages.add(new MessageEntry(LlmRole.TOOL, "{\"status\":\"ok\"}", "tc1", null));
+        return new ChatCompletionRequest(
+                "model", messages, true, null, null, List.of(), null, null, null,
+                null, Map.of());
+    }
+
+    private static UserFact stubFact(String id, String content) {
+        UserFact fact = new UserFact("t1", "user-1", content, "general", null, null, null);
+        return fact;
     }
 
     private ChatCompletionRequest requestWith(List<ToolDefinition> tools) {

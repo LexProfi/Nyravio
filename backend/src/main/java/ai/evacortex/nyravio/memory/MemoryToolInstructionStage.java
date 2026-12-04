@@ -15,13 +15,16 @@
 package ai.evacortex.nyravio.memory;
 
 import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.context.DurableUserFactsProvider;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.MessageInsertion;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolDefinition;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -39,11 +42,14 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
     private final MemoryModuleConfigResolver configResolver;
     private final ThreadRepository threadRepository;
+    private final PersonalMemoryService memoryService;
 
     public MemoryToolInstructionStage(MemoryModuleConfigResolver configResolver,
-                                      ThreadRepository threadRepository) {
+                                      ThreadRepository threadRepository,
+                                      PersonalMemoryService memoryService) {
         this.configResolver = configResolver;
         this.threadRepository = threadRepository;
+        this.memoryService = memoryService;
     }
 
     @Override
@@ -90,9 +96,10 @@ public class MemoryToolInstructionStage implements PipelineStage {
                     .map(thread -> !thread.isMemoryExtractionEnabled())
                     .orElse(false);
         } catch (Exception e) {
-            log.debug("Failed to check memory extraction for thread={}: {}",
+            log.warn("Failed to check memory extraction toggle for thread={}, "
+                    + "disabling extraction (fail-closed): {}",
                     chatId, e.getMessage());
-            return false;
+            return true;
         }
     }
 
@@ -123,5 +130,95 @@ public class MemoryToolInstructionStage implements PipelineStage {
             }
         }
         return false;
+    }
+
+    // ── In-flight recheck ──────────────────────────────────────────────
+
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request,
+                                                      ProviderRoute route) {
+        if (!containsToolResultMessages(request.messages())) {
+            return request;
+        }
+
+        int memIdx = findMemoryFactsMessageIndex(request.messages());
+
+        RequestMetadata meta = request.metadata();
+        if (meta == null || meta.userId() == null) {
+            return request;
+        }
+
+        MemoryModuleConfig config = configResolver.resolve(route.tenantId());
+
+        if (!config.enabled() || !config.autoInjectionEnabled()) {
+            return memIdx >= 0 ? rebuildWithoutMessage(request, memIdx) : request;
+        }
+
+        String query = extractLastUserQuery(request.messages());
+        List<UserFact> currentFacts = memoryService.retrieveForContext(
+                route.tenantId(), meta.userId(), meta.projectId(),
+                query, config.topK());
+
+        if (currentFacts.isEmpty()) {
+            return memIdx >= 0 ? rebuildWithoutMessage(request, memIdx) : request;
+        }
+
+        String newBody = DurableUserFactsProvider.formatFactBlock(currentFacts, config);
+
+        if (memIdx >= 0) {
+            String existing = request.messages().get(memIdx).content();
+            if (newBody.equals(existing)) {
+                return request;
+            }
+            return rebuildWithReplacedMessage(request, memIdx, newBody);
+        }
+
+        return request;
+    }
+
+    private static boolean containsToolResultMessages(List<MessageEntry> messages) {
+        for (MessageEntry msg : messages) {
+            if (msg.role() == LlmRole.TOOL) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static int findMemoryFactsMessageIndex(List<MessageEntry> messages) {
+        for (int i = 0; i < messages.size(); i++) {
+            String content = messages.get(i).content();
+            if (content != null
+                    && content.contains(DurableUserFactsProvider.FACTS_BEGIN)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static String extractLastUserQuery(List<MessageEntry> messages) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            MessageEntry msg = messages.get(i);
+            if (msg.role() == LlmRole.USER && msg.content() != null
+                    && !msg.content().contains(DurableUserFactsProvider.FACTS_BEGIN)) {
+                return msg.content();
+            }
+        }
+        return null;
+    }
+
+    private static ChatCompletionRequest rebuildWithoutMessage(
+            ChatCompletionRequest src, int index) {
+        List<MessageEntry> messages = new ArrayList<>(src.messages());
+        messages.remove(index);
+        return rebuild(src, messages, src.tools());
+    }
+
+    private static ChatCompletionRequest rebuildWithReplacedMessage(
+            ChatCompletionRequest src, int index, String newContent) {
+        List<MessageEntry> messages = new ArrayList<>(src.messages());
+        MessageEntry old = messages.get(index);
+        messages.set(index, new MessageEntry(old.role(), newContent, null, null));
+        return rebuild(src, messages, src.tools());
     }
 }
