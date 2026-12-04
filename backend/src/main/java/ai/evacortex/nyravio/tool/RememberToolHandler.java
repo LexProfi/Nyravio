@@ -18,7 +18,10 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.ExtractionMethod;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
+import ai.evacortex.nyravio.memory.MemoryOperationResult;
+import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.LinkedHashMap;
@@ -107,26 +110,50 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
-            UserFact stored = memoryService.storeFact(
+            MemoryOperationResult opResult = memoryService.storeFactV2(
                     context.tenantId(), context.userId(), fact, category,
-                    context.conversationId(), context.projectId(), null);
+                    context.conversationId(), context.projectId(), null,
+                    OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION,
+                    null);
 
-            if (stored == null) {
-                return CompletableFuture.completedFuture(
+            return switch (opResult) {
+                case MemoryOperationResult.Stored s -> {
+                    Map<String, String> result = new LinkedHashMap<>();
+                    result.put("status", "stored");
+                    result.put("id", s.fact().getId());
+                    result.put("fact", s.fact().getContent());
+                    result.put("category", s.fact().getCategory());
+                    yield CompletableFuture.completedFuture(
+                            new ToolCallResult.Success(
+                                    call.toolCallId(), call.name(),
+                                    objectMapper.writeValueAsString(result)));
+                }
+                case MemoryOperationResult.AlreadyApplied a -> {
+                    Map<String, String> result = new LinkedHashMap<>();
+                    result.put("status", "already_known");
+                    result.put("id", a.existing().getId());
+                    result.put("fact", a.existing().getContent());
+                    yield CompletableFuture.completedFuture(
+                            new ToolCallResult.Success(
+                                    call.toolCallId(), call.name(),
+                                    objectMapper.writeValueAsString(result)));
+                }
+                case MemoryOperationResult.QuotaExceeded q ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Memory storage limit reached ("
+                                                + q.current() + "/" + q.max() + ")"));
+                case MemoryOperationResult.InvalidInput inv ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Invalid " + inv.field() + ": " + inv.reason()));
+                default -> CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
                                 "Memory storage limit reached or invalid content"));
-            }
-
-            Map<String, String> result = new LinkedHashMap<>();
-            result.put("status", "stored");
-            result.put("id", stored.getId());
-            result.put("fact", stored.getContent());
-            result.put("category", stored.getCategory());
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Success(
-                            call.toolCallId(), call.name(),
-                            objectMapper.writeValueAsString(result)));
+            };
         } catch (Exception ex) {
             log.error("Failed to execute remember tool", ex);
             return CompletableFuture.completedFuture(

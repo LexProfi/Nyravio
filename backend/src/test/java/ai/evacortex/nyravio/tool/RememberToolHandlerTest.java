@@ -26,7 +26,10 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.ExtractionMethod;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
+import ai.evacortex.nyravio.memory.MemoryOperationResult;
+import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import org.junit.jupiter.api.BeforeEach;
@@ -83,10 +86,12 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "Prefers Rust", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFact(
+        when(memoryService.storeFactV2(
                 eq("tenant"), eq("user"), eq("Prefers Rust"),
-                eq("preference"), eq("conv"), eq("proj"), isNull()))
-                .thenReturn(stored);
+                eq("preference"), eq("conv"), eq("proj"), isNull(),
+                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
+                isNull()))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "remember",
@@ -106,10 +111,12 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "Likes dogs", "uncategorized",
                 "conv", "proj", null);
-        when(memoryService.storeFact(
+        when(memoryService.storeFactV2(
                 eq("tenant"), eq("user"), eq("Likes dogs"),
-                isNull(), eq("conv"), eq("proj"), isNull()))
-                .thenReturn(stored);
+                isNull(), eq("conv"), eq("proj"), isNull(),
+                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
+                isNull()))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
                 0, "c2", "remember",
@@ -130,8 +137,9 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("fact");
-        verify(memoryService, never()).storeFact(
-                any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any());
     }
 
     @Test
@@ -147,9 +155,10 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenAtCapacity() {
-        when(memoryService.storeFact(
-                any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(null);
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
                 0, "c5", "remember",
@@ -173,8 +182,9 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("fact");
-        verify(memoryService, never()).storeFact(
-                any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any());
     }
 
     @Test
@@ -189,9 +199,13 @@ class RememberToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.storeFact(
-                any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(null);
+        UserFact stored = new UserFact(
+                "tenant", "user", "test", "uncategorized",
+                "conv", "proj", null);
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
                 0, "call_42", "remember",
@@ -217,8 +231,9 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
-        verify(memoryService, never()).storeFact(
-                any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any());
     }
 
     @Test
@@ -236,5 +251,45 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
+    }
+
+    @Test
+    void executeReturnsAlreadyAppliedForDuplicate() {
+        UserFact existing = new UserFact(
+                "tenant", "user", "Prefers Rust", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.AlreadyApplied(existing));
+
+        var call = new AccumulatedToolCall(
+                0, "c12", "remember",
+                "{\"fact\":\"Prefers Rust\",\"category\":\"preference\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"already_known\"");
+        assertThat(content).contains("\"fact\":\"Prefers Rust\"");
+    }
+
+    @Test
+    void executeReturnsQuotaExceededWhenFull() {
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
+
+        var call = new AccumulatedToolCall(
+                0, "c13", "remember",
+                "{\"fact\":\"one more fact\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("500/500");
     }
 }

@@ -69,15 +69,23 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        UserFact fact = memoryService.storeFact(
+        MemoryOperationResult result = memoryService.storeFactV2(
                 claims.tenantId(), claims.subject(),
                 body.content(), body.category(),
-                null, body.projectId(), null);
-        if (fact == null) {
-            return ResponseEntity.badRequest().build();
-        }
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(MemoryFactResponse.from(fact));
+                null, body.projectId(), null,
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+        return switch (result) {
+            case MemoryOperationResult.Stored s ->
+                    ResponseEntity.status(HttpStatus.CREATED)
+                            .body(MemoryFactResponse.from(s.fact()));
+            case MemoryOperationResult.AlreadyApplied a ->
+                    ResponseEntity.ok(MemoryFactResponse.from(a.existing()));
+            case MemoryOperationResult.QuotaExceeded ignored ->
+                    ResponseEntity.unprocessableEntity().build();
+            case MemoryOperationResult.InvalidInput ignored ->
+                    ResponseEntity.badRequest().build();
+            default -> ResponseEntity.badRequest().build();
+        };
     }
 
     @PutMapping("/facts/{factId}")
@@ -89,29 +97,46 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        UserFact fact = memoryService.updateFact(
+        MemoryOperationResult result = memoryService.updateFactV2(
                 claims.tenantId(), claims.subject(),
-                factId, body.content(), body.category());
-        if (fact == null) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.ok(MemoryFactResponse.from(fact));
+                factId, body.content(), body.category(),
+                body.expectedVersion(), ActorType.USER);
+        return switch (result) {
+            case MemoryOperationResult.Corrected c ->
+                    ResponseEntity.ok(MemoryFactResponse.from(c.updated()));
+            case MemoryOperationResult.Stored s ->
+                    ResponseEntity.ok(MemoryFactResponse.from(s.fact()));
+            case MemoryOperationResult.VersionConflict vc ->
+                    ResponseEntity.status(HttpStatus.CONFLICT).build();
+            case MemoryOperationResult.NotFound ignored ->
+                    ResponseEntity.notFound().build();
+            case MemoryOperationResult.InvalidInput ignored ->
+                    ResponseEntity.badRequest().build();
+            default -> ResponseEntity.notFound().build();
+        };
     }
 
     @DeleteMapping("/facts/{factId}")
     public ResponseEntity<Void> forgetFact(
             @PathVariable String factId,
+            @RequestParam(required = false) Long expectedVersion,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        boolean forgotten = memoryService.forgetById(
-                claims.tenantId(), claims.subject(), factId);
-        if (!forgotten) {
-            return ResponseEntity.notFound().build();
-        }
-        return ResponseEntity.noContent().build();
+        MemoryOperationResult result = memoryService.forgetByIdV2(
+                claims.tenantId(), claims.subject(), factId,
+                expectedVersion, ActorType.USER);
+        return switch (result) {
+            case MemoryOperationResult.Forgotten ignored ->
+                    ResponseEntity.noContent().build();
+            case MemoryOperationResult.VersionConflict ignored ->
+                    ResponseEntity.status(HttpStatus.CONFLICT).build();
+            case MemoryOperationResult.NotFound ignored ->
+                    ResponseEntity.notFound().build();
+            default -> ResponseEntity.notFound().build();
+        };
     }
 
     @PostMapping("/facts/batch-forget")

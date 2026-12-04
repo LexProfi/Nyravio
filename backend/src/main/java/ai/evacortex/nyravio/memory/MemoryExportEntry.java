@@ -17,21 +17,31 @@ package ai.evacortex.nyravio.memory;
 import java.time.Instant;
 
 public record MemoryExportEntry(
+        String id,
         String content,
         String category,
         String source,
         String projectId,
         String conversationId,
+        long version,
+        int contentVersion,
+        String originAuthor,
+        String extractionMethod,
         Instant createdAt,
         Instant lastAccessedAt
 ) {
     public static MemoryExportEntry from(UserFact fact) {
         return new MemoryExportEntry(
+                fact.getId(),
                 fact.getContent(),
                 fact.getCategory(),
                 fact.getSource(),
                 fact.getProjectId(),
                 fact.getConversationId(),
+                fact.getVersion(),
+                fact.getContentVersion(),
+                fact.getOriginAuthor(),
+                fact.getExtractionMethod(),
                 fact.getCreatedAt(),
                 fact.getLastAccessedAt());
     }

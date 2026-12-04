@@ -88,9 +88,17 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("userId") String userId,
             @Param("after") Instant after);
 
+    @Query("SELECT LOWER(f.content) FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = true")
+    List<String> findForgottenContentLower(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
     @Modifying
     @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW(), "
-            + "version = version + 1 "
-            + "WHERE project_id = :projectId AND forgotten = false", nativeQuery = true)
-    int forgetByProjectId(@Param("projectId") String projectId);
+            + "version = version + 1, forgotten_by = 'system' "
+            + "WHERE project_id = :projectId AND tenant_id = :tenantId AND forgotten = false",
+            nativeQuery = true)
+    int forgetByProjectId(@Param("projectId") String projectId,
+                          @Param("tenantId") String tenantId);
 }

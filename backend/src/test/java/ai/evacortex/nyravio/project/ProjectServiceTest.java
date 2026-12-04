@@ -475,7 +475,7 @@ class ProjectServiceTest {
                     userFactRepository, memberRepository, projectRepository);
             order.verify(threadRepository).clearProjectId(project.getId(), TENANT);
             order.verify(corpusRepository).reclaimProjectCorpora(project.getId());
-            order.verify(userFactRepository).forgetByProjectId(project.getId());
+            order.verify(userFactRepository).forgetByProjectId(project.getId(), TENANT);
             order.verify(memberRepository).deleteAllByProjectId(project.getId());
             order.verify(projectRepository).delete(project);
         }

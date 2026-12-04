@@ -22,6 +22,7 @@ import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -81,6 +82,26 @@ public class UserFact {
     @Version
     @Column(nullable = false)
     private long version;
+
+    // ── Provenance fields (V78) ──────────────────────────────────────
+
+    @Column(name = "origin_author", nullable = false, length = 32)
+    private String originAuthor = "unknown";
+
+    @Column(name = "extraction_method", nullable = false, length = 32)
+    private String extractionMethod = "unknown";
+
+    @Column(name = "last_modified_by", length = 32)
+    private String lastModifiedBy;
+
+    @Column(name = "extraction_source_reference", columnDefinition = "TEXT")
+    private String extractionSourceReference;
+
+    @Column(name = "forgotten_by", length = 32)
+    private String forgottenBy;
+
+    @Column(name = "content_version", nullable = false)
+    private int contentVersion = 1;
 
     protected UserFact() {}
 
@@ -216,6 +237,83 @@ public class UserFact {
 
     public long getVersion() {
         return version;
+    }
+
+    // ── Provenance accessors ─────────────────────────────────────────
+
+    public String getOriginAuthor() {
+        return originAuthor;
+    }
+
+    public void setOriginAuthor(String originAuthor) {
+        this.originAuthor = originAuthor;
+    }
+
+    public String getExtractionMethod() {
+        return extractionMethod;
+    }
+
+    public void setExtractionMethod(String extractionMethod) {
+        this.extractionMethod = extractionMethod;
+    }
+
+    public String getLastModifiedBy() {
+        return lastModifiedBy;
+    }
+
+    public void setLastModifiedBy(String lastModifiedBy) {
+        this.lastModifiedBy = lastModifiedBy;
+    }
+
+    public String getExtractionSourceReference() {
+        return extractionSourceReference;
+    }
+
+    public void setExtractionSourceReference(String extractionSourceReference) {
+        this.extractionSourceReference = extractionSourceReference;
+    }
+
+    public String getForgottenBy() {
+        return forgottenBy;
+    }
+
+    public void setForgottenBy(String forgottenBy) {
+        this.forgottenBy = forgottenBy;
+    }
+
+    public int getContentVersion() {
+        return contentVersion;
+    }
+
+    public void setContentVersion(int contentVersion) {
+        this.contentVersion = contentVersion;
+    }
+
+    // ── Domain mutation methods ──────────────────────────────────────
+
+    /**
+     * Soft-deletes this fact, recording who performed the action.
+     */
+    public void forget(ActorType actor) {
+        this.forgotten = true;
+        this.forgottenAt = Instant.now();
+        this.forgottenBy = actor.toStorageValue();
+    }
+
+    /**
+     * Updates the fact content, incrementing the semantic content version
+     * and recording who made the change. No-op if content is unchanged.
+     *
+     * @return {@code true} if content actually changed
+     */
+    public boolean updateContent(String newContent, ActorType modifiedBy) {
+        if (this.content.equals(newContent)) {
+            return false;
+        }
+        this.content = newContent;
+        this.contentVersion++;
+        this.lastModifiedBy = modifiedBy.toStorageValue();
+        return true;
     }
 
     @Override

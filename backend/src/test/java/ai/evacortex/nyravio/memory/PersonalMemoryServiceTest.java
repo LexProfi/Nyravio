@@ -35,6 +35,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 
 class PersonalMemoryServiceTest {
@@ -48,6 +49,7 @@ class PersonalMemoryServiceTest {
     private FactCorrectionRepository correctionRepository;
     private AuditService auditService;
     private AdvisoryLockService advisoryLockService;
+    private MemoryModuleConfigResolver configResolver;
     private PersonalMemoryService service;
 
     @BeforeEach
@@ -56,7 +58,21 @@ class PersonalMemoryServiceTest {
         correctionRepository = mock(FactCorrectionRepository.class);
         auditService = mock(AuditService.class);
         advisoryLockService = mock(AdvisoryLockService.class);
-        service = new PersonalMemoryService(repository, correctionRepository, auditService, advisoryLockService);
+        configResolver = mock(MemoryModuleConfigResolver.class);
+        when(configResolver.resolve(any())).thenReturn(defaultConfig());
+        // Default mock for dedup query used by storeFactV2.
+        when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                any(), any(), any(Pageable.class)))
+                .thenReturn(Page.empty());
+        service = new PersonalMemoryService(
+                repository, correctionRepository, auditService,
+                advisoryLockService, configResolver);
+    }
+
+    private static MemoryModuleConfig defaultConfig() {
+        return new MemoryModuleConfig(
+                true, true, true, 500, 10, 0.0, true,
+                "instruction", "opening", "");
     }
 
     @Test
@@ -188,7 +204,7 @@ class PersonalMemoryServiceTest {
     }
 
     @Test
-    void forgetByDescriptionSoftDeletesMatches() {
+    void forgetByDescriptionSoftDeletesSingleMatch() {
         UserFact match = new UserFact(
                 TENANT, USER, "Likes Python programming", "preference",
                 null, null, null);
@@ -205,12 +221,13 @@ class PersonalMemoryServiceTest {
         assertThat(count).isEqualTo(1);
         assertThat(match.isForgotten()).isTrue();
         assertThat(match.getForgottenAt()).isNotNull();
+        assertThat(match.getForgottenBy()).isEqualTo("assistant");
         assertThat(noMatch.isForgotten()).isFalse();
-        verify(repository).saveAll(List.of(match));
+        verify(repository).save(match);
     }
 
     @Test
-    void forgetByDescriptionAuditsEachForgotten() {
+    void forgetByDescriptionV2ReturnsNeedsClarificationForMultipleMatches() {
         UserFact a = new UserFact(TENANT, USER, "Java dev", "profession", null, null, null);
         UserFact b = new UserFact(TENANT, USER, "Java lover", "preference", null, null, null);
 
@@ -218,10 +235,29 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(a, b));
 
-        service.forgetByDescription(TENANT, USER, null, "Java");
+        MemoryOperationResult result = service.forgetByDescriptionV2(
+                TENANT, USER, null, "Java");
 
-        verify(auditService, times(2)).record(
-                argThat(entry -> entry.getAction() == AuditAction.FACT_FORGOTTEN));
+        assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+        var nc = (MemoryOperationResult.NeedsClarification) result;
+        assertThat(nc.candidates()).containsExactly(a, b);
+        assertThat(a.isForgotten()).isFalse();
+        assertThat(b.isForgotten()).isFalse();
+    }
+
+    @Test
+    void forgetByDescriptionBridgeReturnsZeroForMultipleMatches() {
+        UserFact a = new UserFact(TENANT, USER, "Java dev", "profession", null, null, null);
+        UserFact b = new UserFact(TENANT, USER, "Java lover", "preference", null, null, null);
+
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(a, b));
+
+        int count = service.forgetByDescription(TENANT, USER, null, "Java");
+
+        assertThat(count).isZero();
+        verify(auditService, never()).record(any());
     }
 
     @Test
@@ -677,7 +713,7 @@ class PersonalMemoryServiceTest {
         }
 
         @Test
-        void projectContextForgetsFromBothScopes() {
+        void projectContextReturnsNeedsClarificationForMultipleMatches() {
             UserFact globalFact = new UserFact(TENANT, USER, "Likes Python globally", "preference", null, null, null);
             UserFact projectFact = new UserFact(TENANT, USER, "Python in project", "preference", null, PROJECT_A, null);
 
@@ -688,13 +724,14 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            int count = service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, PROJECT_A, "Python");
 
-            assertThat(count).isEqualTo(2);
-            assertThat(globalFact.isForgotten()).isTrue();
-            assertThat(projectFact.isForgotten()).isTrue();
-            verify(repository).saveAll(argThat((List<UserFact> list) ->
-                    list.size() == 2 && list.contains(globalFact) && list.contains(projectFact)));
+            assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+            var nc = (MemoryOperationResult.NeedsClarification) result;
+            assertThat(nc.candidates()).containsExactlyInAnyOrder(globalFact, projectFact);
+            assertThat(globalFact.isForgotten()).isFalse();
+            assertThat(projectFact.isForgotten()).isFalse();
         }
 
         @Test
@@ -714,5 +751,209 @@ class PersonalMemoryServiceTest {
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
                             eq(TENANT), eq(USER), eq(PROJECT_B), any(Pageable.class));
         }
+    }
+
+    // ── A1: Provenance roundtrip via storeFactV2 ──────────────────────
+
+    @Test
+    void storeFactV2SetsProvenanceFieldsOnCreatedFact() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryOperationResult result = service.storeFactV2(
+                TENANT, USER, "Uses IntelliJ", "technical_skill",
+                "conv1", "proj1", 0.9,
+                OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION, null);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+        UserFact fact = ((MemoryOperationResult.Stored) result).fact();
+        assertThat(fact.getOriginAuthor()).isEqualTo("assistant");
+        assertThat(fact.getExtractionMethod()).isEqualTo("tool_extraction");
+        assertThat(fact.getContentVersion()).isEqualTo(1);
+    }
+
+    @Test
+    void storeFactV2WithUserDirectProvenance() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryOperationResult result = service.storeFactV2(
+                TENANT, USER, "Prefers dark mode", "preference",
+                null, null, null,
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+        UserFact fact = ((MemoryOperationResult.Stored) result).fact();
+        assertThat(fact.getOriginAuthor()).isEqualTo("user");
+        assertThat(fact.getExtractionMethod()).isEqualTo("user_direct");
+    }
+
+    // ── A2: Version conflict on updateFactV2 ──────────────────────────
+
+    @Test
+    void updateFactV2ReturnsVersionConflictOnStalExpectedVersion() {
+        UserFact existing = new UserFact(TENANT, USER, "Old content", "preference",
+                "conv1", null, null);
+        existing.updateContent("Current content", ActorType.USER);
+        // existing.getContentVersion() is now 2
+        when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                .thenReturn(Optional.of(existing));
+
+        MemoryOperationResult result = service.updateFactV2(
+                TENANT, USER, "fact-1", "New content", null,
+                existing.getVersion() + 999L, ActorType.USER);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+    }
+
+    // ── A4: Disambiguation — 0/1/multi matches in forgetByDescriptionV2 ──
+
+    @Test
+    void forgetByDescriptionV2ReturnsNoMatchesWhenNoneFound() {
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of());
+
+        MemoryOperationResult result = service.forgetByDescriptionV2(
+                TENANT, USER, null, "nonexistent");
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
+    }
+
+    @Test
+    void forgetByDescriptionV2AutoDeletesSingleMatch() {
+        UserFact match = new UserFact(TENANT, USER, "my email is test@example.com",
+                "identity", null, null, null);
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(match));
+
+        MemoryOperationResult result = service.forgetByDescriptionV2(
+                TENANT, USER, null, "email");
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        assertThat(match.isForgotten()).isTrue();
+        assertThat(match.getForgottenBy()).isEqualTo("assistant");
+    }
+
+    @Test
+    void forgetByDescriptionV2ReturnsNeedsClarificationForTwoOrMoreMatches() {
+        UserFact fact1 = new UserFact(TENANT, USER, "work email is work@test.com",
+                "identity", null, null, null);
+        UserFact fact2 = new UserFact(TENANT, USER, "personal email is me@test.com",
+                "identity", null, null, null);
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(fact1, fact2));
+
+        MemoryOperationResult result = service.forgetByDescriptionV2(
+                TENANT, USER, null, "email");
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+        var nc = (MemoryOperationResult.NeedsClarification) result;
+        assertThat(nc.candidates()).hasSize(2);
+        assertThat(fact1.isForgotten()).isFalse();
+        assertThat(fact2.isForgotten()).isFalse();
+    }
+
+    // ── A5: User correction protection ────────────────────────────────
+
+    @Test
+    void updateFactV2RejectsAssistantOverwriteOfUserCorrection() {
+        UserFact existing = new UserFact(TENANT, USER, "User corrected content",
+                "preference", "conv1", null, null);
+        existing.setOriginAuthor("user");
+        existing.setExtractionMethod("correction");
+        when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                .thenReturn(Optional.of(existing));
+
+        MemoryOperationResult result = service.updateFactV2(
+                TENANT, USER, "fact-1", "Assistant override attempt", null,
+                null, ActorType.ASSISTANT);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+        var inv = (MemoryOperationResult.InvalidInput) result;
+        assertThat(inv.field()).isEqualTo("actor");
+    }
+
+    // ── A6: Quota from config, QuotaExceeded result ───────────────────
+
+    @Test
+    void storeFactV2ReturnsQuotaExceededWhenAtConfigLimit() {
+        MemoryModuleConfig limitedConfig = new MemoryModuleConfig(
+                true, true, true, 10, 10, 0.0, true,
+                "instruction", "opening", "");
+        when(configResolver.resolve(TENANT)).thenReturn(limitedConfig);
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(10L);
+
+        MemoryOperationResult result = service.storeFactV2(
+                TENANT, USER, "One more fact", "general",
+                null, null, null,
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
+        var qe = (MemoryOperationResult.QuotaExceeded) result;
+        assertThat(qe.current()).isEqualTo(10);
+        assertThat(qe.max()).isEqualTo(10);
+    }
+
+    // ── A7: Import provenance and no resurrection ─────────────────────
+
+    @Test
+    void importSetsExtractionMethodToImport() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                any(), any(), any(Pageable.class)))
+                .thenReturn(Page.empty());
+        when(repository.findForgottenContentLower(TENANT, USER))
+                .thenReturn(List.of());
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryImportRequest importReq = new MemoryImportRequest(
+                1, TENANT,
+                List.of(new MemoryExportEntry(
+                        "id-1", "Imported fact", "general", "ai",
+                        null, null, 1, 1, "assistant", "tool_extraction",
+                        null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq);
+
+        assertThat(resp.imported()).isEqualTo(1);
+        ArgumentCaptor<UserFact> captor = ArgumentCaptor.forClass(UserFact.class);
+        verify(repository).save(captor.capture());
+        UserFact saved = captor.getValue();
+        assertThat(saved.getExtractionMethod()).isEqualTo("import");
+        assertThat(saved.getOriginAuthor()).isEqualTo("assistant");
+    }
+
+    @Test
+    void importDoesNotResurrectForgottenFacts() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                any(), any(), any(Pageable.class)))
+                .thenReturn(Page.empty());
+        when(repository.findForgottenContentLower(TENANT, USER))
+                .thenReturn(List.of("previously forgotten fact"));
+
+        MemoryImportRequest importReq = new MemoryImportRequest(
+                1, TENANT,
+                List.of(new MemoryExportEntry(
+                        "id-2", "Previously forgotten fact", "general", "ai",
+                        null, null, 1, 1, null, null,
+                        null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq);
+
+        assertThat(resp.imported()).isEqualTo(0);
+        assertThat(resp.skipped()).isEqualTo(1);
+        verify(repository, never()).save(any(UserFact.class));
     }
 }

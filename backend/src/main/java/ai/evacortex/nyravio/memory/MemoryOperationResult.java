@@ -1,0 +1,68 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.memory;
+
+import java.util.List;
+
+/**
+ * Typed domain result for personal memory mutations.
+ *
+ * <p>Every mutation in {@link PersonalMemoryService} returns one of these variants,
+ * enabling callers to handle each outcome explicitly without relying on nulls or
+ * exceptions for expected domain states.</p>
+ */
+public sealed interface MemoryOperationResult {
+
+    /** Fact was successfully stored. */
+    record Stored(UserFact fact) implements MemoryOperationResult {}
+
+    /** An active fact with identical content already exists. */
+    record AlreadyApplied(UserFact existing) implements MemoryOperationResult {}
+
+    /** Fact content was corrected; a correction record was created. */
+    record Corrected(UserFact updated, FactCorrection correction)
+            implements MemoryOperationResult {}
+
+    /** One or more facts were soft-deleted. */
+    record Forgotten(List<UserFact> facts, int count)
+            implements MemoryOperationResult {}
+
+    /** No facts matched the description or criteria. */
+    record NoMatches() implements MemoryOperationResult {}
+
+    /** Multiple ambiguous matches found — caller must disambiguate. */
+    record NeedsClarification(List<UserFact> candidates)
+            implements MemoryOperationResult {}
+
+    /** The supplied expected version does not match the current version. */
+    record VersionConflict(UserFact current) implements MemoryOperationResult {}
+
+    /** The operation was denied by {@link MemoryOperationPolicy}. */
+    record PolicyDenied(String reason) implements MemoryOperationResult {}
+
+    /** The user has reached the maximum number of active facts. */
+    record QuotaExceeded(int current, int max) implements MemoryOperationResult {}
+
+    /** A required input field is missing or invalid. */
+    record InvalidInput(String field, String reason)
+            implements MemoryOperationResult {}
+
+    /** The targeted fact does not exist or is already forgotten. */
+    record NotFound() implements MemoryOperationResult {}
+
+    /** Aggregated result for a bulk import operation. */
+    record ImportResult(int imported, int skipped, int failed, String message)
+            implements MemoryOperationResult {}
+}

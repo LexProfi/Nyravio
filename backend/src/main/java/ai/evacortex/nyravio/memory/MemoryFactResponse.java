@@ -25,6 +25,11 @@ public record MemoryFactResponse(
         String projectId,
         Double confidence,
         int accessCount,
+        long version,
+        int contentVersion,
+        String originAuthor,
+        String extractionMethod,
+        String lastModifiedBy,
         Instant lastAccessedAt,
         Instant createdAt,
         Instant updatedAt
@@ -39,6 +44,11 @@ public record MemoryFactResponse(
                 fact.getProjectId(),
                 fact.getConfidence(),
                 fact.getAccessCount(),
+                fact.getVersion(),
+                fact.getContentVersion(),
+                fact.getOriginAuthor(),
+                fact.getExtractionMethod(),
+                fact.getLastModifiedBy(),
                 fact.getLastAccessedAt(),
                 fact.getCreatedAt(),
                 fact.getUpdatedAt());

@@ -54,4 +54,24 @@ class FactCorrectionTest {
 
         assertThat(c.hashCode()).isEqualTo(c.hashCode());
     }
+
+    @Test
+    void legacyConstructorDefaultsVersionFieldsToNull() {
+        FactCorrection c = new FactCorrection(
+                "t1", "u1", "f1", null, "old", "new");
+
+        assertThat(c.getOriginalVersion()).isNull();
+        assertThat(c.getNewVersion()).isNull();
+        assertThat(c.getCorrectedBy()).isNull();
+    }
+
+    @Test
+    void fullConstructorSetsVersionFields() {
+        FactCorrection c = new FactCorrection(
+                "t1", "u1", "f1", null, "old", "new", 1, 2, "user");
+
+        assertThat(c.getOriginalVersion()).isEqualTo(1);
+        assertThat(c.getNewVersion()).isEqualTo(2);
+        assertThat(c.getCorrectedBy()).isEqualTo("user");
+    }
 }

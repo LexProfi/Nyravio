@@ -39,6 +39,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PersonalMemoryService {
 
+    /** @deprecated Use {@link #resolveMaxFacts(String)} which reads from tenant config. */
+    @Deprecated
     static final int MAX_FACTS_PER_USER = 500;
     static final int MAX_CONTENT_LENGTH = 2000;
     static final int MAX_IMPORT_SIZE = 1000;
@@ -63,34 +65,70 @@ public class PersonalMemoryService {
     private final FactCorrectionRepository correctionRepository;
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
+    private final MemoryModuleConfigResolver configResolver;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
                                  AuditService auditService,
-                                 AdvisoryLockService advisoryLockService) {
+                                 AdvisoryLockService advisoryLockService,
+                                 MemoryModuleConfigResolver configResolver) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
         this.advisoryLockService = advisoryLockService;
+        this.configResolver = configResolver;
     }
 
+    /** Bridge: delegates to {@link #storeFactV2}. */
     @Transactional
     public UserFact storeFact(String tenantId, String userId, String content,
                               String category, String conversationId,
                               String projectId, Double confidence) {
+        OriginAuthor origin = conversationId != null
+                ? OriginAuthor.ASSISTANT : OriginAuthor.USER;
+        ExtractionMethod method = conversationId != null
+                ? ExtractionMethod.TOOL_EXTRACTION : ExtractionMethod.USER_DIRECT;
+        MemoryOperationResult result = storeFactV2(
+                tenantId, userId, content, category,
+                conversationId, projectId, confidence,
+                origin, method, null);
+        return result instanceof MemoryOperationResult.Stored s ? s.fact() : null;
+    }
+
+    @Transactional
+    public MemoryOperationResult storeFactV2(
+            String tenantId, String userId, String content,
+            String category, String conversationId, String projectId,
+            Double confidence, OriginAuthor originAuthor,
+            ExtractionMethod extractionMethod, String sourceReference) {
+
         if (content == null || content.isBlank()) {
-            return null;
+            return new MemoryOperationResult.InvalidInput("content", "must not be blank");
         }
         if (content.length() > MAX_CONTENT_LENGTH) {
-            return null;
+            return new MemoryOperationResult.InvalidInput(
+                    "content", "exceeds maximum length of " + MAX_CONTENT_LENGTH);
         }
 
         NormalizationResult norm = normalizeCategory(category);
+        int maxFacts = resolveMaxFacts(tenantId);
 
-        advisoryLockService.acquireLock("fact_quota", tenantId, userId);
-        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
-        if (activeCount >= MAX_FACTS_PER_USER) {
-            return null;
+        advisoryLockService.acquireLock("fact_mutation", tenantId, userId);
+
+        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
+                tenantId, userId);
+        if (activeCount >= maxFacts) {
+            return new MemoryOperationResult.QuotaExceeded((int) activeCount, maxFacts);
+        }
+
+        // Content-level dedup: exact match against active facts.
+        String normalizedContent = content.strip().toLowerCase(Locale.ROOT);
+        List<UserFact> existing = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                tenantId, userId, FACT_LIMIT).getContent();
+        for (UserFact f : existing) {
+            if (f.getContent().strip().toLowerCase(Locale.ROOT).equals(normalizedContent)) {
+                return new MemoryOperationResult.AlreadyApplied(f);
+            }
         }
 
         UserFact fact = new UserFact(
@@ -99,46 +137,74 @@ public class PersonalMemoryService {
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
         }
-        if (conversationId == null) {
-            fact.setSource("manual");
+        fact.setOriginAuthor(originAuthor.toStorageValue());
+        fact.setExtractionMethod(extractionMethod.toStorageValue());
+        fact.setSource(mapToLegacySource(originAuthor, extractionMethod));
+        if (sourceReference != null) {
+            fact.setExtractionSourceReference(sourceReference);
         }
         repository.save(fact);
 
         auditService.record(
-                AuditEntry.builder(tenantId, AuditAction.FACT_STORED, AuditResourceType.USER_FACT)
+                AuditEntry.builder(tenantId, AuditAction.FACT_STORED,
+                                AuditResourceType.USER_FACT)
                         .actorId(userId)
                         .resourceId(fact.getId())
                         .build());
 
-        return fact;
+        return new MemoryOperationResult.Stored(fact);
     }
 
+    /** Bridge: delegates to {@link #forgetByDescriptionV2}. Returns count for backward compat. */
     @Transactional
     public int forgetByDescription(String tenantId, String userId,
                                    String projectId, String description) {
+        MemoryOperationResult result = forgetByDescriptionV2(
+                tenantId, userId, projectId, description);
+        if (result instanceof MemoryOperationResult.Forgotten f) {
+            return f.count();
+        }
+        // NeedsClarification → 0 for legacy callers (safe: no deletion occurred)
+        return 0;
+    }
+
+    /**
+     * Forgets facts matching the description with disambiguation (PM-08).
+     * <ul>
+     *   <li>0 matches → {@link MemoryOperationResult.NoMatches}</li>
+     *   <li>1 match → auto-forget, {@link MemoryOperationResult.Forgotten}</li>
+     *   <li>2+ matches → {@link MemoryOperationResult.NeedsClarification}</li>
+     * </ul>
+     */
+    @Transactional
+    public MemoryOperationResult forgetByDescriptionV2(
+            String tenantId, String userId,
+            String projectId, String description) {
+
         List<UserFact> matches = findMatchesByDescription(
                 tenantId, userId, projectId, description);
 
         if (matches.isEmpty()) {
-            return 0;
+            return new MemoryOperationResult.NoMatches();
         }
 
-        Instant now = Instant.now();
-        for (UserFact fact : matches) {
-            fact.setForgotten(true);
-            fact.setForgottenAt(now);
-        }
-        repository.saveAll(matches);
-
-        for (UserFact fact : matches) {
-            auditService.record(
-                    AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN, AuditResourceType.USER_FACT)
-                            .actorId(userId)
-                            .resourceId(fact.getId())
-                            .build());
+        if (matches.size() >= 2) {
+            return new MemoryOperationResult.NeedsClarification(matches);
         }
 
-        return matches.size();
+        // Exactly 1 match — auto-forget.
+        UserFact fact = matches.getFirst();
+        fact.forget(ActorType.ASSISTANT);
+        repository.save(fact);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
+                                AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(fact.getId())
+                        .build());
+
+        return new MemoryOperationResult.Forgotten(List.of(fact), 1);
     }
 
     List<UserFact> findMatchesByDescription(String tenantId, String userId,
@@ -177,25 +243,41 @@ public class PersonalMemoryService {
         return matches;
     }
 
+    /** Bridge: delegates to {@link #forgetByIdV2}. */
     @Transactional
     public boolean forgetById(String tenantId, String userId, String factId) {
-        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
+        MemoryOperationResult result = forgetByIdV2(
+                tenantId, userId, factId, null, ActorType.USER);
+        return result instanceof MemoryOperationResult.Forgotten;
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByIdV2(
+            String tenantId, String userId, String factId,
+            Long expectedVersion, ActorType actor) {
+
+        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
+                factId, tenantId, userId);
         if (found.isEmpty() || found.get().isForgotten()) {
-            return false;
+            return new MemoryOperationResult.NotFound();
         }
 
         UserFact fact = found.get();
-        fact.setForgotten(true);
-        fact.setForgottenAt(Instant.now());
+        if (expectedVersion != null && expectedVersion != fact.getVersion()) {
+            return new MemoryOperationResult.VersionConflict(fact);
+        }
+
+        fact.forget(actor);
         repository.save(fact);
 
         auditService.record(
-                AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN, AuditResourceType.USER_FACT)
+                AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
+                                AuditResourceType.USER_FACT)
                         .actorId(userId)
                         .resourceId(fact.getId())
                         .build());
 
-        return true;
+        return new MemoryOperationResult.Forgotten(List.of(fact), 1);
     }
 
     @Transactional(readOnly = true)
@@ -285,37 +367,75 @@ public class PersonalMemoryService {
                 tenantId, userId, pageable);
     }
 
+    /** Bridge: delegates to {@link #updateFactV2}. */
     @Transactional
     public UserFact updateFact(String tenantId, String userId, String factId,
                                String content, String category) {
-        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(factId, tenantId, userId);
+        MemoryOperationResult result = updateFactV2(
+                tenantId, userId, factId, content, category,
+                null, ActorType.USER);
+        return switch (result) {
+            case MemoryOperationResult.Corrected c -> c.updated();
+            case MemoryOperationResult.Stored s -> s.fact();
+            default -> null;
+        };
+    }
+
+    @Transactional
+    public MemoryOperationResult updateFactV2(
+            String tenantId, String userId, String factId,
+            String content, String category,
+            Long expectedVersion, ActorType actor) {
+
+        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
+                factId, tenantId, userId);
         if (found.isEmpty() || found.get().isForgotten()) {
-            return null;
+            return new MemoryOperationResult.NotFound();
         }
 
         if (content == null || content.isBlank()) {
-            return null;
+            return new MemoryOperationResult.InvalidInput("content", "must not be blank");
         }
         if (content.length() > MAX_CONTENT_LENGTH) {
-            return null;
+            return new MemoryOperationResult.InvalidInput(
+                    "content", "exceeds maximum length of " + MAX_CONTENT_LENGTH);
         }
 
         UserFact fact = found.get();
+
+        if (expectedVersion != null && expectedVersion != fact.getVersion()) {
+            return new MemoryOperationResult.VersionConflict(fact);
+        }
+
+        // User corrections cannot be overwritten by assistant.
+        OriginAuthor origin = OriginAuthor.fromString(fact.getOriginAuthor());
+        if (origin == OriginAuthor.USER && actor == ActorType.ASSISTANT) {
+            return new MemoryOperationResult.InvalidInput(
+                    "actor",
+                    "assistant cannot overwrite a user-authored fact");
+        }
+
         String oldContent = fact.getContent();
+        int oldContentVersion = fact.getContentVersion();
         NormalizationResult norm = normalizeCategory(category);
-        fact.setContent(content);
+
+        boolean contentChanged = fact.updateContent(content, actor);
         fact.setCategory(norm.category());
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
         }
-        if (!"ai".equals(fact.getSource())) {
-            fact.setSource("user_corrected");
-        }
+        fact.setSource(mapToLegacySource(
+                OriginAuthor.fromString(fact.getOriginAuthor()),
+                ExtractionMethod.CORRECTION));
         repository.save(fact);
 
-        if (!oldContent.equals(content)) {
-            correctionRepository.save(new FactCorrection(
-                    tenantId, userId, fact.getId(), null, oldContent, content));
+        if (contentChanged) {
+            FactCorrection correction = new FactCorrection(
+                    tenantId, userId, fact.getId(), null,
+                    oldContent, content,
+                    oldContentVersion, fact.getContentVersion(),
+                    actor.toStorageValue());
+            correctionRepository.save(correction);
 
             auditService.record(
                     AuditEntry.builder(tenantId, AuditAction.FACT_CORRECTED,
@@ -323,16 +443,19 @@ public class PersonalMemoryService {
                             .actorId(userId)
                             .resourceId(fact.getId())
                             .build());
-        } else {
-            auditService.record(
-                    AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED,
-                                    AuditResourceType.USER_FACT)
-                            .actorId(userId)
-                            .resourceId(fact.getId())
-                            .build());
+
+            return new MemoryOperationResult.Corrected(fact, correction);
         }
 
-        return fact;
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED,
+                                AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(fact.getId())
+                        .build());
+
+        // Category-only update, no content change → return as Stored (updated).
+        return new MemoryOperationResult.Stored(fact);
     }
 
     @Transactional(readOnly = true)
@@ -366,6 +489,7 @@ public class PersonalMemoryService {
 
         advisoryLockService.acquireLock("fact_quota", tenantId, userId);
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+        int maxFacts = resolveMaxFacts(tenantId);
 
         Set<String> existingContent = repository
                 .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, FACT_LIMIT)
@@ -373,12 +497,16 @@ public class PersonalMemoryService {
                 .map(f -> f.getContent().toLowerCase(Locale.ROOT))
                 .collect(Collectors.toCollection(HashSet::new));
 
+        // Resurrection check: collect content of forgotten facts to prevent re-import.
+        Set<String> forgottenContent = new HashSet<>(
+                repository.findForgottenContentLower(tenantId, userId));
+
         int imported = 0;
         int skipped = 0;
         int failed = 0;
 
         for (MemoryExportEntry entry : request.facts()) {
-            if (activeCount >= MAX_FACTS_PER_USER) {
+            if (activeCount >= maxFacts) {
                 failed += request.facts().size() - imported - skipped - failed;
                 break;
             }
@@ -396,6 +524,12 @@ public class PersonalMemoryService {
                 continue;
             }
 
+            // Do not resurrect previously forgotten facts.
+            if (forgottenContent.contains(normalizedContent)) {
+                skipped++;
+                continue;
+            }
+
             NormalizationResult norm = normalizeCategory(entry.category());
             UserFact fact = new UserFact(
                     tenantId, userId, entry.content().strip(),
@@ -404,6 +538,11 @@ public class PersonalMemoryService {
             if (norm.metadata() != null) {
                 fact.setMetadata(norm.metadata());
             }
+            // Set provenance: use originAuthor from export data if present, else UNKNOWN.
+            String originAuthor = entry.originAuthor() != null
+                    ? entry.originAuthor() : OriginAuthor.UNKNOWN.toStorageValue();
+            fact.setOriginAuthor(originAuthor);
+            fact.setExtractionMethod(ExtractionMethod.IMPORT.toStorageValue());
             fact.setSource(entry.source() != null ? entry.source() : "manual");
             repository.save(fact);
             existingContent.add(normalizedContent);
@@ -435,7 +574,7 @@ public class PersonalMemoryService {
         long recentlyAccessed = repository.countRecentlyAccessed(tenantId, userId, sevenDaysAgo);
 
         return new MemoryStatsResponse(
-                totalFacts, MAX_FACTS_PER_USER, categoryCounts,
+                totalFacts, resolveMaxFacts(tenantId), categoryCounts,
                 recentlyAdded, recentlyAccessed);
     }
 
@@ -451,16 +590,15 @@ public class PersonalMemoryService {
             return 0;
         }
 
-        Instant now = Instant.now();
         for (UserFact fact : facts) {
-            fact.setForgotten(true);
-            fact.setForgottenAt(now);
+            fact.forget(ActorType.USER);
         }
         repository.saveAll(facts);
 
         for (UserFact fact : facts) {
             auditService.record(
-                    AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN, AuditResourceType.USER_FACT)
+                    AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN,
+                                    AuditResourceType.USER_FACT)
                             .actorId(userId)
                             .resourceId(fact.getId())
                             .build());
@@ -568,5 +706,27 @@ public class PersonalMemoryService {
             size = DEFAULT_PAGE_SIZE;
         }
         return PageRequest.of(pageable.getPageNumber(), size);
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────
+
+    private int resolveMaxFacts(String tenantId) {
+        try {
+            MemoryModuleConfig config = configResolver.resolve(tenantId);
+            int max = config.maxFactsPerUser();
+            return max > 0 ? max : MAX_FACTS_PER_USER;
+        } catch (Exception e) {
+            return MAX_FACTS_PER_USER;
+        }
+    }
+
+    static String mapToLegacySource(OriginAuthor origin, ExtractionMethod method) {
+        if (method == ExtractionMethod.CORRECTION) {
+            return "user_corrected";
+        }
+        if (origin == OriginAuthor.USER) {
+            return "manual";
+        }
+        return "ai";
     }
 }

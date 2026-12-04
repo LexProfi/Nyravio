@@ -145,6 +145,113 @@ class UserFactTest {
         assertThat(fact.getCreatedAt()).isEqualTo(fact.getUpdatedAt());
     }
 
+    // ── Provenance fields ──────────────────────────────────────────
+
+    @Test
+    void constructorDefaultsProvenanceFields() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "fact", "general", null, null, null);
+
+        assertThat(fact.getOriginAuthor()).isEqualTo("unknown");
+        assertThat(fact.getExtractionMethod()).isEqualTo("unknown");
+        assertThat(fact.getLastModifiedBy()).isNull();
+        assertThat(fact.getExtractionSourceReference()).isNull();
+        assertThat(fact.getForgottenBy()).isNull();
+        assertThat(fact.getContentVersion()).isEqualTo(1);
+    }
+
+    @Test
+    void provenanceSettersAndGetters() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "fact", "general", null, null, null);
+
+        fact.setOriginAuthor("assistant");
+        fact.setExtractionMethod("tool_extraction");
+        fact.setLastModifiedBy("user");
+        fact.setExtractionSourceReference("{\"conversationId\":\"c1\"}");
+        fact.setForgottenBy("system");
+        fact.setContentVersion(3);
+
+        assertThat(fact.getOriginAuthor()).isEqualTo("assistant");
+        assertThat(fact.getExtractionMethod()).isEqualTo("tool_extraction");
+        assertThat(fact.getLastModifiedBy()).isEqualTo("user");
+        assertThat(fact.getExtractionSourceReference())
+                .isEqualTo("{\"conversationId\":\"c1\"}");
+        assertThat(fact.getForgottenBy()).isEqualTo("system");
+        assertThat(fact.getContentVersion()).isEqualTo(3);
+    }
+
+    // ── Domain mutation methods ──────────────────────────────────────
+
+    @Test
+    void forgetSetsForgottenFieldsAndActor() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "fact", "general", null, null, null);
+
+        fact.forget(ActorType.USER);
+
+        assertThat(fact.isForgotten()).isTrue();
+        assertThat(fact.getForgottenAt()).isNotNull();
+        assertThat(fact.getForgottenBy()).isEqualTo("user");
+    }
+
+    @Test
+    void forgetByAssistantRecordsActor() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "fact", "general", null, null, null);
+
+        fact.forget(ActorType.ASSISTANT);
+
+        assertThat(fact.getForgottenBy()).isEqualTo("assistant");
+    }
+
+    @Test
+    void forgetBySystemRecordsActor() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "fact", "general", null, null, null);
+
+        fact.forget(ActorType.SYSTEM);
+
+        assertThat(fact.getForgottenBy()).isEqualTo("system");
+    }
+
+    @Test
+    void updateContentIncrementsVersionAndRecordsModifier() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "original", "general", null, null, null);
+
+        boolean changed = fact.updateContent("updated", ActorType.USER);
+
+        assertThat(changed).isTrue();
+        assertThat(fact.getContent()).isEqualTo("updated");
+        assertThat(fact.getContentVersion()).isEqualTo(2);
+        assertThat(fact.getLastModifiedBy()).isEqualTo("user");
+    }
+
+    @Test
+    void updateContentReturnsFalseWhenUnchanged() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "same", "general", null, null, null);
+
+        boolean changed = fact.updateContent("same", ActorType.USER);
+
+        assertThat(changed).isFalse();
+        assertThat(fact.getContentVersion()).isEqualTo(1);
+        assertThat(fact.getLastModifiedBy()).isNull();
+    }
+
+    @Test
+    void updateContentMultipleTimesIncrementsSequentially() {
+        UserFact fact = new UserFact(
+                "t1", "u1", "v1", "general", null, null, null);
+
+        fact.updateContent("v2", ActorType.USER);
+        fact.updateContent("v3", ActorType.ASSISTANT);
+
+        assertThat(fact.getContentVersion()).isEqualTo(3);
+        assertThat(fact.getLastModifiedBy()).isEqualTo("assistant");
+    }
+
     private static void clearTimestamps(UserFact fact) throws Exception {
         for (String name : new String[]{"createdAt", "updatedAt"}) {
             Field f = UserFact.class.getDeclaredField(name);

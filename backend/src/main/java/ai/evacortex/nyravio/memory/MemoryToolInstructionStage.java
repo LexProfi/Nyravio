@@ -147,6 +147,17 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
+        // PM-03: enforce policy on recheck (not just preDispatch).
+        String chatId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("chat_id") : null;
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkToolOperation(route.tenantId(), chatId);
+        if (!policy.allowed()) {
+            int memIdx = findMemoryFactsMessageIndex(request.messages());
+            return rebuildForDisabledConfig(request, memIdx,
+                    configResolver.resolve(route.tenantId()));
+        }
+
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
 
         // Read assembled fact refs (id:version) from auxiliary fields.
@@ -275,8 +286,8 @@ public class MemoryToolInstructionStage implements PipelineStage {
             if (expectedVersion == null) {
                 return false;
             }
-            // version -1 means legacy format without version — always recheck
-            if (expectedVersion >= 0 && expectedVersion != fact.getVersion()) {
+            // PM-01 fail-closed: version -1 (legacy) triggers recheck instead of skip.
+            if (expectedVersion < 0 || expectedVersion != fact.getVersion()) {
                 return false;
             }
         }

@@ -26,8 +26,12 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
+import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.UserFact;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -84,9 +88,12 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeForgetsSuccessfully() {
-        when(memoryService.forgetByDescription(
+        UserFact fact = new UserFact(
+                "tenant", "user", "my email is test@test.com", "identity",
+                "conv", null, null);
+        when(memoryService.forgetByDescriptionV2(
                 eq("tenant"), eq("user"), isNull(), eq("my email")))
-                .thenReturn(1);
+                .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "forget",
@@ -98,14 +105,14 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"forgotten\"");
         assertThat(content).contains("\"forgotten\":1");
-        verify(memoryService).forgetByDescription("tenant", "user", null, "my email");
+        verify(memoryService).forgetByDescriptionV2("tenant", "user", null, "my email");
     }
 
     @Test
     void executeReturnsNoMatchesOnZeroMatches() {
-        when(memoryService.forgetByDescription(
+        when(memoryService.forgetByDescriptionV2(
                 eq("tenant"), eq("user"), isNull(), eq("nonexistent")))
-                .thenReturn(0);
+                .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
                 0, "c2", "forget",
@@ -117,7 +124,7 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"no_matches\"");
         assertThat(content).contains("\"forgotten\":0");
-        verify(memoryService).forgetByDescription("tenant", "user", null, "nonexistent");
+        verify(memoryService).forgetByDescriptionV2("tenant", "user", null, "nonexistent");
     }
 
     @Test
@@ -130,7 +137,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
     }
 
     @Test
@@ -155,7 +162,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
     }
 
     @Test
@@ -170,8 +177,8 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.forgetByDescription(any(), any(), any(), any()))
-                .thenReturn(0);
+        when(memoryService.forgetByDescriptionV2(any(), any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
                 0, "call_99", "forget",
@@ -184,9 +191,12 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePassesProjectIdFromContext() {
-        when(memoryService.forgetByDescription(
+        UserFact fact = new UserFact(
+                "tenant", "user", "my email is test@test.com", "identity",
+                "conv", PROJECT, null);
+        when(memoryService.forgetByDescriptionV2(
                 eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
-                .thenReturn(1);
+                .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
 
         var call = new AccumulatedToolCall(
                 0, "c7", "forget",
@@ -195,14 +205,17 @@ class ForgetToolHandlerTest {
         ToolCallResult result = handler.execute(call, projectContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).forgetByDescription("tenant", "user", PROJECT, "my email");
+        verify(memoryService).forgetByDescriptionV2("tenant", "user", PROJECT, "my email");
     }
 
     @Test
     void executeWithGlobalContextPassesNullProjectId() {
-        when(memoryService.forgetByDescription(
+        UserFact fact = new UserFact(
+                "tenant", "user", "test fact", "uncategorized",
+                "conv", null, null);
+        when(memoryService.forgetByDescriptionV2(
                 eq("tenant"), eq("user"), isNull(), eq("test")))
-                .thenReturn(1);
+                .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
 
         var call = new AccumulatedToolCall(
                 0, "c8", "forget",
@@ -210,7 +223,7 @@ class ForgetToolHandlerTest {
 
         handler.execute(call, globalContext).join();
 
-        verify(memoryService).forgetByDescription("tenant", "user", null, "test");
+        verify(memoryService).forgetByDescriptionV2("tenant", "user", null, "test");
     }
 
     @Test
@@ -228,14 +241,21 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
     }
 
     @Test
-    void executeForgetsMultipleMatchesAtomically() {
-        when(memoryService.forgetByDescription(
+    void executeReturnsNeedsClarificationForMultipleMatches() {
+        UserFact fact1 = new UserFact(
+                "tenant", "user", "work email is work@test.com", "identity",
+                "conv", null, null);
+        UserFact fact2 = new UserFact(
+                "tenant", "user", "personal email is me@test.com", "identity",
+                "conv", null, null);
+        when(memoryService.forgetByDescriptionV2(
                 eq("tenant"), eq("user"), isNull(), eq("email")))
-                .thenReturn(5);
+                .thenReturn(new MemoryOperationResult.NeedsClarification(
+                        List.of(fact1, fact2)));
 
         var call = new AccumulatedToolCall(
                 0, "c12", "forget",
@@ -245,8 +265,46 @@ class ForgetToolHandlerTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"needs_clarification\"");
+        assertThat(content).contains("\"match_count\":2");
+    }
+
+    @Test
+    void executeWithFactIdForgetsByIdDirectly() {
+        when(memoryService.forgetByIdV2(
+                eq("tenant"), eq("user"), eq("fact-123"),
+                isNull(), eq(ActorType.ASSISTANT)))
+                .thenReturn(new MemoryOperationResult.Forgotten(List.of(), 1));
+
+        var call = new AccumulatedToolCall(
+                0, "c13", "forget",
+                "{\"fact_id\":\"fact-123\"}");
+
+        ToolCallResult result = handler.execute(call, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"forgotten\"");
-        assertThat(content).contains("\"forgotten\":5");
+        verify(memoryService).forgetByIdV2(
+                "tenant", "user", "fact-123", null, ActorType.ASSISTANT);
+    }
+
+    @Test
+    void executeWithFactIdReturnsNoMatchesWhenNotFound() {
+        when(memoryService.forgetByIdV2(
+                eq("tenant"), eq("user"), eq("fact-999"),
+                isNull(), eq(ActorType.ASSISTANT)))
+                .thenReturn(new MemoryOperationResult.NotFound());
+
+        var call = new AccumulatedToolCall(
+                0, "c14", "forget",
+                "{\"fact_id\":\"fact-999\"}");
+
+        ToolCallResult result = handler.execute(call, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"no_matches\"");
     }
 
     @Test
