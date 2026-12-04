@@ -17,66 +17,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
 import ShortcutsPanel from '../ShortcutsPanel.svelte';
-
-vi.mock('#lib/shortcuts/registry.svelte.ts', () => ({
-	shortcutStore: {
-		get shortcuts() {
-			return [
-				{
-					id: 'new-conversation',
-					label: 'New conversation',
-					context: 'global',
-					defaultBinding: { key: 'n', modifiers: ['primary'] },
-					rebindable: true
-				},
-				{
-					id: 'toggle-sidebar',
-					label: 'Toggle sidebar',
-					context: 'global',
-					defaultBinding: { key: 'b', modifiers: ['primary'] },
-					rebindable: true
-				},
-				{
-					id: 'stop-generation',
-					label: 'Stop generation',
-					context: 'chat',
-					defaultBinding: { key: 's', modifiers: ['primary', 'shift'] },
-					rebindable: true
-				}
-			];
-		},
-		get contextLabels() {
-			return { global: 'Global', chat: 'Chat', sidebar: 'Sidebar', canvas: 'Canvas' };
-		},
-		getPopulatedContexts: () => ['global', 'chat'],
-		getShortcutsByContext: (ctx: string) => {
-			const all = [
-				{
-					id: 'new-conversation',
-					label: 'New conversation',
-					context: 'global',
-					defaultBinding: { key: 'n', modifiers: ['primary'] },
-					rebindable: true
-				},
-				{
-					id: 'toggle-sidebar',
-					label: 'Toggle sidebar',
-					context: 'global',
-					defaultBinding: { key: 'b', modifiers: ['primary'] },
-					rebindable: true
-				},
-				{
-					id: 'stop-generation',
-					label: 'Stop generation',
-					context: 'chat',
-					defaultBinding: { key: 's', modifiers: ['primary', 'shift'] },
-					rebindable: true
-				}
-			];
-			return all.filter((s) => s.context === ctx);
-		}
-	}
-}));
+import { tick } from 'svelte';
+import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 
 vi.mock('#lib/shortcuts/platform.ts', () => ({
 	formatKeyCombo: (combo: { key: string; modifiers: string[] }) => {
@@ -196,4 +138,38 @@ describe('ShortcutsPanel', () => {
 		render(ShortcutsPanel, { props: { open: true, onclose: closeMock } });
 		expect(screen.getByRole('dialog').getAttribute('aria-modal')).toBe('true');
 	});
+});
+
+it('updates the displayed and searchable shortcut after rebinding and resetting', async () => {
+	const id = 'new-conversation';
+	const command = 'New conversation';
+
+	try {
+		render(ShortcutsPanel, { props: { open: true, onclose: vi.fn() } });
+		const input = screen.getByPlaceholderText('Search shortcuts...');
+		const displayedKeys = () =>
+			screen.getByText(command).closest('[role="listitem"]')?.querySelector('kbd')?.textContent;
+
+		expect(displayedKeys()).toBe('Ctrl+N');
+
+		shortcutStore.setCustomBinding(id, { key: 'F8', modifiers: ['primary'] });
+		await tick();
+		expect(displayedKeys()).toBe('Ctrl+F8');
+
+		await fireEvent.input(input, { target: { value: 'Ctrl+N' } });
+		expect(screen.queryByText(command)).toBeNull();
+
+		await fireEvent.input(input, { target: { value: 'Ctrl+F8' } });
+		expect(displayedKeys()).toBe('Ctrl+F8');
+
+		shortcutStore.resetBinding(id);
+		await tick();
+		expect(screen.queryByText(command)).toBeNull();
+
+		await fireEvent.input(input, { target: { value: 'Ctrl+N' } });
+		expect(displayedKeys()).toBe('Ctrl+N');
+	} finally {
+		shortcutStore.resetBinding(id);
+		cleanup();
+	}
 });

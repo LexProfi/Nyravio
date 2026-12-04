@@ -40,7 +40,9 @@
 		return shortcutStore.shortcuts.filter(
 			(s) =>
 				s.label.toLowerCase().includes(query) ||
-				formatKeyCombo(s.defaultBinding).toLowerCase().includes(query)
+				formatKeyCombo(shortcutStore.getBinding(s.id) ?? s.defaultBinding)
+					.toLowerCase()
+					.includes(query)
 		);
 	});
 
@@ -158,7 +160,11 @@
 							{#each filteredShortcuts as shortcut (shortcut.id)}
 								<div class="shortcut-row" role="listitem">
 									<span class="shortcut-label">{shortcut.label}</span>
-									<kbd class="shortcut-keys">{formatKeyCombo(shortcut.defaultBinding)}</kbd>
+									<kbd class="shortcut-keys"
+										>{formatKeyCombo(
+											shortcutStore.getBinding(shortcut.id) ?? shortcut.defaultBinding
+										)}</kbd
+									>
 								</div>
 							{/each}
 						</div>
@@ -174,7 +180,11 @@
 								{#each contextShortcuts as shortcut (shortcut.id)}
 									<div class="shortcut-row" role="listitem">
 										<span class="shortcut-label">{shortcut.label}</span>
-										<kbd class="shortcut-keys">{formatKeyCombo(shortcut.defaultBinding)}</kbd>
+										<kbd class="shortcut-keys"
+											>{formatKeyCombo(
+												shortcutStore.getBinding(shortcut.id) ?? shortcut.defaultBinding
+											)}</kbd
+										>
 									</div>
 								{/each}
 							</div>
