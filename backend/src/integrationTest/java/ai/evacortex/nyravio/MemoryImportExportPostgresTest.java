@@ -16,7 +16,7 @@ package ai.evacortex.nyravio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import ai.evacortex.nyravio.memory.ExtractionMethod;
+import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.MemoryExportEntry;
 import ai.evacortex.nyravio.memory.MemoryExportResponse;
 import ai.evacortex.nyravio.memory.MemoryImportEntry;
@@ -25,6 +25,7 @@ import ai.evacortex.nyravio.memory.MemoryImportResponse;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
 import java.util.ArrayList;
@@ -66,11 +67,8 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void exportProducesV2FormatWithoutServerInternalFields() {
         String tenant = uniqueTenant();
 
-        memoryService.storeFactV2(
-                tenant, USER, "Export test fact", "general",
-                null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT,
-                null, null, null);
+        memoryService.storeFact(new StoreFactCommand.UserDirect(
+                tenant, USER, "Export test fact", "general", null));
 
         MemoryExportResponse export = memoryService.exportFacts(tenant, USER);
 
@@ -81,7 +79,7 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         MemoryExportEntry entry = export.facts().getFirst();
         assertThat(entry.content()).isEqualTo("Export test fact");
         assertThat(entry.originAuthor()).isEqualTo("user");
-        assertThat(entry.lastModifiedBy()).isNull();
+        assertThat(entry.lastModifiedBy()).isEqualTo("user");
         assertThat(entry.accessCount()).isNotNull();
     }
 
@@ -89,12 +87,11 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void exportThenImportRoundTrip() {
         String tenant = uniqueTenant();
 
-        memoryService.storeFactV2(tenant, USER, "Fact one", "general",
-                null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
-        memoryService.storeFactV2(tenant, USER, "Fact two", "preference",
-                null, null, null,
-                OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION, null, null, null);
+        memoryService.storeFact(new StoreFactCommand.UserDirect(
+                tenant, USER, "Fact one", "general", null));
+        memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                tenant, USER, "Fact two", "preference", null, null, null,
+                OriginAuthor.ASSISTANT, null, null, null));
 
         MemoryExportResponse export = memoryService.exportFacts(tenant, USER);
         assertThat(export.facts()).hasSize(2);
@@ -188,9 +185,8 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         String tenant = uniqueTenant();
         String content = "Shared content across scopes";
 
-        memoryService.storeFactV2(tenant, USER, content, "general",
-                null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+        memoryService.storeFact(new StoreFactCommand.UserDirect(
+                tenant, USER, content, "general", null));
 
         MemoryImportResponse resp = doImport(tenant, USER,
                 new MemoryImportRequest(2, tenant, List.of(
@@ -219,15 +215,15 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         String tenant = uniqueTenant();
         String content = "Fact to forget then re-import";
 
-        MemoryOperationResult storeResult = memoryService.storeFactV2(
-                tenant, USER, content, "general",
-                null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+        MemoryOperationResult storeResult = memoryService.storeFact(
+                new StoreFactCommand.UserDirect(
+                        tenant, USER, content, "general", null));
         assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
         String factId = ((MemoryOperationResult.Stored) storeResult).fact().getId();
 
-        boolean forgotten = memoryService.forgetById(tenant, USER, factId);
-        assertThat(forgotten).isTrue();
+        MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
+                tenant, USER, factId, null, ActorType.USER);
+        assertThat(forgetResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
 
         MemoryImportResponse resp = doImport(tenant, USER,
                 new MemoryImportRequest(2, tenant, List.of(

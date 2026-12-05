@@ -18,10 +18,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.ExtractionMethod;
+import ai.evacortex.nyravio.memory.MemoryExportResponse;
+import ai.evacortex.nyravio.memory.MemoryImportEntry;
+import ai.evacortex.nyravio.memory.MemoryImportRequest;
+import ai.evacortex.nyravio.memory.MemoryImportResponse;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
 import java.util.ArrayList;
@@ -58,11 +64,11 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
 
     private MemoryOperationResult store(String tenant, String content,
                                          String sourceMessageId) {
-        return memoryService.storeFactV2(
+        return memoryService.storeFact(new StoreFactCommand.ToolRemember(
                 tenant, USER, content, "general", null, null, null,
-                OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
+                OriginAuthor.USER,
                 sourceMessageId != null ? "msg:" + sourceMessageId : null,
-                sourceMessageId, null);
+                sourceMessageId, null));
     }
 
     // ── Concurrent store tests ──────────────────────────────────────────
@@ -209,8 +215,9 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
         String factId = ((MemoryOperationResult.Stored) storeResult).fact().getId();
 
-        boolean forgotten = memoryService.forgetById(tenant, USER, factId);
-        assertThat(forgotten).isTrue();
+        MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
+                tenant, USER, factId, null, ActorType.USER);
+        assertThat(forgetResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
 
         MemoryOperationResult replayResult = store(tenant, content, msgId);
         assertThat(replayResult).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
@@ -227,8 +234,9 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
         String factId = ((MemoryOperationResult.Stored) first).fact().getId();
 
-        boolean forgotten = memoryService.forgetById(tenant, USER, factId);
-        assertThat(forgotten).isTrue();
+        MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
+                tenant, USER, factId, null, ActorType.USER);
+        assertThat(forgetResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
 
         // New sourceMessageId = genuinely new intent, should create new fact.
         MemoryOperationResult second = store(tenant, content, msgId2);
@@ -254,7 +262,7 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
         String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
 
-        memoryService.forgetById(tenant, USER, factId);
+        memoryService.forgetByIdV2(tenant, USER, factId, null, ActorType.USER);
 
         // Replay: same sourceMessageId + content → reconstructResult must detect
         // the fact is forgotten and return ResurrectionBlocked (not AlreadyApplied).
@@ -276,7 +284,7 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
         String firstFactId = ((MemoryOperationResult.Stored) first).fact().getId();
 
-        memoryService.forgetById(tenant, USER, firstFactId);
+        memoryService.forgetByIdV2(tenant, USER, firstFactId, null, ActorType.USER);
 
         // Same content, different sourceMessageId → new intent, not dedup match.
         // The forgotten fact should not be found by content dedup.
@@ -287,6 +295,81 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
 
         String secondFactId = ((MemoryOperationResult.Stored) second).fact().getId();
         assertThat(secondFactId).isNotEqualTo(firstFactId);
+    }
+
+    // ── Authoritative source verification ────────────────────────────────
+
+    @Test
+    void alreadyAppliedReturnsActualExistingFact() {
+        String tenant = uniqueTenant();
+        String msgId = "msg-" + UUID.randomUUID();
+        String content = "User is an engineer";
+
+        MemoryOperationResult first = store(tenant, content, msgId);
+        assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
+        String originalId = ((MemoryOperationResult.Stored) first).fact().getId();
+
+        MemoryOperationResult second = store(tenant, content, msgId);
+        assertThat(second).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+        UserFact existing = ((MemoryOperationResult.AlreadyApplied) second).existing();
+        assertThat(existing).isNotNull();
+        assertThat(existing.getId()).isEqualTo(originalId);
+        assertThat(existing.getContent()).isEqualTo(content);
+    }
+
+    @Test
+    void correctionAwareResurrection_importBlocksSupersededContent() {
+        String tenant = uniqueTenant();
+
+        // Store fact "A"
+        MemoryOperationResult storeA = memoryService.storeFact(
+                new StoreFactCommand.UserDirect(tenant, USER, "User lives in Hanoi",
+                        "location", null));
+        assertThat(storeA).isInstanceOf(MemoryOperationResult.Stored.class);
+        String factId = ((MemoryOperationResult.Stored) storeA).fact().getId();
+
+        // Correct "A" → "B" (content changes from "User lives in Hanoi" to "User lives in Hue")
+        MemoryOperationResult corrected = memoryService.updateFactV2(
+                tenant, USER, factId, "User lives in Hue", "location",
+                null, ActorType.USER);
+        assertThat(corrected).isInstanceOf(MemoryOperationResult.Corrected.class);
+
+        // Forget the corrected fact
+        memoryService.forgetByIdV2(tenant, USER, factId, null, ActorType.USER);
+
+        // Import the superseded original content "User lives in Hanoi"
+        MemoryImportResponse importResp = memoryService.importFacts(tenant, USER,
+                new MemoryImportRequest(2, tenant, List.of(
+                        new MemoryImportEntry(null, "User lives in Hanoi",
+                                "location", null, null, null, null, null,
+                                null, null, null, null, null, null, null, null))))
+                .summary();
+
+        assertThat(importResp.skippedResurrection())
+                .as("Superseded content blocked by correction-aware resurrection check")
+                .isEqualTo(1);
+        assertThat(importResp.imported()).isEqualTo(0);
+    }
+
+    @Test
+    void exportOrderDeterministic() {
+        String tenant = uniqueTenant();
+
+        // Store multiple facts
+        for (int i = 0; i < 5; i++) {
+            memoryService.storeFact(new StoreFactCommand.UserDirect(
+                    tenant, USER, "Fact number " + i, "general", null));
+        }
+
+        MemoryExportResponse export1 = memoryService.exportFacts(tenant, USER);
+        MemoryExportResponse export2 = memoryService.exportFacts(tenant, USER);
+
+        assertThat(export1.facts()).hasSize(5);
+        assertThat(export2.facts()).hasSize(5);
+        for (int i = 0; i < 5; i++) {
+            assertThat(export1.facts().get(i).content())
+                    .isEqualTo(export2.facts().get(i).content());
+        }
     }
 
     // ── Quota enforcement under concurrency ─────────────────────────────
