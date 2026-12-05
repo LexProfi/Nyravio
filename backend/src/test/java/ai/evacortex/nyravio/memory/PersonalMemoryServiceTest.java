@@ -2235,18 +2235,12 @@ class PersonalMemoryServiceTest {
         }
 
         @Test
-        void forgetByIdV2AcceptsAssistantActor() {
-            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
-                    null, null, null);
-            when(repository.findByIdAndTenantIdAndUserId("f1", TENANT, USER))
-                    .thenReturn(Optional.of(fact));
-            when(repository.save(any(UserFact.class)))
-                    .thenAnswer(inv -> inv.getArgument(0));
-
+        void forgetByIdV2RejectsAssistantWithoutUserAuthorization() {
             MemoryOperationResult result = service.forgetByIdV2(
                     TENANT, USER, "f1", null, ActorType.ASSISTANT);
-
-            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            verify(repository, never()).findByIdAndTenantIdAndUserId(any(), any(), any());
+            verify(repository, never()).save(any());
         }
 
         @Test

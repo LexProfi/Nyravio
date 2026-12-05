@@ -342,6 +342,10 @@ public class PersonalMemoryService {
             throw new IllegalArgumentException(
                     "Forget actor must be USER or ASSISTANT, got: " + actor);
         }
+        if (actor == ActorType.ASSISTANT) {
+            return new MemoryOperationResult.PolicyDenied(
+                    "Forgetting by fact ID requires direct user authorization");
+        }
 
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);

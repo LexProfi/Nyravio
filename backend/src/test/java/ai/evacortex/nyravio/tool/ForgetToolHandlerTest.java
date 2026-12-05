@@ -76,8 +76,8 @@ class ForgetToolHandlerTest {
     void toolDefinitionHasSchema() {
         assertThat(handler.toolDefinition().parametersSchema())
                 .contains("description")
-                .contains("id")
-                .contains("minProperties");
+                .contains("required")
+                .doesNotContain("\"id\"");
     }
 
     @Test
@@ -279,69 +279,36 @@ class ForgetToolHandlerTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .contains("id").contains("description");
+                .contains("description");
         verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
     }
 
     @Test
-    void executeForgetByIdSuccessfully() {
-        UserFact fact = new UserFact(
-                "tenant", "user", "my email is test@test.com", "identity",
-                "conv", null, null);
-        when(memoryService.forgetByIdV2("tenant", "user", "fact-42", null,
-                ai.evacortex.nyravio.memory.ActorType.ASSISTANT))
-                .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
-
+    void executeForgetByIdRequiresDirectUserAuthorization() {
         var call = new AccumulatedToolCall(
                 0, "c14", "forget",
                 "{\"id\":\"fact-42\"}");
-
         ToolCallResult result = handler.execute(call, globalContext).join();
-
-        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("\"status\":\"forgotten\"");
-        assertThat(content).contains("\"forgotten\":1");
-    }
-
-    @Test
-    void executeForgetByIdNotFound() {
-        when(memoryService.forgetByIdV2("tenant", "user", "fact-99", null,
-                ai.evacortex.nyravio.memory.ActorType.ASSISTANT))
-                .thenReturn(new MemoryOperationResult.NotFound());
-
-        var call = new AccumulatedToolCall(
-                0, "c15", "forget",
-                "{\"id\":\"fact-99\"}");
-
-        ToolCallResult result = handler.execute(call, globalContext).join();
-
-        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("\"status\":\"not_found\"");
-    }
-
-    @Test
-    void executeForgetByIdTakesPrecedenceOverDescription() {
-        UserFact fact = new UserFact(
-                "tenant", "user", "some fact", "general",
-                "conv", null, null);
-        when(memoryService.forgetByIdV2("tenant", "user", "fact-42", null,
-                ai.evacortex.nyravio.memory.ActorType.ASSISTANT))
-                .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
-
-        var call = new AccumulatedToolCall(
-                0, "c16", "forget",
-                "{\"id\":\"fact-42\",\"description\":\"some fact\"}");
-
-        ToolCallResult result = handler.execute(call, globalContext).join();
-
-        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("direct user authorization");
+        verify(memoryService, never()).forgetByIdV2(any(), any(), any(), any(), any());
         verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
     }
 
     @Test
-    void needsClarificationResponseIncludesFactIds() {
+    void executeForgetRejectsIdEvenWithDescription() {
+        var call = new AccumulatedToolCall(
+                0, "c16", "forget",
+                "{\"id\":\"fact-42\",\"description\":\"some fact\"}");
+        ToolCallResult result = handler.execute(call, globalContext).join();
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        verify(memoryService, never()).forgetByIdV2(any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
+    }
+
+    @Test
+    void needsClarificationDoesNotExposeFactIds() {
         UserFact fact1 = new UserFact(
                 "tenant", "user", "work email is work@test.com", "identity",
                 "conv", null, null);
@@ -361,7 +328,7 @@ class ForgetToolHandlerTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("\"id\":");
+        assertThat(content).doesNotContain("\"id\":");
         assertThat(content).contains("\"status\":\"needs_clarification\"");
     }
 
