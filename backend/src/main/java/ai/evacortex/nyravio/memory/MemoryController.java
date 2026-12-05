@@ -73,7 +73,8 @@ public class MemoryController {
                 claims.tenantId(), claims.subject(),
                 body.content(), body.category(),
                 null, body.projectId(), null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null,
+                null, null);
         return switch (result) {
             case MemoryOperationResult.Stored s ->
                     ResponseEntity.status(HttpStatus.CREATED)

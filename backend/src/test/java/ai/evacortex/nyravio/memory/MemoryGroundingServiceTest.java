@@ -1,0 +1,252 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.memory;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+@ExtendWith(MockitoExtension.class)
+class MemoryGroundingServiceTest {
+
+    private static final String TENANT = "t1";
+    private static final String USER = "u1";
+    private static final String THREAD_ID = "thread-1";
+    private static final String MSG_ID = "msg-42";
+
+    @Mock private MessageRepository messageRepository;
+    @Mock private ThreadRepository threadRepository;
+
+    private MemoryGroundingService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new MemoryGroundingService(messageRepository, threadRepository);
+    }
+
+    private ChatMessage userMessage() {
+        return userMessage(false);
+    }
+
+    private ChatMessage userMessage(boolean truncated) {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I like Java", "text/plain");
+        // Set id and truncated via reflection or use the mock approach
+        // For simplicity, mock the repository to return properly configured messages
+        return msg;
+    }
+
+    private ChatMessage makeMessage(MessageRole role, boolean truncated) {
+        var msg = new ChatMessage(THREAD_ID, TENANT, role, "content", "text/plain");
+        // ChatMessage truncated is a field set via constructor default (false)
+        // For truncated=true, we need a way to set it
+        return msg;
+    }
+
+    private ChatThread ownedThread() {
+        return new ChatThread(TENANT, USER, null, null, null, null);
+    }
+
+    private ChatThread otherUserThread() {
+        return new ChatThread(TENANT, "other-user", null, null, null, null);
+    }
+
+    @Test
+    void nullMessageId_returnsSkipped() {
+        var result = service.verifySource(null, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isNull();
+        assertThat(result).isSameAs(MemoryGroundingService.GroundingResult.SKIPPED);
+    }
+
+    @Test
+    void blankMessageId_returnsSkipped() {
+        var result = service.verifySource("   ", TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isNull();
+    }
+
+    @Test
+    void messageNotFound_returnsFailed() {
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.empty());
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message not found");
+    }
+
+    @Test
+    void wrongTenant_returnsFailed() {
+        when(messageRepository.findByIdAndTenantId(MSG_ID, "other-tenant"))
+                .thenReturn(Optional.empty());
+
+        var result = service.verifySource(MSG_ID, "other-tenant", USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message not found");
+    }
+
+    @Test
+    void assistantRoleMessage_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.ASSISTANT,
+                "content", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message is not a user message");
+    }
+
+    @Test
+    void systemRoleMessage_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.SYSTEM,
+                "content", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message is not a user message");
+    }
+
+    @Test
+    void toolRoleMessage_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.TOOL,
+                "content", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message is not a user message");
+    }
+
+    @Test
+    void truncatedMessage_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "content", "text/plain");
+        // Use reflection to set truncated=true since there's no public setter
+        try {
+            var field = ChatMessage.class.getDeclaredField("truncated");
+            field.setAccessible(true);
+            field.setBoolean(msg, true);
+        } catch (ReflectiveOperationException e) {
+            throw new RuntimeException(e);
+        }
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message is on a truncated branch");
+    }
+
+    @Test
+    void threadNotFound_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "content", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.empty());
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo("source message thread not found");
+    }
+
+    @Test
+    void wrongThreadOwner_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "content", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(otherUserThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo(
+                "source message belongs to a different user's conversation");
+    }
+
+    @Test
+    void conversationMismatch_returnsFailed() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "content", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, "different-conv");
+
+        assertThat(result.valid()).isFalse();
+        assertThat(result.reason()).isEqualTo(
+                "source message is from a different conversation");
+    }
+
+    @Test
+    void validSource_returnsValid() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I like Java", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
+    }
+
+    @Test
+    void nullConversationId_skipsThreadMatch() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I like Java", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, null);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
+    }
+}

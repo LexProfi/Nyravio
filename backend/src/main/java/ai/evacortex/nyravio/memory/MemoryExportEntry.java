@@ -27,6 +27,8 @@ public record MemoryExportEntry(
         int contentVersion,
         String originAuthor,
         String extractionMethod,
+        String sourceMessageId,
+        String sourceConversationId,
         Instant createdAt,
         Instant lastAccessedAt
 ) {
@@ -42,6 +44,8 @@ public record MemoryExportEntry(
                 fact.getContentVersion(),
                 fact.getOriginAuthor(),
                 fact.getExtractionMethod(),
+                fact.getSourceMessageId(),
+                fact.getSourceConversationId(),
                 fact.getCreatedAt(),
                 fact.getLastAccessedAt());
     }

@@ -19,11 +19,12 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.memory.ExtractionMethod;
+import ai.evacortex.nyravio.memory.MemoryGroundingService;
+import ai.evacortex.nyravio.memory.MemoryGroundingService.GroundingResult;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
-import ai.evacortex.nyravio.memory.UserFact;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -56,13 +57,16 @@ public class RememberToolHandler implements BuiltInToolHandler {
 
     private final PersonalMemoryService memoryService;
     private final MemoryOperationPolicy operationPolicy;
+    private final MemoryGroundingService groundingService;
     private final ObjectMapper objectMapper;
 
     public RememberToolHandler(PersonalMemoryService memoryService,
                                MemoryOperationPolicy operationPolicy,
+                               MemoryGroundingService groundingService,
                                ObjectMapper objectMapper) {
         this.memoryService = memoryService;
         this.operationPolicy = operationPolicy;
+        this.groundingService = groundingService;
         this.objectMapper = objectMapper;
     }
 
@@ -110,11 +114,34 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
+            // Grounding verification (outside the write transaction).
+            GroundingResult grounding = groundingService.verifySource(
+                    context.preparedUserMessageId(),
+                    context.tenantId(),
+                    context.userId(),
+                    context.conversationId());
+
+            if (!grounding.valid()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Cannot ground fact: " + grounding.reason()));
+            }
+
+            // Resolve authoritative provenance from grounding result.
+            String sourceMessageId = grounding.sourceMessageId();
+            OriginAuthor origin = sourceMessageId != null
+                    ? OriginAuthor.USER : OriginAuthor.ASSISTANT;
+            String sourceRef = sourceMessageId != null
+                    ? "msg:" + sourceMessageId : null;
+            String sourceConversationId = sourceMessageId != null
+                    ? context.conversationId() : null;
+
             MemoryOperationResult opResult = memoryService.storeFactV2(
                     context.tenantId(), context.userId(), fact, category,
                     context.conversationId(), context.projectId(), null,
-                    OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION,
-                    null);
+                    origin, ExtractionMethod.TOOL_EXTRACTION, sourceRef,
+                    sourceMessageId, sourceConversationId);
 
             return switch (opResult) {
                 case MemoryOperationResult.Stored s -> {
@@ -133,6 +160,17 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     result.put("status", "already_known");
                     result.put("id", a.existing().getId());
                     result.put("fact", a.existing().getContent());
+                    yield CompletableFuture.completedFuture(
+                            new ToolCallResult.Success(
+                                    call.toolCallId(), call.name(),
+                                    objectMapper.writeValueAsString(result)));
+                }
+                case MemoryOperationResult.ResurrectionBlocked rb -> {
+                    Map<String, String> result = new LinkedHashMap<>();
+                    result.put("status", "resurrection_blocked");
+                    result.put("message",
+                            "This fact was previously forgotten and cannot "
+                                    + "be re-created from this context.");
                     yield CompletableFuture.completedFuture(
                             new ToolCallResult.Success(
                                     call.toolCallId(), call.name(),

@@ -63,4 +63,38 @@ class ToolDispatchContextTest {
         assertThat(ctx1).isEqualTo(ctx2);
         assertThat(ctx1.hashCode()).isEqualTo(ctx2.hashCode());
     }
+
+    @Test
+    void preparedUserMessageIdPreservedInCanonicalConstruction() {
+        var ctx = new ToolDispatchContext("t", "u", "p", "corr", "conv",
+                null, null, null, "exec-1", "msg-42");
+
+        assertThat(ctx.preparedUserMessageId()).isEqualTo("msg-42");
+        assertThat(ctx.executionId()).isEqualTo("exec-1");
+    }
+
+    @Test
+    void shortConstructorsDefaultPreparedUserMessageIdToNull() {
+        var ctx5 = new ToolDispatchContext("t", "u", "p", "corr", "conv");
+        assertThat(ctx5.preparedUserMessageId()).isNull();
+
+        var ctx8 = new ToolDispatchContext("t", "u", "p", "corr", "conv",
+                null, null, null);
+        assertThat(ctx8.preparedUserMessageId()).isNull();
+
+        var ctx9 = new ToolDispatchContext("t", "u", "p", "corr", "conv",
+                null, null, null, "exec-1");
+        assertThat(ctx9.preparedUserMessageId()).isNull();
+    }
+
+    @Test
+    void withPreparedUserMessageIdReturnsNewInstance() {
+        var original = new ToolDispatchContext("t", "u", "p", "corr", "conv");
+        var withMsg = original.withPreparedUserMessageId("msg-99");
+
+        assertThat(withMsg.preparedUserMessageId()).isEqualTo("msg-99");
+        assertThat(original.preparedUserMessageId()).isNull();
+        assertThat(withMsg.tenantId()).isEqualTo("t");
+        assertThat(withMsg.executionId()).isEqualTo(original.executionId());
+    }
 }

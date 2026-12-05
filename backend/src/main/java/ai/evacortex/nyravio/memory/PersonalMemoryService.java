@@ -73,19 +73,22 @@ public class PersonalMemoryService {
     private final AdvisoryLockService advisoryLockService;
     private final MemoryModuleConfigResolver configResolver;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final MemoryOperationLedger operationLedger;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
                                  AuditService auditService,
                                  AdvisoryLockService advisoryLockService,
                                  MemoryModuleConfigResolver configResolver,
-                                 ProjectAccessPolicy projectAccessPolicy) {
+                                 ProjectAccessPolicy projectAccessPolicy,
+                                 MemoryOperationLedger operationLedger) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
         this.advisoryLockService = advisoryLockService;
         this.configResolver = configResolver;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.operationLedger = operationLedger;
     }
 
     /** Bridge: delegates to {@link #storeFactV2}. */
@@ -100,7 +103,7 @@ public class PersonalMemoryService {
         MemoryOperationResult result = storeFactV2(
                 tenantId, userId, content, category,
                 conversationId, projectId, confidence,
-                origin, method, null);
+                origin, method, null, null, null);
         return result instanceof MemoryOperationResult.Stored s ? s.fact() : null;
     }
 
@@ -109,7 +112,8 @@ public class PersonalMemoryService {
             String tenantId, String userId, String content,
             String category, String conversationId, String projectId,
             Double confidence, OriginAuthor originAuthor,
-            ExtractionMethod extractionMethod, String sourceReference) {
+            ExtractionMethod extractionMethod, String sourceReference,
+            String sourceMessageId, String sourceConversationId) {
 
         if (content == null || content.isBlank()) {
             return new MemoryOperationResult.InvalidInput("content", "must not be blank");
@@ -124,10 +128,34 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Unauthorized("no access to project");
         }
 
+        // Domain idempotency: if a source message is provided, check whether this
+        // exact operation (same source, content, scope) was already processed.
+        MemoryOperationLedger.OperationIdentity opId = null;
+        if (sourceMessageId != null) {
+            opId = operationLedger.computeIdentity(
+                    tenantId, userId, "REMEMBER", sourceMessageId,
+                    content, projectId);
+            Optional<MemoryOperationLedger.PriorOutcome> prior =
+                    operationLedger.findPriorOutcome(opId);
+            if (prior.isPresent()) {
+                return reconstructResult(prior.get(), tenantId, userId);
+            }
+        }
+
         NormalizationResult norm = normalizeCategory(category);
         int maxFacts = resolveMaxFacts(tenantId);
 
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
+
+        // Resurrection prevention: if the same operation previously produced
+        // a fact that was later forgotten, block the replay.
+        if (sourceMessageId != null && opId != null) {
+            Optional<MemoryOperationResult> resurrection =
+                    checkResurrection(opId, tenantId, userId);
+            if (resurrection.isPresent()) {
+                return resurrection.get();
+            }
+        }
 
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
                 tenantId, userId);
@@ -141,6 +169,9 @@ public class PersonalMemoryService {
                 tenantId, userId, FETCH_PAGE).getContent();
         for (UserFact f : existing) {
             if (f.getContent().strip().toLowerCase(Locale.ROOT).equals(normalizedContent)) {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED", f.getId());
+                }
                 return new MemoryOperationResult.AlreadyApplied(f);
             }
         }
@@ -157,7 +188,19 @@ public class PersonalMemoryService {
         if (sourceReference != null) {
             fact.setExtractionSourceReference(sourceReference);
         }
+        if (sourceMessageId != null) {
+            fact.setSourceMessageId(sourceMessageId);
+        }
+        if (sourceConversationId != null) {
+            fact.setSourceConversationId(sourceConversationId);
+        }
         repository.save(fact);
+
+        if (opId != null) {
+            operationLedger.recordOutcome(opId, "STORED", fact.getId());
+            fact.setOriginOperationId(opId.hash());
+            repository.save(fact);
+        }
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_STORED,
@@ -453,16 +496,26 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.VersionConflict(fact);
         }
 
-        OriginAuthor origin = OriginAuthor.fromString(fact.getOriginAuthor());
-        if (origin == OriginAuthor.USER && actor == ActorType.ASSISTANT) {
+        NormalizationResult norm = normalizeCategory(category);
+
+        // No-op detection: if neither content nor category would change, return early.
+        boolean contentWouldChange = !fact.getContent().equals(content);
+        boolean categoryWouldChange = !fact.getCategory().equals(norm.category());
+        if (!contentWouldChange && !categoryWouldChange) {
+            return new MemoryOperationResult.Stored(fact);
+        }
+
+        // Authority check: use current revision authority (lastModifiedBy),
+        // falling back to originAuthor for pre-V78 facts where lastModifiedBy is null.
+        ActorType revisionAuthority = resolveRevisionAuthority(fact);
+        if (revisionAuthority == ActorType.USER && actor == ActorType.ASSISTANT) {
             return new MemoryOperationResult.InvalidInput(
                     "actor",
-                    "assistant cannot overwrite a user-authored fact");
+                    "assistant cannot overwrite a user-corrected fact");
         }
 
         String oldContent = fact.getContent();
         int oldContentVersion = fact.getContentVersion();
-        NormalizationResult norm = normalizeCategory(category);
 
         boolean contentChanged = fact.updateContent(content, actor);
         fact.setCategory(norm.category());
@@ -782,6 +835,72 @@ public class PersonalMemoryService {
         } catch (Exception e) {
             return FAIL_CLOSED_QUOTA;
         }
+    }
+
+    // ── Domain idempotency helpers ─────────────────────────────────────
+
+    private MemoryOperationResult reconstructResult(
+            MemoryOperationLedger.PriorOutcome prior,
+            String tenantId, String userId) {
+        return switch (prior.outcome()) {
+            case "STORED" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    yield fact.<MemoryOperationResult>map(MemoryOperationResult.AlreadyApplied::new)
+                            .orElseGet(MemoryOperationResult.NotFound::new);
+                }
+                yield new MemoryOperationResult.NotFound();
+            }
+            case "ALREADY_APPLIED" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    yield fact.<MemoryOperationResult>map(MemoryOperationResult.AlreadyApplied::new)
+                            .orElseGet(MemoryOperationResult.NotFound::new);
+                }
+                yield new MemoryOperationResult.NotFound();
+            }
+            case "RESURRECTION_BLOCKED" ->
+                    new MemoryOperationResult.ResurrectionBlocked(prior.resultFactId());
+            default ->
+                    new MemoryOperationResult.AlreadyApplied(null);
+        };
+    }
+
+    private Optional<MemoryOperationResult> checkResurrection(
+            MemoryOperationLedger.OperationIdentity opId,
+            String tenantId, String userId) {
+        Optional<MemoryOperationLedger.PriorOutcome> prior =
+                operationLedger.findPriorOutcome(opId);
+        if (prior.isPresent() && "STORED".equals(prior.get().outcome())) {
+            String factId = prior.get().resultFactId();
+            if (factId != null) {
+                Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                        factId, tenantId, userId);
+                if (fact.isPresent() && fact.get().isForgotten()) {
+                    return Optional.of(
+                            new MemoryOperationResult.ResurrectionBlocked(factId));
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Resolves the current revision authority for a fact: who holds the right
+     * to protect the content from being overwritten.
+     *
+     * <p>Uses {@code lastModifiedBy} (mutable, tracks the most recent editor)
+     * when available, falling back to {@code originAuthor} for pre-V78 facts
+     * where {@code lastModifiedBy} is null.</p>
+     */
+    static ActorType resolveRevisionAuthority(UserFact fact) {
+        String lastModifiedBy = fact.getLastModifiedBy();
+        if (lastModifiedBy != null && !lastModifiedBy.isBlank()) {
+            return ActorType.fromString(lastModifiedBy);
+        }
+        return ActorType.fromString(fact.getOriginAuthor());
     }
 
     static String mapToLegacySource(OriginAuthor origin, ExtractionMethod method) {

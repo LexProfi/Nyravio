@@ -97,6 +97,17 @@ public class UserFact {
     @Column(name = "extraction_source_reference", columnDefinition = "TEXT")
     private String extractionSourceReference;
 
+    // ── Source identity fields (V79) ────────────────────────────────────
+
+    @Column(name = "source_message_id", length = 255)
+    private String sourceMessageId;
+
+    @Column(name = "source_conversation_id", length = 255)
+    private String sourceConversationId;
+
+    @Column(name = "origin_operation_id", length = 64)
+    private String originOperationId;
+
     @Column(name = "forgotten_by", length = 32)
     private String forgottenBy;
 
@@ -271,6 +282,32 @@ public class UserFact {
 
     public void setExtractionSourceReference(String extractionSourceReference) {
         this.extractionSourceReference = extractionSourceReference;
+    }
+
+    // ── Source identity accessors (V79) ─────────────────────────────────
+
+    public String getSourceMessageId() {
+        return sourceMessageId;
+    }
+
+    public void setSourceMessageId(String sourceMessageId) {
+        this.sourceMessageId = sourceMessageId;
+    }
+
+    public String getSourceConversationId() {
+        return sourceConversationId;
+    }
+
+    public void setSourceConversationId(String sourceConversationId) {
+        this.sourceConversationId = sourceConversationId;
+    }
+
+    public String getOriginOperationId() {
+        return originOperationId;
+    }
+
+    public void setOriginOperationId(String originOperationId) {
+        this.originOperationId = originOperationId;
     }
 
     public String getForgottenBy() {

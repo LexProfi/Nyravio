@@ -65,6 +65,13 @@ public sealed interface MemoryOperationResult {
     /** The caller lacks permission to perform this operation. */
     record Unauthorized(String reason) implements MemoryOperationResult {}
 
+    /** The source message could not be verified as an authoritative grounding. */
+    record GroundingFailed(String reason) implements MemoryOperationResult {}
+
+    /** The operation would resurrect a previously forgotten fact. */
+    record ResurrectionBlocked(String originalFactId)
+            implements MemoryOperationResult {}
+
     /** Aggregated result for a bulk import operation. */
     record ImportResult(int imported, int skipped, int failed, String message)
             implements MemoryOperationResult {}

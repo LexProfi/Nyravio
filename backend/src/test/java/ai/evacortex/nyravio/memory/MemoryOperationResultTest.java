@@ -108,8 +108,24 @@ class MemoryOperationResultTest {
             case MemoryOperationResult.NotFound r -> "not_found";
             case MemoryOperationResult.ImportResult r -> "import_result";
             case MemoryOperationResult.Unauthorized r -> "unauthorized";
+            case MemoryOperationResult.GroundingFailed r -> "grounding_failed";
+            case MemoryOperationResult.ResurrectionBlocked r -> "resurrection_blocked";
         };
         assertThat(label).isEqualTo("no_matches");
+    }
+
+    @Test
+    void groundingFailedCarriesReason() {
+        var result = new MemoryOperationResult.GroundingFailed("source message not found");
+
+        assertThat(result.reason()).isEqualTo("source message not found");
+    }
+
+    @Test
+    void resurrectionBlockedCarriesOriginalFactId() {
+        var result = new MemoryOperationResult.ResurrectionBlocked("fact-123");
+
+        assertThat(result.originalFactId()).isEqualTo("fact-123");
     }
 
     @Test

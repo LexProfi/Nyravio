@@ -27,6 +27,8 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.memory.ExtractionMethod;
+import ai.evacortex.nyravio.memory.MemoryGroundingService;
+import ai.evacortex.nyravio.memory.MemoryGroundingService.GroundingResult;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.OriginAuthor;
@@ -40,6 +42,7 @@ class RememberToolHandlerTest {
 
     private PersonalMemoryService memoryService;
     private MemoryOperationPolicy operationPolicy;
+    private MemoryGroundingService groundingService;
     private RememberToolHandler handler;
 
     private final ToolDispatchContext context =
@@ -50,10 +53,14 @@ class RememberToolHandlerTest {
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
+        groundingService = mock(MemoryGroundingService.class);
         when(operationPolicy.checkToolOperation("tenant", "conv"))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        // Default: grounding returns SKIPPED (no preparedUserMessageId in short context)
+        when(groundingService.verifySource(any(), any(), any(), any()))
+                .thenReturn(GroundingResult.SKIPPED);
         handler = new RememberToolHandler(
-                memoryService, operationPolicy, new ObjectMapper());
+                memoryService, operationPolicy, groundingService, new ObjectMapper());
     }
 
     @Test
@@ -90,7 +97,7 @@ class RememberToolHandlerTest {
                 eq("tenant"), eq("user"), eq("Prefers Rust"),
                 eq("preference"), eq("conv"), eq("proj"), isNull(),
                 eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
-                isNull()))
+                isNull(), isNull(), isNull()))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -115,7 +122,7 @@ class RememberToolHandlerTest {
                 eq("tenant"), eq("user"), eq("Likes dogs"),
                 isNull(), eq("conv"), eq("proj"), isNull(),
                 eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
-                isNull()))
+                isNull(), isNull(), isNull()))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -139,7 +146,7 @@ class RememberToolHandlerTest {
                 .contains("fact");
         verify(memoryService, never()).storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any());
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -157,7 +164,7 @@ class RememberToolHandlerTest {
     void executeReturnsFailureWhenAtCapacity() {
         when(memoryService.storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any()))
+                any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
@@ -184,7 +191,7 @@ class RememberToolHandlerTest {
                 .contains("fact");
         verify(memoryService, never()).storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any());
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -204,7 +211,7 @@ class RememberToolHandlerTest {
                 "conv", "proj", null);
         when(memoryService.storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any()))
+                any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -233,7 +240,7 @@ class RememberToolHandlerTest {
                 .contains("disabled");
         verify(memoryService, never()).storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any());
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -260,7 +267,7 @@ class RememberToolHandlerTest {
                 "conv", "proj", null);
         when(memoryService.storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any()))
+                any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.AlreadyApplied(existing));
 
         var call = new AccumulatedToolCall(
@@ -279,7 +286,7 @@ class RememberToolHandlerTest {
     void executeReturnsFailureWhenUnauthorizedForProject() {
         when(memoryService.storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any()))
+                any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.Unauthorized("no access to project"));
 
         var call = new AccumulatedToolCall(
@@ -297,7 +304,7 @@ class RememberToolHandlerTest {
     void executeReturnsQuotaExceededWhenFull() {
         when(memoryService.storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any()))
+                any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
@@ -309,5 +316,99 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("500/500");
+    }
+
+    // ── Provenance & grounding tests ────────────────────────────────────
+
+    @Test
+    void executeWithPreparedMessageId_setsUserOriginAndSourceReference() {
+        var contextWithMsg = context.withPreparedUserMessageId("msg-42");
+        when(groundingService.verifySource("msg-42", "tenant", "user", "conv"))
+                .thenReturn(GroundingResult.valid("msg-42"));
+
+        UserFact stored = new UserFact(
+                "tenant", "user", "I like Java", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFactV2(
+                eq("tenant"), eq("user"), eq("I like Java"),
+                eq("preference"), eq("conv"), eq("proj"), isNull(),
+                eq(OriginAuthor.USER), eq(ExtractionMethod.TOOL_EXTRACTION),
+                eq("msg:msg-42"), eq("msg-42"), eq("conv")))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(
+                0, "c20", "remember",
+                "{\"fact\":\"I like Java\",\"category\":\"preference\"}");
+
+        ToolCallResult result = handler.execute(call, contextWithMsg).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        verify(memoryService).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                eq(OriginAuthor.USER), any(), eq("msg:msg-42"),
+                eq("msg-42"), eq("conv"));
+    }
+
+    @Test
+    void executeWithoutPreparedMessageId_keepsAssistantOrigin() {
+        // Default context has no preparedUserMessageId (null).
+        // Grounding returns SKIPPED → sourceMessageId is null → origin stays ASSISTANT.
+        UserFact stored = new UserFact(
+                "tenant", "user", "I like Python", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                eq(OriginAuthor.ASSISTANT), any(), isNull(), isNull(), isNull()))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(
+                0, "c21", "remember",
+                "{\"fact\":\"I like Python\",\"category\":\"preference\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        verify(memoryService).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                eq(OriginAuthor.ASSISTANT), any(), isNull(), isNull(), isNull());
+    }
+
+    @Test
+    void executeWithFailedGrounding_returnsFailure() {
+        var contextWithMsg = context.withPreparedUserMessageId("bad-msg");
+        when(groundingService.verifySource("bad-msg", "tenant", "user", "conv"))
+                .thenReturn(GroundingResult.failed("source message not found"));
+
+        var call = new AccumulatedToolCall(
+                0, "c22", "remember",
+                "{\"fact\":\"I like Java\"}");
+
+        ToolCallResult result = handler.execute(call, contextWithMsg).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("Cannot ground fact")
+                .contains("source message not found");
+        verify(memoryService, never()).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void executeWithResurrectionBlocked_returnsBlockedStatus() {
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.ResurrectionBlocked("fact-old"));
+
+        var call = new AccumulatedToolCall(
+                0, "c23", "remember",
+                "{\"fact\":\"forgotten fact\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"status\":\"resurrection_blocked\"");
     }
 }

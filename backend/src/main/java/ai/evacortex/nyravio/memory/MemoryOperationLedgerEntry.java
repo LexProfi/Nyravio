@@ -1,0 +1,94 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.memory;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import java.time.Instant;
+
+/**
+ * Persistent record of a domain-level memory operation for idempotency.
+ *
+ * <p>The {@link #id} is a SHA-256 hash of the operation identity key
+ * (tenant, user, command type, source message, content hash, scope).
+ * Primary key uniqueness enforces at-most-once semantics at the domain level,
+ * independent of the execution-level {@code ToolExecutionLedger}.</p>
+ */
+@Entity
+@Table(name = "memory_operation_ledger")
+public class MemoryOperationLedgerEntry {
+
+    @Id
+    @Column(nullable = false, length = 64)
+    private String id;
+
+    @Column(name = "tenant_id", nullable = false, length = 128)
+    private String tenantId;
+
+    @Column(name = "user_id", nullable = false, length = 255)
+    private String userId;
+
+    @Column(name = "command_type", nullable = false, length = 16)
+    private String commandType;
+
+    @Column(name = "source_message_id", nullable = false, length = 255)
+    private String sourceMessageId;
+
+    @Column(name = "content_hash", nullable = false, length = 64)
+    private String contentHash;
+
+    @Column(name = "scope_key", nullable = false, length = 255)
+    private String scopeKey;
+
+    @Column(nullable = false, length = 32)
+    private String outcome;
+
+    @Column(name = "result_fact_id", length = 255)
+    private String resultFactId;
+
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    protected MemoryOperationLedgerEntry() {}
+
+    public MemoryOperationLedgerEntry(String id, String tenantId, String userId,
+                                       String commandType, String sourceMessageId,
+                                       String contentHash, String scopeKey,
+                                       String outcome, String resultFactId) {
+        this.id = id;
+        this.tenantId = tenantId;
+        this.userId = userId;
+        this.commandType = commandType;
+        this.sourceMessageId = sourceMessageId;
+        this.contentHash = contentHash;
+        this.scopeKey = scopeKey;
+        this.outcome = outcome;
+        this.resultFactId = resultFactId;
+        this.createdAt = Instant.now();
+    }
+
+    public String getId() { return id; }
+    public String getTenantId() { return tenantId; }
+    public String getUserId() { return userId; }
+    public String getCommandType() { return commandType; }
+    public String getSourceMessageId() { return sourceMessageId; }
+    public String getContentHash() { return contentHash; }
+    public String getScopeKey() { return scopeKey; }
+    public String getOutcome() { return outcome; }
+    public String getResultFactId() { return resultFactId; }
+    public Instant getCreatedAt() { return createdAt; }
+}

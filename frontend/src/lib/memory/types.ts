@@ -22,6 +22,8 @@ export interface MemoryFact {
 	projectId: string | null;
 	confidence: number | null;
 	accessCount: number;
+	sourceMessageId: string | null;
+	sourceConversationId: string | null;
 	lastAccessedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
@@ -54,6 +56,8 @@ export interface MemoryExportEntry {
 	source: string;
 	projectId: string | null;
 	conversationId: string | null;
+	sourceMessageId: string | null;
+	sourceConversationId: string | null;
 	createdAt: string;
 	lastAccessedAt: string | null;
 }

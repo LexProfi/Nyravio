@@ -30,6 +30,8 @@ public record MemoryFactResponse(
         String originAuthor,
         String extractionMethod,
         String lastModifiedBy,
+        String sourceMessageId,
+        String sourceConversationId,
         Instant lastAccessedAt,
         Instant createdAt,
         Instant updatedAt
@@ -49,6 +51,8 @@ public record MemoryFactResponse(
                 fact.getOriginAuthor(),
                 fact.getExtractionMethod(),
                 fact.getLastModifiedBy(),
+                fact.getSourceMessageId(),
+                fact.getSourceConversationId(),
                 fact.getLastAccessedAt(),
                 fact.getCreatedAt(),
                 fact.getUpdatedAt());
