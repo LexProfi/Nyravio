@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
@@ -2007,6 +2008,370 @@ class PersonalMemoryServiceTest {
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             verify(operationLedger, never()).findPriorOutcome(any());
+        }
+    }
+
+    @Nested
+    class FailClosedNullChecks {
+
+        @Test
+        void storeFactV2RejectsNullTenantId() {
+            assertThatThrownBy(() -> service.storeFactV2(
+                    null, USER, "fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT,
+                    null, null, null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("tenantId");
+        }
+
+        @Test
+        void storeFactV2RejectsNullUserId() {
+            assertThatThrownBy(() -> service.storeFactV2(
+                    TENANT, null, "fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT,
+                    null, null, null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("userId");
+        }
+
+        @Test
+        void storeFactCommandRejectsNullCommand() {
+            assertThatThrownBy(() -> service.storeFact((StoreFactCommand) null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("command");
+        }
+
+        @Test
+        void forgetByDescriptionV2RejectsNullTenantId() {
+            assertThatThrownBy(() -> service.forgetByDescriptionV2(
+                    null, USER, null, "some desc"))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("tenantId");
+        }
+
+        @Test
+        void forgetByDescriptionV2RejectsNullUserId() {
+            assertThatThrownBy(() -> service.forgetByDescriptionV2(
+                    TENANT, null, null, "some desc"))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("userId");
+        }
+
+        @Test
+        void forgetByIdV2RejectsNullTenantId() {
+            assertThatThrownBy(() -> service.forgetByIdV2(
+                    null, USER, "fact-1", null, ActorType.USER))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("tenantId");
+        }
+
+        @Test
+        void forgetByIdV2RejectsNullUserId() {
+            assertThatThrownBy(() -> service.forgetByIdV2(
+                    TENANT, null, "fact-1", null, ActorType.USER))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("userId");
+        }
+
+        @Test
+        void updateFactV2RejectsNullTenantId() {
+            assertThatThrownBy(() -> service.updateFactV2(
+                    null, USER, "fact-1", "content", null,
+                    null, ActorType.USER))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("tenantId");
+        }
+
+        @Test
+        void updateFactV2RejectsNullUserId() {
+            assertThatThrownBy(() -> service.updateFactV2(
+                    TENANT, null, "fact-1", "content", null,
+                    null, ActorType.USER))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("userId");
+        }
+
+        @Test
+        void batchForgetRejectsNullTenantId() {
+            assertThatThrownBy(() -> service.batchForget(
+                    null, USER, List.of("f1")))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("tenantId");
+        }
+
+        @Test
+        void batchForgetRejectsNullUserId() {
+            assertThatThrownBy(() -> service.batchForget(
+                    TENANT, null, List.of("f1")))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("userId");
+        }
+
+        @Test
+        void importFactsRejectsNullTenantId() {
+            MemoryImportRequest req = new MemoryImportRequest(1, TENANT, List.of());
+            assertThatThrownBy(() -> service.importFacts(null, USER, req))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("tenantId");
+        }
+
+        @Test
+        void importFactsRejectsNullUserId() {
+            MemoryImportRequest req = new MemoryImportRequest(1, TENANT, List.of());
+            assertThatThrownBy(() -> service.importFacts(TENANT, null, req))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("userId");
+        }
+    }
+
+    @Nested
+    class ActorTypeConstraints {
+
+        @Test
+        void forgetByIdV2RejectsSystemActor() {
+            assertThatThrownBy(() -> service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.SYSTEM))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("USER or ASSISTANT");
+        }
+
+        @Test
+        void forgetByIdV2RejectsImportActor() {
+            assertThatThrownBy(() -> service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.IMPORT))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("USER or ASSISTANT");
+        }
+
+        @Test
+        void forgetByIdV2RejectsUnknownActor() {
+            assertThatThrownBy(() -> service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.UNKNOWN))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("USER or ASSISTANT");
+        }
+
+        @Test
+        void forgetByIdV2RejectsNullActor() {
+            assertThatThrownBy(() -> service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("actor");
+        }
+
+        @Test
+        void forgetByIdV2AcceptsUserActor() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("f1", TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "f1", null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        }
+
+        @Test
+        void forgetByIdV2AcceptsAssistantActor() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("f1", TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "f1", null, ActorType.ASSISTANT);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        }
+
+        @Test
+        void updateFactV2RejectsSystemActor() {
+            assertThatThrownBy(() -> service.updateFactV2(
+                    TENANT, USER, "fact-1", "new content", null,
+                    null, ActorType.SYSTEM))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("USER or ASSISTANT");
+        }
+
+        @Test
+        void updateFactV2RejectsImportActor() {
+            assertThatThrownBy(() -> service.updateFactV2(
+                    TENANT, USER, "fact-1", "new content", null,
+                    null, ActorType.IMPORT))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("USER or ASSISTANT");
+        }
+
+        @Test
+        void updateFactV2RejectsNullActor() {
+            assertThatThrownBy(() -> service.updateFactV2(
+                    TENANT, USER, "fact-1", "new content", null,
+                    null, null))
+                    .isInstanceOf(NullPointerException.class)
+                    .hasMessageContaining("actor");
+        }
+    }
+
+    @Nested
+    class ForgetByDescriptionProjectAccess {
+
+        @Test
+        void rejectsInaccessibleProject() {
+            when(projectAccessPolicy.canAccess(TENANT, USER, "secret-proj"))
+                    .thenReturn(false);
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, "secret-proj", "some fact");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
+            var u = (MemoryOperationResult.Unauthorized) result;
+            assertThat(u.reason()).contains("project");
+        }
+
+        @Test
+        void allowsNullProject() {
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of());
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "query");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
+        }
+
+        @Test
+        void allowsAccessibleProject() {
+            when(projectAccessPolicy.canAccess(TENANT, USER, PROJECT_A))
+                    .thenReturn(true);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of());
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
+                    .thenReturn(List.of());
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, PROJECT_A, "query");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
+        }
+    }
+
+    @Nested
+    class SourceBasedResurrection {
+
+        @Test
+        void blocksParaphraseFromSameSourceMessage() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsForgottenWithSourceMessageId(
+                    TENANT, USER, "msg-forgotten"))
+                    .thenReturn(true);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-src", TENANT, USER, "REMEMBER", "msg-forgotten",
+                    "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-forgotten",
+                    "rephrased content", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.empty());
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "rephrased content", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
+                    null, "msg-forgotten", null);
+
+            assertThat(result)
+                    .isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
+            verify(repository, never()).save(any(UserFact.class));
+        }
+
+        @Test
+        void allowsDifferentSourceMessageAfterForget() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsForgottenWithSourceMessageId(
+                    TENANT, USER, "msg-new"))
+                    .thenReturn(false);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-new", TENANT, USER, "REMEMBER", "msg-new",
+                    "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-new",
+                    "new content", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.empty());
+            when(operationLedger.recordOutcome(any(), any(), any()))
+                    .thenReturn(new MemoryOperationLedger.PriorOutcome(
+                            "STORED", "new-id", java.time.Instant.now()));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "new content", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
+                    null, "msg-new", null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+        }
+
+        @Test
+        void sourceResurrectionNotCheckedWithoutSourceMessageId() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "some fact", "general",
+                    null, null, null,
+                    OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION,
+                    null, null, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+            verify(repository, never()).existsForgottenWithSourceMessageId(
+                    any(), any(), any());
+        }
+
+        @Test
+        void sourceResurrectionRecordsLedgerOutcome() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsForgottenWithSourceMessageId(
+                    TENANT, USER, "msg-block"))
+                    .thenReturn(true);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-block", TENANT, USER, "REMEMBER", "msg-block",
+                    "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-block",
+                    "blocked fact", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.empty());
+
+            service.storeFactV2(
+                    TENANT, USER, "blocked fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
+                    null, "msg-block", null);
+
+            verify(operationLedger).recordOutcome(opId, "RESURRECTION_BLOCKED", null);
         }
     }
 }

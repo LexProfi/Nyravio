@@ -28,6 +28,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -89,10 +90,13 @@ public class PersonalMemoryService {
         this.operationLedger = operationLedger;
     }
 
+    @Deprecated
     @Transactional
     public UserFact storeFact(String tenantId, String userId, String content,
                               String category, String conversationId,
                               String projectId, Double confidence) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
         OriginAuthor origin = conversationId != null
                 ? OriginAuthor.ASSISTANT : OriginAuthor.USER;
         ExtractionMethod method = conversationId != null
@@ -106,6 +110,7 @@ public class PersonalMemoryService {
 
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command) {
+        Objects.requireNonNull(command, "command");
         return storeFactV2(
                 command.tenantId(), command.userId(), command.content(),
                 command.category(), command.conversationId(), command.projectId(),
@@ -122,6 +127,8 @@ public class PersonalMemoryService {
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
 
         if (content == null || content.isBlank()) {
             return new MemoryOperationResult.InvalidInput("content", "must not be blank");
@@ -186,6 +193,15 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.AlreadyApplied(null);
         }
 
+        if (sourceMessageId != null
+                && repository.existsForgottenWithSourceMessageId(
+                        tenantId, userId, sourceMessageId)) {
+            if (opId != null) {
+                operationLedger.recordOutcome(opId, "RESURRECTION_BLOCKED", null);
+            }
+            return new MemoryOperationResult.ResurrectionBlocked(null);
+        }
+
         UserFact fact = new UserFact(
                 tenantId, userId, content, norm.category(),
                 conversationId, projectId, confidence);
@@ -224,9 +240,12 @@ public class PersonalMemoryService {
         return new MemoryOperationResult.Stored(fact);
     }
 
+    @Deprecated
     @Transactional
     public int forgetByDescription(String tenantId, String userId,
                                    String projectId, String description) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
         MemoryOperationResult result = forgetByDescriptionV2(
                 tenantId, userId, projectId, description);
         if (result instanceof MemoryOperationResult.Forgotten f) {
@@ -239,6 +258,13 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByDescriptionV2(
             String tenantId, String userId,
             String projectId, String description) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+
+        if (projectId != null && !projectId.isBlank()
+                && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return new MemoryOperationResult.Unauthorized("no access to project");
+        }
 
         List<UserFact> matches = findMatchesByDescription(
                 tenantId, userId, projectId, description);
@@ -334,8 +360,11 @@ public class PersonalMemoryService {
         return matches;
     }
 
+    @Deprecated
     @Transactional
     public boolean forgetById(String tenantId, String userId, String factId) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
         MemoryOperationResult result = forgetByIdV2(
                 tenantId, userId, factId, null, ActorType.USER);
         return result instanceof MemoryOperationResult.Forgotten;
@@ -345,6 +374,13 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByIdV2(
             String tenantId, String userId, String factId,
             Long expectedVersion, ActorType actor) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(actor, "actor");
+        if (actor != ActorType.USER && actor != ActorType.ASSISTANT) {
+            throw new IllegalArgumentException(
+                    "Forget actor must be USER or ASSISTANT, got: " + actor);
+        }
 
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
@@ -465,9 +501,12 @@ public class PersonalMemoryService {
                 tenantId, userId, pageable);
     }
 
+    @Deprecated
     @Transactional
     public UserFact updateFact(String tenantId, String userId, String factId,
                                String content, String category) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
         MemoryOperationResult result = updateFactV2(
                 tenantId, userId, factId, content, category,
                 null, ActorType.USER);
@@ -483,6 +522,13 @@ public class PersonalMemoryService {
             String tenantId, String userId, String factId,
             String content, String category,
             Long expectedVersion, ActorType actor) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+        Objects.requireNonNull(actor, "actor");
+        if (actor != ActorType.USER && actor != ActorType.ASSISTANT) {
+            throw new IllegalArgumentException(
+                    "Update actor must be USER or ASSISTANT, got: " + actor);
+        }
 
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
@@ -588,6 +634,8 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult.ImportResult importFacts(String tenantId, String userId,
                                                           MemoryImportRequest request) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
         int totalInFile = request.facts() != null ? request.facts().size() : 0;
         int fmtVersion = request.version();
 
@@ -744,6 +792,8 @@ public class PersonalMemoryService {
 
     @Transactional
     public int batchForget(String tenantId, String userId, List<String> factIds) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
         if (factIds == null || factIds.isEmpty()) {
             return 0;
         }

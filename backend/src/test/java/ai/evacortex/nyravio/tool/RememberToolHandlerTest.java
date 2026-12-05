@@ -479,4 +479,132 @@ class RememberToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"resurrection_blocked\"");
     }
+
+    // ── Mandatory grounding scenarios (§3.3a structural grounding) ──────
+
+    private void assertGroundingScenario(String fact, String sourceMessageId,
+                                          OriginAuthor expectedOrigin) {
+        ToolDispatchContext ctx = sourceMessageId != null
+                ? context.withPreparedUserMessageId(sourceMessageId) : context;
+        if (sourceMessageId != null) {
+            when(groundingService.verifySource(
+                    sourceMessageId, "tenant", "user", "conv", fact))
+                    .thenReturn(GroundingResult.validWithRelevance(sourceMessageId, 0.5f));
+        } else {
+            when(groundingService.verifySource(isNull(), any(), any(), any(), any()))
+                    .thenReturn(GroundingResult.SKIPPED);
+        }
+
+        UserFact stored = new UserFact("tenant", "user", fact, "general",
+                "conv", "proj", null);
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(0, "g-test", "remember",
+                "{\"fact\":\"" + fact.replace("\"", "\\\"") + "\"}");
+        handler.execute(call, ctx).join();
+
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(expectedOrigin);
+
+        org.mockito.Mockito.reset(memoryService);
+        org.mockito.Mockito.reset(groundingService);
+        when(groundingService.verifySource(any(), any(), any(), any(), any()))
+                .thenReturn(GroundingResult.SKIPPED);
+    }
+
+    @Test
+    void grounding_directAssertion_userOrigin() {
+        assertGroundingScenario(
+                "I prefer dark mode", "msg-g1", OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_correctParaphrase_userOrigin() {
+        assertGroundingScenario(
+                "User prefers dark mode", "msg-g2", OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_negationInversion_userOriginByStructure() {
+        assertGroundingScenario(
+                "User does not like bright themes", "msg-g3", OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_hypothetical_userOriginByStructure() {
+        assertGroundingScenario(
+                "If the user were on macOS they would use iTerm", "msg-g4",
+                OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_conditional_userOriginByStructure() {
+        assertGroundingScenario(
+                "When tired user prefers simple UIs", "msg-g5",
+                OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_intentVsFact_userOriginByStructure() {
+        assertGroundingScenario(
+                "User wants to learn Rust", "msg-g6", OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_pastVsCurrent_userOriginByStructure() {
+        assertGroundingScenario(
+                "User used to like Python but now prefers Go", "msg-g7",
+                OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_relativeVsUser_userOriginByStructure() {
+        assertGroundingScenario(
+                "User's colleague prefers Java", "msg-g8", OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_quotedThirdParty_userOriginByStructure() {
+        assertGroundingScenario(
+                "User's boss recommended learning Kubernetes", "msg-g9",
+                OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_questionVsStatement_userOriginByStructure() {
+        assertGroundingScenario(
+                "User asked about Java performance", "msg-g10",
+                OriginAuthor.USER);
+    }
+
+    @Test
+    void grounding_absentFromSource_assistantOrigin() {
+        assertGroundingScenario(
+                "User is experienced with microservices", null,
+                OriginAuthor.ASSISTANT);
+    }
+
+    @Test
+    void grounding_assistantGenerated_assistantOrigin() {
+        assertGroundingScenario(
+                "Based on code review user follows clean architecture",
+                null, OriginAuthor.ASSISTANT);
+    }
+
+    @Test
+    void grounding_toolResultDerived_assistantOrigin() {
+        assertGroundingScenario(
+                "Project uses PostgreSQL 16 based on docker-compose",
+                null, OriginAuthor.ASSISTANT);
+    }
+
+    @Test
+    void grounding_multilingual_userOriginByStructure() {
+        assertGroundingScenario(
+                "Пользователь предпочитает тёмную тему", "msg-g14",
+                OriginAuthor.USER);
+    }
 }
