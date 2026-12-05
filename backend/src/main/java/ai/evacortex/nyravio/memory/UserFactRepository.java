@@ -133,10 +133,12 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
 
     @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "
             + "AND f.userId = :userId AND f.forgotten = true "
+            + "AND ((:projectId IS NULL AND f.projectId IS NULL) OR f.projectId = :projectId) "
             + "AND LOWER(f.content) = :contentLower")
     boolean existsForgottenWithContent(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
+            @Param("projectId") String projectId,
             @Param("contentLower") String contentLower);
 
     @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "

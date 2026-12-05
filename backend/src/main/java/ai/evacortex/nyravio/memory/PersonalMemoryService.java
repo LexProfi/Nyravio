@@ -591,12 +591,6 @@ public class PersonalMemoryService {
         int totalInFile = request.facts() != null ? request.facts().size() : 0;
         int fmtVersion = request.version();
 
-        if (request.facts() == null || request.facts().isEmpty()) {
-            return new MemoryOperationResult.ImportResult(buildImportSummary(
-                    totalInFile, fmtVersion, 0, 0, 0, 0, 0, 0,
-                    "No facts to import."));
-        }
-
         if (fmtVersion != 1 && fmtVersion != 2) {
             return new MemoryOperationResult.ImportResult(buildImportSummary(
                     totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
@@ -616,6 +610,12 @@ public class PersonalMemoryService {
                             + "Import is not permitted."));
         }
 
+        if (request.facts() == null || request.facts().isEmpty()) {
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    totalInFile, fmtVersion, 0, 0, 0, 0, 0, 0,
+                    "No facts to import."));
+        }
+
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         int maxFacts = resolveMaxFacts(tenantId);
@@ -630,20 +630,21 @@ public class PersonalMemoryService {
         int skippedValidation = 0;
 
         for (MemoryImportEntry entry : request.facts()) {
-            if (entry.content() == null || entry.content().isBlank()
+            if (entry == null || entry.content() == null || entry.content().isBlank()
                     || entry.content().length() > MAX_CONTENT_LENGTH) {
                 skippedValidation++;
-                continue;
-            }
-
-            if (activeCount >= maxFacts) {
-                skippedQuotaExceeded++;
                 continue;
             }
 
             String normalizedContent = entry.content().strip().toLowerCase(Locale.ROOT);
             String projectId = entry.projectId() != null && !entry.projectId().isBlank()
                     ? entry.projectId() : null;
+
+            if (projectId != null
+                    && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+                skippedProjectDenied++;
+                continue;
+            }
 
             String scopeKey = (projectId != null ? projectId : "") + ":" + normalizedContent;
             if (!batchSeen.add(scopeKey)) {
@@ -664,20 +665,19 @@ public class PersonalMemoryService {
                 continue;
             }
 
-            if (repository.existsForgottenWithContent(tenantId, userId, normalizedContent)) {
+            if (repository.existsForgottenWithContent(tenantId, userId, projectId, normalizedContent)) {
                 skippedResurrection++;
                 continue;
             }
 
-            if (correctionRepository.existsSupersededContentOnForgottenFact(
-                    tenantId, userId, normalizedContent)) {
+            if (correctionRepository.existsSupersededContentInScope(
+                    tenantId, userId, projectId, normalizedContent)) {
                 skippedResurrection++;
                 continue;
             }
 
-            if (projectId != null
-                    && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
-                skippedProjectDenied++;
+            if (activeCount >= maxFacts) {
+                skippedQuotaExceeded++;
                 continue;
             }
 

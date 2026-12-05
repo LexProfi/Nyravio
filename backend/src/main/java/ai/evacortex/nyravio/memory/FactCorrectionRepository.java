@@ -33,9 +33,12 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
             + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
             + "AND LOWER(c.originalContent) = :contentLower "
             + "AND EXISTS (SELECT 1 FROM UserFact f "
-            + "WHERE f.id = c.originalFactId AND f.forgotten = true)")
-    boolean existsSupersededContentOnForgottenFact(
+            + "WHERE f.id = c.originalFactId AND f.tenantId = c.tenantId "
+            + "AND f.userId = c.userId "
+            + "AND ((:projectId IS NULL AND f.projectId IS NULL) OR f.projectId = :projectId))")
+    boolean existsSupersededContentInScope(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
+            @Param("projectId") String projectId,
             @Param("contentLower") String contentLower);
 }

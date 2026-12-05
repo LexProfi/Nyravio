@@ -945,7 +945,7 @@ class PersonalMemoryServiceTest {
     void importDoesNotResurrectForgottenFacts() {
         when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                 .thenReturn(0L);
-        when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any()))
+        when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), org.mockito.ArgumentMatchers.isNull(), any()))
                 .thenReturn(true);
 
         MemoryImportRequest importReq = new MemoryImportRequest(
@@ -971,11 +971,11 @@ class PersonalMemoryServiceTest {
                 .thenReturn(0L);
         // The forgotten fact has the CORRECTED content "Живу в Нячанге",
         // so direct content match against "живу в ханое" returns false.
-        when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any()))
+        when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), org.mockito.ArgumentMatchers.isNull(), any()))
                 .thenReturn(false);
         // But the correction record links originalContent="Живу в Ханое" to a forgotten fact.
-        when(correctionRepository.existsSupersededContentOnForgottenFact(
-                eq(TENANT), eq(USER), eq("живу в ханое")))
+        when(correctionRepository.existsSupersededContentInScope(
+                eq(TENANT), eq(USER), org.mockito.ArgumentMatchers.isNull(), eq("живу в ханое")))
                 .thenReturn(true);
 
         MemoryImportRequest req = new MemoryImportRequest(
@@ -990,6 +990,16 @@ class PersonalMemoryServiceTest {
         assertThat(resp.imported()).isEqualTo(0);
         assertThat(resp.skipped()).isEqualTo(1);
         assertThat(resp.skippedResurrection()).isEqualTo(1);
+        verify(repository, never()).save(any(UserFact.class));
+    }
+
+    @Test
+    void importRejectsNullEntryWithoutAbortingBatch() {
+        MemoryImportRequest request = new MemoryImportRequest(
+                2, TENANT, java.util.Collections.singletonList(null));
+        MemoryImportResponse result = service.importFacts(TENANT, USER, request).summary();
+        assertThat(result.imported()).isZero();
+        assertThat(result.skippedValidation()).isEqualTo(1);
         verify(repository, never()).save(any(UserFact.class));
     }
 
@@ -1067,15 +1077,9 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), eq("forgotten content")))
                 .thenReturn(false);
         when(repository.existsForgottenWithContent(
-                eq(TENANT), eq(USER), eq("forgotten content")))
+                eq(TENANT), eq(USER), org.mockito.ArgumentMatchers.isNull(), eq("forgotten content")))
                 .thenReturn(true);
         // Third entry: project denied
-        when(repository.existsActiveProjectWithContent(
-                eq(TENANT), eq(USER), eq("denied-proj"), eq("denied content")))
-                .thenReturn(false);
-        when(repository.existsForgottenWithContent(
-                eq(TENANT), eq(USER), eq("denied content")))
-                .thenReturn(false);
         when(projectAccessPolicy.canAccess(eq(TENANT), eq(USER), eq("denied-proj")))
                 .thenReturn(false);
 
