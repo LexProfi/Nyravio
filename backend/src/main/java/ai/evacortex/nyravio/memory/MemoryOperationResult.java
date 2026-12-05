@@ -72,7 +72,7 @@ public sealed interface MemoryOperationResult {
     record ResurrectionBlocked(String originalFactId)
             implements MemoryOperationResult {}
 
-    /** Aggregated result for a bulk import operation. */
-    record ImportResult(int imported, int skipped, int failed, String message)
+    /** Aggregated result for a bulk import operation (spec §3.14). */
+    record ImportResult(MemoryImportResponse summary)
             implements MemoryOperationResult {}
 }

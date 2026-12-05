@@ -190,9 +190,9 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        MemoryImportResponse result = memoryService.importFacts(
+        MemoryOperationResult.ImportResult result = memoryService.importFacts(
                 claims.tenantId(), claims.subject(), body);
-        return ResponseEntity.ok(result);
+        return ResponseEntity.ok(result.summary());
     }
 
     @GetMapping("/corrections")

@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.memory.MemoryImportResponse;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -136,12 +137,14 @@ class MemoryOperationResultTest {
     }
 
     @Test
-    void importResultCarriesCounts() {
-        var result = new MemoryOperationResult.ImportResult(10, 2, 1, "done");
+    void importResultCarriesSummary() {
+        var summary = new MemoryImportResponse(
+                12, 10, 2, 1, 0, 0, 1, 0, 2, "done");
+        var result = new MemoryOperationResult.ImportResult(summary);
 
-        assertThat(result.imported()).isEqualTo(10);
-        assertThat(result.skipped()).isEqualTo(2);
-        assertThat(result.failed()).isEqualTo(1);
-        assertThat(result.message()).isEqualTo("done");
+        assertThat(result.summary().imported()).isEqualTo(10);
+        assertThat(result.summary().skipped()).isEqualTo(2);
+        assertThat(result.summary().totalInFile()).isEqualTo(12);
+        assertThat(result.summary().message()).isEqualTo("done");
     }
 }

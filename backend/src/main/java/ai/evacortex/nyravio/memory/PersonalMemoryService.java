@@ -580,31 +580,42 @@ public class PersonalMemoryService {
         return new MemoryExportResponse(2, tenantId, Instant.now(), entries.size(), entries);
     }
 
+    /**
+     * Imports facts per spec §3.14. Returns domain result; the controller
+     * translates to HTTP response.
+     */
     @Transactional
-    public MemoryImportResponse importFacts(String tenantId, String userId,
-                                             MemoryImportRequest request) {
-        int totalEntries = request.facts() != null ? request.facts().size() : 0;
+    public MemoryOperationResult.ImportResult importFacts(String tenantId, String userId,
+                                                          MemoryImportRequest request) {
+        int totalInFile = request.facts() != null ? request.facts().size() : 0;
+        int fmtVersion = request.version();
 
         if (request.facts() == null || request.facts().isEmpty()) {
-            return new MemoryImportResponse(0, 0, 0, 0, 0, 0, "No facts to import.");
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    totalInFile, fmtVersion, 0, 0, 0, 0, 0, 0,
+                    "No facts to import."));
         }
 
-        // Version validation: accept v1 and v2, reject unknown.
-        int version = request.version();
-        if (version != 1 && version != 2) {
-            return new MemoryImportResponse(0, 0, totalEntries, 0, 0, 0,
-                    "Unsupported import version: " + version + ". Supported: 1, 2.");
+        // Version validation: accept v1 and v2, reject unknown (§3.14.1).
+        if (fmtVersion != 1 && fmtVersion != 2) {
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
+                    "Unsupported import version: " + fmtVersion + ". Supported: 1, 2."));
         }
 
-        if (totalEntries > MAX_IMPORT_SIZE) {
-            return new MemoryImportResponse(0, 0, totalEntries, 0, 0, 0,
-                    "Import exceeds maximum of " + MAX_IMPORT_SIZE + " facts.");
+        // Maximum import size (§3.14.7).
+        if (totalInFile > MAX_IMPORT_SIZE) {
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
+                    "Import exceeds maximum of " + MAX_IMPORT_SIZE + " facts."));
         }
 
-        // Cross-tenant check
+        // Cross-tenant check.
         if (request.tenantId() != null && !request.tenantId().equals(tenantId)) {
-            return new MemoryImportResponse(0, 0, totalEntries, 0, 0, 0,
-                    "These memories were exported from a different organization. Import is not permitted.");
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
+                    "These memories were exported from a different organization. "
+                            + "Import is not permitted."));
         }
 
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
@@ -615,21 +626,23 @@ public class PersonalMemoryService {
         Set<String> batchSeen = new HashSet<>();
 
         int imported = 0;
-        int failed = 0;
         int skippedDuplicate = 0;
         int skippedResurrection = 0;
         int skippedProjectDenied = 0;
+        int skippedQuotaExceeded = 0;
+        int skippedValidation = 0;
 
         for (MemoryImportEntry entry : request.facts()) {
-            if (activeCount >= maxFacts) {
-                failed += totalEntries - imported - skippedDuplicate
-                        - skippedResurrection - skippedProjectDenied - failed;
-                break;
-            }
-
+            // Per-fact validation (§3.14.2).
             if (entry.content() == null || entry.content().isBlank()
                     || entry.content().length() > MAX_CONTENT_LENGTH) {
-                failed++;
+                skippedValidation++;
+                continue;
+            }
+
+            // Quota enforcement (§3.14.6): skip remaining with reason "quota exceeded".
+            if (activeCount >= maxFacts) {
+                skippedQuotaExceeded++;
                 continue;
             }
 
@@ -644,7 +657,7 @@ public class PersonalMemoryService {
                 continue;
             }
 
-            // Scope-aware dedup against existing DB facts.
+            // Scope-aware dedup against existing DB facts (§3.14.4).
             boolean isDuplicate;
             if (projectId == null) {
                 isDuplicate = repository.existsActiveGlobalWithContent(
@@ -664,7 +677,7 @@ public class PersonalMemoryService {
                 continue;
             }
 
-            // Project access check.
+            // Scope resolution (§3.14.3): project access check.
             if (projectId != null
                     && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
                 skippedProjectDenied++;
@@ -677,8 +690,8 @@ public class PersonalMemoryService {
                     norm.category(),
                     null, projectId, null);
 
-            // Trust boundary: origin_author is always "unknown" for imported facts.
-            // The claimed value from the payload is stored in metadata for audit trail.
+            // Authority handling (§3.14.5): origin_author is always "unknown".
+            // The claimed value from the payload is stored in metadata for audit.
             fact.setOriginAuthor(OriginAuthor.UNKNOWN.toStorageValue());
             fact.setLastModifiedBy(ActorType.IMPORT.toStorageValue());
             fact.setExtractionMethod(ExtractionMethod.IMPORT.toStorageValue());
@@ -691,14 +704,14 @@ public class PersonalMemoryService {
                 String meta = fact.getMetadata();
                 String claimedJson = "{\"claimed_origin_author\":\""
                         + entry.originAuthor().replace("\"", "\\\"") + "\"}";
-                fact.setMetadata(meta != null ? meta : claimedJson);
-                if (meta != null) {
-                    // Merge: replace closing brace with comma + claimed field.
-                    fact.setMetadata(meta.endsWith("}")
-                            ? meta.substring(0, meta.length() - 1)
-                                + ",\"claimed_origin_author\":\""
-                                + entry.originAuthor().replace("\"", "\\\"") + "\"}"
-                            : claimedJson);
+                if (meta == null) {
+                    fact.setMetadata(claimedJson);
+                } else if (meta.endsWith("}")) {
+                    fact.setMetadata(meta.substring(0, meta.length() - 1)
+                            + ",\"claimed_origin_author\":\""
+                            + entry.originAuthor().replace("\"", "\\\"") + "\"}");
+                } else {
+                    fact.setMetadata(claimedJson);
                 }
             }
 
@@ -707,16 +720,19 @@ public class PersonalMemoryService {
             imported++;
         }
 
-        int skipped = skippedDuplicate + skippedResurrection + skippedProjectDenied;
+        int skipped = skippedDuplicate + skippedResurrection + skippedProjectDenied
+                + skippedQuotaExceeded + skippedValidation;
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.IMPORTED, AuditResourceType.USER_FACT)
                         .actorId(userId)
                         .build());
 
-        return new MemoryImportResponse(imported, skipped, failed,
+        return new MemoryOperationResult.ImportResult(buildImportSummary(
+                totalInFile, fmtVersion, imported,
                 skippedDuplicate, skippedResurrection, skippedProjectDenied,
-                "Import complete: " + imported + " imported, " + skipped + " skipped, " + failed + " failed.");
+                skippedQuotaExceeded, skippedValidation,
+                "Import complete: " + imported + " imported, " + skipped + " skipped."));
     }
 
     @Transactional(readOnly = true)
@@ -872,6 +888,19 @@ public class PersonalMemoryService {
     // ── Helpers ──────────────────────────────────────────────────────
 
     static final int FAIL_CLOSED_QUOTA = 0;
+
+    private MemoryImportResponse buildImportSummary(
+            int totalInFile, int formatVersion, int imported,
+            int skippedDuplicate, int skippedResurrection, int skippedProjectDenied,
+            int skippedQuotaExceeded, int skippedValidation, String message) {
+        int skipped = skippedDuplicate + skippedResurrection + skippedProjectDenied
+                + skippedQuotaExceeded + skippedValidation;
+        return new MemoryImportResponse(
+                totalInFile, imported, skipped,
+                skippedDuplicate, skippedResurrection, skippedProjectDenied,
+                skippedQuotaExceeded, skippedValidation,
+                formatVersion, message);
+    }
 
     int resolveMaxFacts(String tenantId) {
         try {

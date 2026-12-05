@@ -926,7 +926,7 @@ class PersonalMemoryServiceTest {
                         null, null, 1L, 1, "assistant", "tool_extraction",
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq).summary();
 
         assertThat(resp.imported()).isEqualTo(1);
         ArgumentCaptor<UserFact> captor = ArgumentCaptor.forClass(UserFact.class);
@@ -954,7 +954,7 @@ class PersonalMemoryServiceTest {
                         null, null, 1L, 1, null, null,
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq).summary();
 
         assertThat(resp.imported()).isEqualTo(0);
         assertThat(resp.skipped()).isEqualTo(1);
@@ -971,9 +971,9 @@ class PersonalMemoryServiceTest {
                         null, null, null, null, null, null,
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
-        assertThat(resp.failed()).isEqualTo(1);
+        assertThat(resp.skippedValidation()).isEqualTo(1);
         assertThat(resp.imported()).isEqualTo(0);
         assertThat(resp.message()).contains("Unsupported import version");
     }
@@ -992,7 +992,7 @@ class PersonalMemoryServiceTest {
                         null, null, null, null, null, null,
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
         assertThat(resp.imported()).isEqualTo(1);
     }
@@ -1017,7 +1017,7 @@ class PersonalMemoryServiceTest {
                         "proj-x", null, null, null, null, null,
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
         // Project-scoped fact should still be imported despite global duplicate.
         assertThat(resp.imported()).isEqualTo(1);
@@ -1060,7 +1060,7 @@ class PersonalMemoryServiceTest {
                         "denied-proj", null, null, null, null, null,
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
         assertThat(resp.skippedDuplicate()).isEqualTo(1);
         assertThat(resp.skippedResurrection()).isEqualTo(1);
@@ -1085,7 +1085,7 @@ class PersonalMemoryServiceTest {
                         null, null, null, null, null, null,
                         null, null, null, null, null, null)));
 
-        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
         assertThat(resp.imported()).isEqualTo(1);
         assertThat(resp.skippedDuplicate()).isEqualTo(1);
@@ -1162,7 +1162,7 @@ class PersonalMemoryServiceTest {
                             "forbidden-proj", null, 1L, 1, "user", "user_direct",
                             null, null, null, null, null, null)));
 
-            MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+            MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
             assertThat(resp.imported()).isEqualTo(1);
             assertThat(resp.skippedProjectDenied()).isEqualTo(1);
@@ -1181,7 +1181,7 @@ class PersonalMemoryServiceTest {
                             null, null, 1L, 1, null, null,
                             null, null, null, null, null, null)));
 
-            MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+            MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
             assertThat(resp.imported()).isEqualTo(1);
         }
@@ -1268,7 +1268,7 @@ class PersonalMemoryServiceTest {
                     new MemoryImportEntry("e1", "some fact", "general", "ai",
                             null, null, 1L, 1, null, null, null, null,
                             null, null, null, null)));
-            service.importFacts(TENANT, USER, req);
+            service.importFacts(TENANT, USER, req).summary();
 
             verify(advisoryLockService).acquireLock("memory_quota", TENANT, USER);
         }
@@ -1296,10 +1296,10 @@ class PersonalMemoryServiceTest {
                             null, null, 1L, 1, null, null, null, null,
                             null, null, null, null)));
 
-            MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+            MemoryImportResponse resp = service.importFacts(TENANT, USER, req).summary();
 
             assertThat(resp.imported()).isEqualTo(1);
-            assertThat(resp.failed()).isEqualTo(2);
+            assertThat(resp.skippedQuotaExceeded()).isEqualTo(2);
         }
     }
 

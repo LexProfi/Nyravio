@@ -55,6 +55,11 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         return "ie-" + UUID.randomUUID().toString().substring(0, 8);
     }
 
+    private MemoryImportResponse doImport(String tenant, String user,
+                                           MemoryImportRequest req) {
+        return memoryService.importFacts(tenant, user, req).summary();
+    }
+
     // ── Export tests ────────────────────────────────────────────────────
 
     @Test
@@ -84,7 +89,6 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void exportThenImportRoundTrip() {
         String tenant = uniqueTenant();
 
-        // Store facts via normal storeFactV2 path.
         memoryService.storeFactV2(tenant, USER, "Fact one", "general",
                 null, null, null,
                 OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
@@ -95,7 +99,6 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         MemoryExportResponse export = memoryService.exportFacts(tenant, USER);
         assertThat(export.facts()).hasSize(2);
 
-        // Import to a different user within the same tenant.
         String otherUser = "other-user";
         List<MemoryImportEntry> importEntries = export.facts().stream()
                 .map(e -> new MemoryImportEntry(
@@ -106,15 +109,14 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
                         null, null, e.createdAt(), e.lastAccessedAt()))
                 .toList();
 
-        MemoryImportRequest importReq = new MemoryImportRequest(
-                2, tenant, importEntries);
-        MemoryImportResponse resp = memoryService.importFacts(tenant, otherUser, importReq);
+        MemoryImportResponse resp = doImport(tenant, otherUser,
+                new MemoryImportRequest(2, tenant, importEntries));
 
         assertThat(resp.imported()).isEqualTo(2);
         assertThat(resp.skipped()).isEqualTo(0);
-        assertThat(resp.failed()).isEqualTo(0);
+        assertThat(resp.formatVersion()).isEqualTo(2);
+        assertThat(resp.totalInFile()).isEqualTo(2);
 
-        // Verify imported facts have trust boundary applied.
         long otherUserCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                 tenant, otherUser);
         assertThat(otherUserCount).isEqualTo(2);
@@ -126,16 +128,13 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void importTrustBoundary_originAuthorOverwritten() {
         String tenant = uniqueTenant();
 
-        MemoryImportRequest req = new MemoryImportRequest(
-                2, tenant, List.of(
-                new MemoryImportEntry(null, "Claimed user fact", "general", null,
-                        null, null, null, null, "user", "user_direct",
-                        null, null, null, null, null, null)));
-
-        MemoryImportResponse resp = memoryService.importFacts(tenant, USER, req);
+        MemoryImportResponse resp = doImport(tenant, USER,
+                new MemoryImportRequest(2, tenant, List.of(
+                        new MemoryImportEntry(null, "Claimed user fact", "general", null,
+                                null, null, null, null, "user", "user_direct",
+                                null, null, null, null, null, null))));
         assertThat(resp.imported()).isEqualTo(1);
 
-        // Verify origin is "unknown", not the claimed "user".
         List<UserFact> facts = factRepository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 tenant, USER,
                 org.springframework.data.domain.PageRequest.of(0, 10)).getContent();
@@ -153,15 +152,13 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void importRejectsUnknownVersion() {
         String tenant = uniqueTenant();
 
-        MemoryImportRequest req = new MemoryImportRequest(
-                42, tenant, List.of(
-                new MemoryImportEntry(null, "some fact", "general", null,
-                        null, null, null, null, null, null,
-                        null, null, null, null, null, null)));
+        MemoryImportResponse resp = doImport(tenant, USER,
+                new MemoryImportRequest(42, tenant, List.of(
+                        new MemoryImportEntry(null, "some fact", "general", null,
+                                null, null, null, null, null, null,
+                                null, null, null, null, null, null))));
 
-        MemoryImportResponse resp = memoryService.importFacts(tenant, USER, req);
-
-        assertThat(resp.failed()).isEqualTo(1);
+        assertThat(resp.skippedValidation()).isEqualTo(1);
         assertThat(resp.imported()).isEqualTo(0);
         assertThat(resp.message()).contains("Unsupported import version");
     }
@@ -170,17 +167,13 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void importV1Format_backwardCompatible() {
         String tenant = uniqueTenant();
 
-        // v1 format includes server-internal fields like id, version, etc.
-        MemoryImportRequest req = new MemoryImportRequest(
-                1, tenant, List.of(
-                new MemoryImportEntry("old-id-123", "V1 fact", "general", "ai",
-                        null, "conv-123", 5L, 2, "assistant", "tool_extraction",
-                        null, null, "msg-123", "conv-123", null, null)));
-
-        MemoryImportResponse resp = memoryService.importFacts(tenant, USER, req);
+        MemoryImportResponse resp = doImport(tenant, USER,
+                new MemoryImportRequest(1, tenant, List.of(
+                        new MemoryImportEntry("old-id-123", "V1 fact", "general", "ai",
+                                null, "conv-123", 5L, 2, "assistant", "tool_extraction",
+                                null, null, "msg-123", "conv-123", null, null))));
 
         assertThat(resp.imported()).isEqualTo(1);
-        // Server-internal fields from v1 should be ignored — fact gets new ID.
         List<UserFact> facts = factRepository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 tenant, USER,
                 org.springframework.data.domain.PageRequest.of(0, 10)).getContent();
@@ -195,32 +188,25 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         String tenant = uniqueTenant();
         String content = "Shared content across scopes";
 
-        // Store a global fact.
         memoryService.storeFactV2(tenant, USER, content, "general",
                 null, null, null,
                 OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
 
-        // Import the same content as a project-scoped fact — should succeed.
-        MemoryImportRequest req = new MemoryImportRequest(
-                2, tenant, List.of(
-                new MemoryImportEntry(null, content, "general", null,
-                        "proj-alpha", null, null, null, null, null,
-                        null, null, null, null, null, null)));
-
-        MemoryImportResponse resp = memoryService.importFacts(tenant, USER, req);
+        MemoryImportResponse resp = doImport(tenant, USER,
+                new MemoryImportRequest(2, tenant, List.of(
+                        new MemoryImportEntry(null, content, "general", null,
+                                "proj-alpha", null, null, null, null, null,
+                                null, null, null, null, null, null))));
 
         assertThat(resp.imported())
                 .as("Project-scoped import should not be blocked by global fact")
                 .isEqualTo(1);
 
-        // Import the same content as global — should be skipped (duplicate).
-        MemoryImportRequest req2 = new MemoryImportRequest(
-                2, tenant, List.of(
-                new MemoryImportEntry(null, content, "general", null,
-                        null, null, null, null, null, null,
-                        null, null, null, null, null, null)));
-
-        MemoryImportResponse resp2 = memoryService.importFacts(tenant, USER, req2);
+        MemoryImportResponse resp2 = doImport(tenant, USER,
+                new MemoryImportRequest(2, tenant, List.of(
+                        new MemoryImportEntry(null, content, "general", null,
+                                null, null, null, null, null, null,
+                                null, null, null, null, null, null))));
 
         assertThat(resp2.skippedDuplicate()).isEqualTo(1);
         assertThat(resp2.imported()).isEqualTo(0);
@@ -243,14 +229,11 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
         boolean forgotten = memoryService.forgetById(tenant, USER, factId);
         assertThat(forgotten).isTrue();
 
-        // Attempt to import the same content — should be blocked as resurrection.
-        MemoryImportRequest req = new MemoryImportRequest(
-                2, tenant, List.of(
-                new MemoryImportEntry(null, content, "general", null,
-                        null, null, null, null, null, null,
-                        null, null, null, null, null, null)));
-
-        MemoryImportResponse resp = memoryService.importFacts(tenant, USER, req);
+        MemoryImportResponse resp = doImport(tenant, USER,
+                new MemoryImportRequest(2, tenant, List.of(
+                        new MemoryImportEntry(null, content, "general", null,
+                                null, null, null, null, null, null,
+                                null, null, null, null, null, null))));
 
         assertThat(resp.skippedResurrection()).isEqualTo(1);
         assertThat(resp.imported()).isEqualTo(0);
@@ -262,7 +245,6 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     void concurrentImport_quotaRespected() throws Exception {
         String tenant = uniqueTenant();
 
-        // Each thread imports 1 fact. With default quota (500), all should succeed.
         int threadCount = 3;
         CyclicBarrier barrier = new CyclicBarrier(threadCount);
         AtomicInteger totalImported = new AtomicInteger();
@@ -274,14 +256,13 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
                 futures.add(exec.submit(() -> {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
-                        MemoryImportRequest req = new MemoryImportRequest(
-                                2, tenant, List.of(
-                                new MemoryImportEntry(null, "Concurrent fact " + idx,
-                                        "general", null,
-                                        null, null, null, null, null, null,
-                                        null, null, null, null, null, null)));
-                        MemoryImportResponse resp = memoryService.importFacts(
-                                tenant, USER, req);
+                        MemoryImportResponse resp = doImport(tenant, USER,
+                                new MemoryImportRequest(2, tenant, List.of(
+                                        new MemoryImportEntry(null,
+                                                "Concurrent fact " + idx,
+                                                "general", null,
+                                                null, null, null, null, null, null,
+                                                null, null, null, null, null, null))));
                         totalImported.addAndGet(resp.imported());
                     } catch (Exception e) {
                         // Count as 0 imported.

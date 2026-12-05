@@ -224,14 +224,17 @@
 				facts: data.facts
 			});
 			let msg = result.message;
-			if (result.skippedDuplicate || result.skippedResurrection || result.skippedProjectDenied) {
+			if (result.skipped) {
 				const parts: string[] = [];
 				if (result.skippedDuplicate) parts.push(`${result.skippedDuplicate} duplicates`);
 				if (result.skippedResurrection)
 					parts.push(`${result.skippedResurrection} previously forgotten`);
 				if (result.skippedProjectDenied)
 					parts.push(`${result.skippedProjectDenied} project access denied`);
-				msg += ` Skipped: ${parts.join(', ')}.`;
+				if (result.skippedQuotaExceeded)
+					parts.push(`${result.skippedQuotaExceeded} quota exceeded`);
+				if (result.skippedValidation) parts.push(`${result.skippedValidation} validation errors`);
+				if (parts.length) msg += ` Skipped: ${parts.join(', ')}.`;
 			}
 			toast.success(msg);
 			showImportDialog = false;

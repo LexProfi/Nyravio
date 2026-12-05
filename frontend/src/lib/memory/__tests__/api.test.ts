@@ -148,7 +148,18 @@ describe('memory api', () => {
 	});
 
 	it('importFacts posts to /api/memory/import', async () => {
-		mockPost.mockResolvedValue({ imported: 10, skipped: 2, failed: 0, message: 'ok' });
+		mockPost.mockResolvedValue({
+			totalInFile: 12,
+			imported: 10,
+			skipped: 2,
+			skippedDuplicate: 2,
+			skippedResurrection: 0,
+			skippedProjectDenied: 0,
+			skippedQuotaExceeded: 0,
+			skippedValidation: 0,
+			formatVersion: 2,
+			message: 'ok'
+		});
 		const result = await importFacts({
 			version: 1,
 			facts: []

@@ -14,12 +14,20 @@
  */
 package ai.evacortex.nyravio.memory;
 
+/**
+ * Structured import summary per spec §3.14.
+ * Per-reason skip counts: duplicate, project unavailable, quota exceeded,
+ * validation error, resurrection blocked.
+ */
 public record MemoryImportResponse(
+        int totalInFile,
         int imported,
         int skipped,
-        int failed,
         int skippedDuplicate,
         int skippedResurrection,
         int skippedProjectDenied,
+        int skippedQuotaExceeded,
+        int skippedValidation,
+        int formatVersion,
         String message
 ) {}

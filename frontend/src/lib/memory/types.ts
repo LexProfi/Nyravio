@@ -82,12 +82,15 @@ export interface MemoryImportRequest {
 }
 
 export interface MemoryImportResponse {
+	totalInFile: number;
 	imported: number;
 	skipped: number;
-	failed: number;
 	skippedDuplicate: number;
 	skippedResurrection: number;
 	skippedProjectDenied: number;
+	skippedQuotaExceeded: number;
+	skippedValidation: number;
+	formatVersion: number;
 	message: string;
 }
 
