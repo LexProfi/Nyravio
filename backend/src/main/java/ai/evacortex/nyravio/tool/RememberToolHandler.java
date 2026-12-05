@@ -164,8 +164,10 @@ public class RememberToolHandler implements BuiltInToolHandler {
                 case MemoryOperationResult.AlreadyApplied a -> {
                     Map<String, String> result = new LinkedHashMap<>();
                     result.put("status", "already_known");
-                    result.put("id", a.existing().getId());
-                    result.put("fact", a.existing().getContent());
+                    if (a.existing() != null) {
+                        result.put("id", a.existing().getId());
+                        result.put("fact", a.existing().getContent());
+                    }
                     yield CompletableFuture.completedFuture(
                             new ToolCallResult.Success(
                                     call.toolCallId(), call.name(),

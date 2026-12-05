@@ -80,7 +80,9 @@ public class MemoryController {
                     ResponseEntity.status(HttpStatus.CREATED)
                             .body(MemoryFactResponse.from(s.fact()));
             case MemoryOperationResult.AlreadyApplied a ->
-                    ResponseEntity.ok(MemoryFactResponse.from(a.existing()));
+                    a.existing() != null
+                            ? ResponseEntity.ok(MemoryFactResponse.from(a.existing()))
+                            : ResponseEntity.ok().build();
             case MemoryOperationResult.QuotaExceeded ignored ->
                     ResponseEntity.unprocessableEntity().build();
             case MemoryOperationResult.Unauthorized ignored ->

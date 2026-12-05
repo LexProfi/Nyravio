@@ -121,20 +121,30 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                     context.tenantId(), context.userId(),
                     context.projectId(), description);
 
-            String json = switch (result) {
+            return switch (result) {
                 case MemoryOperationResult.Forgotten f ->
-                        objectMapper.writeValueAsString(Map.of(
-                                "status", "forgotten", "forgotten", f.count()));
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(),
+                                        objectMapper.writeValueAsString(Map.of(
+                                                "status", "forgotten",
+                                                "forgotten", f.count()))));
                 case MemoryOperationResult.NoMatches ignored ->
-                        "{\"status\":\"no_matches\",\"forgotten\":0}";
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(),
+                                        "{\"status\":\"no_matches\",\"forgotten\":0}"));
                 case MemoryOperationResult.NeedsClarification nc ->
-                        formatNeedsClarification(nc.candidates());
-                default -> "{\"status\":\"error\",\"message\":\"unexpected result\"}";
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(),
+                                        formatNeedsClarification(nc.candidates())));
+                default ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Unexpected result from forget operation"));
             };
-
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Success(
-                            call.toolCallId(), call.name(), json));
         } catch (Exception ex) {
             log.error("Failed to forget by description", ex);
             return CompletableFuture.completedFuture(

@@ -44,7 +44,6 @@ public class PersonalMemoryService {
 
     private static final Logger log = LoggerFactory.getLogger(PersonalMemoryService.class);
 
-    /** @deprecated Use {@link #resolveMaxFacts(String)} which reads from tenant config. */
     @Deprecated
     static final int MAX_FACTS_PER_USER = 500;
     static final int MAX_CONTENT_LENGTH = 2000;
@@ -90,7 +89,6 @@ public class PersonalMemoryService {
         this.operationLedger = operationLedger;
     }
 
-    /** Bridge: delegates to {@link #storeFactV2}. */
     @Transactional
     public UserFact storeFact(String tenantId, String userId, String content,
                               String category, String conversationId,
@@ -127,8 +125,6 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Unauthorized("no access to project");
         }
 
-        // Domain idempotency: if a source message is provided, check whether this
-        // exact operation (same source, content, scope) was already processed.
         MemoryOperationLedger.OperationIdentity opId = null;
         if (sourceMessageId != null) {
             opId = operationLedger.computeIdentity(
@@ -146,8 +142,6 @@ public class PersonalMemoryService {
 
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
 
-        // Resurrection prevention: if the same operation previously produced
-        // a fact that was later forgotten, block the replay.
         if (sourceMessageId != null && opId != null) {
             Optional<MemoryOperationResult> resurrection =
                     checkResurrection(opId, tenantId, userId);
@@ -162,17 +156,23 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.QuotaExceeded((int) activeCount, maxFacts);
         }
 
-        // Content-level dedup: exact match against active facts.
         String normalizedContent = content.strip().toLowerCase(Locale.ROOT);
-        List<UserFact> existing = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                tenantId, userId, FETCH_PAGE).getContent();
-        for (UserFact f : existing) {
-            if (f.getContent().strip().toLowerCase(Locale.ROOT).equals(normalizedContent)) {
-                if (opId != null) {
-                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED", f.getId());
-                }
-                return new MemoryOperationResult.AlreadyApplied(f);
+        String effectiveProjectId = projectId != null && !projectId.isBlank()
+                ? projectId : null;
+
+        boolean duplicate;
+        if (effectiveProjectId == null) {
+            duplicate = repository.existsActiveGlobalWithContent(
+                    tenantId, userId, normalizedContent);
+        } else {
+            duplicate = repository.existsActiveProjectWithContent(
+                    tenantId, userId, effectiveProjectId, normalizedContent);
+        }
+        if (duplicate) {
+            if (opId != null) {
+                operationLedger.recordOutcome(opId, "ALREADY_APPLIED", null);
             }
+            return new MemoryOperationResult.AlreadyApplied(null);
         }
 
         UserFact fact = new UserFact(
@@ -183,6 +183,7 @@ public class PersonalMemoryService {
         }
         fact.setOriginAuthor(originAuthor.toStorageValue());
         fact.setExtractionMethod(extractionMethod.toStorageValue());
+        fact.setLastModifiedBy(mapExtractionToActor(extractionMethod).toStorageValue());
         fact.setSource(mapToLegacySource(originAuthor, extractionMethod));
         if (sourceReference != null) {
             fact.setExtractionSourceReference(sourceReference);
@@ -212,7 +213,6 @@ public class PersonalMemoryService {
         return new MemoryOperationResult.Stored(fact);
     }
 
-    /** Bridge: delegates to {@link #forgetByDescriptionV2}. Returns count for backward compat. */
     @Transactional
     public int forgetByDescription(String tenantId, String userId,
                                    String projectId, String description) {
@@ -221,7 +221,6 @@ public class PersonalMemoryService {
         if (result instanceof MemoryOperationResult.Forgotten f) {
             return f.count();
         }
-        // NeedsClarification → 0 for legacy callers (safe: no deletion occurred)
         return 0;
     }
 
@@ -324,7 +323,6 @@ public class PersonalMemoryService {
         return matches;
     }
 
-    /** Bridge: delegates to {@link #forgetByIdV2}. */
     @Transactional
     public boolean forgetById(String tenantId, String userId, String factId) {
         MemoryOperationResult result = forgetByIdV2(
@@ -456,7 +454,6 @@ public class PersonalMemoryService {
                 tenantId, userId, pageable);
     }
 
-    /** Bridge: delegates to {@link #updateFactV2}. */
     @Transactional
     public UserFact updateFact(String tenantId, String userId, String factId,
                                String content, String category) {
@@ -498,15 +495,12 @@ public class PersonalMemoryService {
 
         NormalizationResult norm = normalizeCategory(category);
 
-        // No-op detection: if neither content nor category would change, return early.
         boolean contentWouldChange = !fact.getContent().equals(content);
         boolean categoryWouldChange = !fact.getCategory().equals(norm.category());
         if (!contentWouldChange && !categoryWouldChange) {
             return new MemoryOperationResult.Stored(fact);
         }
 
-        // Authority check: use current revision authority (lastModifiedBy),
-        // falling back to originAuthor for pre-V78 facts where lastModifiedBy is null.
         ActorType revisionAuthority = resolveRevisionAuthority(fact);
         if (revisionAuthority == ActorType.USER && actor == ActorType.ASSISTANT) {
             return new MemoryOperationResult.InvalidInput(
@@ -580,10 +574,6 @@ public class PersonalMemoryService {
         return new MemoryExportResponse(2, tenantId, Instant.now(), entries.size(), entries);
     }
 
-    /**
-     * Imports facts per spec §3.14. Returns domain result; the controller
-     * translates to HTTP response.
-     */
     @Transactional
     public MemoryOperationResult.ImportResult importFacts(String tenantId, String userId,
                                                           MemoryImportRequest request) {
@@ -596,21 +586,18 @@ public class PersonalMemoryService {
                     "No facts to import."));
         }
 
-        // Version validation: accept v1 and v2, reject unknown (§3.14.1).
         if (fmtVersion != 1 && fmtVersion != 2) {
             return new MemoryOperationResult.ImportResult(buildImportSummary(
                     totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
                     "Unsupported import version: " + fmtVersion + ". Supported: 1, 2."));
         }
 
-        // Maximum import size (§3.14.7).
         if (totalInFile > MAX_IMPORT_SIZE) {
             return new MemoryOperationResult.ImportResult(buildImportSummary(
                     totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
                     "Import exceeds maximum of " + MAX_IMPORT_SIZE + " facts."));
         }
 
-        // Cross-tenant check.
         if (request.tenantId() != null && !request.tenantId().equals(tenantId)) {
             return new MemoryOperationResult.ImportResult(buildImportSummary(
                     totalInFile, fmtVersion, 0, 0, 0, 0, 0, totalInFile,
@@ -622,7 +609,6 @@ public class PersonalMemoryService {
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         int maxFacts = resolveMaxFacts(tenantId);
 
-        // Intra-batch dedup: scope-keyed set to prevent duplicates within the same import.
         Set<String> batchSeen = new HashSet<>();
 
         int imported = 0;
@@ -633,14 +619,12 @@ public class PersonalMemoryService {
         int skippedValidation = 0;
 
         for (MemoryImportEntry entry : request.facts()) {
-            // Per-fact validation (§3.14.2).
             if (entry.content() == null || entry.content().isBlank()
                     || entry.content().length() > MAX_CONTENT_LENGTH) {
                 skippedValidation++;
                 continue;
             }
 
-            // Quota enforcement (§3.14.6): skip remaining with reason "quota exceeded".
             if (activeCount >= maxFacts) {
                 skippedQuotaExceeded++;
                 continue;
@@ -650,14 +634,12 @@ public class PersonalMemoryService {
             String projectId = entry.projectId() != null && !entry.projectId().isBlank()
                     ? entry.projectId() : null;
 
-            // Intra-batch dedup: scope-keyed (projectId + content).
             String scopeKey = (projectId != null ? projectId : "") + ":" + normalizedContent;
             if (!batchSeen.add(scopeKey)) {
                 skippedDuplicate++;
                 continue;
             }
 
-            // Scope-aware dedup against existing DB facts (§3.14.4).
             boolean isDuplicate;
             if (projectId == null) {
                 isDuplicate = repository.existsActiveGlobalWithContent(
@@ -671,13 +653,11 @@ public class PersonalMemoryService {
                 continue;
             }
 
-            // Per-entry resurrection check (indexed, not unbounded).
             if (repository.existsForgottenWithContent(tenantId, userId, normalizedContent)) {
                 skippedResurrection++;
                 continue;
             }
 
-            // Scope resolution (§3.14.3): project access check.
             if (projectId != null
                     && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
                 skippedProjectDenied++;
@@ -690,8 +670,6 @@ public class PersonalMemoryService {
                     norm.category(),
                     null, projectId, null);
 
-            // Authority handling (§3.14.5): origin_author is always "unknown".
-            // The claimed value from the payload is stored in metadata for audit.
             fact.setOriginAuthor(OriginAuthor.UNKNOWN.toStorageValue());
             fact.setLastModifiedBy(ActorType.IMPORT.toStorageValue());
             fact.setExtractionMethod(ExtractionMethod.IMPORT.toStorageValue());
@@ -702,14 +680,13 @@ public class PersonalMemoryService {
             }
             if (entry.originAuthor() != null && !entry.originAuthor().isBlank()) {
                 String meta = fact.getMetadata();
-                String claimedJson = "{\"claimed_origin_author\":\""
-                        + entry.originAuthor().replace("\"", "\\\"") + "\"}";
+                String escapedOrigin = escapeJson(entry.originAuthor());
+                String claimedJson = "{\"claimed_origin_author\":\"" + escapedOrigin + "\"}";
                 if (meta == null) {
                     fact.setMetadata(claimedJson);
                 } else if (meta.endsWith("}")) {
                     fact.setMetadata(meta.substring(0, meta.length() - 1)
-                            + ",\"claimed_origin_author\":\""
-                            + entry.originAuthor().replace("\"", "\\\"") + "\"}");
+                            + ",\"claimed_origin_author\":\"" + escapedOrigin + "\"}");
                 } else {
                     fact.setMetadata(claimedJson);
                 }
@@ -885,7 +862,6 @@ public class PersonalMemoryService {
         return PageRequest.of(pageable.getPageNumber(), size);
     }
 
-    // ── Helpers ──────────────────────────────────────────────────────
 
     static final int FAIL_CLOSED_QUOTA = 0;
 
@@ -915,7 +891,6 @@ public class PersonalMemoryService {
         }
     }
 
-    // ── Domain idempotency helpers ─────────────────────────────────────
 
     private MemoryOperationResult reconstructResult(
             MemoryOperationLedger.PriorOutcome prior,
@@ -975,20 +950,21 @@ public class PersonalMemoryService {
         return Optional.empty();
     }
 
-    /**
-     * Resolves the current revision authority for a fact: who holds the right
-     * to protect the content from being overwritten.
-     *
-     * <p>Uses {@code lastModifiedBy} (mutable, tracks the most recent editor)
-     * when available, falling back to {@code originAuthor} for pre-V78 facts
-     * where {@code lastModifiedBy} is null.</p>
-     */
     static ActorType resolveRevisionAuthority(UserFact fact) {
         String lastModifiedBy = fact.getLastModifiedBy();
         if (lastModifiedBy != null && !lastModifiedBy.isBlank()) {
             return ActorType.fromString(lastModifiedBy);
         }
         return ActorType.fromString(fact.getOriginAuthor());
+    }
+
+    static ActorType mapExtractionToActor(ExtractionMethod method) {
+        return switch (method) {
+            case TOOL_EXTRACTION -> ActorType.ASSISTANT;
+            case USER_DIRECT, CORRECTION -> ActorType.USER;
+            case IMPORT -> ActorType.IMPORT;
+            case UNKNOWN -> ActorType.UNKNOWN;
+        };
     }
 
     static String mapToLegacySource(OriginAuthor origin, ExtractionMethod method) {
