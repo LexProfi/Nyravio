@@ -36,13 +36,16 @@ class MemoryOperationLedgerTest {
     private MemoryOperationLedgerRepository repository;
 
     @Mock
+    private MemoryModuleConfigResolver configResolver;
+
+    @Mock
     private EntityManager entityManager;
 
     private MemoryOperationLedger ledger;
 
     @BeforeEach
     void setUp() {
-        ledger = new MemoryOperationLedger(repository);
+        ledger = new MemoryOperationLedger(repository, configResolver);
         ReflectionTestUtils.setField(ledger, "entityManager", entityManager);
     }
 

@@ -72,6 +72,16 @@ public sealed interface MemoryOperationResult {
     record ResurrectionBlocked(String originalFactId)
             implements MemoryOperationResult {}
 
+    /** Dedup conservative skip: candidates exist but no explicit relation signal. */
+    record ConservativeSkip(String reason) implements MemoryOperationResult {}
+
+    /** Atomic supersession: predecessor forgotten, successor stored. */
+    record Superseded(UserFact predecessor, UserFact successor)
+            implements MemoryOperationResult {}
+
+    /** Forget of an already-forgotten fact. */
+    record AlreadyForgotten(String factId) implements MemoryOperationResult {}
+
     /** Aggregated result for a bulk import operation (spec §3.14). */
     record ImportResult(MemoryImportResponse summary)
             implements MemoryOperationResult {}

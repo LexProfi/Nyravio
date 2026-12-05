@@ -34,7 +34,13 @@ public class MemoryModuleConfigResolver {
     static final boolean DEFAULT_TOOL_EXPOSURE_ENABLED = true;
     static final int DEFAULT_MAX_FACTS_PER_USER = 500;
     static final int DEFAULT_TOP_K = 10;
-    static final double DEFAULT_MIN_RELEVANCE_SCORE = 0.0;
+    static final double DEFAULT_MIN_RELEVANCE_SCORE = 0.2;
+    static final double DEFAULT_FRINGE_RELEVANCE_MULTIPLIER = 1.5;
+    static final double DEFAULT_DEDUP_SIMILARITY_THRESHOLD = 0.92;
+    static final long DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS = 120;
+    static final long DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS = 300;
+    static final long DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS = 300;
+    static final int DEFAULT_SYNC_EXPORT_THRESHOLD = 500;
     static final boolean DEFAULT_PER_CONVERSATION_DEFAULT = true;
 
     static final String DEFAULT_MEMORY_TOOL_INSTRUCTION =
@@ -55,12 +61,17 @@ public class MemoryModuleConfigResolver {
             DEFAULT_MAX_FACTS_PER_USER,
             DEFAULT_TOP_K,
             DEFAULT_MIN_RELEVANCE_SCORE,
+            DEFAULT_FRINGE_RELEVANCE_MULTIPLIER,
+            DEFAULT_DEDUP_SIMILARITY_THRESHOLD,
+            DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS,
+            DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS,
+            DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS,
+            DEFAULT_SYNC_EXPORT_THRESHOLD,
             DEFAULT_PER_CONVERSATION_DEFAULT,
             DEFAULT_MEMORY_TOOL_INSTRUCTION,
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
 
-    // Safety-critical params suspended; non-safety params use code defaults.
     static final MemoryModuleConfig SAFETY_CLOSED = new MemoryModuleConfig(
             false,
             false,
@@ -68,6 +79,12 @@ public class MemoryModuleConfigResolver {
             0,
             DEFAULT_TOP_K,
             DEFAULT_MIN_RELEVANCE_SCORE,
+            DEFAULT_FRINGE_RELEVANCE_MULTIPLIER,
+            DEFAULT_DEDUP_SIMILARITY_THRESHOLD,
+            DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS,
+            DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS,
+            DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS,
+            DEFAULT_SYNC_EXPORT_THRESHOLD,
             DEFAULT_PER_CONVERSATION_DEFAULT,
             DEFAULT_MEMORY_TOOL_INSTRUCTION,
             DEFAULT_USER_PROFILE_OPENING_LINE,
@@ -135,6 +152,53 @@ public class MemoryModuleConfigResolver {
                 return SAFETY_CLOSED;
             }
 
+            double fringeMultiplier = doubleField(node, "fringeRelevanceMultiplier",
+                    DEFAULT_FRINGE_RELEVANCE_MULTIPLIER);
+            if (!Double.isFinite(fringeMultiplier)
+                    || fringeMultiplier < 1.0 || fringeMultiplier > 5.0) {
+                fringeMultiplier = DEFAULT_FRINGE_RELEVANCE_MULTIPLIER;
+            }
+
+            double dedupThreshold = doubleField(node, "dedupSimilarityThreshold",
+                    DEFAULT_DEDUP_SIMILARITY_THRESHOLD);
+            if (!Double.isFinite(dedupThreshold)
+                    || dedupThreshold < 0.0 || dedupThreshold > 1.0) {
+                dedupThreshold = DEFAULT_DEDUP_SIMILARITY_THRESHOLD;
+            }
+
+            long replayWindow = longField(node, "replayRetentionWindowSeconds",
+                    DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS);
+            if (replayWindow < 60) {
+                replayWindow = DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS;
+            }
+
+            long tombstoneRetention = longField(node, "tombstoneRetentionPeriodSeconds",
+                    DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS);
+            if (tombstoneRetention < 0) {
+                tombstoneRetention = DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS;
+            }
+
+            long identityValidity = longField(node, "identityValidityPeriodSeconds",
+                    DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS);
+            if (identityValidity < 0) {
+                identityValidity = DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS;
+            }
+
+            if (replayWindow + tombstoneRetention < identityValidity) {
+                log.warn("Replay-protection invariant violated: replayWindow({}) "
+                        + "+ tombstoneRetention({}) < identityValidity({}), "
+                        + "using defaults", replayWindow, tombstoneRetention, identityValidity);
+                replayWindow = DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS;
+                tombstoneRetention = DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS;
+                identityValidity = DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS;
+            }
+
+            int syncExportThreshold = intField(node, "syncExportThreshold",
+                    DEFAULT_SYNC_EXPORT_THRESHOLD);
+            if (syncExportThreshold < 0) {
+                syncExportThreshold = DEFAULT_SYNC_EXPORT_THRESHOLD;
+            }
+
             return new MemoryModuleConfig(
                     booleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
                     booleanField(node, "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED),
@@ -142,6 +206,12 @@ public class MemoryModuleConfigResolver {
                     maxFacts,
                     topK,
                     minRelevance,
+                    fringeMultiplier,
+                    dedupThreshold,
+                    replayWindow,
+                    tombstoneRetention,
+                    identityValidity,
+                    syncExportThreshold,
                     booleanField(node, "perConversationMemoryExtractionDefault",
                             DEFAULT_PER_CONVERSATION_DEFAULT),
                     stringField(node, "memoryToolInstruction", DEFAULT_MEMORY_TOOL_INSTRUCTION),
@@ -173,6 +243,21 @@ public class MemoryModuleConfigResolver {
         try {
             int value = Integer.parseInt(child.asString());
             return value < 0 ? -1 : value;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+    }
+
+    private static long longField(JsonNode node, String field, long defaultValue) {
+        JsonNode child = node.get(field);
+        if (child == null) {
+            return defaultValue;
+        }
+        if (!child.isIntegralNumber()) {
+            return -1;
+        }
+        try {
+            return Long.parseLong(child.asString());
         } catch (NumberFormatException e) {
             return -1;
         }

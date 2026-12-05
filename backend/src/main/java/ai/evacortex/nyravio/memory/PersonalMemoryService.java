@@ -75,6 +75,8 @@ public class PersonalMemoryService {
     private final MemoryModuleConfigResolver configResolver;
     private final ProjectAccessPolicy projectAccessPolicy;
     private final MemoryOperationLedger operationLedger;
+    private final MemoryDeduplicationService deduplicationService;
+    private final MemoryVectorService vectorService;
     private final ObjectMapper objectMapper;
 
     public PersonalMemoryService(UserFactRepository repository,
@@ -84,6 +86,8 @@ public class PersonalMemoryService {
                                  MemoryModuleConfigResolver configResolver,
                                  ProjectAccessPolicy projectAccessPolicy,
                                  MemoryOperationLedger operationLedger,
+                                 MemoryDeduplicationService deduplicationService,
+                                 MemoryVectorService vectorService,
                                  ObjectMapper objectMapper) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
@@ -92,6 +96,8 @@ public class PersonalMemoryService {
         this.configResolver = configResolver;
         this.projectAccessPolicy = projectAccessPolicy;
         this.operationLedger = operationLedger;
+        this.deduplicationService = deduplicationService;
+        this.vectorService = vectorService;
         this.objectMapper = objectMapper;
     }
 
@@ -103,7 +109,8 @@ public class PersonalMemoryService {
                 command.category(), command.conversationId(), command.projectId(),
                 command.confidence(), command.originAuthor(),
                 command.extractionMethod(), command.sourceReference(),
-                command.sourceMessageId(), command.sourceConversationId());
+                command.sourceMessageId(), command.sourceConversationId(),
+                command.relation(), command.dispatchedFactIds());
     }
 
     MemoryOperationResult storeFactV2(
@@ -111,7 +118,8 @@ public class PersonalMemoryService {
             String category, String conversationId, String projectId,
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
-            String sourceMessageId, String sourceConversationId) {
+            String sourceMessageId, String sourceConversationId,
+            FactRelation relation, List<String> dispatchedFactIds) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -159,25 +167,6 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.QuotaExceeded((int) activeCount, maxFacts);
         }
 
-        String normalizedContent = content.strip().toLowerCase(Locale.ROOT);
-        String effectiveProjectId = projectId != null && !projectId.isBlank()
-                ? projectId : null;
-
-        Optional<UserFact> existingFact;
-        if (effectiveProjectId == null) {
-            existingFact = repository.findActiveGlobalWithContent(
-                    tenantId, userId, normalizedContent);
-        } else {
-            existingFact = repository.findActiveProjectWithContent(
-                    tenantId, userId, effectiveProjectId, normalizedContent);
-        }
-        if (existingFact.isPresent()) {
-            if (opId != null) {
-                operationLedger.recordOutcome(opId, "ALREADY_APPLIED", existingFact.get().getId());
-            }
-            return new MemoryOperationResult.AlreadyApplied(existingFact.get());
-        }
-
         if (sourceMessageId != null
                 && repository.existsForgottenWithSourceMessageId(
                         tenantId, userId, sourceMessageId)) {
@@ -186,6 +175,71 @@ public class PersonalMemoryService {
             }
             return new MemoryOperationResult.ResurrectionBlocked(null);
         }
+
+        MemoryDeduplicationService.DedupDecision dedupDecision =
+                deduplicationService.evaluate(
+                        tenantId, userId, content, norm.category(),
+                        projectId, relation,
+                        dispatchedFactIds != null ? dispatchedFactIds : List.of());
+
+        return switch (dedupDecision) {
+            case MemoryDeduplicationService.DedupDecision.NoOpDedup noop -> {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED", noop.existingFactId());
+                }
+                Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
+                        noop.existingFactId(), tenantId, userId);
+                yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
+            }
+            case MemoryDeduplicationService.DedupDecision.NoOpEquivalence equiv -> {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED", equiv.existingFactId());
+                }
+                Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
+                        equiv.existingFactId(), tenantId, userId);
+                yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
+            }
+            case MemoryDeduplicationService.DedupDecision.ConservativeSkip skip -> {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "CONSERVATIVE_SKIP", null);
+                }
+                yield new MemoryOperationResult.ConservativeSkip(skip.reason());
+            }
+            case MemoryDeduplicationService.DedupDecision.Reject rej -> {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "REJECTED", null);
+                }
+                yield new MemoryOperationResult.InvalidInput("relation", rej.reason());
+            }
+            case MemoryDeduplicationService.DedupDecision.Supersede sup -> {
+                yield executeSupersession(
+                        tenantId, userId, content, norm, conversationId,
+                        projectId, confidence, originAuthor, extractionMethod,
+                        sourceReference, sourceMessageId, sourceConversationId,
+                        sup.predecessorId(), opId);
+            }
+            case MemoryDeduplicationService.DedupDecision.StoreNew ignored -> {
+                yield executeStore(
+                        tenantId, userId, content, norm, conversationId,
+                        projectId, confidence, originAuthor, extractionMethod,
+                        sourceReference, sourceMessageId, sourceConversationId, opId);
+            }
+            case MemoryDeduplicationService.DedupDecision.StoreIndependent ignored -> {
+                yield executeStore(
+                        tenantId, userId, content, norm, conversationId,
+                        projectId, confidence, originAuthor, extractionMethod,
+                        sourceReference, sourceMessageId, sourceConversationId, opId);
+            }
+        };
+    }
+
+    private MemoryOperationResult executeStore(
+            String tenantId, String userId, String content,
+            NormalizationResult norm, String conversationId, String projectId,
+            Double confidence, OriginAuthor originAuthor,
+            ExtractionMethod extractionMethod, String sourceReference,
+            String sourceMessageId, String sourceConversationId,
+            MemoryOperationLedger.OperationIdentity opId) {
 
         UserFact fact = new UserFact(
                 tenantId, userId, content, norm.category(),
@@ -210,6 +264,7 @@ public class PersonalMemoryService {
             fact.setOriginOperationId(opId.hash());
         }
         repository.save(fact);
+        vectorService.indexFact(fact);
 
         if (opId != null) {
             operationLedger.recordOutcome(opId, "STORED", fact.getId());
@@ -223,6 +278,74 @@ public class PersonalMemoryService {
                         .build());
 
         return new MemoryOperationResult.Stored(fact);
+    }
+
+    private MemoryOperationResult executeSupersession(
+            String tenantId, String userId, String content,
+            NormalizationResult norm, String conversationId, String projectId,
+            Double confidence, OriginAuthor originAuthor,
+            ExtractionMethod extractionMethod, String sourceReference,
+            String sourceMessageId, String sourceConversationId,
+            String predecessorId, MemoryOperationLedger.OperationIdentity opId) {
+
+        Optional<UserFact> predOpt = repository.findByIdAndTenantIdAndUserId(
+                predecessorId, tenantId, userId);
+        if (predOpt.isEmpty() || predOpt.get().isForgotten()) {
+            return new MemoryOperationResult.InvalidInput(
+                    "relation", "supersession predecessor no longer active");
+        }
+
+        UserFact predecessor = predOpt.get();
+        String oldContent = predecessor.getContent();
+        predecessor.forget(ActorType.ASSISTANT);
+        repository.save(predecessor);
+        vectorService.removeFact(predecessor.getId());
+
+        UserFact successor = new UserFact(
+                tenantId, userId, content, norm.category(),
+                conversationId, projectId, confidence);
+        if (norm.metadata() != null) {
+            successor.setMetadata(norm.metadata());
+        }
+        successor.setOriginAuthor(originAuthor.toStorageValue());
+        successor.setExtractionMethod(ExtractionMethod.CORRECTION.toStorageValue());
+        successor.setLastModifiedBy(
+                mapExtractionToActor(extractionMethod).toStorageValue());
+        successor.setSource(mapToLegacySource(originAuthor, ExtractionMethod.CORRECTION));
+        if (sourceReference != null) {
+            successor.setExtractionSourceReference(sourceReference);
+        }
+        if (sourceMessageId != null) {
+            successor.setSourceMessageId(sourceMessageId);
+        }
+        if (sourceConversationId != null) {
+            successor.setSourceConversationId(sourceConversationId);
+        }
+        if (opId != null) {
+            successor.setOriginOperationId(opId.hash());
+        }
+        repository.save(successor);
+        vectorService.indexFact(successor);
+
+        FactCorrection correction = new FactCorrection(
+                tenantId, userId, predecessor.getId(), successor.getId(),
+                oldContent, content,
+                (int) predecessor.getVersion(), 1,
+                ActorType.ASSISTANT.toStorageValue());
+        correctionRepository.save(correction);
+
+        if (opId != null) {
+            operationLedger.recordOutcome(opId, "SUPERSEDED", successor.getId());
+        }
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_CORRECTED,
+                                AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(predecessor.getId())
+                        .build());
+
+        return new MemoryOperationResult.Superseded(predecessor, successor);
     }
 
     @Transactional
@@ -256,6 +379,7 @@ public class PersonalMemoryService {
 
         fact.forget(ActorType.ASSISTANT);
         repository.save(fact);
+        vectorService.removeFact(fact.getId());
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -349,8 +473,11 @@ public class PersonalMemoryService {
 
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
-        if (found.isEmpty() || found.get().isForgotten()) {
+        if (found.isEmpty()) {
             return new MemoryOperationResult.NotFound();
+        }
+        if (found.get().isForgotten()) {
+            return new MemoryOperationResult.AlreadyForgotten(factId);
         }
 
         UserFact fact = found.get();
@@ -368,6 +495,8 @@ public class PersonalMemoryService {
                     factId, tenantId, userId).orElse(null);
             return new MemoryOperationResult.VersionConflict(current);
         }
+
+        vectorService.removeFact(fact.getId());
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -392,6 +521,44 @@ public class PersonalMemoryService {
             return activeFacts.subList(0, Math.min(topK, activeFacts.size()));
         }
 
+        // Try vector-based retrieval first
+        if (vectorService.isAvailable(tenantId)) {
+            List<UserFact> vectorResult = retrieveByVector(
+                    tenantId, activeFacts, query, topK);
+            if (!vectorResult.isEmpty()) {
+                return vectorResult;
+            }
+        }
+
+        // Keyword fallback
+        return retrieveByKeywords(activeFacts, query, topK);
+    }
+
+    private List<UserFact> retrieveByVector(String tenantId, List<UserFact> activeFacts,
+                                             String query, int topK) {
+        List<String> factIds = activeFacts.stream()
+                .map(UserFact::getId).toList();
+        List<MemoryVectorService.ScoredFactId> scored =
+                vectorService.findSimilar(tenantId, factIds, query, topK);
+        if (scored.isEmpty()) {
+            return List.of();
+        }
+        Map<String, UserFact> factMap = new HashMap<>(activeFacts.size());
+        for (UserFact f : activeFacts) {
+            factMap.put(f.getId(), f);
+        }
+        List<UserFact> result = new ArrayList<>(scored.size());
+        for (MemoryVectorService.ScoredFactId s : scored) {
+            UserFact f = factMap.get(s.factId());
+            if (f != null) {
+                result.add(f);
+            }
+        }
+        return result;
+    }
+
+    private List<UserFact> retrieveByKeywords(List<UserFact> activeFacts,
+                                               String query, int topK) {
         String[] keywords = query.toLowerCase(Locale.ROOT).split("\\s+");
 
         record ScoredFact(UserFact fact, int score) {}
@@ -484,8 +651,11 @@ public class PersonalMemoryService {
 
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
-        if (found.isEmpty() || found.get().isForgotten()) {
+        if (found.isEmpty()) {
             return new MemoryOperationResult.NotFound();
+        }
+        if (found.get().isForgotten()) {
+            return new MemoryOperationResult.AlreadyForgotten(factId);
         }
 
         if (content == null || content.isBlank()) {
@@ -539,6 +709,8 @@ public class PersonalMemoryService {
         }
 
         if (contentChanged) {
+            vectorService.indexFact(fact);
+
             FactCorrection correction = new FactCorrection(
                     tenantId, userId, fact.getId(), null,
                     oldContent, content,
@@ -763,6 +935,7 @@ public class PersonalMemoryService {
         repository.saveAll(facts);
 
         for (UserFact fact : facts) {
+            vectorService.removeFact(fact.getId());
             auditService.record(
                     AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN,
                                     AuditResourceType.USER_FACT)
@@ -947,6 +1120,20 @@ public class PersonalMemoryService {
             }
             case "RESURRECTION_BLOCKED" ->
                     new MemoryOperationResult.ResurrectionBlocked(prior.resultFactId());
+            case "CONSERVATIVE_SKIP" ->
+                    new MemoryOperationResult.ConservativeSkip("previously skipped");
+            case "SUPERSEDED" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    if (fact.isPresent()) {
+                        yield new MemoryOperationResult.AlreadyApplied(fact.get());
+                    }
+                }
+                yield new MemoryOperationResult.AlreadyApplied(null);
+            }
+            case "REJECTED" ->
+                    new MemoryOperationResult.InvalidInput("relation", "previously rejected");
             default ->
                     new MemoryOperationResult.AlreadyApplied(null);
         };

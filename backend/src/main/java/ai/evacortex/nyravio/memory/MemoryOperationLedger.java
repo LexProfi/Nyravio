@@ -23,6 +23,8 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,13 +43,18 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class MemoryOperationLedger {
 
+    private static final Logger log = LoggerFactory.getLogger(MemoryOperationLedger.class);
+
     private final MemoryOperationLedgerRepository repository;
+    private final MemoryModuleConfigResolver configResolver;
 
     @PersistenceContext
     private EntityManager entityManager;
 
-    public MemoryOperationLedger(MemoryOperationLedgerRepository repository) {
+    public MemoryOperationLedger(MemoryOperationLedgerRepository repository,
+                                  MemoryModuleConfigResolver configResolver) {
         this.repository = repository;
+        this.configResolver = configResolver;
     }
 
     /**
@@ -107,6 +114,17 @@ public class MemoryOperationLedger {
     }
 
     /**
+     * Checks if a prior outcome has expired beyond the identity validity period.
+     */
+    public boolean isExpired(PriorOutcome prior, String tenantId) {
+        if (prior.createdAt() == null) {
+            return false;
+        }
+        long validitySeconds = resolveIdentityValiditySeconds(tenantId);
+        return Instant.now().isAfter(prior.createdAt().plusSeconds(validitySeconds));
+    }
+
+    /**
      * Records an immutable outcome inside the fact mutation transaction.
      * Callers serialize by owner and recheck the ledger before mutating.
      * An unexpected uniqueness conflict aborts the transaction; it must
@@ -124,8 +142,18 @@ public class MemoryOperationLedger {
                 identity.commandType(), identity.sourceMessageId(),
                 identity.contentHash(), identity.scopeKey(),
                 outcome, resultFactId);
+        long validitySeconds = resolveIdentityValiditySeconds(identity.tenantId());
+        entry.setExpiresAt(Instant.now().plusSeconds(validitySeconds));
         entityManager.persist(entry);
         return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt());
+    }
+
+    private long resolveIdentityValiditySeconds(String tenantId) {
+        try {
+            return configResolver.resolve(tenantId).identityValidityPeriodSeconds();
+        } catch (Exception e) {
+            return 300L;
+        }
     }
 
     static String sha256(String input) {

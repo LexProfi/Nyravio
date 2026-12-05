@@ -76,21 +76,23 @@ public class MemoryGroundingService {
      * Result of grounding verification.
      */
     public record GroundingResult(boolean valid, String reason,
-                                   String sourceMessageId, Float contentRelevance) {
+                                   String sourceMessageId, String sourceMessageRole,
+                                   Float contentRelevance) {
 
         public static final GroundingResult SKIPPED =
-                new GroundingResult(true, null, null, null);
+                new GroundingResult(true, null, null, null, null);
 
-        public static GroundingResult valid(String messageId) {
-            return new GroundingResult(true, null, messageId, null);
+        public static GroundingResult valid(String messageId, String role) {
+            return new GroundingResult(true, null, messageId, role, null);
         }
 
-        public static GroundingResult validWithRelevance(String messageId, float relevance) {
-            return new GroundingResult(true, null, messageId, relevance);
+        public static GroundingResult validWithRelevance(
+                String messageId, String role, float relevance) {
+            return new GroundingResult(true, null, messageId, role, relevance);
         }
 
         public static GroundingResult failed(String reason) {
-            return new GroundingResult(false, reason, null, null);
+            return new GroundingResult(false, reason, null, null, null);
         }
     }
 
@@ -144,8 +146,10 @@ public class MemoryGroundingService {
 
         ChatMessage message = messageOpt.get();
 
-        if (message.getRole() != MessageRole.USER) {
-            return GroundingResult.failed("source message is not a user message");
+        if (message.getRole() != MessageRole.USER
+                && message.getRole() != MessageRole.ASSISTANT) {
+            return GroundingResult.failed(
+                    "source message role not eligible for extraction");
         }
 
         if (message.isTruncated()) {
@@ -170,17 +174,18 @@ public class MemoryGroundingService {
                     "source message is from a different conversation");
         }
 
-        // Semantic content relevance check (heuristic, not proof).
+        String role = message.getRole().name().toLowerCase(java.util.Locale.ROOT);
+
         if (factContent != null && !factContent.isBlank()) {
             String sourceContent = message.getContent();
             if (sourceContent != null && !sourceContent.isBlank()) {
                 float relevance = computeContentRelevance(factContent, sourceContent);
-                return GroundingResult.validWithRelevance(preparedUserMessageId,
-                        relevance);
+                return GroundingResult.validWithRelevance(
+                        preparedUserMessageId, role, relevance);
             }
         }
 
-        return GroundingResult.valid(preparedUserMessageId);
+        return GroundingResult.valid(preparedUserMessageId, role);
     }
 
     /**

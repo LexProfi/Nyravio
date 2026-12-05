@@ -26,7 +26,8 @@ class StoreFactCommandTest {
         var cmd = new StoreFactCommand.ToolRemember(
                 "t", "u", "fact", "preference",
                 "conv", "proj", null,
-                OriginAuthor.USER,
+                OriginAuthor.USER, "direct", null,
+                java.util.List.of(),
                 "msg:m1", "m1", "conv");
 
         assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
@@ -38,7 +39,8 @@ class StoreFactCommandTest {
         var cmd = new StoreFactCommand.ToolRemember(
                 "t", "u", "fact", "preference",
                 "conv", "proj", null,
-                OriginAuthor.ASSISTANT,
+                OriginAuthor.ASSISTANT, null, null,
+                java.util.List.of(),
                 null, null, null);
 
         assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
@@ -49,7 +51,8 @@ class StoreFactCommandTest {
         assertThatThrownBy(() -> new StoreFactCommand.ToolRemember(
                 "t", "u", "fact", "preference",
                 "conv", "proj", null,
-                OriginAuthor.SYSTEM,
+                OriginAuthor.SYSTEM, null, null,
+                java.util.List.of(),
                 null, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("USER or ASSISTANT");
@@ -60,7 +63,8 @@ class StoreFactCommandTest {
         assertThatThrownBy(() -> new StoreFactCommand.ToolRemember(
                 "t", "u", "fact", "preference",
                 "conv", "proj", null,
-                OriginAuthor.UNKNOWN,
+                OriginAuthor.UNKNOWN, null, null,
+                java.util.List.of(),
                 null, null, null))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("USER or ASSISTANT");

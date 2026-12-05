@@ -46,6 +46,7 @@ class MemoryToolInstructionStageTest {
     private MemoryModuleConfigResolver configResolver;
     private MemoryOperationPolicy operationPolicy;
     private PersonalMemoryService memoryService;
+    private MemoryUsageAccountingService usageAccountingService;
     private MemoryToolInstructionStage stage;
     private ProviderRoute route;
 
@@ -54,7 +55,9 @@ class MemoryToolInstructionStageTest {
         configResolver = mock(MemoryModuleConfigResolver.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
         memoryService = mock(PersonalMemoryService.class);
-        stage = new MemoryToolInstructionStage(configResolver, operationPolicy, memoryService);
+        usageAccountingService = mock(MemoryUsageAccountingService.class);
+        stage = new MemoryToolInstructionStage(
+                configResolver, operationPolicy, memoryService, usageAccountingService);
         route = new ProviderRoute(
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
@@ -816,13 +819,13 @@ class MemoryToolInstructionStageTest {
 
     private MemoryModuleConfig enabledConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, true,
+                true, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 INSTRUCTION, "opening", "");
     }
 
     private MemoryModuleConfig disabledConfig() {
         return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.0, true,
+                false, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 INSTRUCTION, "opening", "");
     }
 }

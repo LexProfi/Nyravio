@@ -74,7 +74,7 @@ class MemoryOperationPolicyTest {
     @Test
     void deniesWhenToolExposureDisabled() {
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
-                true, true, false, 500, 10, 0.0, true,
+                true, true, false, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", ""));
 
         MemoryOperationPolicy.PolicyResult result =
@@ -153,15 +153,81 @@ class MemoryOperationPolicyTest {
         verify(threadRepository, never()).findByIdAndTenantId(any(), any());
     }
 
+    @Test
+    void checkManualOperation_allowsWhenEnabled() {
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkManualOperation(TENANT);
+
+        assertThat(result.allowed()).isTrue();
+    }
+
+    @Test
+    void checkManualOperation_deniesWhenDisabled() {
+        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkManualOperation(TENANT);
+
+        assertThat(result.allowed()).isFalse();
+    }
+
+    @Test
+    void checkManualOperation_allowsWhenToolExposureDisabled() {
+        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+                true, true, false, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                "instruction", "opening", ""));
+
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkManualOperation(TENANT);
+
+        assertThat(result.allowed()).isTrue();
+    }
+
+    @Test
+    void checkImportPermission_allowsWhenEnabled() {
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkImportPermission(TENANT);
+
+        assertThat(result.allowed()).isTrue();
+    }
+
+    @Test
+    void checkImportPermission_deniesWhenDisabled() {
+        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkImportPermission(TENANT);
+
+        assertThat(result.allowed()).isFalse();
+    }
+
+    @Test
+    void checkExportPermission_alwaysAllowed() {
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkExportPermission(TENANT);
+
+        assertThat(result.allowed()).isTrue();
+    }
+
+    @Test
+    void checkExportPermission_allowedEvenWhenDisabled() {
+        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+
+        MemoryOperationPolicy.PolicyResult result =
+                policy.checkExportPermission(TENANT);
+
+        assertThat(result.allowed()).isTrue();
+    }
+
     private static MemoryModuleConfig enabledConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, true,
+                true, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", "");
     }
 
     private static MemoryModuleConfig disabledConfig() {
         return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.0, true,
+                false, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", "");
     }
 }

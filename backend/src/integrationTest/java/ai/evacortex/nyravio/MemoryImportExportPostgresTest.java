@@ -96,7 +96,7 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
                 tenant, USER, "Fact one", "general", null));
         memoryService.storeFact(new StoreFactCommand.ToolRemember(
                 tenant, USER, "Fact two", "preference", null, null, null,
-                OriginAuthor.ASSISTANT, null, null, null));
+                OriginAuthor.ASSISTANT, null, null, List.of(), null, null, null));
 
         MemoryExportResponse export = memoryService.exportFacts(tenant, USER);
         assertThat(export.facts()).hasSize(2);

@@ -30,10 +30,17 @@ public sealed interface StoreFactCommand {
     String sourceMessageId();
     String sourceConversationId();
 
+    default String originHint() { return null; }
+    default FactRelation relation() { return null; }
+    default java.util.List<String> dispatchedFactIds() {
+        return java.util.List.of();
+    }
+
     record ToolRemember(
             String tenantId, String userId, String content, String category,
             String conversationId, String projectId, Double confidence,
-            OriginAuthor originAuthor,
+            OriginAuthor originAuthor, String originHint, FactRelation relation,
+            java.util.List<String> dispatchedFactIds,
             String sourceReference, String sourceMessageId,
             String sourceConversationId
     ) implements StoreFactCommand {

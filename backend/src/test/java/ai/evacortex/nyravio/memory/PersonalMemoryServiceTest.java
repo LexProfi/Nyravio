@@ -30,6 +30,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.memory.MemoryDeduplicationService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import tools.jackson.databind.ObjectMapper;
 import java.util.List;
@@ -56,6 +57,8 @@ class PersonalMemoryServiceTest {
     private MemoryModuleConfigResolver configResolver;
     private ProjectAccessPolicy projectAccessPolicy;
     private MemoryOperationLedger operationLedger;
+    private MemoryDeduplicationService deduplicationService;
+    private MemoryVectorService vectorService;
     private PersonalMemoryService service;
 
     @BeforeEach
@@ -67,6 +70,8 @@ class PersonalMemoryServiceTest {
         configResolver = mock(MemoryModuleConfigResolver.class);
         projectAccessPolicy = mock(ProjectAccessPolicy.class);
         operationLedger = mock(MemoryOperationLedger.class);
+        deduplicationService = mock(MemoryDeduplicationService.class);
+        vectorService = mock(MemoryVectorService.class);
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
         // Default mock for dedup query used by storeFactV2.
@@ -76,12 +81,15 @@ class PersonalMemoryServiceTest {
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
-                operationLedger, new ObjectMapper());
+                operationLedger, deduplicationService, vectorService,
+                new ObjectMapper());
+        when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new MemoryDeduplicationService.DedupDecision.StoreNew());
     }
 
     private static MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, true,
+                true, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", "");
     }
 
@@ -96,8 +104,8 @@ class PersonalMemoryServiceTest {
                 new StoreFactCommand.ToolRemember(
                         TENANT, USER, "Likes Python", "preference",
                         "conv1", "proj1", 0.9,
-                        OriginAuthor.ASSISTANT,
-                        null, "msg-create", null));
+                        OriginAuthor.ASSISTANT, null, null,
+                        List.of(), null, "msg-create", null));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         UserFact stored = ((MemoryOperationResult.Stored) result).fact();
@@ -329,7 +337,7 @@ class PersonalMemoryServiceTest {
     }
 
     @Test
-    void forgetByIdV2ReturnsNotFoundWhenAlreadyForgotten() {
+    void forgetByIdV2ReturnsAlreadyForgottenWhenAlreadyForgotten() {
         UserFact fact = new UserFact(
                 TENANT, USER, "fact", "general", null, null, null);
         fact.setForgotten(true);
@@ -339,7 +347,9 @@ class PersonalMemoryServiceTest {
 
         MemoryOperationResult result = service.forgetByIdV2(
                 TENANT, USER, fact.getId(), null, ActorType.USER);
-        assertThat(result).isInstanceOf(MemoryOperationResult.NotFound.class);
+        assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyForgotten.class);
+        assertThat(((MemoryOperationResult.AlreadyForgotten) result).factId())
+                .isEqualTo(fact.getId());
         verify(repository, never()).save(any());
     }
 
@@ -774,7 +784,7 @@ class PersonalMemoryServiceTest {
         MemoryOperationResult result = service.storeFactV2(
                 TENANT, USER, "Uses IntelliJ", "technical_skill",
                 "conv1", "proj1", 0.9,
-                OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION, null, null, null);
+                OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION, null, null, null, null, List.of());
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         UserFact fact = ((MemoryOperationResult.Stored) result).fact();
@@ -793,7 +803,7 @@ class PersonalMemoryServiceTest {
         MemoryOperationResult result = service.storeFactV2(
                 TENANT, USER, "Prefers dark mode", "preference",
                 null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         UserFact fact = ((MemoryOperationResult.Stored) result).fact();
@@ -894,7 +904,7 @@ class PersonalMemoryServiceTest {
     @Test
     void storeFactV2ReturnsQuotaExceededWhenAtConfigLimit() {
         MemoryModuleConfig limitedConfig = new MemoryModuleConfig(
-                true, true, true, 10, 10, 0.0, true,
+                true, true, true, 10, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", "");
         when(configResolver.resolve(TENANT)).thenReturn(limitedConfig);
         when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -903,7 +913,7 @@ class PersonalMemoryServiceTest {
         MemoryOperationResult result = service.storeFactV2(
                 TENANT, USER, "One more fact", "general",
                 null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
         assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
         var qe = (MemoryOperationResult.QuotaExceeded) result;
@@ -1139,7 +1149,7 @@ class PersonalMemoryServiceTest {
             MemoryOperationResult result = service.storeFactV2(
                     TENANT, USER, "some fact", "general",
                     null, "secret-proj", null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
             var u = (MemoryOperationResult.Unauthorized) result;
@@ -1157,7 +1167,7 @@ class PersonalMemoryServiceTest {
             MemoryOperationResult result = service.storeFactV2(
                     TENANT, USER, "global fact", "general",
                     null, null, null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -1172,7 +1182,7 @@ class PersonalMemoryServiceTest {
             MemoryOperationResult result = service.storeFactV2(
                     TENANT, USER, "global fact", "general",
                     null, "  ", null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -1233,11 +1243,15 @@ class PersonalMemoryServiceTest {
         when(repository.findActiveGlobalWithContent(
                 eq(TENANT), eq(USER), eq("i love pizza")))
                 .thenReturn(Optional.of(existing));
+        when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new MemoryDeduplicationService.DedupDecision.NoOpDedup(existing.getId()));
+        when(repository.findByIdAndTenantIdAndUserId(existing.getId(), TENANT, USER))
+                .thenReturn(Optional.of(existing));
 
         MemoryOperationResult result = service.storeFactV2(
                 TENANT, USER, "I love pizza", "preference",
                 null, null, null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
         assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         var aa = (MemoryOperationResult.AlreadyApplied) result;
@@ -1258,7 +1272,7 @@ class PersonalMemoryServiceTest {
             MemoryOperationResult result = service.storeFactV2(
                     TENANT, USER, "new fact", "general",
                     null, null, null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
             var qe = (MemoryOperationResult.QuotaExceeded) result;
@@ -1269,14 +1283,14 @@ class PersonalMemoryServiceTest {
         @Test
         void failClosedQuotaBlocksAllStoresForNegativeMax() {
             MemoryModuleConfig negativeConfig = new MemoryModuleConfig(
-                    true, true, true, -1, 10, 0.0, true,
+                    true, true, true, -1, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                     "instruction", "opening", "");
             when(configResolver.resolve(TENANT)).thenReturn(negativeConfig);
 
             MemoryOperationResult result = service.storeFactV2(
                     TENANT, USER, "new fact", "general",
                     null, null, null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
             var qe = (MemoryOperationResult.QuotaExceeded) result;
@@ -1286,7 +1300,7 @@ class PersonalMemoryServiceTest {
         @Test
         void quotaAllowsZeroConfigExplicitly() {
             MemoryModuleConfig zeroConfig = new MemoryModuleConfig(
-                    true, true, true, 0, 10, 0.0, true,
+                    true, true, true, 0, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                     "instruction", "opening", "");
             when(configResolver.resolve(TENANT)).thenReturn(zeroConfig);
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -1295,7 +1309,7 @@ class PersonalMemoryServiceTest {
             MemoryOperationResult result = service.storeFactV2(
                     TENANT, USER, "new fact", "general",
                     null, null, null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
         }
@@ -1310,7 +1324,7 @@ class PersonalMemoryServiceTest {
             service.storeFactV2(
                     TENANT, USER, "fact", "general",
                     null, null, null,
-                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null);
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null, null, null, null, List.of());
 
             verify(advisoryLockService).acquireLock("memory_quota", TENANT, USER);
         }
@@ -1335,7 +1349,7 @@ class PersonalMemoryServiceTest {
         @Test
         void importStopsAcceptingFactsAtQuota() {
             MemoryModuleConfig smallConfig = new MemoryModuleConfig(
-                    true, true, true, 2, 10, 0.0, true,
+                    true, true, true, 2, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                     "instruction", "opening", "");
             when(configResolver.resolve(TENANT)).thenReturn(smallConfig);
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -1755,7 +1769,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Java", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null);
+                    "msg-1", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         }
@@ -1780,7 +1794,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null);
+                    "msg-1", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -1796,7 +1810,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Rust", "preference",
                     null, null, null,
                     OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION, null,
-                    null, null);
+                    null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             // operationLedger should not have been consulted
@@ -1824,7 +1838,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I use Vim", "preference",
                     "conv-1", null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                    "msg:msg-5", "msg-5", "conv-1");
+                    "msg:msg-5", "msg-5", "conv-1", null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact fact = ((MemoryOperationResult.Stored) result).fact();
@@ -1855,7 +1869,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Secret info", "identity",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-10", null);
+                    "msg-10", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
             var rb = (MemoryOperationResult.ResurrectionBlocked) result;
@@ -1885,7 +1899,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Old fact", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-11", null);
+                    "msg-11", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
         }
@@ -1911,7 +1925,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Active fact", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-12", null);
+                    "msg-12", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             var aa = (MemoryOperationResult.AlreadyApplied) result;
@@ -1947,7 +1961,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "concurrent fact", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-c1", null);
+                    "msg-c1", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             var aa = (MemoryOperationResult.AlreadyApplied) result;
@@ -1980,7 +1994,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "race fact", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-c2", null);
+                    "msg-c2", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             verify(repository, never()).save(any());
@@ -2019,7 +2033,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null);
+                    "msg-1", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
             var rb = (MemoryOperationResult.ResurrectionBlocked) result;
@@ -2046,7 +2060,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-2", null);
+                    "msg-2", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -2062,7 +2076,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION, null,
-                    null, null);
+                    null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             verify(operationLedger, never()).findPriorOutcome(any());
@@ -2078,7 +2092,7 @@ class PersonalMemoryServiceTest {
                     null, USER, "fact", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.USER_DIRECT,
-                    null, null, null))
+                    null, null, null, null, List.of()))
                     .isInstanceOf(NullPointerException.class)
                     .hasMessageContaining("tenantId");
         }
@@ -2089,7 +2103,7 @@ class PersonalMemoryServiceTest {
                     TENANT, null, "fact", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.USER_DIRECT,
-                    null, null, null))
+                    null, null, null, null, List.of()))
                     .isInstanceOf(NullPointerException.class)
                     .hasMessageContaining("userId");
         }
@@ -2342,7 +2356,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "rephrased content", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                    null, "msg-forgotten", null);
+                    null, "msg-forgotten", null, null, List.of());
 
             assertThat(result)
                     .isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
@@ -2376,7 +2390,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "new content", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                    null, "msg-new", null);
+                    null, "msg-new", null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -2392,7 +2406,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "some fact", "general",
                     null, null, null,
                     OriginAuthor.ASSISTANT, ExtractionMethod.TOOL_EXTRACTION,
-                    null, null, null);
+                    null, null, null, null, List.of());
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             verify(repository, never()).existsForgottenWithSourceMessageId(
@@ -2421,7 +2435,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "blocked fact", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                    null, "msg-block", null);
+                    null, "msg-block", null, null, List.of());
 
             verify(operationLedger).recordOutcome(opId, "RESURRECTION_BLOCKED", null);
         }
@@ -2439,10 +2453,14 @@ class PersonalMemoryServiceTest {
         when(operationLedger.findPriorOutcome(identity)).thenReturn(Optional.empty());
         when(repository.findActiveGlobalWithContent(TENANT, USER, "i use java"))
                 .thenReturn(Optional.of(existing));
+        when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
+                .thenReturn(new MemoryDeduplicationService.DedupDecision.NoOpDedup(existing.getId()));
+        when(repository.findByIdAndTenantIdAndUserId(existing.getId(), TENANT, USER))
+                .thenReturn(Optional.of(existing));
 
         var result = service.storeFactV2(TENANT, USER, "I use Java", "preference",
                 null, null, null, OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                "msg:source-message", "source-message", null);
+                "msg:source-message", "source-message", null, null, List.of());
 
         assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         assertThat(((MemoryOperationResult.AlreadyApplied) result).existing())

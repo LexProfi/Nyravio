@@ -66,7 +66,7 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
                                          String sourceMessageId) {
         return memoryService.storeFact(new StoreFactCommand.ToolRemember(
                 tenant, USER, content, "general", null, null, null,
-                OriginAuthor.USER,
+                OriginAuthor.USER, null, null, List.of(),
                 sourceMessageId != null ? "msg:" + sourceMessageId : null,
                 sourceMessageId, null));
     }

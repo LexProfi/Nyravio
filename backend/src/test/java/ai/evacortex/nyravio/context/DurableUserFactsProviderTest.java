@@ -24,6 +24,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -42,14 +43,18 @@ class DurableUserFactsProviderTest {
 
     private PersonalMemoryService memoryService;
     private MemoryModuleConfigResolver configResolver;
+    private MemoryConflictResolver conflictResolver;
     private DurableUserFactsProvider provider;
 
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
         configResolver = mock(MemoryModuleConfigResolver.class);
+        conflictResolver = mock(MemoryConflictResolver.class);
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
-        provider = new DurableUserFactsProvider(memoryService, configResolver);
+        when(conflictResolver.resolve(any())).thenAnswer(inv -> inv.getArgument(0));
+        provider = new DurableUserFactsProvider(
+                memoryService, configResolver, conflictResolver);
     }
 
     @Test
@@ -305,7 +310,7 @@ class DurableUserFactsProviderTest {
     void provideUsesConfigTopK() {
         int customTopK = 5;
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
-                true, true, true, 500, customTopK, 0.0, true,
+                true, true, true, 500, customTopK, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", DEFAULT_OPENING, ""));
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK)))
@@ -320,7 +325,7 @@ class DurableUserFactsProviderTest {
     @Test
     void provideUsesConfigOpeningAndTrailingLines() {
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
-                true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
+                true, true, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "Custom opening:", "End of facts."));
 
         UserFact fact = new UserFact(TENANT, USER, "fact A", "general", null, null, null);
@@ -348,13 +353,13 @@ class DurableUserFactsProviderTest {
 
     private static MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
-                "instruction", DEFAULT_OPENING, "");
+                true, true, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92, 120, 300, 300, 500,
+                true, "instruction", DEFAULT_OPENING, "");
     }
 
     private static MemoryModuleConfig configWith(boolean enabled, boolean autoInjection) {
         return new MemoryModuleConfig(
-                enabled, autoInjection, true, 500, DEFAULT_TOP_K, 0.0, true,
-                "instruction", DEFAULT_OPENING, "");
+                enabled, autoInjection, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92,
+                120, 300, 300, 500, true, "instruction", DEFAULT_OPENING, "");
     }
 }

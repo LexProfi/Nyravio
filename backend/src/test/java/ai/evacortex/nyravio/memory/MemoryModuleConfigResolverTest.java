@@ -52,7 +52,13 @@ class MemoryModuleConfigResolverTest {
         assertThat(config.toolExposureEnabled()).isTrue();
         assertThat(config.maxFactsPerUser()).isEqualTo(500);
         assertThat(config.topK()).isEqualTo(10);
-        assertThat(config.minRelevanceScore()).isEqualTo(0.0);
+        assertThat(config.minRelevanceScore()).isEqualTo(0.2);
+        assertThat(config.fringeRelevanceMultiplier()).isEqualTo(1.5);
+        assertThat(config.dedupSimilarityThreshold()).isEqualTo(0.92);
+        assertThat(config.replayRetentionWindowSeconds()).isEqualTo(120);
+        assertThat(config.tombstoneRetentionPeriodSeconds()).isEqualTo(300);
+        assertThat(config.identityValidityPeriodSeconds()).isEqualTo(300);
+        assertThat(config.syncExportThreshold()).isEqualTo(500);
         assertThat(config.perConversationDefault()).isTrue();
         assertThat(config.memoryToolInstruction()).isNotBlank();
         assertThat(config.userProfileOpeningLine())
@@ -364,6 +370,14 @@ class MemoryModuleConfigResolverTest {
         assertThat(sc.topK()).isEqualTo(MemoryModuleConfigResolver.DEFAULT_TOP_K);
         assertThat(sc.minRelevanceScore())
                 .isEqualTo(MemoryModuleConfigResolver.DEFAULT_MIN_RELEVANCE_SCORE);
+        assertThat(sc.fringeRelevanceMultiplier())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_FRINGE_RELEVANCE_MULTIPLIER);
+        assertThat(sc.dedupSimilarityThreshold())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_DEDUP_SIMILARITY_THRESHOLD);
+        assertThat(sc.replayRetentionWindowSeconds())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS);
+        assertThat(sc.syncExportThreshold())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_SYNC_EXPORT_THRESHOLD);
     }
 
     @Test
@@ -385,6 +399,140 @@ class MemoryModuleConfigResolverTest {
             assertThat(resolver.resolve(TENANT))
                     .as("Malformed configuration: %s", value)
                     .isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
+        }
+    }
+
+    @Test
+    void resolveNewFieldsFromAdminConfig() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {
+                    "fringeRelevanceMultiplier": 2.0,
+                    "dedupSimilarityThreshold": 0.85,
+                    "replayRetentionWindowSeconds": 180,
+                    "tombstoneRetentionPeriodSeconds": 600,
+                    "identityValidityPeriodSeconds": 500,
+                    "syncExportThreshold": 1000
+                }
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.fringeRelevanceMultiplier()).isEqualTo(2.0);
+        assertThat(config.dedupSimilarityThreshold()).isEqualTo(0.85);
+        assertThat(config.replayRetentionWindowSeconds()).isEqualTo(180);
+        assertThat(config.tombstoneRetentionPeriodSeconds()).isEqualTo(600);
+        assertThat(config.identityValidityPeriodSeconds()).isEqualTo(500);
+        assertThat(config.syncExportThreshold()).isEqualTo(1000);
+    }
+
+    @Test
+    void resolveNewFieldsAbsent_usesDefaults() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("{}");
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.fringeRelevanceMultiplier()).isEqualTo(1.5);
+        assertThat(config.dedupSimilarityThreshold()).isEqualTo(0.92);
+        assertThat(config.replayRetentionWindowSeconds()).isEqualTo(120);
+        assertThat(config.tombstoneRetentionPeriodSeconds()).isEqualTo(300);
+        assertThat(config.identityValidityPeriodSeconds()).isEqualTo(300);
+        assertThat(config.syncExportThreshold()).isEqualTo(500);
+    }
+
+    @Test
+    void resolveFringeMultiplierOutOfRange_usesDefault() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"fringeRelevanceMultiplier": 10.0}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.fringeRelevanceMultiplier()).isEqualTo(1.5);
+    }
+
+    @Test
+    void resolveReplayWindowBelowMinimum_usesDefault() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"replayRetentionWindowSeconds": 10}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.replayRetentionWindowSeconds()).isEqualTo(120);
+    }
+
+    @Test
+    void resolveReplayProtectionInvariantViolated_usesDefaults() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {
+                    "replayRetentionWindowSeconds": 60,
+                    "tombstoneRetentionPeriodSeconds": 60,
+                    "identityValidityPeriodSeconds": 500
+                }
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.replayRetentionWindowSeconds()).isEqualTo(120);
+        assertThat(config.tombstoneRetentionPeriodSeconds()).isEqualTo(300);
+        assertThat(config.identityValidityPeriodSeconds()).isEqualTo(300);
+    }
+
+    @Test
+    void resolveReplayProtectionInvariantSatisfied_usesProvided() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {
+                    "replayRetentionWindowSeconds": 120,
+                    "tombstoneRetentionPeriodSeconds": 180,
+                    "identityValidityPeriodSeconds": 300
+                }
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.replayRetentionWindowSeconds()).isEqualTo(120);
+        assertThat(config.tombstoneRetentionPeriodSeconds()).isEqualTo(180);
+        assertThat(config.identityValidityPeriodSeconds()).isEqualTo(300);
+    }
+
+    @Test
+    void resolveDedupThresholdOutOfRange_usesDefault() {
+        for (String value : java.util.List.of(
+                "{\"dedupSimilarityThreshold\": -0.1}",
+                "{\"dedupSimilarityThreshold\": 1.5}")) {
+            AdminConfigEntry entry = mock(AdminConfigEntry.class);
+            when(entry.getConfigValue()).thenReturn(value);
+            when(adminConfigRepository.findByTenantIdAndConfigKey(
+                    TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                    .thenReturn(Optional.of(entry));
+
+            assertThat(resolver.resolve(TENANT).dedupSimilarityThreshold())
+                    .as("Out-of-range dedup threshold: %s", value)
+                    .isEqualTo(0.92);
         }
     }
 

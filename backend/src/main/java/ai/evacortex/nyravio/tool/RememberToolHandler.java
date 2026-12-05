@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.FactRelation;
 import ai.evacortex.nyravio.memory.MemoryGroundingService;
 import ai.evacortex.nyravio.memory.MemoryGroundingService.GroundingResult;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
@@ -49,7 +50,13 @@ public class RememberToolHandler implements BuiltInToolHandler {
             "description":"A declarative sentence about the user"},\
             "category":{"type":"string","enum":["identity","profession",\
             "project","preference","relationship","location",\
-            "technical_skill","communication_style","uncategorized"]}},\
+            "technical_skill","communication_style","uncategorized"]},\
+            "origin_hint":{"type":"string","enum":["direct","inferred"],\
+            "description":"Whether the user stated this directly or the assistant inferred it"},\
+            "relation":{"type":"object","properties":{\
+            "type":{"type":"string","enum":["independent","equivalent","supersedes"]},\
+            "target":{"type":"string","description":"Content of the existing fact being referenced"}},\
+            "required":["type"]}},\
             "required":["fact"]}""";
 
     private static final ToolDefinition DEFINITION =
@@ -114,6 +121,12 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
+            JsonNode originHintNode = args.get("origin_hint");
+            String originHint = originHintNode != null && originHintNode.isString()
+                    ? originHintNode.asString() : null;
+
+            FactRelation relation = parseRelation(args.get("relation"));
+
             GroundingResult grounding = groundingService.verifySource(
                     context.preparedUserMessageId(),
                     context.tenantId(),
@@ -129,8 +142,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
             }
 
             String sourceMessageId = grounding.sourceMessageId();
-            OriginAuthor origin = sourceMessageId != null
-                    ? OriginAuthor.USER : OriginAuthor.ASSISTANT;
+            OriginAuthor origin = resolveOriginAuthor(
+                    originHint, grounding.sourceMessageRole());
             String sourceRef = sourceMessageId != null
                     ? "msg:" + sourceMessageId : null;
             String sourceConversationId = sourceMessageId != null
@@ -140,7 +153,9 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     new StoreFactCommand.ToolRemember(
                             context.tenantId(), context.userId(), fact, category,
                             context.conversationId(), context.projectId(), null,
-                            origin, sourceRef, sourceMessageId,
+                            origin, originHint, relation,
+                            java.util.List.of(),
+                            sourceRef, sourceMessageId,
                             sourceConversationId));
 
             return switch (opResult) {
@@ -162,6 +177,26 @@ public class RememberToolHandler implements BuiltInToolHandler {
                         result.put("id", a.existing().getId());
                         result.put("fact", a.existing().getContent());
                     }
+                    yield CompletableFuture.completedFuture(
+                            new ToolCallResult.Success(
+                                    call.toolCallId(), call.name(),
+                                    objectMapper.writeValueAsString(result)));
+                }
+                case MemoryOperationResult.Superseded sup -> {
+                    Map<String, String> result = new LinkedHashMap<>();
+                    result.put("status", "superseded");
+                    result.put("predecessor_id", sup.predecessor().getId());
+                    result.put("id", sup.successor().getId());
+                    result.put("fact", sup.successor().getContent());
+                    yield CompletableFuture.completedFuture(
+                            new ToolCallResult.Success(
+                                    call.toolCallId(), call.name(),
+                                    objectMapper.writeValueAsString(result)));
+                }
+                case MemoryOperationResult.ConservativeSkip cs -> {
+                    Map<String, String> result = new LinkedHashMap<>();
+                    result.put("status", "no_change");
+                    result.put("reason", cs.reason());
                     yield CompletableFuture.completedFuture(
                             new ToolCallResult.Success(
                                     call.toolCallId(), call.name(),
@@ -206,5 +241,37 @@ public class RememberToolHandler implements BuiltInToolHandler {
                             call.toolCallId(), call.name(),
                             "Internal error processing remember request"));
         }
+    }
+
+    static OriginAuthor resolveOriginAuthor(String originHint, String sourceMessageRole) {
+        if (sourceMessageRole == null) {
+            return OriginAuthor.ASSISTANT;
+        }
+        if ("assistant".equalsIgnoreCase(sourceMessageRole)) {
+            return OriginAuthor.ASSISTANT;
+        }
+        if ("direct".equalsIgnoreCase(originHint)) {
+            return OriginAuthor.USER;
+        }
+        return OriginAuthor.ASSISTANT;
+    }
+
+    private static FactRelation parseRelation(JsonNode relationNode) {
+        if (relationNode == null || relationNode.isNull() || !relationNode.isObject()) {
+            return null;
+        }
+        JsonNode typeNode = relationNode.get("type");
+        if (typeNode == null || !typeNode.isString()) {
+            return null;
+        }
+        FactRelation.RelationType relType =
+                FactRelation.RelationType.fromString(typeNode.asString());
+        if (relType == null) {
+            return null;
+        }
+        JsonNode targetNode = relationNode.get("target");
+        String target = targetNode != null && targetNode.isString()
+                ? targetNode.asString() : null;
+        return new FactRelation(relType, target);
     }
 }

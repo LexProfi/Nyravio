@@ -307,11 +307,11 @@ class RememberToolHandlerTest {
     // ── Provenance & grounding tests ────────────────────────────────────
 
     @Test
-    void executeWithHighRelevance_setsUserOrigin() {
+    void executeWithDirectHint_setsUserOrigin() {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "I like Java"))
-                .thenReturn(GroundingResult.validWithRelevance("msg-42", 0.8f));
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.8f));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Java", "preference",
@@ -321,7 +321,8 @@ class RememberToolHandlerTest {
 
         var call = new AccumulatedToolCall(
                 0, "c20", "remember",
-                "{\"fact\":\"I like Java\",\"category\":\"preference\"}");
+                "{\"fact\":\"I like Java\",\"category\":\"preference\","
+                        + "\"origin_hint\":\"direct\"}");
 
         ToolCallResult result = handler.execute(call, contextWithMsg).join();
 
@@ -330,17 +331,18 @@ class RememberToolHandlerTest {
         verify(memoryService).storeFact(captor.capture());
         var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
         assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.originHint()).isEqualTo("direct");
         assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
         assertThat(cmd.sourceReference()).isEqualTo("msg:msg-42");
         assertThat(cmd.sourceConversationId()).isEqualTo("conv");
     }
 
     @Test
-    void executeWithLowRelevance_setsUserOriginByStructuralGrounding() {
+    void executeWithAbsentHint_defaultsToAssistantOrigin() {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "User is a database expert"))
-                .thenReturn(GroundingResult.validWithRelevance("msg-42", 0.1f));
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.1f));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "User is a database expert", "preference",
@@ -358,16 +360,17 @@ class RememberToolHandlerTest {
         var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
         verify(memoryService).storeFact(captor.capture());
         var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
-        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
+        assertThat(cmd.originHint()).isNull();
         assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
     }
 
     @Test
-    void executeWithNullRelevance_setsUserOriginByStructuralGrounding() {
+    void executeWithInferredHint_setsAssistantOrigin() {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "I like Python"))
-                .thenReturn(GroundingResult.valid("msg-42"));
+                .thenReturn(GroundingResult.valid("msg-42", "user"));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Python", "preference",
@@ -377,7 +380,8 @@ class RememberToolHandlerTest {
 
         var call = new AccumulatedToolCall(
                 0, "c20c", "remember",
-                "{\"fact\":\"I like Python\",\"category\":\"preference\"}");
+                "{\"fact\":\"I like Python\",\"category\":\"preference\","
+                        + "\"origin_hint\":\"inferred\"}");
 
         ToolCallResult result = handler.execute(call, contextWithMsg).join();
 
@@ -385,8 +389,37 @@ class RememberToolHandlerTest {
         var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
         verify(memoryService).storeFact(captor.capture());
         var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
-        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
+        assertThat(cmd.originHint()).isEqualTo("inferred");
         assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
+    }
+
+    @Test
+    void executeWithAssistantSource_forcesAssistantOriginRegardlessOfHint() {
+        var contextWithMsg = context.withPreparedUserMessageId("msg-42");
+        when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
+                "User prefers dark mode"))
+                .thenReturn(GroundingResult.valid("msg-42", "assistant"));
+
+        UserFact stored = new UserFact(
+                "tenant", "user", "User prefers dark mode", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(
+                0, "c20d", "remember",
+                "{\"fact\":\"User prefers dark mode\",\"category\":\"preference\","
+                        + "\"origin_hint\":\"direct\"}");
+
+        ToolCallResult result = handler.execute(call, contextWithMsg).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
+        assertThat(cmd.originHint()).isEqualTo("direct");
     }
 
     @Test
@@ -421,7 +454,7 @@ class RememberToolHandlerTest {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "User likes Java"))
-                .thenReturn(GroundingResult.validWithRelevance("msg-42", 0.5f));
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.5f));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "User likes Java", "preference",
@@ -430,8 +463,9 @@ class RememberToolHandlerTest {
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
-                0, "c20d", "remember",
-                "{\"fact\":\"User likes Java\",\"category\":\"preference\"}");
+                0, "c20e", "remember",
+                "{\"fact\":\"User likes Java\",\"category\":\"preference\","
+                        + "\"origin_hint\":\"direct\"}");
 
         ToolCallResult result = handler.execute(call, contextWithMsg).join();
 
@@ -484,12 +518,18 @@ class RememberToolHandlerTest {
 
     private void assertGroundingScenario(String fact, String sourceMessageId,
                                           OriginAuthor expectedOrigin) {
+        assertGroundingScenario(fact, sourceMessageId, expectedOrigin, "direct");
+    }
+
+    private void assertGroundingScenario(String fact, String sourceMessageId,
+                                          OriginAuthor expectedOrigin,
+                                          String originHint) {
         ToolDispatchContext ctx = sourceMessageId != null
                 ? context.withPreparedUserMessageId(sourceMessageId) : context;
         if (sourceMessageId != null) {
             when(groundingService.verifySource(
                     sourceMessageId, "tenant", "user", "conv", fact))
-                    .thenReturn(GroundingResult.validWithRelevance(sourceMessageId, 0.5f));
+                    .thenReturn(GroundingResult.validWithRelevance(sourceMessageId, "user", 0.5f));
         } else {
             when(groundingService.verifySource(isNull(), any(), any(), any(), any()))
                     .thenReturn(GroundingResult.SKIPPED);
@@ -500,8 +540,11 @@ class RememberToolHandlerTest {
         when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
-        var call = new AccumulatedToolCall(0, "g-test", "remember",
-                "{\"fact\":\"" + fact.replace("\"", "\\\"") + "\"}");
+        String argsJson = originHint != null
+                ? "{\"fact\":\"" + fact.replace("\"", "\\\"")
+                        + "\",\"origin_hint\":\"" + originHint + "\"}"
+                : "{\"fact\":\"" + fact.replace("\"", "\\\"") + "\"}";
+        var call = new AccumulatedToolCall(0, "g-test", "remember", argsJson);
         handler.execute(call, ctx).join();
 
         var captor = ArgumentCaptor.forClass(StoreFactCommand.class);

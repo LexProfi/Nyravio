@@ -63,6 +63,12 @@ public class MemoryOperationLedgerEntry {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "expires_at")
+    private Instant expiresAt;
+
+    @Column(nullable = false)
+    private boolean tombstone;
+
     protected MemoryOperationLedgerEntry() {}
 
     public MemoryOperationLedgerEntry(String id, String tenantId, String userId,
@@ -79,6 +85,7 @@ public class MemoryOperationLedgerEntry {
         this.outcome = outcome;
         this.resultFactId = resultFactId;
         this.createdAt = Instant.now();
+        this.tombstone = false;
     }
 
     public String getId() { return id; }
@@ -91,4 +98,8 @@ public class MemoryOperationLedgerEntry {
     public String getOutcome() { return outcome; }
     public String getResultFactId() { return resultFactId; }
     public Instant getCreatedAt() { return createdAt; }
+    public Instant getExpiresAt() { return expiresAt; }
+    public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }
+    public boolean isTombstone() { return tombstone; }
+    public void setTombstone(boolean tombstone) { this.tombstone = tombstone; }
 }

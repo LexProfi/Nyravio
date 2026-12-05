@@ -111,6 +111,9 @@ class MemoryOperationResultTest {
             case MemoryOperationResult.Unauthorized r -> "unauthorized";
             case MemoryOperationResult.GroundingFailed r -> "grounding_failed";
             case MemoryOperationResult.ResurrectionBlocked r -> "resurrection_blocked";
+            case MemoryOperationResult.ConservativeSkip r -> "conservative_skip";
+            case MemoryOperationResult.Superseded r -> "superseded";
+            case MemoryOperationResult.AlreadyForgotten r -> "already_forgotten";
         };
         assertThat(label).isEqualTo("no_matches");
     }

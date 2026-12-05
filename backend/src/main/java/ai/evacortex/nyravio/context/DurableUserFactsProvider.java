@@ -16,10 +16,12 @@ package ai.evacortex.nyravio.context;
 
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -30,11 +32,14 @@ public class DurableUserFactsProvider implements ContentProvider {
 
     private final PersonalMemoryService memoryService;
     private final MemoryModuleConfigResolver configResolver;
+    private final MemoryConflictResolver conflictResolver;
 
     public DurableUserFactsProvider(PersonalMemoryService memoryService,
-                                    MemoryModuleConfigResolver configResolver) {
+                                    MemoryModuleConfigResolver configResolver,
+                                    MemoryConflictResolver conflictResolver) {
         this.memoryService = memoryService;
         this.configResolver = configResolver;
+        this.conflictResolver = conflictResolver;
     }
 
     @Override
@@ -61,22 +66,29 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("no facts stored");
         }
 
-        String body = formatFactBlock(facts, config);
-        int tokenCount = TokenEstimator.estimate(body);
+        int factsFound = facts.size();
+
+        facts = conflictResolver.resolve(facts);
+        if (facts.isEmpty()) {
+            return emptyBlock("all facts suppressed by conflict resolution");
+        }
+
+        int factsSelected = facts.size();
 
         if (budgetTokens <= 0) {
             return emptyBlock("no context budget");
         }
-        if (tokenCount > budgetTokens && facts.size() > 1) {
-            int reducedCount = Math.max(1, facts.size() * budgetTokens / tokenCount);
-            facts = facts.subList(0, reducedCount);
-            body = formatFactBlock(facts, config);
-            tokenCount = TokenEstimator.estimate(body);
-        }
 
-        if (tokenCount > budgetTokens) {
+        facts = selectWholeFactBudget(facts, config, budgetTokens);
+        if (facts.isEmpty()) {
             return emptyBlock("user facts do not fit context budget");
         }
+
+        int factRevisionsDispatched = facts.size();
+
+        String body = formatFactBlock(facts, config);
+        int tokenCount = TokenEstimator.estimate(body);
+
         MessageEntry message = new MessageEntry(
                 LlmRole.USER, body, null, null);
 
@@ -87,7 +99,42 @@ public class DurableUserFactsProvider implements ContentProvider {
         return new ContentBlock(
                 ContentClass.DURABLE_USER_FACTS,
                 List.of(message), tokenCount, facts.size(), 1.0, null, true,
-                Map.of("fact_ids", factIds));
+                Map.of("fact_ids", factIds,
+                        "facts_found", String.valueOf(factsFound),
+                        "facts_selected", String.valueOf(factsSelected),
+                        "fact_revisions_dispatched", String.valueOf(factRevisionsDispatched)));
+    }
+
+    /**
+     * Whole-fact budget selection (spec §3.6 step 10): iterate in relevance
+     * order, admit each fact if it fits the remaining budget, skip if not.
+     * Never truncate or shorten a fact.
+     */
+    static List<UserFact> selectWholeFactBudget(
+            List<UserFact> facts, MemoryModuleConfig config, int budgetTokens) {
+        int structuralOverhead = TokenEstimator.estimate(
+                FACTS_BOUNDARY_PREFIX + "\n" + FACTS_BEGIN + "\n"
+                        + config.userProfileOpeningLine());
+        String trailing = config.userProfileTrailingLine();
+        if (trailing != null && !trailing.isEmpty()) {
+            structuralOverhead += TokenEstimator.estimate("\n" + trailing);
+        }
+        structuralOverhead += TokenEstimator.estimate("\n" + FACTS_END);
+
+        int remaining = budgetTokens - structuralOverhead;
+        if (remaining <= 0) {
+            return List.of();
+        }
+
+        List<UserFact> selected = new ArrayList<>();
+        for (UserFact fact : facts) {
+            int factCost = TokenEstimator.estimate("\n- " + fact.getContent());
+            if (factCost <= remaining) {
+                selected.add(fact);
+                remaining -= factCost;
+            }
+        }
+        return selected;
     }
 
     public static final String FACTS_BOUNDARY_PREFIX =

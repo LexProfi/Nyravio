@@ -53,6 +53,26 @@ public class MemoryOperationPolicy {
         return PolicyResult.OK;
     }
 
+    public PolicyResult checkManualOperation(String tenantId) {
+        MemoryModuleConfig config = configResolver.resolve(tenantId);
+        if (!config.enabled()) {
+            return new PolicyResult(false, "Memory module is disabled");
+        }
+        return PolicyResult.OK;
+    }
+
+    public PolicyResult checkImportPermission(String tenantId) {
+        MemoryModuleConfig config = configResolver.resolve(tenantId);
+        if (!config.enabled()) {
+            return new PolicyResult(false, "Memory module is disabled");
+        }
+        return PolicyResult.OK;
+    }
+
+    public PolicyResult checkExportPermission(String tenantId) {
+        return PolicyResult.OK;
+    }
+
     public PolicyResult checkToolOperation(String tenantId, String conversationId) {
         MemoryModuleConfig config = configResolver.resolve(tenantId);
 

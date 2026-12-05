@@ -114,16 +114,19 @@ class MemoryGroundingServiceTest {
     }
 
     @Test
-    void assistantRoleMessage_returnsFailed() {
+    void assistantRoleMessage_returnsValidWithAssistantRole() {
         var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.ASSISTANT,
                 "content", "text/plain");
         when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
                 .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
 
         var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
 
-        assertThat(result.valid()).isFalse();
-        assertThat(result.reason()).isEqualTo("source message is not a user message");
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
+        assertThat(result.sourceMessageRole()).isEqualTo("assistant");
     }
 
     @Test
@@ -136,7 +139,8 @@ class MemoryGroundingServiceTest {
         var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
 
         assertThat(result.valid()).isFalse();
-        assertThat(result.reason()).isEqualTo("source message is not a user message");
+        assertThat(result.reason()).isEqualTo(
+                "source message role not eligible for extraction");
     }
 
     @Test
@@ -149,7 +153,8 @@ class MemoryGroundingServiceTest {
         var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
 
         assertThat(result.valid()).isFalse();
-        assertThat(result.reason()).isEqualTo("source message is not a user message");
+        assertThat(result.reason()).isEqualTo(
+                "source message role not eligible for extraction");
     }
 
     @Test

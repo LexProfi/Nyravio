@@ -45,13 +45,16 @@ public class MemoryToolInstructionStage implements PipelineStage {
     private final MemoryModuleConfigResolver configResolver;
     private final MemoryOperationPolicy operationPolicy;
     private final PersonalMemoryService memoryService;
+    private final MemoryUsageAccountingService usageAccountingService;
 
     public MemoryToolInstructionStage(MemoryModuleConfigResolver configResolver,
                                       MemoryOperationPolicy operationPolicy,
-                                      PersonalMemoryService memoryService) {
+                                      PersonalMemoryService memoryService,
+                                      MemoryUsageAccountingService usageAccountingService) {
         this.configResolver = configResolver;
         this.operationPolicy = operationPolicy;
         this.memoryService = memoryService;
+        this.usageAccountingService = usageAccountingService;
     }
 
     @Override
@@ -429,5 +432,25 @@ public class MemoryToolInstructionStage implements PipelineStage {
                 src.samplingParameters(), src.maxOutputTokens(), tools,
                 src.responseFormat(), src.thinkingBudget(), src.routingHints(),
                 src.metadata(), auxiliaryFields);
+    }
+
+    /**
+     * Records usage of dispatched memory facts after confirmed provider acceptance.
+     * Called from the dispatch pipeline when the provider's initial response
+     * (streaming) or successful HTTP response (non-streaming) is received.
+     */
+    public void recordDispatchedUsage(ChatCompletionRequest request, String requestId) {
+        if (request.auxiliaryFields() == null || requestId == null) {
+            return;
+        }
+        String factIdsField = request.auxiliaryFields().get(AUX_MEMORY_FACT_IDS);
+        if (factIdsField == null || factIdsField.isBlank()) {
+            return;
+        }
+        List<MemoryUsageAccountingService.FactRevision> revisions =
+                MemoryUsageAccountingService.parseDispatchedRevisions(factIdsField);
+        if (!revisions.isEmpty()) {
+            usageAccountingService.recordUsage(requestId, revisions);
+        }
     }
 }
