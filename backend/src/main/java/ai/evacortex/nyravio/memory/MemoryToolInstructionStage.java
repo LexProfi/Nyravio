@@ -304,7 +304,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
             if (expectedVersion == null) {
                 return false;
             }
-            // PM-01 fail-closed: version -1 (legacy) triggers recheck instead of skip.
+            // Fail-closed: legacy version -1 triggers recheck instead of skip.
             if (expectedVersion < 0 || expectedVersion != fact.getVersion()) {
                 return false;
             }
