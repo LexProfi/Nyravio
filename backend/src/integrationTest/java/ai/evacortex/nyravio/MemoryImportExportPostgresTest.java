@@ -16,6 +16,8 @@ package ai.evacortex.nyravio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.admin.AdminConfigEntry;
+import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.MemoryExportEntry;
 import ai.evacortex.nyravio.memory.MemoryExportResponse;
@@ -39,6 +41,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Integration tests for memory import/export against real PostgreSQL.
@@ -49,6 +52,8 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
 
     @Autowired private PersonalMemoryService memoryService;
     @Autowired private UserFactRepository factRepository;
+    @Autowired private AdminConfigRepository adminConfigRepository;
+    @Autowired private TransactionTemplate transactionTemplate;
 
     private static final String USER = "test-user";
 
@@ -238,12 +243,20 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
     // ── Concurrent import quota enforcement ────────────────────────────
 
     @Test
-    void concurrentImport_quotaRespected() throws Exception {
+    void concurrentImport_quotaEnforcedUnderContention() throws Exception {
         String tenant = uniqueTenant();
+
+        // Set quota to 2 — three concurrent importers each with 1 fact.
+        transactionTemplate.executeWithoutResult(status -> {
+            AdminConfigEntry config = new AdminConfigEntry(tenant, "personal-memory");
+            config.setConfigValue("{\"maxFactsPerUser\": 2}");
+            adminConfigRepository.save(config);
+        });
 
         int threadCount = 3;
         CyclicBarrier barrier = new CyclicBarrier(threadCount);
         AtomicInteger totalImported = new AtomicInteger();
+        AtomicInteger totalSkippedQuota = new AtomicInteger();
 
         try (ExecutorService exec = Executors.newFixedThreadPool(threadCount)) {
             List<Future<?>> futures = new ArrayList<>();
@@ -255,13 +268,14 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
                         MemoryImportResponse resp = doImport(tenant, USER,
                                 new MemoryImportRequest(2, tenant, List.of(
                                         new MemoryImportEntry(null,
-                                                "Concurrent fact " + idx,
+                                                "Import quota fact " + idx,
                                                 "general", null,
                                                 null, null, null, null, null, null,
                                                 null, null, null, null, null, null))));
                         totalImported.addAndGet(resp.imported());
+                        totalSkippedQuota.addAndGet(resp.skippedQuotaExceeded());
                     } catch (Exception e) {
-                        // Count as 0 imported.
+                        // Count as 0.
                     }
                 }));
             }
@@ -270,10 +284,92 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
             }
         }
 
-        assertThat(totalImported.get()).isEqualTo(threadCount);
+        assertThat(totalImported.get())
+                .as("At most 2 facts imported within quota")
+                .isEqualTo(2);
+        assertThat(totalSkippedQuota.get())
+                .as("One import rejected due to quota")
+                .isEqualTo(1);
 
         long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                 tenant, USER);
-        assertThat(activeCount).isEqualTo(threadCount);
+        assertThat(activeCount)
+                .as("Active facts must equal quota limit")
+                .isEqualTo(2);
+    }
+
+    @Test
+    void mixedRememberAndImport_quotaEnforcedAcrossPaths() throws Exception {
+        String tenant = uniqueTenant();
+
+        // Quota = 1. One remember + one import = only one succeeds.
+        transactionTemplate.executeWithoutResult(status -> {
+            AdminConfigEntry config = new AdminConfigEntry(tenant, "personal-memory");
+            config.setConfigValue("{\"maxFactsPerUser\": 1}");
+            adminConfigRepository.save(config);
+        });
+
+        int threadCount = 2;
+        CyclicBarrier barrier = new CyclicBarrier(threadCount);
+        AtomicInteger stored = new AtomicInteger();
+        AtomicInteger imported = new AtomicInteger();
+        AtomicInteger quotaBlocked = new AtomicInteger();
+
+        try (ExecutorService exec = Executors.newFixedThreadPool(threadCount)) {
+            List<Future<?>> futures = new ArrayList<>();
+
+            // Thread 1: remember via storeFact
+            futures.add(exec.submit(() -> {
+                try {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    MemoryOperationResult result = memoryService.storeFact(
+                            new StoreFactCommand.UserDirect(
+                                    tenant, USER, "Remember path fact",
+                                    "general", null));
+                    if (result instanceof MemoryOperationResult.Stored) {
+                        stored.incrementAndGet();
+                    } else if (result instanceof MemoryOperationResult.QuotaExceeded) {
+                        quotaBlocked.incrementAndGet();
+                    }
+                } catch (Exception e) {
+                    // ignore
+                }
+            }));
+
+            // Thread 2: import
+            futures.add(exec.submit(() -> {
+                try {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    MemoryImportResponse resp = doImport(tenant, USER,
+                            new MemoryImportRequest(2, tenant, List.of(
+                                    new MemoryImportEntry(null, "Import path fact",
+                                            "general", null,
+                                            null, null, null, null, null, null,
+                                            null, null, null, null, null, null))));
+                    imported.addAndGet(resp.imported());
+                    if (resp.skippedQuotaExceeded() > 0) {
+                        quotaBlocked.incrementAndGet();
+                    }
+                } catch (Exception e) {
+                    // ignore
+                }
+            }));
+
+            for (Future<?> f : futures) {
+                f.get(30, TimeUnit.SECONDS);
+            }
+        }
+
+        int totalSucceeded = stored.get() + imported.get();
+        assertThat(totalSucceeded)
+                .as("Exactly one fact persisted across remember + import")
+                .isEqualTo(1);
+        assertThat(quotaBlocked.get())
+                .as("One path blocked by quota")
+                .isEqualTo(1);
+
+        long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                tenant, USER);
+        assertThat(activeCount).isEqualTo(1);
     }
 }

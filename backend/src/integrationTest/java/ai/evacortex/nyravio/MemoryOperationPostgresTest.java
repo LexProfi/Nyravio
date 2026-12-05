@@ -115,6 +115,14 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
         long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                 tenant, USER);
         assertThat(activeCount).as("Single fact in DB").isEqualTo(1);
+
+        // Post-concurrent canonical replay: same operation must return
+        // AlreadyApplied with the actual stored fact.
+        MemoryOperationResult replay = store(tenant, content, msgId);
+        assertThat(replay).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+        UserFact canonical = ((MemoryOperationResult.AlreadyApplied) replay).existing();
+        assertThat(canonical).as("Canonical replay must reference the actual fact").isNotNull();
+        assertThat(canonical.getContent()).isEqualTo(content);
     }
 
     @Test
@@ -426,5 +434,50 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
         long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                 tenant, USER);
         assertThat(activeCount).as("Single fact in DB within quota").isEqualTo(1);
+    }
+
+    @Test
+    void ledgerReplayAtFullQuota_returnsAlreadyApplied() {
+        String tenant = uniqueTenant();
+        String msgId = "msg-" + UUID.randomUUID();
+
+        // Quota = 1.
+        transactionTemplate.executeWithoutResult(status -> {
+            AdminConfigEntry config = new AdminConfigEntry(tenant, "personal-memory");
+            config.setConfigValue("{\"maxFactsPerUser\": 1}");
+            adminConfigRepository.save(config);
+        });
+
+        // Fill the quota.
+        MemoryOperationResult first = store(tenant, "Quota filling fact", msgId);
+        assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
+
+        // Replay at full quota — ledger must return AlreadyApplied, not QuotaExceeded.
+        MemoryOperationResult replay = store(tenant, "Quota filling fact", msgId);
+        assertThat(replay)
+                .as("Ledger replay at full quota returns AlreadyApplied, not QuotaExceeded")
+                .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+        UserFact replayFact = ((MemoryOperationResult.AlreadyApplied) replay).existing();
+        assertThat(replayFact).isNotNull();
+    }
+
+    @Test
+    void provenanceFieldsPreservedInPostgres() {
+        String tenant = uniqueTenant();
+        String msgId = "msg-" + UUID.randomUUID();
+
+        MemoryOperationResult result = store(tenant, "User is a software engineer", msgId);
+        assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+        UserFact fact = ((MemoryOperationResult.Stored) result).fact();
+
+        // Verify provenance fields stored and retrievable from PostgreSQL.
+        UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
+                fact.getId(), tenant, USER).orElseThrow();
+        assertThat(reloaded.getOriginAuthor()).isEqualTo("user");
+        assertThat(reloaded.getExtractionMethod()).isEqualTo("tool_extraction");
+        assertThat(reloaded.getSourceMessageId()).isEqualTo(msgId);
+        assertThat(reloaded.getOriginOperationId()).isNotNull();
+        assertThat(reloaded.getContentVersion()).isEqualTo(1);
+        assertThat(reloaded.getVersion()).isGreaterThanOrEqualTo(0);
     }
 }
