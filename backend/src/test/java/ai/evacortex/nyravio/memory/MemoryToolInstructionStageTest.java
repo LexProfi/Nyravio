@@ -282,13 +282,16 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void beforeModelDispatch_noUserMetadata_returnsUnchanged() {
+    void beforeModelDispatch_noUserMetadata_removesUnverifiedMemory() {
         UserFact fact = stubFact("f1", "User likes Java");
         ChatCompletionRequest request = requestWithToolResultsAndMemoryNoMeta(List.of(fact));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
-        assertThat(result).isSameAs(request);
+        assertThat(MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages()))
+                .isEqualTo(-1);
+        assertThat(result.auxiliaryFields()).doesNotContainKeys(
+                "nyravio.memory_facts_count", "nyravio.memory_fact_ids");
     }
 
     @Test
@@ -386,6 +389,35 @@ class MemoryToolInstructionStageTest {
         assertThat(memIdx).isEqualTo(-1);
         assertThat(result.auxiliaryFields().containsKey("nyravio.memory_facts_count"))
                 .isFalse();
+    }
+
+    @Test
+    void beforeModelDispatch_recheckFailureAlsoRevokesMemoryTools() {
+        when(configResolver.resolve(TENANT)).thenThrow(new RuntimeException("DB down"));
+        UserFact fact = stubFact("f1", "User likes Java");
+        ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages()))
+                .isEqualTo(-1);
+        assertThat(result.auxiliaryFields()).doesNotContainKeys(
+                "nyravio.memory_facts_count", "nyravio.memory_fact_ids");
+        assertThat(result.tools()).extracting(ToolDefinition::name)
+                .containsExactly("other_tool");
+    }
+
+    @Test
+    void beforeModelDispatch_emptySelectionMetadataCannotAuthorizeRecall() {
+        UserFact fact = stubFact("f1", "User likes Java");
+        ChatCompletionRequest request = requestWithMemoryFactsAndVersions(List.of(fact), "");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages()))
+                .isEqualTo(-1);
+        assertThat(result.auxiliaryFields()).doesNotContainKeys(
+                "nyravio.memory_facts_count", "nyravio.memory_fact_ids");
     }
 
     @Test

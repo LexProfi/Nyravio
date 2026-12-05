@@ -143,8 +143,8 @@ public class MemoryToolInstructionStage implements PipelineStage {
     private ChatCompletionRequest recheckAssembledFacts(ChatCompletionRequest request,
                                                          ProviderRoute route) {
         RequestMetadata meta = request.metadata();
-        if (meta == null || meta.userId() == null) {
-            return request;
+        if (meta == null || meta.userId() == null || meta.userId().isBlank()) {
+            return removeUnverifiedMemory(request);
         }
 
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
@@ -193,6 +193,14 @@ public class MemoryToolInstructionStage implements PipelineStage {
                 .map(AssembledFactRef::id).toList();
 
         if (assembledIds.isEmpty()) {
+            // Server-owned metadata without a usable selection cannot authorize
+            // a memory block. Normal user-authored messages are left alone.
+            if (hasMemorySelectionMetadata(effective)) {
+                int memIdx = findMemoryFactsMessageIndex(effective.messages());
+                return memIdx >= 0
+                        ? rebuildWithoutMemory(effective, memIdx)
+                        : clearMemoryAuxFields(effective);
+            }
             return effective;
         }
 
@@ -244,12 +252,28 @@ public class MemoryToolInstructionStage implements PipelineStage {
         return rebuildWithAux(request, messages, tools, aux);
     }
 
+    private static boolean hasMemorySelectionMetadata(ChatCompletionRequest request) {
+        return request.auxiliaryFields() != null
+                && (request.auxiliaryFields().containsKey(AUX_MEMORY_FACTS_COUNT)
+                    || request.auxiliaryFields().containsKey(AUX_MEMORY_FACT_IDS));
+    }
+
     private static ChatCompletionRequest removeUnverifiedMemory(ChatCompletionRequest request) {
-        int memIdx = findMemoryFactsMessageIndex(request.messages());
-        if (memIdx < 0) {
+        boolean selected = hasMemorySelectionMetadata(request);
+        int memIdx = selected ? findMemoryFactsMessageIndex(request.messages()) : -1;
+        boolean stripTools = hasMemoryTools(request.tools());
+        if (!selected && !stripTools) {
             return request;
         }
-        return rebuildWithoutMemory(request, memIdx);
+        List<MessageEntry> messages = memIdx >= 0
+                ? withoutIndex(request.messages(), memIdx)
+                : request.messages();
+        List<ToolDefinition> tools = stripTools
+                ? filterOutMemoryTools(request.tools())
+                : request.tools();
+        return rebuildWithAux(request, messages, tools,
+                selected ? updatedAuxiliaryFields(request.auxiliaryFields(), 0)
+                        : request.auxiliaryFields());
     }
 
     record AssembledFactRef(String id, long version) {}
