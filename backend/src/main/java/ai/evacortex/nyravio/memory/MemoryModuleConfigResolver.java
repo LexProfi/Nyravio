@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.memory;
 
-import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -84,7 +83,7 @@ public class MemoryModuleConfigResolver {
     }
 
     public MemoryModuleConfig resolve(String tenantId) {
-        if (tenantId == null) {
+        if (tenantId == null || tenantId.isBlank()) {
             log.warn("Null tenantId in personal-memory config resolution, "
                     + "suspending memory module (fail-closed)");
             return SAFETY_CLOSED;
@@ -92,8 +91,7 @@ public class MemoryModuleConfigResolver {
         try {
             return adminConfigRepository
                     .findByTenantIdAndConfigKey(tenantId, ADMIN_CONFIG_KEY)
-                    .map(AdminConfigEntry::getConfigValue)
-                    .map(this::parseConfig)
+                    .map(entry -> parseConfig(entry.getConfigValue()))
                     .orElse(DEFAULTS);
         } catch (Exception e) {
             log.warn("Config store unreachable for personal-memory (tenant={}), "
@@ -105,7 +103,7 @@ public class MemoryModuleConfigResolver {
 
     private MemoryModuleConfig parseConfig(String configValue) {
         if (configValue == null || configValue.isBlank()) {
-            return DEFAULTS;
+            return SAFETY_CLOSED;
         }
         try {
             JsonNode node = objectMapper.readTree(configValue);
@@ -128,13 +126,13 @@ public class MemoryModuleConfigResolver {
 
             int topK = intField(node, "topKRetrieval", DEFAULT_TOP_K);
             if (topK < 0) {
-                topK = DEFAULT_TOP_K;
+                return SAFETY_CLOSED;
             }
 
             double minRelevance = doubleField(node, "minRelevanceScore",
                     DEFAULT_MIN_RELEVANCE_SCORE);
-            if (minRelevance < 0.0 || minRelevance > 1.0) {
-                minRelevance = DEFAULT_MIN_RELEVANCE_SCORE;
+            if (!Double.isFinite(minRelevance) || minRelevance < 0.0 || minRelevance > 1.0) {
+                return SAFETY_CLOSED;
             }
 
             return new MemoryModuleConfig(
@@ -165,26 +163,27 @@ public class MemoryModuleConfigResolver {
 
     private static int intField(JsonNode node, String field, int defaultValue) {
         JsonNode child = node.get(field);
-        if (child != null && child.isNumber()) {
-            long raw = child.longValue();
-            if (raw < 0 || raw > Integer.MAX_VALUE) {
-                return -1; // signal invalid — caller validates safety-critical fields
-            }
-            return (int) raw;
+        if (child == null) {
+            return defaultValue;
         }
-        return defaultValue;
+        if (!child.isIntegralNumber()) {
+            return -1;
+        }
+        // Compare the complete numeric representation before narrowing.
+        try {
+            int value = Integer.parseInt(child.asString());
+            return value < 0 ? -1 : value;
+        } catch (NumberFormatException e) {
+            return -1;
+        }
     }
 
     private static double doubleField(JsonNode node, String field, double defaultValue) {
         JsonNode child = node.get(field);
-        if (child != null && child.isNumber()) {
-            double value = child.doubleValue();
-            if (Double.isNaN(value) || Double.isInfinite(value)) {
-                return defaultValue;
-            }
-            return value;
+        if (child == null) {
+            return defaultValue;
         }
-        return defaultValue;
+        return child.isNumber() ? child.doubleValue() : Double.NaN;
     }
 
     private static String stringField(JsonNode node, String field, String defaultValue) {
@@ -203,16 +202,18 @@ public class MemoryModuleConfigResolver {
         return isMistypedBoolean(node, "memoryModuleEnabled")
                 || isMistypedBoolean(node, "autoInjectionEnabled")
                 || isMistypedBoolean(node, "toolExposureEnabled")
-                || isMistypedInt(node, "maxFactsPerUser");
+                || isMistypedBoolean(node, "perConversationMemoryExtractionDefault")
+                || isMistypedInt(node, "maxFactsPerUser")
+                || isMistypedInt(node, "topKRetrieval");
     }
 
     private static boolean isMistypedBoolean(JsonNode node, String field) {
         JsonNode child = node.get(field);
-        return child != null && !child.isNull() && !child.isBoolean();
+        return child != null && !child.isBoolean();
     }
 
     private static boolean isMistypedInt(JsonNode node, String field) {
         JsonNode child = node.get(field);
-        return child != null && !child.isNull() && !child.isNumber();
+        return child != null && !child.isIntegralNumber();
     }
 }

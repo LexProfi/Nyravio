@@ -140,7 +140,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveFallsBackOnBlankConfigValue() {
+    void resolveWhitespaceConfigValue_returnsSafetyClosed() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("  ");
         when(adminConfigRepository.findByTenantIdAndConfigKey(
@@ -149,7 +149,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.enabled()).isTrue();
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
     }
 
     @Test
@@ -185,7 +185,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveClampRelevanceScoreOutOfRange() {
+    void resolveRelevanceScoreOutOfRange_returnsSafetyClosed() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"minRelevanceScore": 1.5}
@@ -196,11 +196,11 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.minRelevanceScore()).isEqualTo(0.0);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
     }
 
     @Test
-    void resolveClampNegativeTopKToDefault() {
+    void resolveNegativeTopK_returnsSafetyClosed() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"topKRetrieval": -5}
@@ -211,7 +211,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.topK()).isEqualTo(10);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
     }
 
     @Test
@@ -244,7 +244,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolve_blankConfigValue_returnsDefaults_notSafetyClosed() {
+    void resolve_blankConfigValue_returnsSafetyClosed() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("");
         when(adminConfigRepository.findByTenantIdAndConfigKey(
@@ -253,8 +253,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.maxFactsPerUser()).isEqualTo(500);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
     }
 
     @Test
@@ -340,7 +339,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolve_nullSafetyFieldNotMistyped_returnsDefaults() {
+    void resolve_nullSafetyField_returnsSafetyClosed() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"memoryModuleEnabled": null, "topKRetrieval": 5}
@@ -351,8 +350,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.topK()).isEqualTo(5);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
     }
 
     @Test
@@ -367,4 +365,27 @@ class MemoryModuleConfigResolverTest {
         assertThat(sc.minRelevanceScore())
                 .isEqualTo(MemoryModuleConfigResolver.DEFAULT_MIN_RELEVANCE_SCORE);
     }
+
+    @Test
+    void resolveMalformedNumericSettings_returnsSafetyClosed() {
+        for (String value : java.util.List.of(
+                "{\"maxFactsPerUser\": 1.5}",
+                "{\"maxFactsPerUser\": -0.5}",
+                "{\"maxFactsPerUser\": 18446744073709551616}",
+                "{\"maxFactsPerUser\": null}",
+                "{\"topKRetrieval\": 3.2}",
+                "{\"minRelevanceScore\": null}",
+                "{\"perConversationMemoryExtractionDefault\": null}")) {
+            AdminConfigEntry entry = mock(AdminConfigEntry.class);
+            when(entry.getConfigValue()).thenReturn(value);
+            when(adminConfigRepository.findByTenantIdAndConfigKey(
+                    TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                    .thenReturn(Optional.of(entry));
+
+            assertThat(resolver.resolve(TENANT))
+                    .as("Malformed configuration: %s", value)
+                    .isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
+        }
+    }
+
 }
