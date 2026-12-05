@@ -22,6 +22,10 @@ export interface MemoryFact {
 	projectId: string | null;
 	confidence: number | null;
 	accessCount: number;
+	contentVersion: number;
+	originAuthor: string | null;
+	extractionMethod: string | null;
+	lastModifiedBy: string | null;
 	sourceMessageId: string | null;
 	sourceConversationId: string | null;
 	lastAccessedAt: string | null;
@@ -55,9 +59,10 @@ export interface MemoryExportEntry {
 	category: string;
 	source: string;
 	projectId: string | null;
-	conversationId: string | null;
-	sourceMessageId: string | null;
-	sourceConversationId: string | null;
+	originAuthor: string | null;
+	extractionMethod: string | null;
+	lastModifiedBy: string | null;
+	accessCount: number | null;
 	createdAt: string;
 	lastAccessedAt: string | null;
 }
@@ -80,6 +85,9 @@ export interface MemoryImportResponse {
 	imported: number;
 	skipped: number;
 	failed: number;
+	skippedDuplicate: number;
+	skippedResurrection: number;
+	skippedProjectDenied: number;
 	message: string;
 }
 

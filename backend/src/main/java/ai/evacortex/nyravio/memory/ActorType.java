@@ -29,6 +29,9 @@ public enum ActorType {
     /** The system (e.g. project cleanup, migration, admin action). */
     SYSTEM,
 
+    /** A bulk import operation. */
+    IMPORT,
+
     /** Actor is not known (legacy data). */
     UNKNOWN;
 

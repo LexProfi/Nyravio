@@ -16,36 +16,32 @@ package ai.evacortex.nyravio.memory;
 
 import java.time.Instant;
 
+/**
+ * V2 export entry. Excludes server-internal fields (id, sourceMessageId,
+ * sourceConversationId, version, contentVersion) per spec §3.14.
+ */
 public record MemoryExportEntry(
-        String id,
         String content,
         String category,
         String source,
         String projectId,
-        String conversationId,
-        long version,
-        int contentVersion,
         String originAuthor,
         String extractionMethod,
-        String sourceMessageId,
-        String sourceConversationId,
+        String lastModifiedBy,
+        Integer accessCount,
         Instant createdAt,
         Instant lastAccessedAt
 ) {
     public static MemoryExportEntry from(UserFact fact) {
         return new MemoryExportEntry(
-                fact.getId(),
                 fact.getContent(),
                 fact.getCategory(),
                 fact.getSource(),
                 fact.getProjectId(),
-                fact.getConversationId(),
-                fact.getVersion(),
-                fact.getContentVersion(),
                 fact.getOriginAuthor(),
                 fact.getExtractionMethod(),
-                fact.getSourceMessageId(),
-                fact.getSourceConversationId(),
+                fact.getLastModifiedBy(),
+                fact.getAccessCount(),
                 fact.getCreatedAt(),
                 fact.getLastAccessedAt());
     }

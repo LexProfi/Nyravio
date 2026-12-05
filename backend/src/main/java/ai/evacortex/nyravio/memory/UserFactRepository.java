@@ -88,11 +88,30 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("userId") String userId,
             @Param("after") Instant after);
 
-    @Query("SELECT LOWER(f.content) FROM UserFact f WHERE f.tenantId = :tenantId "
-            + "AND f.userId = :userId AND f.forgotten = true")
-    List<String> findForgottenContentLower(
+    @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = false "
+            + "AND f.projectId IS NULL AND LOWER(f.content) = :contentLower")
+    boolean existsActiveGlobalWithContent(
             @Param("tenantId") String tenantId,
-            @Param("userId") String userId);
+            @Param("userId") String userId,
+            @Param("contentLower") String contentLower);
+
+    @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = false "
+            + "AND f.projectId = :projectId AND LOWER(f.content) = :contentLower")
+    boolean existsActiveProjectWithContent(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("projectId") String projectId,
+            @Param("contentLower") String contentLower);
+
+    @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = true "
+            + "AND LOWER(f.content) = :contentLower")
+    boolean existsForgottenWithContent(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("contentLower") String contentLower);
 
     @Modifying
     @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW(), "

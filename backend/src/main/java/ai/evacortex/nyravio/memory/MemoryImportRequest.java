@@ -19,5 +19,5 @@ import java.util.List;
 public record MemoryImportRequest(
         int version,
         String tenantId,
-        List<MemoryExportEntry> facts
+        List<MemoryImportEntry> facts
 ) {}

@@ -30,7 +30,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
@@ -566,30 +565,45 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
-        long totalCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
-        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                tenantId, userId, FETCH_PAGE).getContent();
-        List<MemoryExportEntry> entries = allFacts.stream()
-                .map(MemoryExportEntry::from)
-                .toList();
-        return new MemoryExportResponse(1, tenantId, Instant.now(), (int) totalCount, entries);
+        List<MemoryExportEntry> entries = new ArrayList<>();
+        int page = 0;
+        Page<UserFact> batch;
+        do {
+            batch = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                    tenantId, userId, PageRequest.of(page, QUERY_FETCH_LIMIT));
+            batch.getContent().stream()
+                    .map(MemoryExportEntry::from)
+                    .forEach(entries::add);
+            page++;
+        } while (batch.hasNext());
+
+        return new MemoryExportResponse(2, tenantId, Instant.now(), entries.size(), entries);
     }
 
     @Transactional
     public MemoryImportResponse importFacts(String tenantId, String userId,
                                              MemoryImportRequest request) {
+        int totalEntries = request.facts() != null ? request.facts().size() : 0;
+
         if (request.facts() == null || request.facts().isEmpty()) {
-            return new MemoryImportResponse(0, 0, 0, "No facts to import.");
+            return new MemoryImportResponse(0, 0, 0, 0, 0, 0, "No facts to import.");
         }
 
-        if (request.facts().size() > MAX_IMPORT_SIZE) {
-            return new MemoryImportResponse(0, 0, request.facts().size(),
+        // Version validation: accept v1 and v2, reject unknown.
+        int version = request.version();
+        if (version != 1 && version != 2) {
+            return new MemoryImportResponse(0, 0, totalEntries, 0, 0, 0,
+                    "Unsupported import version: " + version + ". Supported: 1, 2.");
+        }
+
+        if (totalEntries > MAX_IMPORT_SIZE) {
+            return new MemoryImportResponse(0, 0, totalEntries, 0, 0, 0,
                     "Import exceeds maximum of " + MAX_IMPORT_SIZE + " facts.");
         }
 
         // Cross-tenant check
         if (request.tenantId() != null && !request.tenantId().equals(tenantId)) {
-            return new MemoryImportResponse(0, 0, request.facts().size(),
+            return new MemoryImportResponse(0, 0, totalEntries, 0, 0, 0,
                     "These memories were exported from a different organization. Import is not permitted.");
         }
 
@@ -597,23 +611,19 @@ public class PersonalMemoryService {
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         int maxFacts = resolveMaxFacts(tenantId);
 
-        Set<String> existingContent = repository
-                .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, FETCH_PAGE)
-                .getContent().stream()
-                .map(f -> f.getContent().toLowerCase(Locale.ROOT))
-                .collect(Collectors.toCollection(HashSet::new));
-
-        // Resurrection check: collect content of forgotten facts to prevent re-import.
-        Set<String> forgottenContent = new HashSet<>(
-                repository.findForgottenContentLower(tenantId, userId));
+        // Intra-batch dedup: scope-keyed set to prevent duplicates within the same import.
+        Set<String> batchSeen = new HashSet<>();
 
         int imported = 0;
-        int skipped = 0;
         int failed = 0;
+        int skippedDuplicate = 0;
+        int skippedResurrection = 0;
+        int skippedProjectDenied = 0;
 
-        for (MemoryExportEntry entry : request.facts()) {
+        for (MemoryImportEntry entry : request.facts()) {
             if (activeCount >= maxFacts) {
-                failed += request.facts().size() - imported - skipped - failed;
+                failed += totalEntries - imported - skippedDuplicate
+                        - skippedResurrection - skippedProjectDenied - failed;
                 break;
             }
 
@@ -623,22 +633,41 @@ public class PersonalMemoryService {
                 continue;
             }
 
-            // Skip near-duplicates by exact content match
             String normalizedContent = entry.content().strip().toLowerCase(Locale.ROOT);
-            if (existingContent.contains(normalizedContent)) {
-                skipped++;
+            String projectId = entry.projectId() != null && !entry.projectId().isBlank()
+                    ? entry.projectId() : null;
+
+            // Intra-batch dedup: scope-keyed (projectId + content).
+            String scopeKey = (projectId != null ? projectId : "") + ":" + normalizedContent;
+            if (!batchSeen.add(scopeKey)) {
+                skippedDuplicate++;
                 continue;
             }
 
-            // Do not resurrect previously forgotten facts.
-            if (forgottenContent.contains(normalizedContent)) {
-                skipped++;
+            // Scope-aware dedup against existing DB facts.
+            boolean isDuplicate;
+            if (projectId == null) {
+                isDuplicate = repository.existsActiveGlobalWithContent(
+                        tenantId, userId, normalizedContent);
+            } else {
+                isDuplicate = repository.existsActiveProjectWithContent(
+                        tenantId, userId, projectId, normalizedContent);
+            }
+            if (isDuplicate) {
+                skippedDuplicate++;
                 continue;
             }
 
-            if (entry.projectId() != null && !entry.projectId().isBlank()
-                    && !projectAccessPolicy.canAccess(tenantId, userId, entry.projectId())) {
-                skipped++;
+            // Per-entry resurrection check (indexed, not unbounded).
+            if (repository.existsForgottenWithContent(tenantId, userId, normalizedContent)) {
+                skippedResurrection++;
+                continue;
+            }
+
+            // Project access check.
+            if (projectId != null
+                    && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+                skippedProjectDenied++;
                 continue;
             }
 
@@ -646,21 +675,39 @@ public class PersonalMemoryService {
             UserFact fact = new UserFact(
                     tenantId, userId, entry.content().strip(),
                     norm.category(),
-                    entry.conversationId(), entry.projectId(), null);
+                    null, projectId, null);
+
+            // Trust boundary: origin_author is always "unknown" for imported facts.
+            // The claimed value from the payload is stored in metadata for audit trail.
+            fact.setOriginAuthor(OriginAuthor.UNKNOWN.toStorageValue());
+            fact.setLastModifiedBy(ActorType.IMPORT.toStorageValue());
+            fact.setExtractionMethod(ExtractionMethod.IMPORT.toStorageValue());
+            fact.setSource(entry.source() != null ? entry.source() : "import");
+
             if (norm.metadata() != null) {
                 fact.setMetadata(norm.metadata());
             }
-            // Set provenance: use originAuthor from export data if present, else UNKNOWN.
-            String originAuthor = entry.originAuthor() != null
-                    ? entry.originAuthor() : OriginAuthor.UNKNOWN.toStorageValue();
-            fact.setOriginAuthor(originAuthor);
-            fact.setExtractionMethod(ExtractionMethod.IMPORT.toStorageValue());
-            fact.setSource(entry.source() != null ? entry.source() : "manual");
+            if (entry.originAuthor() != null && !entry.originAuthor().isBlank()) {
+                String meta = fact.getMetadata();
+                String claimedJson = "{\"claimed_origin_author\":\""
+                        + entry.originAuthor().replace("\"", "\\\"") + "\"}";
+                fact.setMetadata(meta != null ? meta : claimedJson);
+                if (meta != null) {
+                    // Merge: replace closing brace with comma + claimed field.
+                    fact.setMetadata(meta.endsWith("}")
+                            ? meta.substring(0, meta.length() - 1)
+                                + ",\"claimed_origin_author\":\""
+                                + entry.originAuthor().replace("\"", "\\\"") + "\"}"
+                            : claimedJson);
+                }
+            }
+
             repository.save(fact);
-            existingContent.add(normalizedContent);
             activeCount++;
             imported++;
         }
+
+        int skipped = skippedDuplicate + skippedResurrection + skippedProjectDenied;
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.IMPORTED, AuditResourceType.USER_FACT)
@@ -668,6 +715,7 @@ public class PersonalMemoryService {
                         .build());
 
         return new MemoryImportResponse(imported, skipped, failed,
+                skippedDuplicate, skippedResurrection, skippedProjectDenied,
                 "Import complete: " + imported + " imported, " + skipped + " skipped, " + failed + " failed.");
     }
 

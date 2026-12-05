@@ -18,5 +18,8 @@ public record MemoryImportResponse(
         int imported,
         int skipped,
         int failed,
+        int skippedDuplicate,
+        int skippedResurrection,
+        int skippedProjectDenied,
         String message
 ) {}

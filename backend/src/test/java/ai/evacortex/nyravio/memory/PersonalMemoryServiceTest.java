@@ -913,23 +913,18 @@ class PersonalMemoryServiceTest {
     // ── A7: Import provenance and no resurrection ─────────────────────
 
     @Test
-    void importSetsExtractionMethodToImport() {
+    void importSetsExtractionMethodAndTrustBoundary() {
         when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                 .thenReturn(0L);
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                any(), any(), any(Pageable.class)))
-                .thenReturn(Page.empty());
-        when(repository.findForgottenContentLower(TENANT, USER))
-                .thenReturn(List.of());
         when(repository.save(any(UserFact.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryImportRequest importReq = new MemoryImportRequest(
                 1, TENANT,
-                List.of(new MemoryExportEntry(
+                List.of(new MemoryImportEntry(
                         "id-1", "Imported fact", "general", "ai",
-                        null, null, 1, 1, "assistant", "tool_extraction",
-                        null, null, null, null)));
+                        null, null, 1L, 1, "assistant", "tool_extraction",
+                        null, null, null, null, null, null)));
 
         MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq);
 
@@ -938,31 +933,162 @@ class PersonalMemoryServiceTest {
         verify(repository).save(captor.capture());
         UserFact saved = captor.getValue();
         assertThat(saved.getExtractionMethod()).isEqualTo("import");
-        assertThat(saved.getOriginAuthor()).isEqualTo("assistant");
+        // Trust boundary: origin is always "unknown", claimed value in metadata.
+        assertThat(saved.getOriginAuthor()).isEqualTo("unknown");
+        assertThat(saved.getLastModifiedBy()).isEqualTo("import");
+        assertThat(saved.getMetadata()).contains("claimed_origin_author");
+        assertThat(saved.getMetadata()).contains("assistant");
     }
 
     @Test
     void importDoesNotResurrectForgottenFacts() {
         when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                 .thenReturn(0L);
-        when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                any(), any(), any(Pageable.class)))
-                .thenReturn(Page.empty());
-        when(repository.findForgottenContentLower(TENANT, USER))
-                .thenReturn(List.of("previously forgotten fact"));
+        when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any()))
+                .thenReturn(true);
 
         MemoryImportRequest importReq = new MemoryImportRequest(
                 1, TENANT,
-                List.of(new MemoryExportEntry(
+                List.of(new MemoryImportEntry(
                         "id-2", "Previously forgotten fact", "general", "ai",
-                        null, null, 1, 1, null, null,
-                        null, null, null, null)));
+                        null, null, 1L, 1, null, null,
+                        null, null, null, null, null, null)));
 
         MemoryImportResponse resp = service.importFacts(TENANT, USER, importReq);
 
         assertThat(resp.imported()).isEqualTo(0);
         assertThat(resp.skipped()).isEqualTo(1);
+        assertThat(resp.skippedResurrection()).isEqualTo(1);
         verify(repository, never()).save(any(UserFact.class));
+    }
+
+    @Test
+    void importRejectsUnknownVersion() {
+        MemoryImportRequest req = new MemoryImportRequest(
+                99, TENANT,
+                List.of(new MemoryImportEntry(
+                        null, "some fact", "general", null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+        assertThat(resp.failed()).isEqualTo(1);
+        assertThat(resp.imported()).isEqualTo(0);
+        assertThat(resp.message()).contains("Unsupported import version");
+    }
+
+    @Test
+    void importAcceptsVersion2() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryImportRequest req = new MemoryImportRequest(
+                2, TENANT,
+                List.of(new MemoryImportEntry(
+                        null, "v2 fact", "general", "import",
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+        assertThat(resp.imported()).isEqualTo(1);
+    }
+
+    @Test
+    void importScopeAwareDedup_globalDoesNotMatchProject() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        // Global scope has the content already.
+        when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                .thenReturn(true);
+        // Project scope does NOT have it.
+        when(repository.existsActiveProjectWithContent(
+                eq(TENANT), eq(USER), eq("proj-x"), any()))
+                .thenReturn(false);
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryImportRequest req = new MemoryImportRequest(
+                2, TENANT, List.of(
+                new MemoryImportEntry(null, "same content", "general", null,
+                        "proj-x", null, null, null, null, null,
+                        null, null, null, null, null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+        // Project-scoped fact should still be imported despite global duplicate.
+        assertThat(resp.imported()).isEqualTo(1);
+    }
+
+    @Test
+    void importPerReasonSkipCounts() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        // First entry: duplicate
+        when(repository.existsActiveGlobalWithContent(
+                eq(TENANT), eq(USER), eq("dup content")))
+                .thenReturn(true);
+        // Second entry: not duplicate, but forgotten
+        when(repository.existsActiveGlobalWithContent(
+                eq(TENANT), eq(USER), eq("forgotten content")))
+                .thenReturn(false);
+        when(repository.existsForgottenWithContent(
+                eq(TENANT), eq(USER), eq("forgotten content")))
+                .thenReturn(true);
+        // Third entry: project denied
+        when(repository.existsActiveProjectWithContent(
+                eq(TENANT), eq(USER), eq("denied-proj"), eq("denied content")))
+                .thenReturn(false);
+        when(repository.existsForgottenWithContent(
+                eq(TENANT), eq(USER), eq("denied content")))
+                .thenReturn(false);
+        when(projectAccessPolicy.canAccess(eq(TENANT), eq(USER), eq("denied-proj")))
+                .thenReturn(false);
+
+        MemoryImportRequest req = new MemoryImportRequest(
+                2, TENANT, List.of(
+                new MemoryImportEntry(null, "Dup content", "general", null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null),
+                new MemoryImportEntry(null, "Forgotten content", "general", null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null),
+                new MemoryImportEntry(null, "Denied content", "general", null,
+                        "denied-proj", null, null, null, null, null,
+                        null, null, null, null, null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+        assertThat(resp.skippedDuplicate()).isEqualTo(1);
+        assertThat(resp.skippedResurrection()).isEqualTo(1);
+        assertThat(resp.skippedProjectDenied()).isEqualTo(1);
+        assertThat(resp.skipped()).isEqualTo(3);
+        assertThat(resp.imported()).isEqualTo(0);
+    }
+
+    @Test
+    void importIntraBatchDedup() {
+        when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                .thenReturn(0L);
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryImportRequest req = new MemoryImportRequest(
+                2, TENANT, List.of(
+                new MemoryImportEntry(null, "Same fact", "general", null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null),
+                new MemoryImportEntry(null, "Same fact", "general", null,
+                        null, null, null, null, null, null,
+                        null, null, null, null, null, null)));
+
+        MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+        assertThat(resp.imported()).isEqualTo(1);
+        assertThat(resp.skippedDuplicate()).isEqualTo(1);
     }
 
     // ── Authorization acceptance tests ───────────────────────────────
@@ -1020,12 +1146,6 @@ class PersonalMemoryServiceTest {
         void importSkipsFactsWithInaccessibleProject() {
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
-            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    any(), any(), any(Pageable.class)))
-                    .thenReturn(Page.empty());
-            when(repository.findForgottenContentLower(TENANT, USER))
-                    .thenReturn(List.of());
-            // Reset and explicitly configure per-project access.
             when(projectAccessPolicy.canAccess(eq(TENANT), eq(USER), eq("allowed-proj")))
                     .thenReturn(true);
             when(projectAccessPolicy.canAccess(eq(TENANT), eq(USER), eq("forbidden-proj")))
@@ -1035,36 +1155,31 @@ class PersonalMemoryServiceTest {
 
             MemoryImportRequest req = new MemoryImportRequest(
                     1, TENANT, List.of(
-                    new MemoryExportEntry("e1", "Allowed fact", "general", "ai",
-                            "allowed-proj", null, 1, 1, "user", "user_direct",
-                            null, null, null, null),
-                    new MemoryExportEntry("e2", "Forbidden fact", "general", "ai",
-                            "forbidden-proj", null, 1, 1, "user", "user_direct",
-                            null, null, null, null)));
+                    new MemoryImportEntry("e1", "Allowed fact", "general", "ai",
+                            "allowed-proj", null, 1L, 1, "user", "user_direct",
+                            null, null, null, null, null, null),
+                    new MemoryImportEntry("e2", "Forbidden fact", "general", "ai",
+                            "forbidden-proj", null, 1L, 1, "user", "user_direct",
+                            null, null, null, null, null, null)));
 
             MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
 
             assertThat(resp.imported()).isEqualTo(1);
-            assertThat(resp.skipped()).isEqualTo(1);
+            assertThat(resp.skippedProjectDenied()).isEqualTo(1);
         }
 
         @Test
         void importAllowsFactsWithNullProject() {
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
-            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    any(), any(), any(Pageable.class)))
-                    .thenReturn(Page.empty());
-            when(repository.findForgottenContentLower(TENANT, USER))
-                    .thenReturn(List.of());
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryImportRequest req = new MemoryImportRequest(
                     1, TENANT, List.of(
-                    new MemoryExportEntry("e3", "Global fact", "general", "ai",
-                            null, null, 1, 1, null, null,
-                            null, null, null, null)));
+                    new MemoryImportEntry("e3", "Global fact", "general", "ai",
+                            null, null, 1L, 1, null, null,
+                            null, null, null, null, null, null)));
 
             MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
 
@@ -1145,19 +1260,14 @@ class PersonalMemoryServiceTest {
         void importFactsUsesMemoryQuotaLockNamespace() {
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
-            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    any(), any(), any(Pageable.class)))
-                    .thenReturn(Page.empty());
-            when(repository.findForgottenContentLower(TENANT, USER))
-                    .thenReturn(List.of());
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryImportRequest req = new MemoryImportRequest(
                     1, TENANT, List.of(
-                    new MemoryExportEntry("e1", "some fact", "general", "ai",
-                            null, null, 1, 1, null, null, null, null,
-                            null, null)));
+                    new MemoryImportEntry("e1", "some fact", "general", "ai",
+                            null, null, 1L, 1, null, null, null, null,
+                            null, null, null, null)));
             service.importFacts(TENANT, USER, req);
 
             verify(advisoryLockService).acquireLock("memory_quota", TENANT, USER);
@@ -1171,25 +1281,20 @@ class PersonalMemoryServiceTest {
             when(configResolver.resolve(TENANT)).thenReturn(smallConfig);
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(1L);
-            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    any(), any(), any(Pageable.class)))
-                    .thenReturn(Page.empty());
-            when(repository.findForgottenContentLower(TENANT, USER))
-                    .thenReturn(List.of());
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryImportRequest req = new MemoryImportRequest(
                     1, TENANT, List.of(
-                    new MemoryExportEntry("e1", "first", "general", "ai",
-                            null, null, 1, 1, null, null, null, null,
-                            null, null),
-                    new MemoryExportEntry("e2", "second", "general", "ai",
-                            null, null, 1, 1, null, null, null, null,
-                            null, null),
-                    new MemoryExportEntry("e3", "third", "general", "ai",
-                            null, null, 1, 1, null, null, null, null,
-                            null, null)));
+                    new MemoryImportEntry("e1", "first", "general", "ai",
+                            null, null, 1L, 1, null, null, null, null,
+                            null, null, null, null),
+                    new MemoryImportEntry("e2", "second", "general", "ai",
+                            null, null, 1L, 1, null, null, null, null,
+                            null, null, null, null),
+                    new MemoryImportEntry("e3", "third", "general", "ai",
+                            null, null, 1L, 1, null, null, null, null,
+                            null, null, null, null)));
 
             MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
 

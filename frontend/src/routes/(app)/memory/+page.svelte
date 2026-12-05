@@ -223,7 +223,17 @@
 				tenantId: data.tenantId,
 				facts: data.facts
 			});
-			toast.success(result.message);
+			let msg = result.message;
+			if (result.skippedDuplicate || result.skippedResurrection || result.skippedProjectDenied) {
+				const parts: string[] = [];
+				if (result.skippedDuplicate) parts.push(`${result.skippedDuplicate} duplicates`);
+				if (result.skippedResurrection)
+					parts.push(`${result.skippedResurrection} previously forgotten`);
+				if (result.skippedProjectDenied)
+					parts.push(`${result.skippedProjectDenied} project access denied`);
+				msg += ` Skipped: ${parts.join(', ')}.`;
+			}
+			toast.success(msg);
 			showImportDialog = false;
 		} catch {
 			toast.error('Failed to import memories');
