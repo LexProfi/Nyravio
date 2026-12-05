@@ -2428,4 +2428,28 @@ class PersonalMemoryServiceTest {
             verify(operationLedger).recordOutcome(opId, "RESURRECTION_BLOCKED", null);
         }
     }
+
+    @Test
+    void duplicateAutomaticOperationKeepsCanonicalFactIdentity() {
+        UserFact existing = new UserFact(TENANT, USER, "I use Java", "preference",
+                null, null, null);
+        var identity = new MemoryOperationLedger.OperationIdentity(
+                "operation-hash", TENANT, USER, "REMEMBER", "source-message", "content-hash", "");
+        when(operationLedger.computeIdentity(
+                TENANT, USER, "REMEMBER", "source-message", "I use Java", null))
+                .thenReturn(identity);
+        when(operationLedger.findPriorOutcome(identity)).thenReturn(Optional.empty());
+        when(repository.findActiveGlobalWithContent(TENANT, USER, "i use java"))
+                .thenReturn(Optional.of(existing));
+
+        var result = service.storeFactV2(TENANT, USER, "I use Java", "preference",
+                null, null, null, OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
+                "msg:source-message", "source-message", null);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+        assertThat(((MemoryOperationResult.AlreadyApplied) result).existing())
+                .isSameAs(existing);
+        verify(operationLedger).recordOutcome(identity, "ALREADY_APPLIED", existing.getId());
+    }
+
 }

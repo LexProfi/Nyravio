@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,10 +23,9 @@ import java.time.Instant;
 import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Optional;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Domain-level operation idempotency ledger for personal memory.
@@ -40,9 +41,10 @@ import org.springframework.stereotype.Service;
 @Service
 public class MemoryOperationLedger {
 
-    private static final Logger log = LoggerFactory.getLogger(MemoryOperationLedger.class);
-
     private final MemoryOperationLedgerRepository repository;
+
+    @PersistenceContext
+    private EntityManager entityManager;
 
     public MemoryOperationLedger(MemoryOperationLedgerRepository repository) {
         this.repository = repository;
@@ -105,29 +107,25 @@ public class MemoryOperationLedger {
     }
 
     /**
-     * Records the outcome of a domain operation. If a concurrent insert wins
-     * the race, the existing record is returned instead.
+     * Records an immutable outcome inside the fact mutation transaction.
+     * Callers serialize by owner and recheck the ledger before mutating.
+     * An unexpected uniqueness conflict aborts the transaction; it must
+     * never replace a previous outcome or be swallowed after a failed write.
      */
+    @Transactional(propagation = Propagation.MANDATORY)
     public PriorOutcome recordOutcome(OperationIdentity identity,
                                        String outcome, String resultFactId) {
+        var prior = findPriorOutcome(identity);
+        if (prior.isPresent()) {
+            return prior.get();
+        }
         var entry = new MemoryOperationLedgerEntry(
                 identity.hash(), identity.tenantId(), identity.userId(),
                 identity.commandType(), identity.sourceMessageId(),
                 identity.contentHash(), identity.scopeKey(),
                 outcome, resultFactId);
-        try {
-            repository.save(entry);
-            return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt());
-        } catch (DataIntegrityViolationException e) {
-            log.debug("Domain operation already recorded: {}", identity.hash());
-            return repository.findById(identity.hash())
-                    .map(existing -> new PriorOutcome(
-                            existing.getOutcome(), existing.getResultFactId(),
-                            existing.getCreatedAt()))
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Conflict on insert but entry not found: "
-                                    + identity.hash()));
-        }
+        entityManager.persist(entry);
+        return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt());
     }
 
     static String sha256(String input) {

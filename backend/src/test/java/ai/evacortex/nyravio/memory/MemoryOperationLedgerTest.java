@@ -15,10 +15,11 @@
 package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.time.Instant;
+import jakarta.persistence.EntityManager;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -26,6 +27,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @ExtendWith(MockitoExtension.class)
 class MemoryOperationLedgerTest {
@@ -33,11 +35,15 @@ class MemoryOperationLedgerTest {
     @Mock
     private MemoryOperationLedgerRepository repository;
 
+    @Mock
+    private EntityManager entityManager;
+
     private MemoryOperationLedger ledger;
 
     @BeforeEach
     void setUp() {
         ledger = new MemoryOperationLedger(repository);
+        ReflectionTestUtils.setField(ledger, "entityManager", entityManager);
     }
 
     @Test
@@ -107,13 +113,14 @@ class MemoryOperationLedgerTest {
 
         ArgumentCaptor<MemoryOperationLedgerEntry> captor =
                 ArgumentCaptor.forClass(MemoryOperationLedgerEntry.class);
-        when(repository.save(captor.capture())).thenAnswer(inv -> inv.getArgument(0));
+        when(repository.findById(identity.hash())).thenReturn(Optional.empty());
 
         var result = ledger.recordOutcome(identity, "STORED", "fact-42");
 
         assertThat(result.outcome()).isEqualTo("STORED");
         assertThat(result.resultFactId()).isEqualTo("fact-42");
 
+        verify(entityManager).persist(captor.capture());
         MemoryOperationLedgerEntry saved = captor.getValue();
         assertThat(saved.getId()).isEqualTo(identity.hash());
         assertThat(saved.getTenantId()).isEqualTo("t1");
@@ -129,9 +136,6 @@ class MemoryOperationLedgerTest {
         var identity = ledger.computeIdentity(
                 "t1", "u1", "REMEMBER", "msg-1", "I like Java", null);
 
-        when(repository.save(any()))
-                .thenThrow(new org.springframework.dao.DataIntegrityViolationException("dup"));
-
         var existingEntry = new MemoryOperationLedgerEntry(
                 identity.hash(), "t1", "u1", "REMEMBER", "msg-1",
                 identity.contentHash(), "", "STORED", "fact-42");
@@ -142,5 +146,6 @@ class MemoryOperationLedgerTest {
 
         assertThat(result.outcome()).isEqualTo("STORED");
         assertThat(result.resultFactId()).isEqualTo("fact-42");
+        verifyNoInteractions(entityManager);
     }
 }
