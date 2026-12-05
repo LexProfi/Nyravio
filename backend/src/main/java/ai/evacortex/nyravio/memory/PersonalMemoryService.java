@@ -194,12 +194,13 @@ public class PersonalMemoryService {
         if (sourceConversationId != null) {
             fact.setSourceConversationId(sourceConversationId);
         }
+        if (opId != null) {
+            fact.setOriginOperationId(opId.hash());
+        }
         repository.save(fact);
 
         if (opId != null) {
             operationLedger.recordOutcome(opId, "STORED", fact.getId());
-            fact.setOriginOperationId(opId.hash());
-            repository.save(fact);
         }
 
         auditService.record(
@@ -847,8 +848,13 @@ public class PersonalMemoryService {
                 if (prior.resultFactId() != null) {
                     Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
                             prior.resultFactId(), tenantId, userId);
-                    yield fact.<MemoryOperationResult>map(MemoryOperationResult.AlreadyApplied::new)
-                            .orElseGet(MemoryOperationResult.NotFound::new);
+                    if (fact.isPresent()) {
+                        if (fact.get().isForgotten()) {
+                            yield new MemoryOperationResult.ResurrectionBlocked(
+                                    prior.resultFactId());
+                        }
+                        yield new MemoryOperationResult.AlreadyApplied(fact.get());
+                    }
                 }
                 yield new MemoryOperationResult.NotFound();
             }
@@ -856,8 +862,13 @@ public class PersonalMemoryService {
                 if (prior.resultFactId() != null) {
                     Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
                             prior.resultFactId(), tenantId, userId);
-                    yield fact.<MemoryOperationResult>map(MemoryOperationResult.AlreadyApplied::new)
-                            .orElseGet(MemoryOperationResult.NotFound::new);
+                    if (fact.isPresent()) {
+                        if (fact.get().isForgotten()) {
+                            yield new MemoryOperationResult.ResurrectionBlocked(
+                                    prior.resultFactId());
+                        }
+                        yield new MemoryOperationResult.AlreadyApplied(fact.get());
+                    }
                 }
                 yield new MemoryOperationResult.NotFound();
             }

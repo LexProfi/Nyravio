@@ -119,7 +119,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     context.preparedUserMessageId(),
                     context.tenantId(),
                     context.userId(),
-                    context.conversationId());
+                    context.conversationId(),
+                    fact);
 
             if (!grounding.valid()) {
                 return CompletableFuture.completedFuture(
@@ -129,8 +130,13 @@ public class RememberToolHandler implements BuiltInToolHandler {
             }
 
             // Resolve authoritative provenance from grounding result.
+            // USER origin requires both structural grounding and semantic relevance.
             String sourceMessageId = grounding.sourceMessageId();
-            OriginAuthor origin = sourceMessageId != null
+            boolean semanticallyGrounded = sourceMessageId != null
+                    && grounding.contentRelevance() != null
+                    && grounding.contentRelevance()
+                            >= MemoryGroundingService.CONTENT_RELEVANCE_THRESHOLD;
+            OriginAuthor origin = semanticallyGrounded
                     ? OriginAuthor.USER : OriginAuthor.ASSISTANT;
             String sourceRef = sourceMessageId != null
                     ? "msg:" + sourceMessageId : null;

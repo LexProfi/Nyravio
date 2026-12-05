@@ -249,4 +249,115 @@ class MemoryGroundingServiceTest {
         assertThat(result.valid()).isTrue();
         assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
     }
+
+    // ── Semantic content relevance: computeContentRelevance unit tests ──
+
+    @Test
+    void computeContentRelevance_highOverlap() {
+        float relevance = MemoryGroundingService.computeContentRelevance(
+                "User likes Python and machine learning",
+                "I really like Python and machine learning is fun");
+
+        assertThat(relevance)
+                .isGreaterThanOrEqualTo(MemoryGroundingService.CONTENT_RELEVANCE_THRESHOLD);
+    }
+
+    @Test
+    void computeContentRelevance_noOverlap() {
+        float relevance = MemoryGroundingService.computeContentRelevance(
+                "User is a database expert",
+                "I really like Python and machine learning");
+
+        assertThat(relevance).isEqualTo(0.0f);
+    }
+
+    @Test
+    void computeContentRelevance_stopWordHeavyFact_normalizesCorrectly() {
+        // fact: "The user is in the city" → meaningful tokens: {"city"}
+        // source: "I am in Berlin city" → meaningful tokens: {"berlin", "city"}
+        // overlap: "city" → 1/1 = 1.0
+        float relevance = MemoryGroundingService.computeContentRelevance(
+                "The user is in the city",
+                "I am in Berlin city");
+
+        assertThat(relevance).isEqualTo(1.0f);
+    }
+
+    @Test
+    void computeContentRelevance_singleMeaningfulToken_matchesCorrectly() {
+        // fact: "User prefers Python" → meaningful: {"prefers", "python"}
+        // source: "I love Python programming" → meaningful: {"love", "python", "programming"}
+        // overlap: "python" → 1/2 = 0.5
+        float relevance = MemoryGroundingService.computeContentRelevance(
+                "User prefers Python",
+                "I love Python programming");
+
+        assertThat(relevance).isEqualTo(0.5f);
+    }
+
+    @Test
+    void computeContentRelevance_unicodeContent_handledCorrectly() {
+        // Cyrillic tokens pass \p{L} and are not in the English stop-word set.
+        float relevance = MemoryGroundingService.computeContentRelevance(
+                "Пользователь знает Python",
+                "Я работаю с Python каждый день");
+
+        // "python" overlaps; "пользователь" and "знает" do not → 1/3 ≈ 0.33
+        assertThat(relevance).isGreaterThan(0.0f);
+        assertThat(relevance).isLessThan(MemoryGroundingService.CONTENT_RELEVANCE_THRESHOLD);
+    }
+
+    // ── Semantic content relevance: verifySource integration paths ──────
+
+    @Test
+    void verifySourceWithFactContent_returnsRelevanceScore() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I really like Python and machine learning", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID,
+                "User likes Python and machine learning");
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
+        assertThat(result.contentRelevance()).isNotNull();
+        assertThat(result.contentRelevance())
+                .isGreaterThanOrEqualTo(MemoryGroundingService.CONTENT_RELEVANCE_THRESHOLD);
+    }
+
+    @Test
+    void verifySourceNullSourceContent_returnsNullRelevance() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                null, "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID,
+                "User likes something");
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
+        assertThat(result.contentRelevance()).isNull();
+    }
+
+    @Test
+    void verifySourceNullFactContent_skipsSemanticCheck() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I like Java", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID, null);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
+        assertThat(result.contentRelevance()).isNull();
+    }
 }

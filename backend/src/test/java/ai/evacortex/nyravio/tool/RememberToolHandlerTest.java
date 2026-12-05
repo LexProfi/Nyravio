@@ -57,7 +57,7 @@ class RememberToolHandlerTest {
         when(operationPolicy.checkToolOperation("tenant", "conv"))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         // Default: grounding returns SKIPPED (no preparedUserMessageId in short context)
-        when(groundingService.verifySource(any(), any(), any(), any()))
+        when(groundingService.verifySource(any(), any(), any(), any(), any()))
                 .thenReturn(GroundingResult.SKIPPED);
         handler = new RememberToolHandler(
                 memoryService, operationPolicy, groundingService, new ObjectMapper());
@@ -321,10 +321,11 @@ class RememberToolHandlerTest {
     // ── Provenance & grounding tests ────────────────────────────────────
 
     @Test
-    void executeWithPreparedMessageId_setsUserOriginAndSourceReference() {
+    void executeWithHighRelevance_setsUserOrigin() {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
-        when(groundingService.verifySource("msg-42", "tenant", "user", "conv"))
-                .thenReturn(GroundingResult.valid("msg-42"));
+        when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
+                "I like Java"))
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", 0.8f));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Java", "preference",
@@ -350,9 +351,73 @@ class RememberToolHandlerTest {
     }
 
     @Test
+    void executeWithLowRelevance_keepsAssistantOrigin() {
+        var contextWithMsg = context.withPreparedUserMessageId("msg-42");
+        when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
+                "User is a database expert"))
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", 0.1f));
+
+        UserFact stored = new UserFact(
+                "tenant", "user", "User is a database expert", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFactV2(
+                eq("tenant"), eq("user"), eq("User is a database expert"),
+                eq("preference"), eq("conv"), eq("proj"), isNull(),
+                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
+                eq("msg:msg-42"), eq("msg-42"), eq("conv")))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(
+                0, "c20b", "remember",
+                "{\"fact\":\"User is a database expert\",\"category\":\"preference\"}");
+
+        ToolCallResult result = handler.execute(call, contextWithMsg).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        verify(memoryService).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                eq(OriginAuthor.ASSISTANT), any(), eq("msg:msg-42"),
+                eq("msg-42"), eq("conv"));
+    }
+
+    @Test
+    void executeWithNullRelevance_keepsAssistantOrigin() {
+        var contextWithMsg = context.withPreparedUserMessageId("msg-42");
+        when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
+                "I like Python"))
+                .thenReturn(GroundingResult.valid("msg-42"));
+
+        UserFact stored = new UserFact(
+                "tenant", "user", "I like Python", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFactV2(
+                eq("tenant"), eq("user"), eq("I like Python"),
+                eq("preference"), eq("conv"), eq("proj"), isNull(),
+                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
+                eq("msg:msg-42"), eq("msg-42"), eq("conv")))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(
+                0, "c20c", "remember",
+                "{\"fact\":\"I like Python\",\"category\":\"preference\"}");
+
+        ToolCallResult result = handler.execute(call, contextWithMsg).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        verify(memoryService).storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                eq(OriginAuthor.ASSISTANT), any(), eq("msg:msg-42"),
+                eq("msg-42"), eq("conv"));
+    }
+
+    @Test
     void executeWithoutPreparedMessageId_keepsAssistantOrigin() {
         // Default context has no preparedUserMessageId (null).
         // Grounding returns SKIPPED → sourceMessageId is null → origin stays ASSISTANT.
+        when(groundingService.verifySource(isNull(), eq("tenant"), eq("user"),
+                eq("conv"), eq("I like Python")))
+                .thenReturn(GroundingResult.SKIPPED);
+
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Python", "preference",
                 "conv", "proj", null);
@@ -376,7 +441,8 @@ class RememberToolHandlerTest {
     @Test
     void executeWithFailedGrounding_returnsFailure() {
         var contextWithMsg = context.withPreparedUserMessageId("bad-msg");
-        when(groundingService.verifySource("bad-msg", "tenant", "user", "conv"))
+        when(groundingService.verifySource("bad-msg", "tenant", "user", "conv",
+                "I like Java"))
                 .thenReturn(GroundingResult.failed("source message not found"));
 
         var call = new AccumulatedToolCall(

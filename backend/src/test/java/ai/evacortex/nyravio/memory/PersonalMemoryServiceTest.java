@@ -1668,6 +1668,91 @@ class PersonalMemoryServiceTest {
             assertThat(fact.getSourceConversationId()).isEqualTo("conv-1");
             assertThat(fact.getOriginOperationId()).isEqualTo("hash-3");
         }
+
+        @Test
+        void replayOfStoredOutcome_factForgotten_returnsResurrectionBlocked() {
+            UserFact forgotten = new UserFact(TENANT, USER, "Secret info",
+                    "identity", null, null, null);
+            forgotten.forget(ActorType.USER);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-d1", TENANT, USER, "REMEMBER", "msg-10", "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-10", "Secret info", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
+                            "STORED", forgotten.getId(), java.time.Instant.now())));
+            when(repository.findByIdAndTenantIdAndUserId(
+                    forgotten.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(forgotten));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "Secret info", "identity",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-10", null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
+            var rb = (MemoryOperationResult.ResurrectionBlocked) result;
+            assertThat(rb.originalFactId()).isEqualTo(forgotten.getId());
+        }
+
+        @Test
+        void replayOfAlreadyAppliedOutcome_factForgotten_returnsResurrectionBlocked() {
+            UserFact forgotten = new UserFact(TENANT, USER, "Old fact",
+                    "general", null, null, null);
+            forgotten.forget(ActorType.USER);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-d2", TENANT, USER, "REMEMBER", "msg-11", "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-11", "Old fact", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
+                            "ALREADY_APPLIED", forgotten.getId(),
+                            java.time.Instant.now())));
+            when(repository.findByIdAndTenantIdAndUserId(
+                    forgotten.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(forgotten));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "Old fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-11", null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
+        }
+
+        @Test
+        void replayOfStoredOutcome_factActive_returnsAlreadyApplied() {
+            UserFact active = new UserFact(TENANT, USER, "Active fact",
+                    "preference", null, null, null);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-d3", TENANT, USER, "REMEMBER", "msg-12", "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-12", "Active fact", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
+                            "STORED", active.getId(), java.time.Instant.now())));
+            when(repository.findByIdAndTenantIdAndUserId(
+                    active.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(active));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "Active fact", "preference",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-12", null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            var aa = (MemoryOperationResult.AlreadyApplied) result;
+            assertThat(aa.existing().getContent()).isEqualTo("Active fact");
+        }
     }
 
     // ── Resurrection prevention acceptance tests ─────────────────────────
