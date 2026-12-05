@@ -105,6 +105,17 @@ public class PersonalMemoryService {
     }
 
     @Transactional
+    public MemoryOperationResult storeFact(StoreFactCommand command) {
+        return storeFactV2(
+                command.tenantId(), command.userId(), command.content(),
+                command.category(), command.conversationId(), command.projectId(),
+                command.confidence(), command.originAuthor(),
+                command.extractionMethod(), command.sourceReference(),
+                command.sourceMessageId(), command.sourceConversationId());
+    }
+
+    @Deprecated
+    @Transactional
     public MemoryOperationResult storeFactV2(
             String tenantId, String userId, String content,
             String category, String conversationId, String projectId,
@@ -143,10 +154,10 @@ public class PersonalMemoryService {
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
 
         if (sourceMessageId != null && opId != null) {
-            Optional<MemoryOperationResult> resurrection =
-                    checkResurrection(opId, tenantId, userId);
-            if (resurrection.isPresent()) {
-                return resurrection.get();
+            Optional<MemoryOperationLedger.PriorOutcome> postLockPrior =
+                    operationLedger.findPriorOutcome(opId);
+            if (postLockPrior.isPresent()) {
+                return reconstructResult(postLockPrior.get(), tenantId, userId);
             }
         }
 
@@ -929,25 +940,6 @@ public class PersonalMemoryService {
             default ->
                     new MemoryOperationResult.AlreadyApplied(null);
         };
-    }
-
-    private Optional<MemoryOperationResult> checkResurrection(
-            MemoryOperationLedger.OperationIdentity opId,
-            String tenantId, String userId) {
-        Optional<MemoryOperationLedger.PriorOutcome> prior =
-                operationLedger.findPriorOutcome(opId);
-        if (prior.isPresent() && "STORED".equals(prior.get().outcome())) {
-            String factId = prior.get().resultFactId();
-            if (factId != null) {
-                Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
-                        factId, tenantId, userId);
-                if (fact.isPresent() && fact.get().isForgotten()) {
-                    return Optional.of(
-                            new MemoryOperationResult.ResurrectionBlocked(factId));
-                }
-            }
-        }
-        return Optional.empty();
     }
 
     static ActorType resolveRevisionAuthority(UserFact fact) {

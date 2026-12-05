@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -33,9 +32,11 @@ import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.ObjectMapper;
 
 class RememberToolHandlerTest {
@@ -56,7 +57,6 @@ class RememberToolHandlerTest {
         groundingService = mock(MemoryGroundingService.class);
         when(operationPolicy.checkToolOperation("tenant", "conv"))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
-        // Default: grounding returns SKIPPED (no preparedUserMessageId in short context)
         when(groundingService.verifySource(any(), any(), any(), any(), any()))
                 .thenReturn(GroundingResult.SKIPPED);
         handler = new RememberToolHandler(
@@ -93,11 +93,7 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "Prefers Rust", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                eq("tenant"), eq("user"), eq("Prefers Rust"),
-                eq("preference"), eq("conv"), eq("proj"), isNull(),
-                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
-                isNull(), isNull(), isNull()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -111,6 +107,13 @@ class RememberToolHandlerTest {
         assertThat(content).contains("\"status\":\"stored\"");
         assertThat(content).contains("\"fact\":\"Prefers Rust\"");
         assertThat(content).contains("\"category\":\"preference\"");
+
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        assertThat(captor.getValue()).isInstanceOf(StoreFactCommand.ToolRemember.class);
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.extractionMethod()).isEqualTo(ExtractionMethod.TOOL_EXTRACTION);
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
     }
 
     @Test
@@ -118,11 +121,7 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "Likes dogs", "uncategorized",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                eq("tenant"), eq("user"), eq("Likes dogs"),
-                isNull(), eq("conv"), eq("proj"), isNull(),
-                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
-                isNull(), isNull(), isNull()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -132,6 +131,9 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        assertThat(captor.getValue().category()).isNull();
     }
 
     @Test
@@ -144,9 +146,7 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("fact");
-        verify(memoryService, never()).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFact(any());
     }
 
     @Test
@@ -162,9 +162,7 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenAtCapacity() {
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
@@ -189,9 +187,7 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("fact");
-        verify(memoryService, never()).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFact(any());
     }
 
     @Test
@@ -209,9 +205,7 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "test", "uncategorized",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -238,9 +232,7 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
-        verify(memoryService, never()).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFact(any());
     }
 
     @Test
@@ -265,9 +257,7 @@ class RememberToolHandlerTest {
         UserFact existing = new UserFact(
                 "tenant", "user", "Prefers Rust", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.AlreadyApplied(existing));
 
         var call = new AccumulatedToolCall(
@@ -284,9 +274,7 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenUnauthorizedForProject() {
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Unauthorized("no access to project"));
 
         var call = new AccumulatedToolCall(
@@ -302,9 +290,7 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsQuotaExceededWhenFull() {
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
@@ -330,11 +316,7 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Java", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                eq("tenant"), eq("user"), eq("I like Java"),
-                eq("preference"), eq("conv"), eq("proj"), isNull(),
-                eq(OriginAuthor.USER), eq(ExtractionMethod.TOOL_EXTRACTION),
-                eq("msg:msg-42"), eq("msg-42"), eq("conv")))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -344,14 +326,17 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, contextWithMsg).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                eq(OriginAuthor.USER), any(), eq("msg:msg-42"),
-                eq("msg-42"), eq("conv"));
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
+        assertThat(cmd.sourceReference()).isEqualTo("msg:msg-42");
+        assertThat(cmd.sourceConversationId()).isEqualTo("conv");
     }
 
     @Test
-    void executeWithLowRelevance_keepsAssistantOrigin() {
+    void executeWithLowRelevance_setsUserOriginByStructuralGrounding() {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "User is a database expert"))
@@ -360,11 +345,7 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "User is a database expert", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                eq("tenant"), eq("user"), eq("User is a database expert"),
-                eq("preference"), eq("conv"), eq("proj"), isNull(),
-                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
-                eq("msg:msg-42"), eq("msg-42"), eq("conv")))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -374,14 +355,15 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, contextWithMsg).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                eq(OriginAuthor.ASSISTANT), any(), eq("msg:msg-42"),
-                eq("msg-42"), eq("conv"));
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
     }
 
     @Test
-    void executeWithNullRelevance_keepsAssistantOrigin() {
+    void executeWithNullRelevance_setsUserOriginByStructuralGrounding() {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "I like Python"))
@@ -390,11 +372,7 @@ class RememberToolHandlerTest {
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Python", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                eq("tenant"), eq("user"), eq("I like Python"),
-                eq("preference"), eq("conv"), eq("proj"), isNull(),
-                eq(OriginAuthor.ASSISTANT), eq(ExtractionMethod.TOOL_EXTRACTION),
-                eq("msg:msg-42"), eq("msg-42"), eq("conv")))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -404,26 +382,22 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, contextWithMsg).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                eq(OriginAuthor.ASSISTANT), any(), eq("msg:msg-42"),
-                eq("msg-42"), eq("conv"));
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
     }
 
     @Test
     void executeWithoutPreparedMessageId_keepsAssistantOrigin() {
-        // Default context has no preparedUserMessageId (null).
-        // Grounding returns SKIPPED → sourceMessageId is null → origin stays ASSISTANT.
-        when(groundingService.verifySource(isNull(), eq("tenant"), eq("user"),
-                eq("conv"), eq("I like Python")))
+        when(groundingService.verifySource(isNull(), any(), any(), any(), any()))
                 .thenReturn(GroundingResult.SKIPPED);
 
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Python", "preference",
                 "conv", "proj", null);
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                eq(OriginAuthor.ASSISTANT), any(), isNull(), isNull(), isNull()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
@@ -433,9 +407,41 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                eq(OriginAuthor.ASSISTANT), any(), isNull(), isNull(), isNull());
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
+        assertThat(cmd.sourceMessageId()).isNull();
+        assertThat(cmd.sourceReference()).isNull();
+        assertThat(cmd.sourceConversationId()).isNull();
+    }
+
+    @Test
+    void negationInversion_structuralGroundingIgnoresTokenOverlap() {
+        var contextWithMsg = context.withPreparedUserMessageId("msg-42");
+        when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
+                "User likes Java"))
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", 0.5f));
+
+        UserFact stored = new UserFact(
+                "tenant", "user", "User likes Java", "preference",
+                "conv", "proj", null);
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
+
+        var call = new AccumulatedToolCall(
+                0, "c20d", "remember",
+                "{\"fact\":\"User likes Java\",\"category\":\"preference\"}");
+
+        ToolCallResult result = handler.execute(call, contextWithMsg).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        var captor = ArgumentCaptor.forClass(StoreFactCommand.class);
+        verify(memoryService).storeFact(captor.capture());
+        var cmd = (StoreFactCommand.ToolRemember) captor.getValue();
+        assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
+        assertThat(cmd.extractionMethod()).isEqualTo(ExtractionMethod.TOOL_EXTRACTION);
+        assertThat(cmd.sourceMessageId()).isEqualTo("msg-42");
     }
 
     @Test
@@ -455,16 +461,12 @@ class RememberToolHandlerTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("Cannot ground fact")
                 .contains("source message not found");
-        verify(memoryService, never()).storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFact(any());
     }
 
     @Test
     void executeWithResurrectionBlocked_returnsBlockedStatus() {
-        when(memoryService.storeFactV2(
-                any(), any(), any(), any(), any(), any(), any(),
-                any(), any(), any(), any(), any()))
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
                 .thenReturn(new MemoryOperationResult.ResurrectionBlocked("fact-old"));
 
         var call = new AccumulatedToolCall(

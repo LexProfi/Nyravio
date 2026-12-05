@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -45,8 +46,10 @@ public class ForgetToolHandler implements BuiltInToolHandler {
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"description":{"type":"string",\
-            "description":"Description of the information to forget"}},\
-            "required":["description"]}""";
+            "description":"Description of the information to forget"},\
+            "id":{"type":"string",\
+            "description":"Exact fact ID from a previous needs_clarification response"}},\
+            "minProperties":1}""";
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
@@ -94,18 +97,69 @@ public class ForgetToolHandler implements BuiltInToolHandler {
         try {
             JsonNode args = objectMapper.readTree(call.arguments());
 
+            JsonNode idNode = args.get("id");
+            boolean hasId = idNode != null && !idNode.isNull()
+                    && !idNode.asString().isBlank();
+
             JsonNode descNode = args.get("description");
-            if (descNode == null || descNode.isNull()
-                    || descNode.asString().isBlank()) {
+            boolean hasDesc = descNode != null && !descNode.isNull()
+                    && !descNode.asString().isBlank();
+
+            if (!hasId && !hasDesc) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Missing required parameter: description"));
+                                "Provide either 'id' or 'description'"));
+            }
+
+            if (hasId) {
+                return handleForgetById(call, context, idNode.asString());
             }
 
             return handleForgetByDescription(call, context, descNode.asString());
         } catch (Exception ex) {
             log.error("Failed to execute forget tool", ex);
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "Internal error processing forget request"));
+        }
+    }
+
+    private CompletableFuture<ToolCallResult> handleForgetById(
+            AccumulatedToolCall call, ToolDispatchContext context,
+            String factId) {
+        try {
+            MemoryOperationResult result = memoryService.forgetByIdV2(
+                    context.tenantId(), context.userId(), factId,
+                    null, ActorType.ASSISTANT);
+
+            return switch (result) {
+                case MemoryOperationResult.Forgotten f ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(),
+                                        objectMapper.writeValueAsString(Map.of(
+                                                "status", "forgotten",
+                                                "forgotten", f.count()))));
+                case MemoryOperationResult.NotFound ignored ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(),
+                                        "{\"status\":\"not_found\",\"forgotten\":0}"));
+                case MemoryOperationResult.VersionConflict ignored ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Concurrent modification, please retry"));
+                default ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Unexpected result from forget operation"));
+            };
+        } catch (Exception ex) {
+            log.error("Failed to forget by id", ex);
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
@@ -164,6 +218,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             List<Map<String, String>> matches = new ArrayList<>(candidates.size());
             for (UserFact fact : candidates) {
                 Map<String, String> entry = new LinkedHashMap<>();
+                entry.put("id", fact.getId());
                 entry.put("content", truncate(fact.getContent(), 120));
                 entry.put("category", fact.getCategory());
                 matches.add(entry);

@@ -537,6 +537,51 @@ class MemoryToolInstructionStageTest {
     // ── Policy independence regression tests ───────────────────────
 
     @Test
+    void recallOnToolsOff_forgottenFactRemovedFromPayload() {
+        when(operationPolicy.checkRecallPermission(TENANT))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "extraction disabled"));
+
+        UserFact factA = stubFact("fA", "User lives in Hanoi");
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("fA"))))
+                .thenReturn(List.of());
+
+        ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(factA));
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools().stream().map(ToolDefinition::name).toList())
+                .doesNotContain("remember", "forget");
+
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isEqualTo(-1);
+    }
+
+    @Test
+    void recallOnToolsOff_activeFactRetainedToolsStripped() {
+        when(operationPolicy.checkRecallPermission(TENANT))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "extraction disabled"));
+
+        UserFact fact = stubFact("f1", "Likes Java");
+        when(memoryService.verifyActiveByIds(any(), any(), any()))
+                .thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools().stream().map(ToolDefinition::name).toList())
+                .doesNotContain("remember", "forget");
+
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isGreaterThanOrEqualTo(0);
+        assertThat(result.messages().get(memIdx).content()).contains("Likes Java");
+    }
+
+    @Test
     void recallOnToolsOff_preservesRecallBlockStripsTools() {
         MemoryModuleConfig config = enabledConfig();
         when(configResolver.resolve(TENANT)).thenReturn(config);

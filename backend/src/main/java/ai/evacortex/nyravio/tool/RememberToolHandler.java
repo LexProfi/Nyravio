@@ -18,13 +18,13 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
-import ai.evacortex.nyravio.memory.ExtractionMethod;
 import ai.evacortex.nyravio.memory.MemoryGroundingService;
 import ai.evacortex.nyravio.memory.MemoryGroundingService.GroundingResult;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.StoreFactCommand;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -114,7 +114,6 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
-            // Grounding verification (outside the write transaction).
             GroundingResult grounding = groundingService.verifySource(
                     context.preparedUserMessageId(),
                     context.tenantId(),
@@ -129,25 +128,20 @@ public class RememberToolHandler implements BuiltInToolHandler {
                                 "Cannot ground fact: " + grounding.reason()));
             }
 
-            // Resolve authoritative provenance from grounding result.
-            // USER origin requires both structural grounding and semantic relevance.
             String sourceMessageId = grounding.sourceMessageId();
-            boolean semanticallyGrounded = sourceMessageId != null
-                    && grounding.contentRelevance() != null
-                    && grounding.contentRelevance()
-                            >= MemoryGroundingService.CONTENT_RELEVANCE_THRESHOLD;
-            OriginAuthor origin = semanticallyGrounded
+            OriginAuthor origin = sourceMessageId != null
                     ? OriginAuthor.USER : OriginAuthor.ASSISTANT;
             String sourceRef = sourceMessageId != null
                     ? "msg:" + sourceMessageId : null;
             String sourceConversationId = sourceMessageId != null
                     ? context.conversationId() : null;
 
-            MemoryOperationResult opResult = memoryService.storeFactV2(
-                    context.tenantId(), context.userId(), fact, category,
-                    context.conversationId(), context.projectId(), null,
-                    origin, ExtractionMethod.TOOL_EXTRACTION, sourceRef,
-                    sourceMessageId, sourceConversationId);
+            MemoryOperationResult opResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            context.tenantId(), context.userId(), fact, category,
+                            context.conversationId(), context.projectId(), null,
+                            origin, sourceRef, sourceMessageId,
+                            sourceConversationId));
 
             return switch (opResult) {
                 case MemoryOperationResult.Stored s -> {

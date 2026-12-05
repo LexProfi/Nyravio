@@ -1860,6 +1860,74 @@ class PersonalMemoryServiceTest {
         }
     }
 
+    @Nested
+    class PostLockLedgerRecheck {
+
+        @Test
+        void concurrentAlreadyAppliedOutcome_replayed() {
+            UserFact existing = new UserFact(TENANT, USER, "concurrent fact",
+                    "preference", null, null, null);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-c1", TENANT, USER, "REMEMBER", "msg-c1", "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-c1", "concurrent fact", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.empty())
+                    .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
+                            "ALREADY_APPLIED", existing.getId(),
+                            java.time.Instant.now())));
+            when(repository.findByIdAndTenantIdAndUserId(
+                    existing.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "concurrent fact", "preference",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-c1", null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            var aa = (MemoryOperationResult.AlreadyApplied) result;
+            assertThat(aa.existing()).isNotNull();
+            assertThat(aa.existing().getContent()).isEqualTo("concurrent fact");
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void concurrentStoredOutcome_replaysAlreadyApplied() {
+            UserFact existing = new UserFact(TENANT, USER, "race fact",
+                    "preference", null, null, null);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-c2", TENANT, USER, "REMEMBER", "msg-c2", "ch", "");
+            when(operationLedger.computeIdentity(
+                    TENANT, USER, "REMEMBER", "msg-c2", "race fact", null))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.empty())
+                    .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
+                            "STORED", existing.getId(), java.time.Instant.now())));
+            when(repository.findByIdAndTenantIdAndUserId(
+                    existing.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "race fact", "preference",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-c2", null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            verify(repository, never()).save(any());
+        }
+    }
+
     // ── Resurrection prevention acceptance tests ─────────────────────────
 
     @Nested

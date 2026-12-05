@@ -69,12 +69,11 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        MemoryOperationResult result = memoryService.storeFactV2(
-                claims.tenantId(), claims.subject(),
-                body.content(), body.category(),
-                null, body.projectId(), null,
-                OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null,
-                null, null);
+        MemoryOperationResult result = memoryService.storeFact(
+                new StoreFactCommand.UserDirect(
+                        claims.tenantId(), claims.subject(),
+                        body.content(), body.category(),
+                        body.projectId()));
         return switch (result) {
             case MemoryOperationResult.Stored s ->
                     ResponseEntity.status(HttpStatus.CREATED)

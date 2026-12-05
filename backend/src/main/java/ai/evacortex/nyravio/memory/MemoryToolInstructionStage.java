@@ -181,42 +181,42 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return rebuildWithAux(request, messages, request.tools(), aux);
         }
 
-        if (!toolsAllowed && hasMemoryTools(request.tools())) {
-            return rebuildWithAux(request, request.messages(),
-                    filterOutMemoryTools(request.tools()), request.auxiliaryFields());
-        }
+        boolean toolsStripped = !toolsAllowed && hasMemoryTools(request.tools());
+        ChatCompletionRequest effective = toolsStripped
+                ? rebuildWithAux(request, request.messages(),
+                        filterOutMemoryTools(request.tools()),
+                        request.auxiliaryFields())
+                : request;
 
-        List<AssembledFactRef> assembledRefs = readAssembledFactRefs(request);
+        List<AssembledFactRef> assembledRefs = readAssembledFactRefs(effective);
         List<String> assembledIds = assembledRefs.stream()
                 .map(AssembledFactRef::id).toList();
 
-        // No assembled facts → nothing to verify.
         if (assembledIds.isEmpty()) {
-            return request;
+            return effective;
         }
 
         List<UserFact> verifiedFacts = memoryService.verifyActiveByIds(
                 route.tenantId(), meta.userId(), assembledIds);
 
-        int memIdx = findMemoryFactsMessageIndex(request.messages());
+        int memIdx = findMemoryFactsMessageIndex(effective.messages());
 
         if (verifiedFacts.isEmpty()) {
             return memIdx >= 0
-                    ? rebuildWithoutMemory(request, memIdx)
-                    : clearMemoryAuxFields(request);
+                    ? rebuildWithoutMemory(effective, memIdx)
+                    : clearMemoryAuxFields(effective);
         }
 
         if (factsMatchAssembled(verifiedFacts, assembledRefs)) {
-            return request;
+            return effective;
         }
 
         if (memIdx < 0) {
-            // Aux fields reference facts but message not found — clear stale aux.
-            return clearMemoryAuxFields(request);
+            return clearMemoryAuxFields(effective);
         }
 
         String newBody = DurableUserFactsProvider.formatFactBlock(verifiedFacts, config);
-        return rebuildWithReplacedMemory(request, memIdx, newBody, verifiedFacts);
+        return rebuildWithReplacedMemory(effective, memIdx, newBody, verifiedFacts);
     }
 
     private ChatCompletionRequest rebuildForDisabledConfig(
