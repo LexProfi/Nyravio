@@ -42,9 +42,17 @@ public class MemoryOperationPolicy {
         public static final PolicyResult OK = new PolicyResult(true, null);
     }
 
-    /**
-     * Checks whether a memory tool operation is permitted for the given context.
-     */
+    public PolicyResult checkRecallPermission(String tenantId) {
+        MemoryModuleConfig config = configResolver.resolve(tenantId);
+        if (!config.enabled()) {
+            return new PolicyResult(false, "Memory module is disabled");
+        }
+        if (!config.autoInjectionEnabled()) {
+            return new PolicyResult(false, "Memory auto-injection is disabled");
+        }
+        return PolicyResult.OK;
+    }
+
     public PolicyResult checkToolOperation(String tenantId, String conversationId) {
         MemoryModuleConfig config = configResolver.resolve(tenantId);
 

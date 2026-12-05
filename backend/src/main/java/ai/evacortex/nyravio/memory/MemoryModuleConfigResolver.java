@@ -147,7 +147,10 @@ public class MemoryModuleConfigResolver {
         JsonNode child = node.get(field);
         if (child != null && child.isNumber()) {
             int value = child.intValue();
-            return value > 0 ? value : defaultValue;
+            if (value < 0) {
+                return defaultValue;
+            }
+            return value;
         }
         return defaultValue;
     }

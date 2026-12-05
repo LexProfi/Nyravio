@@ -105,7 +105,8 @@
 			if (editingFact) {
 				await memoryStore.updateFact(editingFact.id, {
 					content: formContent.trim(),
-					category: formCategory || undefined
+					category: formCategory || undefined,
+					expectedVersion: editingFact.version
 				});
 				toast.success('Fact updated');
 			} else {
@@ -130,7 +131,7 @@
 	async function confirmDelete() {
 		if (!deleteTarget) return;
 		try {
-			await memoryStore.deleteFact(deleteTarget.id);
+			await memoryStore.deleteFact(deleteTarget.id, deleteTarget.version);
 			toast.success('Fact forgotten');
 		} catch {
 			toast.error('Failed to forget fact');

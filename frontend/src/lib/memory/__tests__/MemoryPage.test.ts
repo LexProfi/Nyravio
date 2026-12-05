@@ -37,6 +37,7 @@ function makeFact(overrides: Partial<MemoryFact> & { id: string; content: string
 		lastAccessedAt: null,
 		createdAt: '2026-01-01T00:00:00Z',
 		updatedAt: '2026-01-01T00:00:00Z',
+		version: 0,
 		...overrides
 	};
 }

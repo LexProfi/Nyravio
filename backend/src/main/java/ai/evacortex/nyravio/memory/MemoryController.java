@@ -82,6 +82,8 @@ public class MemoryController {
                     ResponseEntity.ok(MemoryFactResponse.from(a.existing()));
             case MemoryOperationResult.QuotaExceeded ignored ->
                     ResponseEntity.unprocessableEntity().build();
+            case MemoryOperationResult.Unauthorized ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             case MemoryOperationResult.InvalidInput ignored ->
                     ResponseEntity.badRequest().build();
             default -> ResponseEntity.badRequest().build();
@@ -96,6 +98,9 @@ public class MemoryController {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        if (body.expectedVersion() == null) {
+            return ResponseEntity.badRequest().build();
         }
         MemoryOperationResult result = memoryService.updateFactV2(
                 claims.tenantId(), claims.subject(),
@@ -119,7 +124,7 @@ public class MemoryController {
     @DeleteMapping("/facts/{factId}")
     public ResponseEntity<Void> forgetFact(
             @PathVariable String factId,
-            @RequestParam(required = false) Long expectedVersion,
+            @RequestParam Long expectedVersion,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {

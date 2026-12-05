@@ -18,7 +18,6 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
-import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -46,10 +45,8 @@ public class ForgetToolHandler implements BuiltInToolHandler {
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"description":{"type":"string",\
-            "description":"Description of the information to forget"},\
-            "fact_id":{"type":"string",\
-            "description":"Specific fact ID to forget (use after disambiguation)"}},\
-            "required":[]}""";
+            "description":"Description of the information to forget"}},\
+            "required":["description"]}""";
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
@@ -97,53 +94,18 @@ public class ForgetToolHandler implements BuiltInToolHandler {
         try {
             JsonNode args = objectMapper.readTree(call.arguments());
 
-            // Try fact_id first (direct forget after disambiguation).
-            JsonNode factIdNode = args.get("fact_id");
-            if (factIdNode != null && !factIdNode.isNull()
-                    && !factIdNode.asString().isBlank()) {
-                return handleForgetById(call, context, factIdNode.asString());
-            }
-
-            // Fall back to description-based forget with disambiguation.
             JsonNode descNode = args.get("description");
             if (descNode == null || descNode.isNull()
                     || descNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Missing required parameter: description or fact_id"));
+                                "Missing required parameter: description"));
             }
 
             return handleForgetByDescription(call, context, descNode.asString());
         } catch (Exception ex) {
             log.error("Failed to execute forget tool", ex);
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Internal error processing forget request"));
-        }
-    }
-
-    private CompletableFuture<ToolCallResult> handleForgetById(
-            AccumulatedToolCall call, ToolDispatchContext context, String factId) {
-        try {
-            MemoryOperationResult result = memoryService.forgetByIdV2(
-                    context.tenantId(), context.userId(), factId,
-                    null, ActorType.ASSISTANT);
-
-            String json = switch (result) {
-                case MemoryOperationResult.Forgotten f ->
-                        objectMapper.writeValueAsString(Map.of(
-                                "status", "forgotten", "forgotten", f.count()));
-                case MemoryOperationResult.NotFound ignored ->
-                        "{\"status\":\"no_matches\",\"forgotten\":0}";
-                default -> "{\"status\":\"error\",\"message\":\"unexpected result\"}";
-            };
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Success(
-                            call.toolCallId(), call.name(), json));
-        } catch (Exception ex) {
-            log.error("Failed to forget by id", ex);
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
@@ -187,12 +149,11 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("status", "needs_clarification");
             response.put("message",
-                    "Multiple facts match. Use fact_id to specify which to forget.");
+                    "Multiple facts match. Ask the user which one to forget.");
             response.put("match_count", candidates.size());
             List<Map<String, String>> matches = new ArrayList<>(candidates.size());
             for (UserFact fact : candidates) {
                 Map<String, String> entry = new LinkedHashMap<>();
-                entry.put("id", fact.getId());
                 entry.put("content", truncate(fact.getContent(), 120));
                 entry.put("category", fact.getCategory());
                 matches.add(entry);

@@ -107,8 +107,16 @@ class MemoryOperationResultTest {
             case MemoryOperationResult.InvalidInput r -> "invalid_input";
             case MemoryOperationResult.NotFound r -> "not_found";
             case MemoryOperationResult.ImportResult r -> "import_result";
+            case MemoryOperationResult.Unauthorized r -> "unauthorized";
         };
         assertThat(label).isEqualTo("no_matches");
+    }
+
+    @Test
+    void unauthorizedCarriesReason() {
+        var result = new MemoryOperationResult.Unauthorized("no access to project");
+
+        assertThat(result.reason()).isEqualTo("no access to project");
     }
 
     @Test

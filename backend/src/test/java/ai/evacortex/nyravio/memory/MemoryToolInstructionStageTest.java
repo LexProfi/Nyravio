@@ -59,6 +59,8 @@ class MemoryToolInstructionStageTest {
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
         when(configResolver.resolve(TENANT)).thenReturn(enabledConfig());
+        when(operationPolicy.checkRecallPermission(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         when(operationPolicy.checkToolOperation(any(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
     }
@@ -341,6 +343,10 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_configDisabled_stripsMemoryTools() {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+        when(operationPolicy.checkRecallPermission(TENANT))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
 
         UserFact fact = stubFact("f1", "User likes Java");
         ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
@@ -526,6 +532,74 @@ class MemoryToolInstructionStageTest {
 
         assertThat(MemoryToolInstructionStage.readAssembledFactsCount(request))
                 .isEqualTo(0);
+    }
+
+    // ── Policy independence regression tests ───────────────────────
+
+    @Test
+    void recallOnToolsOff_preservesRecallBlockStripsTools() {
+        MemoryModuleConfig config = enabledConfig();
+        when(configResolver.resolve(TENANT)).thenReturn(config);
+        when(operationPolicy.checkRecallPermission(TENANT))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "extraction disabled"));
+
+        UserFact fact = stubFact("f1", "Likes Java");
+        when(memoryService.verifyActiveByIds(any(), any(), any()))
+                .thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools().stream().map(ToolDefinition::name).toList())
+                .doesNotContain("remember", "forget");
+        assertThat(result.tools()).isNotEmpty();
+
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isGreaterThanOrEqualTo(0);
+    }
+
+    @Test
+    void recallOffToolsOn_removesRecallBlockKeepsTools() {
+        MemoryModuleConfig config = enabledConfig();
+        when(configResolver.resolve(TENANT)).thenReturn(config);
+        when(operationPolicy.checkRecallPermission(TENANT))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                        false, "auto-injection disabled"));
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+
+        UserFact fact = stubFact("f1", "Likes Java");
+        ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isEqualTo(-1);
+
+        assertThat(result.tools().stream().map(ToolDefinition::name).toList())
+                .contains("remember", "forget");
+    }
+
+    @Test
+    void bothRecallAndToolsOff_removesEverything() {
+        MemoryModuleConfig config = enabledConfig();
+        when(configResolver.resolve(TENANT)).thenReturn(config);
+        when(operationPolicy.checkRecallPermission(TENANT))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
+        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
+
+        UserFact fact = stubFact("f1", "Likes Java");
+        ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        int memIdx = MemoryToolInstructionStage.findMemoryFactsMessageIndex(result.messages());
+        assertThat(memIdx).isEqualTo(-1);
+
+        assertThat(result.tools().stream().map(ToolDefinition::name).toList())
+                .doesNotContain("remember", "forget");
     }
 
     private ChatCompletionRequest requestWithMemoryFacts(List<UserFact> facts) {

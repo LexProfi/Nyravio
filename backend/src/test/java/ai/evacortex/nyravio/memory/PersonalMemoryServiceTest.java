@@ -29,6 +29,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +38,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 class PersonalMemoryServiceTest {
 
@@ -50,6 +52,7 @@ class PersonalMemoryServiceTest {
     private AuditService auditService;
     private AdvisoryLockService advisoryLockService;
     private MemoryModuleConfigResolver configResolver;
+    private ProjectAccessPolicy projectAccessPolicy;
     private PersonalMemoryService service;
 
     @BeforeEach
@@ -59,14 +62,16 @@ class PersonalMemoryServiceTest {
         auditService = mock(AuditService.class);
         advisoryLockService = mock(AdvisoryLockService.class);
         configResolver = mock(MemoryModuleConfigResolver.class);
+        projectAccessPolicy = mock(ProjectAccessPolicy.class);
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
+        when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
         // Default mock for dedup query used by storeFactV2.
         when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 any(), any(), any(Pageable.class)))
                 .thenReturn(Page.empty());
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
-                advisoryLockService, configResolver);
+                advisoryLockService, configResolver, projectAccessPolicy);
     }
 
     private static MemoryModuleConfig defaultConfig() {
@@ -204,7 +209,7 @@ class PersonalMemoryServiceTest {
     }
 
     @Test
-    void forgetByDescriptionSoftDeletesSingleMatch() {
+    void forgetByDescriptionSoftDeletesSingleHighConfidenceMatch() {
         UserFact match = new UserFact(
                 TENANT, USER, "Likes Python programming", "preference",
                 null, null, null);
@@ -216,7 +221,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(match, noMatch));
 
-        int count = service.forgetByDescription(TENANT, USER, null, "Python");
+        int count = service.forgetByDescription(TENANT, USER, null, "Python programming");
 
         assertThat(count).isEqualTo(1);
         assertThat(match.isForgotten()).isTrue();
@@ -284,13 +289,13 @@ class PersonalMemoryServiceTest {
     @Test
     void forgetByDescriptionIsCaseInsensitive() {
         UserFact fact = new UserFact(
-                TENANT, USER, "Likes PYTHON", "preference", null, null, null);
+                TENANT, USER, "Likes PYTHON a lot", "preference", null, null, null);
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        int count = service.forgetByDescription(TENANT, USER, null, "python");
+        int count = service.forgetByDescription(TENANT, USER, null, "likes python");
 
         assertThat(count).isEqualTo(1);
         assertThat(fact.isForgotten()).isTrue();
@@ -683,13 +688,13 @@ class PersonalMemoryServiceTest {
 
         @Test
         void globalContextOnlyForgetsGlobalFacts() {
-            UserFact globalFact = new UserFact(TENANT, USER, "Likes Python", "preference", null, null, null);
+            UserFact globalFact = new UserFact(TENANT, USER, "Likes Python programming", "preference", null, null, null);
 
             when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            int count = service.forgetByDescription(TENANT, USER, null, "Python");
+            int count = service.forgetByDescription(TENANT, USER, null, "Likes Python");
 
             assertThat(count).isEqualTo(1);
             assertThat(globalFact.isForgotten()).isTrue();
@@ -825,7 +830,7 @@ class PersonalMemoryServiceTest {
     }
 
     @Test
-    void forgetByDescriptionV2AutoDeletesSingleMatch() {
+    void forgetByDescriptionV2AutoDeletesSingleHighConfidenceMatch() {
         UserFact match = new UserFact(TENANT, USER, "my email is test@example.com",
                 "identity", null, null, null);
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
@@ -833,7 +838,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(match));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "email");
+                TENANT, USER, null, "my email");
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(match.isForgotten()).isTrue();
@@ -955,5 +960,464 @@ class PersonalMemoryServiceTest {
         assertThat(resp.imported()).isEqualTo(0);
         assertThat(resp.skipped()).isEqualTo(1);
         verify(repository, never()).save(any(UserFact.class));
+    }
+
+    // ── Authorization acceptance tests ───────────────────────────────
+
+    @Nested
+    class AuthorizationBoundary {
+
+        @Test
+        void storeFactV2RejectsInaccessibleProject() {
+            when(projectAccessPolicy.canAccess(TENANT, USER, "secret-proj"))
+                    .thenReturn(false);
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "some fact", "general",
+                    null, "secret-proj", null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
+            var u = (MemoryOperationResult.Unauthorized) result;
+            assertThat(u.reason()).contains("project");
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void storeFactV2AllowsNullProject() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "global fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+        }
+
+        @Test
+        void storeFactV2AllowsBlankProject() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "global fact", "general",
+                    null, "  ", null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+        }
+
+        @Test
+        void importSkipsFactsWithInaccessibleProject() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+            when(repository.findForgottenContentLower(TENANT, USER))
+                    .thenReturn(List.of());
+            // Reset and explicitly configure per-project access.
+            when(projectAccessPolicy.canAccess(eq(TENANT), eq(USER), eq("allowed-proj")))
+                    .thenReturn(true);
+            when(projectAccessPolicy.canAccess(eq(TENANT), eq(USER), eq("forbidden-proj")))
+                    .thenReturn(false);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryImportRequest req = new MemoryImportRequest(
+                    1, TENANT, List.of(
+                    new MemoryExportEntry("e1", "Allowed fact", "general", "ai",
+                            "allowed-proj", null, 1, 1, "user", "user_direct",
+                            null, null),
+                    new MemoryExportEntry("e2", "Forbidden fact", "general", "ai",
+                            "forbidden-proj", null, 1, 1, "user", "user_direct",
+                            null, null)));
+
+            MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+            assertThat(resp.imported()).isEqualTo(1);
+            assertThat(resp.skipped()).isEqualTo(1);
+        }
+
+        @Test
+        void importAllowsFactsWithNullProject() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+            when(repository.findForgottenContentLower(TENANT, USER))
+                    .thenReturn(List.of());
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryImportRequest req = new MemoryImportRequest(
+                    1, TENANT, List.of(
+                    new MemoryExportEntry("e3", "Global fact", "general", "ai",
+                            null, null, 1, 1, null, null,
+                            null, null)));
+
+            MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+            assertThat(resp.imported()).isEqualTo(1);
+        }
+    }
+
+    // ── Quota acceptance tests ───────────────────────────────────────
+
+    @Nested
+    class QuotaEnforcement {
+
+        @Test
+        void failClosedQuotaBlocksAllStoresWhenConfigThrows() {
+            when(configResolver.resolve(TENANT)).thenThrow(new RuntimeException("config unavailable"));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "new fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
+            var qe = (MemoryOperationResult.QuotaExceeded) result;
+            assertThat(qe.max()).isEqualTo(PersonalMemoryService.FAIL_CLOSED_QUOTA);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void failClosedQuotaBlocksAllStoresForNegativeMax() {
+            MemoryModuleConfig negativeConfig = new MemoryModuleConfig(
+                    true, true, true, -1, 10, 0.0, true,
+                    "instruction", "opening", "");
+            when(configResolver.resolve(TENANT)).thenReturn(negativeConfig);
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "new fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
+            var qe = (MemoryOperationResult.QuotaExceeded) result;
+            assertThat(qe.max()).isEqualTo(0);
+        }
+
+        @Test
+        void quotaAllowsZeroConfigExplicitly() {
+            MemoryModuleConfig zeroConfig = new MemoryModuleConfig(
+                    true, true, true, 0, 10, 0.0, true,
+                    "instruction", "opening", "");
+            when(configResolver.resolve(TENANT)).thenReturn(zeroConfig);
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "new fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
+        }
+
+        @Test
+        void storeFactV2UsesMemoryQuotaLockNamespace() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            service.storeFactV2(
+                    TENANT, USER, "fact", "general",
+                    null, null, null,
+                    OriginAuthor.USER, ExtractionMethod.USER_DIRECT, null);
+
+            verify(advisoryLockService).acquireLock("memory_quota", TENANT, USER);
+        }
+
+        @Test
+        void importFactsUsesMemoryQuotaLockNamespace() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+            when(repository.findForgottenContentLower(TENANT, USER))
+                    .thenReturn(List.of());
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryImportRequest req = new MemoryImportRequest(
+                    1, TENANT, List.of(
+                    new MemoryExportEntry("e1", "some fact", "general", "ai",
+                            null, null, 1, 1, null, null, null, null)));
+            service.importFacts(TENANT, USER, req);
+
+            verify(advisoryLockService).acquireLock("memory_quota", TENANT, USER);
+        }
+
+        @Test
+        void importStopsAcceptingFactsAtQuota() {
+            MemoryModuleConfig smallConfig = new MemoryModuleConfig(
+                    true, true, true, 2, 10, 0.0, true,
+                    "instruction", "opening", "");
+            when(configResolver.resolve(TENANT)).thenReturn(smallConfig);
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(1L);
+            when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+            when(repository.findForgottenContentLower(TENANT, USER))
+                    .thenReturn(List.of());
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryImportRequest req = new MemoryImportRequest(
+                    1, TENANT, List.of(
+                    new MemoryExportEntry("e1", "first", "general", "ai",
+                            null, null, 1, 1, null, null, null, null),
+                    new MemoryExportEntry("e2", "second", "general", "ai",
+                            null, null, 1, 1, null, null, null, null),
+                    new MemoryExportEntry("e3", "third", "general", "ai",
+                            null, null, 1, 1, null, null, null, null)));
+
+            MemoryImportResponse resp = service.importFacts(TENANT, USER, req);
+
+            assertThat(resp.imported()).isEqualTo(1);
+            assertThat(resp.failed()).isEqualTo(2);
+        }
+    }
+
+    // ── Safe forgetting acceptance tests ─────────────────────────────
+
+    @Nested
+    class SafeForgetting {
+
+        @Test
+        void singleWordDescriptionReturnsNeedsClarification() {
+            UserFact fact = new UserFact(TENANT, USER, "my email is test@test.com",
+                    "identity", null, null, null);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of(fact));
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "email");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+            assertThat(fact.isForgotten()).isFalse();
+        }
+
+        @Test
+        void highConfidenceMultiWordDescriptionAutoDeletes() {
+            UserFact fact = new UserFact(TENANT, USER, "my email is test@test.com",
+                    "identity", null, null, null);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of(fact));
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "my email");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            assertThat(fact.isForgotten()).isTrue();
+        }
+
+        @Test
+        void lowCoverageMultiWordDescriptionReturnsNeedsClarification() {
+            // Both "long" and "fact" appear in content → match found by keyword search.
+            // Coverage: 2 of 10 fact words matched (0.2) < 0.5 → low confidence.
+            UserFact fact = new UserFact(TENANT, USER,
+                    "long fact content with many words that are mostly different",
+                    "general", null, null, null);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of(fact));
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "long fact");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+        }
+
+        @Test
+        void exactMatchAlwaysAutoDeletes() {
+            UserFact fact = new UserFact(TENANT, USER, "X",
+                    "general", null, null, null);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of(fact));
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "X");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        }
+
+        @Test
+        void bridgeReturnZeroForLowConfidenceSingleMatch() {
+            UserFact fact = new UserFact(TENANT, USER, "my email is test@test.com",
+                    "identity", null, null, null);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(List.of(fact));
+
+            int count = service.forgetByDescription(TENANT, USER, null, "email");
+
+            assertThat(count).isZero();
+            assertThat(fact.isForgotten()).isFalse();
+        }
+    }
+
+    // ── isHighConfidenceMatch unit tests ─────────────────────────────
+
+    @Nested
+    class HighConfidenceMatchLogic {
+
+        @Test
+        void exactMatchReturnsTrue() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "my email", "my email")).isTrue();
+        }
+
+        @Test
+        void exactMatchCaseInsensitive() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "My Email", "my email")).isTrue();
+        }
+
+        @Test
+        void singleWordDescriptionReturnsFalse() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "email", "my email is test@test.com")).isFalse();
+        }
+
+        @Test
+        void multiWordHighCoverageReturnsTrue() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "likes python programming", "Likes Python programming")).isTrue();
+        }
+
+        @Test
+        void multiWordLowCoverageReturnsFalse() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "likes python",
+                    "long fact content with many totally different words")).isFalse();
+        }
+
+        @Test
+        void nullDescriptionReturnsFalse() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    null, "some content")).isFalse();
+        }
+
+        @Test
+        void nullContentReturnsFalse() {
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "description", null)).isFalse();
+        }
+
+        @Test
+        void fiftyPercentCoverageIsThreshold() {
+            // "likes python" (2 words desc) vs "likes python cats dogs" (4 fact words)
+            // matched: "likes"(1), "python"(1) = 2/4 = 0.50 >= 0.5 → true
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "likes python", "likes python cats dogs")).isTrue();
+        }
+
+        @Test
+        void belowFiftyPercentCoverageReturnsFalse() {
+            // "likes python" (2 desc words) vs "likes cats dogs birds fish" (5 fact words)
+            // matched: "likes"(1) = 1/5 = 0.20 < 0.5 → false
+            assertThat(PersonalMemoryService.isHighConfidenceMatch(
+                    "likes python", "likes cats dogs birds fish")).isFalse();
+        }
+    }
+
+    // ── Concurrency acceptance tests ─────────────────────────────────
+
+    @Nested
+    class ConcurrencyProtection {
+
+        @Test
+        void updateFactV2DetectsStaleVersion() {
+            UserFact existing = new UserFact(TENANT, USER, "Original", "preference",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+
+            MemoryOperationResult result = service.updateFactV2(
+                    TENANT, USER, "fact-1", "Changed", null,
+                    existing.getVersion() + 999L, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+            var vc = (MemoryOperationResult.VersionConflict) result;
+            assertThat(vc.current()).isSameAs(existing);
+        }
+
+        @Test
+        void forgetByIdV2DetectsStaleVersion() {
+            UserFact existing = new UserFact(TENANT, USER, "fact content", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "fact-1",
+                    existing.getVersion() + 999L, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+        }
+
+        @Test
+        void forgetByIdV2AcceptsNullExpectedVersion() {
+            UserFact existing = new UserFact(TENANT, USER, "fact content", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        }
+
+        @Test
+        void updateFactV2CatchesOptimisticLockExceptionAndReturnsConflict() {
+            UserFact existing = new UserFact(TENANT, USER, "Original", "preference",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+            when(repository.save(any(UserFact.class)))
+                    .thenThrow(new ObjectOptimisticLockingFailureException(
+                            UserFact.class.getName(), "fact-1"));
+
+            MemoryOperationResult result = service.updateFactV2(
+                    TENANT, USER, "fact-1", "Changed content", null,
+                    null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+        }
+
+        @Test
+        void forgetByIdV2CatchesOptimisticLockExceptionAndReturnsConflict() {
+            UserFact existing = new UserFact(TENANT, USER, "fact content", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+            when(repository.save(any(UserFact.class)))
+                    .thenThrow(new ObjectOptimisticLockingFailureException(
+                            UserFact.class.getName(), "fact-1"));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+        }
     }
 }

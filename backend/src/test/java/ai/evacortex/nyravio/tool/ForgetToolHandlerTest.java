@@ -26,7 +26,6 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
-import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -270,41 +269,17 @@ class ForgetToolHandlerTest {
     }
 
     @Test
-    void executeWithFactIdForgetsByIdDirectly() {
-        when(memoryService.forgetByIdV2(
-                eq("tenant"), eq("user"), eq("fact-123"),
-                isNull(), eq(ActorType.ASSISTANT)))
-                .thenReturn(new MemoryOperationResult.Forgotten(List.of(), 1));
-
+    void executeWithFactIdOnlyReturnsFailureMissingDescription() {
         var call = new AccumulatedToolCall(
                 0, "c13", "forget",
                 "{\"fact_id\":\"fact-123\"}");
 
         ToolCallResult result = handler.execute(call, globalContext).join();
 
-        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("\"status\":\"forgotten\"");
-        verify(memoryService).forgetByIdV2(
-                "tenant", "user", "fact-123", null, ActorType.ASSISTANT);
-    }
-
-    @Test
-    void executeWithFactIdReturnsNoMatchesWhenNotFound() {
-        when(memoryService.forgetByIdV2(
-                eq("tenant"), eq("user"), eq("fact-999"),
-                isNull(), eq(ActorType.ASSISTANT)))
-                .thenReturn(new MemoryOperationResult.NotFound());
-
-        var call = new AccumulatedToolCall(
-                0, "c14", "forget",
-                "{\"fact_id\":\"fact-999\"}");
-
-        ToolCallResult result = handler.execute(call, globalContext).join();
-
-        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("\"status\":\"no_matches\"");
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("description");
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any());
     }
 
     @Test

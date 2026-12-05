@@ -276,6 +276,24 @@ class RememberToolHandlerTest {
     }
 
     @Test
+    void executeReturnsFailureWhenUnauthorizedForProject() {
+        when(memoryService.storeFactV2(
+                any(), any(), any(), any(), any(), any(), any(),
+                any(), any(), any()))
+                .thenReturn(new MemoryOperationResult.Unauthorized("no access to project"));
+
+        var call = new AccumulatedToolCall(
+                0, "c14", "remember",
+                "{\"fact\":\"project secret\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("not authorized");
+    }
+
+    @Test
     void executeReturnsQuotaExceededWhenFull() {
         when(memoryService.storeFactV2(
                 any(), any(), any(), any(), any(), any(), any(),

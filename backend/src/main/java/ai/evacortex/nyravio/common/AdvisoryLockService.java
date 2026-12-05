@@ -17,10 +17,14 @@ package ai.evacortex.nyravio.common;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.sql.SQLException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class AdvisoryLockService {
@@ -31,6 +35,7 @@ public class AdvisoryLockService {
     private EntityManager em;
 
     private final boolean postgres;
+    private final ConcurrentHashMap<Long, ReentrantLock> jvmLocks = new ConcurrentHashMap<>();
 
     public AdvisoryLockService(DataSource dataSource) {
         try (var conn = dataSource.getConnection()) {
@@ -43,19 +48,41 @@ public class AdvisoryLockService {
     }
 
     public void acquireLock(String namespace, String key1) {
-        if (!postgres) return;
         long key = computeKey(namespace, key1);
-        em.createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
-                .setParameter("key", key)
-                .getSingleResult();
+        if (postgres) {
+            em.createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
+                    .setParameter("key", key)
+                    .getSingleResult();
+        } else {
+            acquireJvmLock(key);
+        }
     }
 
     public void acquireLock(String namespace, String key1, String key2) {
-        if (!postgres) return;
         long key = computeKey(namespace, key1 + "::" + key2);
-        em.createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
-                .setParameter("key", key)
-                .getSingleResult();
+        if (postgres) {
+            em.createNativeQuery("SELECT pg_advisory_xact_lock(:key)")
+                    .setParameter("key", key)
+                    .getSingleResult();
+        } else {
+            acquireJvmLock(key);
+        }
+    }
+
+    private void acquireJvmLock(long key) {
+        ReentrantLock lock = jvmLocks.computeIfAbsent(key, k -> new ReentrantLock());
+        lock.lock();
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int status) {
+                            lock.unlock();
+                        }
+                    });
+        } else {
+            lock.unlock();
+        }
     }
 
     static long computeKey(String namespace, String compositeKey) {

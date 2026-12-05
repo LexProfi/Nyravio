@@ -147,30 +147,48 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
-        // PM-03: enforce policy on recheck (not just preDispatch).
-        String chatId = request.auxiliaryFields() != null
-                ? request.auxiliaryFields().get("chat_id") : null;
-        MemoryOperationPolicy.PolicyResult policy =
-                operationPolicy.checkToolOperation(route.tenantId(), chatId);
-        if (!policy.allowed()) {
-            int memIdx = findMemoryFactsMessageIndex(request.messages());
-            return rebuildForDisabledConfig(request, memIdx,
-                    configResolver.resolve(route.tenantId()));
-        }
-
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
 
-        // Read assembled fact refs (id:version) from auxiliary fields.
+        MemoryOperationPolicy.PolicyResult recallPolicy =
+                operationPolicy.checkRecallPermission(route.tenantId());
+
+        String chatId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("chat_id") : null;
+        MemoryOperationPolicy.PolicyResult toolPolicy =
+                operationPolicy.checkToolOperation(route.tenantId(), chatId);
+
+        boolean recallAllowed = recallPolicy.allowed();
+        boolean toolsAllowed = toolPolicy.allowed();
+
+        if (!recallAllowed && !toolsAllowed) {
+            int memIdx = findMemoryFactsMessageIndex(request.messages());
+            List<MessageEntry> messages = memIdx >= 0
+                    ? withoutIndex(request.messages(), memIdx)
+                    : request.messages();
+            Map<String, String> aux = updatedAuxiliaryFields(request.auxiliaryFields(), 0);
+            List<ToolDefinition> tools = hasMemoryTools(request.tools())
+                    ? filterOutMemoryTools(request.tools())
+                    : request.tools();
+            return rebuildWithAux(request, messages, tools, aux);
+        }
+
+        if (!recallAllowed) {
+            int memIdx = findMemoryFactsMessageIndex(request.messages());
+            List<MessageEntry> messages = memIdx >= 0
+                    ? withoutIndex(request.messages(), memIdx)
+                    : request.messages();
+            Map<String, String> aux = updatedAuxiliaryFields(request.auxiliaryFields(), 0);
+            return rebuildWithAux(request, messages, request.tools(), aux);
+        }
+
+        if (!toolsAllowed && hasMemoryTools(request.tools())) {
+            return rebuildWithAux(request, request.messages(),
+                    filterOutMemoryTools(request.tools()), request.auxiliaryFields());
+        }
+
         List<AssembledFactRef> assembledRefs = readAssembledFactRefs(request);
         List<String> assembledIds = assembledRefs.stream()
                 .map(AssembledFactRef::id).toList();
-
-        // Config disabled mid-loop: remove memory context and strip memory tools.
-        if (!config.enabled() || !config.autoInjectionEnabled()) {
-            int memIdx = assembledIds.isEmpty() ? -1
-                    : findMemoryFactsMessageIndex(request.messages());
-            return rebuildForDisabledConfig(request, memIdx, config);
-        }
 
         // No assembled facts → nothing to verify.
         if (assembledIds.isEmpty()) {

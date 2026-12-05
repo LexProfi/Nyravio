@@ -62,6 +62,9 @@ public sealed interface MemoryOperationResult {
     /** The targeted fact does not exist or is already forgotten. */
     record NotFound() implements MemoryOperationResult {}
 
+    /** The caller lacks permission to perform this operation. */
+    record Unauthorized(String reason) implements MemoryOperationResult {}
+
     /** Aggregated result for a bulk import operation. */
     record ImportResult(int imported, int skipped, int failed, String message)
             implements MemoryOperationResult {}

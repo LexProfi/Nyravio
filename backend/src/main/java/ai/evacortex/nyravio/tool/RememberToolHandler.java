@@ -144,6 +144,11 @@ public class RememberToolHandler implements BuiltInToolHandler {
                                         call.toolCallId(), call.name(),
                                         "Memory storage limit reached ("
                                                 + q.current() + "/" + q.max() + ")"));
+                case MemoryOperationResult.Unauthorized u ->
+                        CompletableFuture.completedFuture(
+                                new ToolCallResult.Failure(
+                                        call.toolCallId(), call.name(),
+                                        "Memory operation not authorized"));
                 case MemoryOperationResult.InvalidInput inv ->
                         CompletableFuture.completedFuture(
                                 new ToolCallResult.Failure(
