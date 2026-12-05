@@ -96,10 +96,27 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("userId") String userId,
             @Param("contentLower") String contentLower);
 
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = false "
+            + "AND f.projectId IS NULL AND LOWER(f.content) = :contentLower")
+    Optional<UserFact> findActiveGlobalWithContent(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("contentLower") String contentLower);
+
     @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "
             + "AND f.userId = :userId AND f.forgotten = false "
             + "AND f.projectId = :projectId AND LOWER(f.content) = :contentLower")
     boolean existsActiveProjectWithContent(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("projectId") String projectId,
+            @Param("contentLower") String contentLower);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = false "
+            + "AND f.projectId = :projectId AND LOWER(f.content) = :contentLower")
+    Optional<UserFact> findActiveProjectWithContent(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
             @Param("projectId") String projectId,

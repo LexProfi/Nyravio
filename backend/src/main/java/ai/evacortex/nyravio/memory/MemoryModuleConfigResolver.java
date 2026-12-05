@@ -85,7 +85,9 @@ public class MemoryModuleConfigResolver {
 
     public MemoryModuleConfig resolve(String tenantId) {
         if (tenantId == null) {
-            return DEFAULTS;
+            log.warn("Null tenantId in personal-memory config resolution, "
+                    + "suspending memory module (fail-closed)");
+            return SAFETY_CLOSED;
         }
         try {
             return adminConfigRepository
@@ -117,13 +119,31 @@ public class MemoryModuleConfigResolver {
                         + "suspending memory module (fail-closed)");
                 return SAFETY_CLOSED;
             }
+            int maxFacts = intField(node, "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER);
+            if (maxFacts < 0) {
+                log.warn("Safety-critical field maxFactsPerUser has invalid value, "
+                        + "suspending memory module (fail-closed)");
+                return SAFETY_CLOSED;
+            }
+
+            int topK = intField(node, "topKRetrieval", DEFAULT_TOP_K);
+            if (topK < 0) {
+                topK = DEFAULT_TOP_K;
+            }
+
+            double minRelevance = doubleField(node, "minRelevanceScore",
+                    DEFAULT_MIN_RELEVANCE_SCORE);
+            if (minRelevance < 0.0 || minRelevance > 1.0) {
+                minRelevance = DEFAULT_MIN_RELEVANCE_SCORE;
+            }
+
             return new MemoryModuleConfig(
                     booleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
                     booleanField(node, "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED),
                     booleanField(node, "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED),
-                    intField(node, "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER),
-                    intField(node, "topKRetrieval", DEFAULT_TOP_K),
-                    doubleField(node, "minRelevanceScore", DEFAULT_MIN_RELEVANCE_SCORE),
+                    maxFacts,
+                    topK,
+                    minRelevance,
                     booleanField(node, "perConversationMemoryExtractionDefault",
                             DEFAULT_PER_CONVERSATION_DEFAULT),
                     stringField(node, "memoryToolInstruction", DEFAULT_MEMORY_TOOL_INSTRUCTION),
@@ -146,18 +166,25 @@ public class MemoryModuleConfigResolver {
     private static int intField(JsonNode node, String field, int defaultValue) {
         JsonNode child = node.get(field);
         if (child != null && child.isNumber()) {
-            int value = child.intValue();
-            if (value < 0) {
-                return defaultValue;
+            long raw = child.longValue();
+            if (raw < 0 || raw > Integer.MAX_VALUE) {
+                return -1; // signal invalid — caller validates safety-critical fields
             }
-            return value;
+            return (int) raw;
         }
         return defaultValue;
     }
 
     private static double doubleField(JsonNode node, String field, double defaultValue) {
         JsonNode child = node.get(field);
-        return child != null && child.isNumber() ? child.doubleValue() : defaultValue;
+        if (child != null && child.isNumber()) {
+            double value = child.doubleValue();
+            if (Double.isNaN(value) || Double.isInfinite(value)) {
+                return defaultValue;
+            }
+            return value;
+        }
+        return defaultValue;
     }
 
     private static String stringField(JsonNode node, String field, String defaultValue) {

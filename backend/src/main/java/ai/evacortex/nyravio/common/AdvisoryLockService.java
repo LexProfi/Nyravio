@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.common;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.sql.SQLException;
+import java.util.Iterator;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
@@ -30,6 +32,8 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class AdvisoryLockService {
 
     private static final Logger log = LoggerFactory.getLogger(AdvisoryLockService.class);
+
+    static final int JVM_LOCK_MAP_HARD_CAP = 10_000;
 
     @PersistenceContext
     private EntityManager em;
@@ -70,18 +74,37 @@ public class AdvisoryLockService {
     }
 
     private void acquireJvmLock(long key) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            throw new IllegalStateException(
+                    "JVM advisory lock requires an active transaction for release; "
+                    + "caller must be @Transactional");
+        }
+
+        evictUnheldLocks();
+
         ReentrantLock lock = jvmLocks.computeIfAbsent(key, k -> new ReentrantLock());
         lock.lock();
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCompletion(int status) {
-                            lock.unlock();
-                        }
-                    });
-        } else {
-            lock.unlock();
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCompletion(int status) {
+                        lock.unlock();
+                    }
+                });
+    }
+
+    private void evictUnheldLocks() {
+        if (jvmLocks.size() <= JVM_LOCK_MAP_HARD_CAP) {
+            return;
+        }
+        log.warn("JVM lock map reached hard cap ({}), evicting unheld entries",
+                JVM_LOCK_MAP_HARD_CAP);
+        Iterator<Map.Entry<Long, ReentrantLock>> it = jvmLocks.entrySet().iterator();
+        while (it.hasNext()) {
+            Map.Entry<Long, ReentrantLock> entry = it.next();
+            if (!entry.getValue().isLocked()) {
+                it.remove();
+            }
         }
     }
 

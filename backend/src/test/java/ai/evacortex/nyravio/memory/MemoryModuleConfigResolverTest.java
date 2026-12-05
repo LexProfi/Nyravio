@@ -61,11 +61,13 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveReturnsDefaultsForNullTenant() {
+    void resolveReturnsSafetyClosedForNullTenant() {
         MemoryModuleConfig config = resolver.resolve(null);
 
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.topK()).isEqualTo(10);
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.autoInjectionEnabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
     }
 
     @Test
@@ -151,7 +153,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveIgnoresNegativeMaxFactsPerUser() {
+    void resolveReturnsSafetyClosedForNegativeMaxFactsPerUser() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"maxFactsPerUser": -1}
@@ -162,7 +164,54 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.maxFactsPerUser()).isEqualTo(500);
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
+    void resolveReturnsSafetyClosedForOverflowMaxFactsPerUser() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"maxFactsPerUser": 9999999999999}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+    }
+
+    @Test
+    void resolveClampRelevanceScoreOutOfRange() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"minRelevanceScore": 1.5}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.minRelevanceScore()).isEqualTo(0.0);
+    }
+
+    @Test
+    void resolveClampNegativeTopKToDefault() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"topKRetrieval": -5}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.topK()).isEqualTo(10);
     }
 
     @Test

@@ -18,6 +18,8 @@ import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface FactCorrectionRepository extends JpaRepository<FactCorrection, String> {
 
@@ -26,4 +28,14 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
 
     List<FactCorrection> findAllByOriginalFactIdAndTenantIdAndUserId(
             String factId, String tenantId, String userId, Pageable pageable);
+
+    @Query("SELECT COUNT(c) > 0 FROM FactCorrection c "
+            + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
+            + "AND LOWER(c.originalContent) = :contentLower "
+            + "AND EXISTS (SELECT 1 FROM UserFact f "
+            + "WHERE f.id = c.originalFactId AND f.forgotten = true)")
+    boolean existsSupersededContentOnForgottenFact(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("contentLower") String contentLower);
 }

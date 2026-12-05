@@ -20,9 +20,12 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,6 +39,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -45,8 +49,6 @@ public class PersonalMemoryService {
 
     private static final Logger log = LoggerFactory.getLogger(PersonalMemoryService.class);
 
-    @Deprecated
-    static final int MAX_FACTS_PER_USER = 500;
     static final int MAX_CONTENT_LENGTH = 2000;
     static final int MAX_IMPORT_SIZE = 1000;
     public static final int DEFAULT_TOP_K = 10;
@@ -73,6 +75,7 @@ public class PersonalMemoryService {
     private final MemoryModuleConfigResolver configResolver;
     private final ProjectAccessPolicy projectAccessPolicy;
     private final MemoryOperationLedger operationLedger;
+    private final ObjectMapper objectMapper;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
@@ -80,7 +83,8 @@ public class PersonalMemoryService {
                                  AdvisoryLockService advisoryLockService,
                                  MemoryModuleConfigResolver configResolver,
                                  ProjectAccessPolicy projectAccessPolicy,
-                                 MemoryOperationLedger operationLedger) {
+                                 MemoryOperationLedger operationLedger,
+                                 ObjectMapper objectMapper) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
@@ -88,24 +92,7 @@ public class PersonalMemoryService {
         this.configResolver = configResolver;
         this.projectAccessPolicy = projectAccessPolicy;
         this.operationLedger = operationLedger;
-    }
-
-    @Deprecated
-    @Transactional
-    public UserFact storeFact(String tenantId, String userId, String content,
-                              String category, String conversationId,
-                              String projectId, Double confidence) {
-        Objects.requireNonNull(tenantId, "tenantId");
-        Objects.requireNonNull(userId, "userId");
-        OriginAuthor origin = conversationId != null
-                ? OriginAuthor.ASSISTANT : OriginAuthor.USER;
-        ExtractionMethod method = conversationId != null
-                ? ExtractionMethod.TOOL_EXTRACTION : ExtractionMethod.USER_DIRECT;
-        MemoryOperationResult result = storeFactV2(
-                tenantId, userId, content, category,
-                conversationId, projectId, confidence,
-                origin, method, null, null, null);
-        return result instanceof MemoryOperationResult.Stored s ? s.fact() : null;
+        this.objectMapper = objectMapper;
     }
 
     @Transactional
@@ -119,9 +106,7 @@ public class PersonalMemoryService {
                 command.sourceMessageId(), command.sourceConversationId());
     }
 
-    @Deprecated
-    @Transactional
-    public MemoryOperationResult storeFactV2(
+    MemoryOperationResult storeFactV2(
             String tenantId, String userId, String content,
             String category, String conversationId, String projectId,
             Double confidence, OriginAuthor originAuthor,
@@ -178,19 +163,19 @@ public class PersonalMemoryService {
         String effectiveProjectId = projectId != null && !projectId.isBlank()
                 ? projectId : null;
 
-        boolean duplicate;
+        Optional<UserFact> existingFact;
         if (effectiveProjectId == null) {
-            duplicate = repository.existsActiveGlobalWithContent(
+            existingFact = repository.findActiveGlobalWithContent(
                     tenantId, userId, normalizedContent);
         } else {
-            duplicate = repository.existsActiveProjectWithContent(
+            existingFact = repository.findActiveProjectWithContent(
                     tenantId, userId, effectiveProjectId, normalizedContent);
         }
-        if (duplicate) {
+        if (existingFact.isPresent()) {
             if (opId != null) {
                 operationLedger.recordOutcome(opId, "ALREADY_APPLIED", null);
             }
-            return new MemoryOperationResult.AlreadyApplied(null);
+            return new MemoryOperationResult.AlreadyApplied(existingFact.get());
         }
 
         if (sourceMessageId != null
@@ -238,20 +223,6 @@ public class PersonalMemoryService {
                         .build());
 
         return new MemoryOperationResult.Stored(fact);
-    }
-
-    @Deprecated
-    @Transactional
-    public int forgetByDescription(String tenantId, String userId,
-                                   String projectId, String description) {
-        Objects.requireNonNull(tenantId, "tenantId");
-        Objects.requireNonNull(userId, "userId");
-        MemoryOperationResult result = forgetByDescriptionV2(
-                tenantId, userId, projectId, description);
-        if (result instanceof MemoryOperationResult.Forgotten f) {
-            return f.count();
-        }
-        return 0;
     }
 
     @Transactional
@@ -358,16 +329,6 @@ public class PersonalMemoryService {
             }
         }
         return matches;
-    }
-
-    @Deprecated
-    @Transactional
-    public boolean forgetById(String tenantId, String userId, String factId) {
-        Objects.requireNonNull(tenantId, "tenantId");
-        Objects.requireNonNull(userId, "userId");
-        MemoryOperationResult result = forgetByIdV2(
-                tenantId, userId, factId, null, ActorType.USER);
-        return result instanceof MemoryOperationResult.Forgotten;
     }
 
     @Transactional
@@ -501,22 +462,6 @@ public class PersonalMemoryService {
                 tenantId, userId, pageable);
     }
 
-    @Deprecated
-    @Transactional
-    public UserFact updateFact(String tenantId, String userId, String factId,
-                               String content, String category) {
-        Objects.requireNonNull(tenantId, "tenantId");
-        Objects.requireNonNull(userId, "userId");
-        MemoryOperationResult result = updateFactV2(
-                tenantId, userId, factId, content, category,
-                null, ActorType.USER);
-        return switch (result) {
-            case MemoryOperationResult.Corrected c -> c.updated();
-            case MemoryOperationResult.Stored s -> s.fact();
-            default -> null;
-        };
-    }
-
     @Transactional
     public MemoryOperationResult updateFactV2(
             String tenantId, String userId, String factId,
@@ -614,6 +559,9 @@ public class PersonalMemoryService {
         return new MemoryOperationResult.Stored(fact);
     }
 
+    private static final Sort EXPORT_ORDER =
+            Sort.by("createdAt").ascending().and(Sort.by("id").ascending());
+
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
         List<MemoryExportEntry> entries = new ArrayList<>();
@@ -621,7 +569,8 @@ public class PersonalMemoryService {
         Page<UserFact> batch;
         do {
             batch = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    tenantId, userId, PageRequest.of(page, QUERY_FETCH_LIMIT));
+                    tenantId, userId,
+                    PageRequest.of(page, QUERY_FETCH_LIMIT, EXPORT_ORDER));
             batch.getContent().stream()
                     .map(MemoryExportEntry::from)
                     .forEach(entries::add);
@@ -717,6 +666,12 @@ public class PersonalMemoryService {
                 continue;
             }
 
+            if (correctionRepository.existsSupersededContentOnForgottenFact(
+                    tenantId, userId, normalizedContent)) {
+                skippedResurrection++;
+                continue;
+            }
+
             if (projectId != null
                     && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
                 skippedProjectDenied++;
@@ -738,17 +693,8 @@ public class PersonalMemoryService {
                 fact.setMetadata(norm.metadata());
             }
             if (entry.originAuthor() != null && !entry.originAuthor().isBlank()) {
-                String meta = fact.getMetadata();
-                String escapedOrigin = escapeJson(entry.originAuthor());
-                String claimedJson = "{\"claimed_origin_author\":\"" + escapedOrigin + "\"}";
-                if (meta == null) {
-                    fact.setMetadata(claimedJson);
-                } else if (meta.endsWith("}")) {
-                    fact.setMetadata(meta.substring(0, meta.length() - 1)
-                            + ",\"claimed_origin_author\":\"" + escapedOrigin + "\"}");
-                } else {
-                    fact.setMetadata(claimedJson);
-                }
+                fact.setMetadata(mergeMetadataField(
+                        fact.getMetadata(), "claimed_origin_author", entry.originAuthor()));
             }
 
             repository.save(fact);
@@ -871,7 +817,7 @@ public class PersonalMemoryService {
             return new NormalizationResult(lower, null);
         }
         return new NormalizationResult("general",
-                "{\"originalCategory\":\"" + escapeJson(category.strip()) + "\"}");
+                toJsonObject("originalCategory", category.strip()));
     }
 
     @Transactional(readOnly = true)
@@ -890,29 +836,32 @@ public class PersonalMemoryService {
                         factId, tenantId, userId, PageRequest.of(0, 200));
     }
 
-    private static String escapeJson(String value) {
-        if (value == null) return "";
-        StringBuilder sb = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            switch (c) {
-                case '"' -> sb.append("\\\"");
-                case '\\' -> sb.append("\\\\");
-                case '\n' -> sb.append("\\n");
-                case '\r' -> sb.append("\\r");
-                case '\t' -> sb.append("\\t");
-                case '\b' -> sb.append("\\b");
-                case '\f' -> sb.append("\\f");
-                default -> {
-                    if (c < 0x20) {
-                        sb.append(String.format("\\u%04x", (int) c));
-                    } else {
-                        sb.append(c);
-                    }
-                }
+    private static final TypeReference<Map<String, Object>> MAP_TYPE =
+            new TypeReference<>() {};
+
+    private String mergeMetadataField(String existingMeta, String key, String value) {
+        try {
+            Map<String, Object> map;
+            if (existingMeta != null && !existingMeta.isBlank()) {
+                map = objectMapper.readValue(existingMeta, MAP_TYPE);
+            } else {
+                map = new HashMap<>();
             }
+            map.put(key, value);
+            return objectMapper.writeValueAsString(map);
+        } catch (Exception e) {
+            log.warn("Failed to merge metadata field '{}', falling back to standalone", key, e);
+            return toJsonObject(key, value);
         }
-        return sb.toString();
+    }
+
+    private String toJsonObject(String key, String value) {
+        try {
+            return objectMapper.writeValueAsString(Map.of(key, value));
+        } catch (Exception e) {
+            log.error("ObjectMapper serialization failed for key '{}'", key, e);
+            return "{}";
+        }
     }
 
     private static Pageable capPageSize(Pageable pageable) {
