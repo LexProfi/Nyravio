@@ -17,13 +17,9 @@ package ai.evacortex.nyravio.common;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import java.sql.SQLException;
-import java.util.Iterator;
-import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -31,15 +27,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class AdvisoryLockService {
 
-    private static final Logger log = LoggerFactory.getLogger(AdvisoryLockService.class);
-
-    static final int JVM_LOCK_MAP_HARD_CAP = 10_000;
-
     @PersistenceContext
     private EntityManager em;
 
     private final boolean postgres;
-    private final ConcurrentHashMap<Long, ReentrantLock> jvmLocks = new ConcurrentHashMap<>();
+    private final KeyedLocks jvmLocks = new KeyedLocks();
 
     public AdvisoryLockService(DataSource dataSource) {
         try (var conn = dataSource.getConnection()) {
@@ -80,31 +72,54 @@ public class AdvisoryLockService {
                     + "caller must be @Transactional");
         }
 
-        evictUnheldLocks();
-
-        ReentrantLock lock = jvmLocks.computeIfAbsent(key, k -> new ReentrantLock());
-        lock.lock();
-        TransactionSynchronizationManager.registerSynchronization(
-                new TransactionSynchronization() {
-                    @Override
-                    public void afterCompletion(int status) {
-                        lock.unlock();
-                    }
-                });
+        KeyedLocks.Entry entry = jvmLocks.retain(key);
+        entry.lock.lock();
+        boolean registered = false;
+        try {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCompletion(int status) {
+                            jvmLocks.release(key, entry);
+                        }
+                    });
+            registered = true;
+        } finally {
+            if (!registered) {
+                jvmLocks.release(key, entry);
+            }
+        }
     }
 
-    private void evictUnheldLocks() {
-        if (jvmLocks.size() <= JVM_LOCK_MAP_HARD_CAP) {
-            return;
+    /**
+     * A key remains registered while any thread owns or is about to acquire
+     * its lock. Reference changes are serialized by the map per key.
+     * Idle entries are removed, not evicted based on lock state.
+     */
+    static final class KeyedLocks {
+        static final class Entry {
+            final ReentrantLock lock = new ReentrantLock();
+            private int references;
         }
-        log.warn("JVM lock map reached hard cap ({}), evicting unheld entries",
-                JVM_LOCK_MAP_HARD_CAP);
-        Iterator<Map.Entry<Long, ReentrantLock>> it = jvmLocks.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<Long, ReentrantLock> entry = it.next();
-            if (!entry.getValue().isLocked()) {
-                it.remove();
-            }
+
+        private final ConcurrentHashMap<Long, Entry> entries = new ConcurrentHashMap<>();
+
+        Entry retain(long key) {
+            return entries.compute(key, (ignored, current) -> {
+                Entry entry = current == null ? new Entry() : current;
+                entry.references++;
+                return entry;
+            });
+        }
+
+        void release(long key, Entry entry) {
+            entry.lock.unlock();
+            entries.compute(key, (ignored, current) -> {
+                if (current != entry || entry.references <= 0) {
+                    throw new IllegalStateException("Invalid advisory lock reference");
+                }
+                return --entry.references == 0 ? null : entry;
+            });
         }
     }
 
