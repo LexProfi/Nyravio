@@ -173,7 +173,7 @@ public class PersonalMemoryService {
         }
         if (existingFact.isPresent()) {
             if (opId != null) {
-                operationLedger.recordOutcome(opId, "ALREADY_APPLIED", null);
+                operationLedger.recordOutcome(opId, "ALREADY_APPLIED", existingFact.get().getId());
             }
             return new MemoryOperationResult.AlreadyApplied(existingFact.get());
         }
