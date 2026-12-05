@@ -2452,4 +2452,27 @@ class PersonalMemoryServiceTest {
         verify(operationLedger).recordOutcome(identity, "ALREADY_APPLIED", existing.getId());
     }
 
+
+    @Test
+    void finalRecallRevalidationUsesCurrentProjectScope() {
+        UserFact visible = new UserFact(TENANT, USER, "visible fact", "general",
+                null, PROJECT_A, null);
+        List<String> ids = List.of(visible.getId(), "foreign-project-fact");
+        when(repository.findActiveVisibleByIds(ids, TENANT, USER, PROJECT_A))
+                .thenReturn(List.of(visible));
+
+        assertThat(service.verifyActiveByIds(TENANT, USER, PROJECT_A, ids))
+                .containsExactly(visible);
+        verify(repository).findActiveVisibleByIds(ids, TENANT, USER, PROJECT_A);
+    }
+
+    @Test
+    void finalRecallRevalidationRejectsRevokedProjectAccess() {
+        when(projectAccessPolicy.canAccess(TENANT, USER, PROJECT_A)).thenReturn(false);
+
+        assertThat(service.verifyActiveByIds(TENANT, USER, PROJECT_A, List.of("fact-id")))
+                .isEmpty();
+        verify(repository, never()).findActiveVisibleByIds(any(), any(), any(), any());
+    }
+
 }

@@ -427,12 +427,15 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public List<UserFact> verifyActiveByIds(String tenantId, String userId,
-                                             List<String> factIds) {
-        if (factIds == null || factIds.isEmpty()) {
+                                             String projectId, List<String> factIds) {
+        if (tenantId == null || tenantId.isBlank() || userId == null || userId.isBlank()
+                || factIds == null || factIds.isEmpty()) {
             return List.of();
         }
-        return repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
-                factIds, tenantId, userId);
+        if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return List.of();
+        }
+        return repository.findActiveVisibleByIds(factIds, tenantId, userId, projectId);
     }
 
     @Transactional(readOnly = true)
@@ -771,6 +774,10 @@ public class PersonalMemoryService {
     private static final Pageable FETCH_PAGE = PageRequest.of(0, QUERY_FETCH_LIMIT);
 
     private List<UserFact> loadVisibleFacts(String tenantId, String userId, String projectId) {
+        if (tenantId == null || tenantId.isBlank() || userId == null || userId.isBlank()
+                || (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId))) {
+            return List.of();
+        }
         List<UserFact> globalFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                         tenantId, userId, FETCH_PAGE);

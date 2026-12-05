@@ -205,7 +205,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_firstDispatch_verifiesFactsAndReturnsUnchangedWhenAllActive() {
         UserFact fact = stubFact("f1", "User likes Java");
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1"))))
                 .thenReturn(List.of(fact));
 
         ChatCompletionRequest request = requestWithMemoryFacts(List.of(fact));
@@ -213,13 +213,13 @@ class MemoryToolInstructionStageTest {
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result).isSameAs(request);
-        verify(memoryService).verifyActiveByIds(TENANT, "user-1", List.of("f1"));
+        verify(memoryService).verifyActiveByIds(TENANT, "user-1", null, List.of("f1"));
     }
 
     @Test
     void beforeModelDispatch_factsUnchanged_returnsUnchanged() {
         UserFact fact = stubFact("f1", "User likes Java");
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1"))))
                 .thenReturn(List.of(fact));
 
         ChatCompletionRequest request = requestWithToolResultsAndMemory(
@@ -235,7 +235,7 @@ class MemoryToolInstructionStageTest {
         UserFact fact1 = stubFact("f1", "User likes Java");
         UserFact fact2 = stubFact("f2", "User works at ACME");
 
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"),
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(),
                 eq(List.of("f1", "f2"))))
                 .thenReturn(List.of(fact1));
 
@@ -254,7 +254,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void beforeModelDispatch_allFactsForgotten_removesMemoryMessage() {
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1"))))
                 .thenReturn(List.of());
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -298,7 +298,7 @@ class MemoryToolInstructionStageTest {
     void beforeModelDispatch_factForgotten_updatesAuxiliaryFields() {
         UserFact fact1 = stubFact("f1", "User likes Java");
         UserFact fact2 = stubFact("f2", "User works at ACME");
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"),
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(),
                 eq(List.of("f1", "f2"))))
                 .thenReturn(List.of(fact1));
 
@@ -313,7 +313,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void beforeModelDispatch_allFactsForgotten_removesAuxiliaryField() {
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1"))))
                 .thenReturn(List.of());
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -330,7 +330,7 @@ class MemoryToolInstructionStageTest {
         UserFact fact1 = stubFact("f1", "User likes Java");
         UserFact fact2 = stubFact("f2", "User works at ACME");
 
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"),
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(),
                 eq(List.of("f1", "f2"))))
                 .thenReturn(List.of(fact1));
 
@@ -340,7 +340,7 @@ class MemoryToolInstructionStageTest {
         stage.beforeModelDispatch(request, route);
 
         verify(memoryService).verifyActiveByIds(
-                eq(TENANT), eq("user-1"), eq(List.of("f1", "f2")));
+                eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1", "f2")));
     }
 
     @Test
@@ -495,7 +495,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_versionMismatch_rebuildsMemoryBlock() {
         UserFact fact = stubFactWithVersion("f1", "User likes Java", 2);
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("f1"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1"))))
                 .thenReturn(List.of(fact));
 
         // Aux says version 1, but fact has version 2 → mismatch → rebuild
@@ -577,7 +577,7 @@ class MemoryToolInstructionStageTest {
                         false, "extraction disabled"));
 
         UserFact factA = stubFact("fA", "User lives in Hanoi");
-        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), eq(List.of("fA"))))
+        when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("fA"))))
                 .thenReturn(List.of());
 
         ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(factA));
@@ -599,7 +599,7 @@ class MemoryToolInstructionStageTest {
                         false, "extraction disabled"));
 
         UserFact fact = stubFact("f1", "Likes Java");
-        when(memoryService.verifyActiveByIds(any(), any(), any()))
+        when(memoryService.verifyActiveByIds(any(), any(), any(), any()))
                 .thenReturn(List.of(fact));
 
         ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));
@@ -624,7 +624,7 @@ class MemoryToolInstructionStageTest {
                         false, "extraction disabled"));
 
         UserFact fact = stubFact("f1", "Likes Java");
-        when(memoryService.verifyActiveByIds(any(), any(), any()))
+        when(memoryService.verifyActiveByIds(any(), any(), any(), any()))
                 .thenReturn(List.of(fact));
 
         ChatCompletionRequest request = requestWithToolResultsMemoryAndTools(List.of(fact));

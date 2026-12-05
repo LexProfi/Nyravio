@@ -205,7 +205,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
         }
 
         List<UserFact> verifiedFacts = memoryService.verifyActiveByIds(
-                route.tenantId(), meta.userId(), assembledIds);
+                route.tenantId(), meta.userId(), meta.projectId(), assembledIds);
 
         int memIdx = findMemoryFactsMessageIndex(effective.messages());
 
