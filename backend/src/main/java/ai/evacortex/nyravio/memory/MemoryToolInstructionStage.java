@@ -226,8 +226,26 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return clearMemoryAuxFields(effective);
         }
 
-        String newBody = DurableUserFactsProvider.formatFactBlock(verifiedFacts, config);
-        return rebuildWithReplacedMemory(effective, memIdx, newBody, verifiedFacts);
+        // Exclude facts whose version changed since assembly — do not substitute.
+        // The model has not seen the new version, so dispatching it would be unsound.
+        Map<String, Long> assembledVersions = new HashMap<>(assembledRefs.size());
+        for (AssembledFactRef ref : assembledRefs) {
+            assembledVersions.put(ref.id(), ref.version());
+        }
+        List<UserFact> unchangedFacts = verifiedFacts.stream()
+                .filter(f -> {
+                    Long expectedVersion = assembledVersions.get(f.getId());
+                    return expectedVersion != null && expectedVersion >= 0
+                            && expectedVersion == f.getVersion();
+                })
+                .toList();
+
+        if (unchangedFacts.isEmpty()) {
+            return rebuildWithoutMemory(effective, memIdx);
+        }
+
+        String newBody = DurableUserFactsProvider.formatFactBlock(unchangedFacts, config);
+        return rebuildWithReplacedMemory(effective, memIdx, newBody, unchangedFacts);
     }
 
     private ChatCompletionRequest rebuildForDisabledConfig(

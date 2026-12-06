@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -62,8 +61,11 @@ public class MemoryVectorService {
     /**
      * Encodes and stores an embedding vector for the given fact.
      * No-op if no embedding adapter is configured.
+     *
+     * <p>Callers should invoke this after the fact's transaction has committed
+     * (e.g. via {@code TransactionSynchronizationManager.registerSynchronization})
+     * to ensure the fact is visible to the vector indexing transaction.
      */
-    @Async
     @Transactional
     public void indexFact(UserFact fact) {
         Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(fact.getTenantId());
@@ -81,12 +83,12 @@ public class MemoryVectorService {
             MemoryFactVector entity = vectorRepository.findById(fact.getId()).orElse(null);
             if (entity != null) {
                 entity.setEmbedding(bytes);
-                entity.setModelId(adapter.getClass().getSimpleName());
+                entity.setModelId(adapter.modelId());
                 entity.setDimensions(vector.length);
             } else {
                 entity = new MemoryFactVector(
                         fact.getId(), fact.getTenantId(), bytes,
-                        adapter.getClass().getSimpleName(), vector.length);
+                        adapter.modelId(), vector.length);
             }
             vectorRepository.save(entity);
         } catch (Exception e) {
@@ -122,7 +124,7 @@ public class MemoryVectorService {
                 byte[] bytes = vectorToBytes(vector);
                 MemoryFactVector entity = new MemoryFactVector(
                         fact.getId(), fact.getTenantId(), bytes,
-                        adapter.getClass().getSimpleName(), vector.length);
+                        adapter.modelId(), vector.length);
                 vectorRepository.save(entity);
             }
         } catch (Exception e) {
@@ -165,8 +167,13 @@ public class MemoryVectorService {
             return List.of();
         }
 
+        String queryModelId = adapter.modelId();
         List<ScoredFactId> results = new ArrayList<>(vectors.size());
         for (MemoryFactVector v : vectors) {
+            if (!queryModelId.equals(v.getModelId())
+                    || v.getDimensions() != queryVector.length) {
+                continue;
+            }
             float[] factVector = bytesToVector(v.getEmbedding(), v.getDimensions());
             if (factVector == null) {
                 continue;
@@ -185,7 +192,6 @@ public class MemoryVectorService {
     /**
      * Removes the vector entry for a forgotten/deleted fact.
      */
-    @Async
     @Transactional
     public void removeFact(String factId) {
         try {

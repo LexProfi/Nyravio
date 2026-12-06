@@ -154,7 +154,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
                             context.tenantId(), context.userId(), fact, category,
                             context.conversationId(), context.projectId(), null,
                             origin, originHint, relation,
-                            java.util.List.of(),
+                            context.dispatchedMemoryFactIds(),
                             sourceRef, sourceMessageId,
                             sourceConversationId));
 

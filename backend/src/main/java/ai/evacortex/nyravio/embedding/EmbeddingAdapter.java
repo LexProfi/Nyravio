@@ -51,4 +51,11 @@ public interface EmbeddingAdapter {
      * @return the dimensionality of the vectors produced by this adapter
      */
     int dimensions();
+
+    /**
+     * @return the model identifier used for embedding (e.g. "text-embedding-3-small")
+     */
+    default String modelId() {
+        return getClass().getSimpleName() + ":" + dimensions();
+    }
 }

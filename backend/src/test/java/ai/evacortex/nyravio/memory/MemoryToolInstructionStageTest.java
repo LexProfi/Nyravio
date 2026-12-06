@@ -496,20 +496,21 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void beforeModelDispatch_versionMismatch_rebuildsMemoryBlock() {
+    void beforeModelDispatch_versionMismatch_excludesChangedFact() {
         UserFact fact = stubFactWithVersion("f1", "User likes Java", 2);
         when(memoryService.verifyActiveByIds(eq(TENANT), eq("user-1"), org.mockito.ArgumentMatchers.isNull(), eq(List.of("f1"))))
                 .thenReturn(List.of(fact));
 
-        // Aux says version 1, but fact has version 2 → mismatch → rebuild
+        // Aux says version 1, but fact has version 2 → mismatch → exclude
         ChatCompletionRequest request = requestWithMemoryFactsAndVersions(
                 List.of(fact), "f1:1");
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result).isNotSameAs(request);
+        // Changed fact is excluded (not substituted) — model hasn't seen the new version
         assertThat(result.auxiliaryFields().get("nyravio.memory_fact_ids"))
-                .isEqualTo("f1:2");
+                .isNull();
     }
 
     @Test

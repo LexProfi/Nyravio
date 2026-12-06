@@ -70,6 +70,10 @@ public class MemoryOperationPolicy {
     }
 
     public PolicyResult checkExportPermission(String tenantId) {
+        MemoryModuleConfig config = configResolver.resolve(tenantId);
+        if (!config.enabled()) {
+            return new PolicyResult(false, "Memory module is disabled");
+        }
         return PolicyResult.OK;
     }
 

@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -314,8 +316,8 @@ public class MemoryDeduplicationService {
         if (candidateTokens.length == 0 || factTokens.length == 0) {
             return 0.0;
         }
-        Set<String> candidateSet = Set.of(candidateTokens);
-        Set<String> factSet = Set.of(factTokens);
+        Set<String> candidateSet = new HashSet<>(Arrays.asList(candidateTokens));
+        Set<String> factSet = new HashSet<>(Arrays.asList(factTokens));
         long intersectionSize = candidateSet.stream()
                 .filter(factSet::contains)
                 .count();

@@ -97,7 +97,17 @@ public class MemoryConflictResolver {
     }
 
     /**
-     * Heuristic conflict detection: same category + overlapping key terms.
+     * Conflict detection: same category and high key-term overlap.
+     *
+     * <p>Uses conservative detection (≥75% key-term overlap) to reduce
+     * false positives compared to the previous 50% threshold. Only flags
+     * conflicts when facts share the same category, have at least 2 key
+     * terms each, and differ in at least one term — catching near-duplicates
+     * that differ in a value (e.g. contradictory language/framework preferences)
+     * while avoiding false positives from loosely related facts.</p>
+     *
+     * <p>Negation-sensitive terms ("not", "no") are preserved in key-term
+     * extraction to avoid conflating affirmative and negative statements.</p>
      */
     static boolean isConflicting(UserFact a, UserFact b) {
         if (a.getCategory() == null || b.getCategory() == null) {
@@ -110,13 +120,14 @@ public class MemoryConflictResolver {
         Set<String> tokensA = extractKeyTerms(a.getContent());
         Set<String> tokensB = extractKeyTerms(b.getContent());
 
-        if (tokensA.isEmpty() || tokensB.isEmpty()) {
+        if (tokensA.size() < 2 || tokensB.size() < 2) {
             return false;
         }
 
         long overlap = tokensA.stream().filter(tokensB::contains).count();
-        double overlapRatio = (double) overlap / Math.min(tokensA.size(), tokensB.size());
-        return overlapRatio >= 0.5 && !a.getContent().equalsIgnoreCase(b.getContent());
+        int minSize = Math.min(tokensA.size(), tokensB.size());
+        double overlapRatio = (double) overlap / minSize;
+        return overlapRatio >= 0.75 && !a.getContent().equalsIgnoreCase(b.getContent());
     }
 
     /**
@@ -161,10 +172,9 @@ public class MemoryConflictResolver {
             "could", "should", "may", "might", "can", "must",
             "i", "me", "my", "we", "our", "you", "your", "he", "she", "it",
             "they", "them", "their", "this", "that", "these", "those",
-            "and", "or", "but", "if", "then", "so", "not", "no",
+            "and", "or", "but", "if", "then", "so",
             "in", "on", "at", "to", "for", "of", "with", "by", "from",
-            "up", "out", "about", "into", "over", "after",
-            "user", "users", "prefers", "likes", "uses");
+            "up", "out", "about", "into", "over", "after");
 
     static Set<String> extractKeyTerms(String content) {
         if (content == null || content.isBlank()) {

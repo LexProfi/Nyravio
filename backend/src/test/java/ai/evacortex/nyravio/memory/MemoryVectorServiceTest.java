@@ -140,6 +140,7 @@ class MemoryVectorServiceTest {
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(embeddingAdapter));
         float[] queryVec = {1f, 0f, 0f};
         when(embeddingAdapter.encode("query")).thenReturn(queryVec);
+        when(embeddingAdapter.modelId()).thenReturn("test");
 
         // f1: exact match direction, f2: orthogonal
         byte[] f1Bytes = MemoryVectorService.vectorToBytes(new float[]{1f, 0f, 0f});
@@ -164,6 +165,7 @@ class MemoryVectorServiceTest {
     void findSimilar_respectsMaxResults() {
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("query")).thenReturn(new float[]{1f, 0f});
+        when(embeddingAdapter.modelId()).thenReturn("test");
 
         byte[] bytes = MemoryVectorService.vectorToBytes(new float[]{1f, 0f});
         MemoryFactVector v1 = new MemoryFactVector("f1", TENANT, bytes, "test", 2);

@@ -156,4 +156,19 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             nativeQuery = true)
     int forgetByProjectId(@Param("projectId") String projectId,
                           @Param("tenantId") String tenantId);
+
+    /**
+     * Atomically increments access_count and updates last_accessed_at without
+     * touching the JPA version column. Used by usage accounting to avoid
+     * optimistic lock conflicts with content mutations.
+     */
+    @Modifying
+    @Query(value = "UPDATE user_facts SET access_count = access_count + 1, "
+            + "last_accessed_at = CASE WHEN last_accessed_at IS NULL "
+            + "OR last_accessed_at < :accessedAt THEN :accessedAt "
+            + "ELSE last_accessed_at END "
+            + "WHERE id = :factId AND forgotten = false",
+            nativeQuery = true)
+    int incrementAccessCount(@Param("factId") String factId,
+                             @Param("accessedAt") Instant accessedAt);
 }

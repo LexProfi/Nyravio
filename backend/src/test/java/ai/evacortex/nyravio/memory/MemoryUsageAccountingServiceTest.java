@@ -16,16 +16,15 @@ package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -42,70 +41,65 @@ class MemoryUsageAccountingServiceTest {
     }
 
     @Test
-    void recordUsage_updatesAccessCountAndTimestamp() {
-        UserFact fact = new UserFact("t1", "u1", "content", "general", null, null, null);
-        when(repository.findById("f1")).thenReturn(Optional.of(fact));
+    void recordUsage_incrementsAccessCount() {
+        when(repository.incrementAccessCount(any(), any())).thenReturn(1);
 
         service.recordUsage("req-1",
                 List.of(new MemoryUsageAccountingService.FactRevision("f1", 1)));
 
-        ArgumentCaptor<UserFact> captor = ArgumentCaptor.forClass(UserFact.class);
-        verify(repository).save(captor.capture());
-        assertThat(captor.getValue().getAccessCount()).isEqualTo(1);
-        assertThat(captor.getValue().getLastAccessedAt()).isNotNull();
+        verify(repository).incrementAccessCount(eq("f1"), any());
     }
 
     @Test
     void recordUsage_nullRequestId_doesNothing() {
         service.recordUsage(null,
                 List.of(new MemoryUsageAccountingService.FactRevision("f1", 1)));
-        verify(repository, never()).findById(any());
+        verify(repository, never()).incrementAccessCount(any(), any());
     }
 
     @Test
     void recordUsage_emptyList_doesNothing() {
         service.recordUsage("req-1", List.of());
-        verify(repository, never()).findById(any());
+        verify(repository, never()).incrementAccessCount(any(), any());
     }
 
     @Test
-    void recordUsage_forgottenFact_doesNotUpdateCount() {
-        UserFact fact = new UserFact("t1", "u1", "content", "general", null, null, null);
-        fact.forget(ActorType.USER);
-        when(repository.findById("f1")).thenReturn(Optional.of(fact));
+    void recordUsage_forgottenFact_atomicUpdateHandlesIt() {
+        // The atomic SQL update includes "WHERE forgotten = false",
+        // so a forgotten fact will return 0 rows affected
+        when(repository.incrementAccessCount(any(), any())).thenReturn(0);
 
         service.recordUsage("req-1",
                 List.of(new MemoryUsageAccountingService.FactRevision("f1", 1)));
 
-        verify(repository, never()).save(any());
+        verify(repository).incrementAccessCount(eq("f1"), any());
     }
 
     @Test
     void recordUsage_deduplicatesSameEvent() {
-        // Create a fresh service to avoid cross-test dedup state
         MemoryUsageAccountingService freshService =
                 new MemoryUsageAccountingService(repository);
 
-        UserFact fact = new UserFact("t1", "u1", "content", "general", null, null, null);
-        when(repository.findById("f1")).thenReturn(Optional.of(fact));
+        when(repository.incrementAccessCount(any(), any())).thenReturn(1);
 
         freshService.recordUsage("req-dup",
                 List.of(new MemoryUsageAccountingService.FactRevision("f1", 1)));
         freshService.recordUsage("req-dup",
                 List.of(new MemoryUsageAccountingService.FactRevision("f1", 1)));
 
-        // save() should be called once (dedup blocks the second call)
-        verify(repository).save(any());
+        // incrementAccessCount should be called once (dedup blocks the second call)
+        verify(repository).incrementAccessCount(any(), any());
     }
 
     @Test
     void recordUsage_factNotFound_noException() {
-        when(repository.findById("f-missing")).thenReturn(Optional.empty());
+        // Atomic update returns 0 rows for non-existent facts — no exception
+        when(repository.incrementAccessCount(any(), any())).thenReturn(0);
 
         service.recordUsage("req-2",
                 List.of(new MemoryUsageAccountingService.FactRevision("f-missing", 1)));
 
-        verify(repository, never()).save(any());
+        verify(repository).incrementAccessCount(eq("f-missing"), any());
     }
 
     // ── parseDispatchedRevisions ─────────────────────────────────────────

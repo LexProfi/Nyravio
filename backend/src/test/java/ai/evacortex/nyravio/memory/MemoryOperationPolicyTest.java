@@ -210,13 +210,14 @@ class MemoryOperationPolicyTest {
     }
 
     @Test
-    void checkExportPermission_allowedEvenWhenDisabled() {
+    void checkExportPermission_deniedWhenDisabled() {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
 
         MemoryOperationPolicy.PolicyResult result =
                 policy.checkExportPermission(TENANT);
 
-        assertThat(result.allowed()).isTrue();
+        assertThat(result.allowed()).isFalse();
+        assertThat(result.reason()).contains("disabled");
     }
 
     private static MemoryModuleConfig enabledConfig() {

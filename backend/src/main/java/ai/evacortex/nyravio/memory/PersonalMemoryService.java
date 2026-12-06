@@ -43,6 +43,8 @@ import org.springframework.data.domain.Sort;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class PersonalMemoryService {
@@ -143,28 +145,22 @@ public class PersonalMemoryService {
                     content, projectId);
             Optional<MemoryOperationLedger.PriorOutcome> prior =
                     operationLedger.findPriorOutcome(opId);
-            if (prior.isPresent()) {
+            if (prior.isPresent() && !operationLedger.isExpired(prior.get(), tenantId)) {
                 return reconstructResult(prior.get(), tenantId, userId);
             }
         }
 
         NormalizationResult norm = normalizeCategory(category);
-        int maxFacts = resolveMaxFacts(tenantId);
 
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
 
         if (sourceMessageId != null && opId != null) {
             Optional<MemoryOperationLedger.PriorOutcome> postLockPrior =
                     operationLedger.findPriorOutcome(opId);
-            if (postLockPrior.isPresent()) {
+            if (postLockPrior.isPresent()
+                    && !operationLedger.isExpired(postLockPrior.get(), tenantId)) {
                 return reconstructResult(postLockPrior.get(), tenantId, userId);
             }
-        }
-
-        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
-                tenantId, userId);
-        if (activeCount >= maxFacts) {
-            return new MemoryOperationResult.QuotaExceeded((int) activeCount, maxFacts);
         }
 
         if (sourceMessageId != null
@@ -181,6 +177,23 @@ public class PersonalMemoryService {
                         tenantId, userId, content, norm.category(),
                         projectId, relation,
                         dispatchedFactIds != null ? dispatchedFactIds : List.of());
+
+        // Quota check: only enforce for decisions that add a net-new fact.
+        // NoOpDedup, NoOpEquivalence, ConservativeSkip, Reject are quota-neutral.
+        // Supersede replaces one fact (forget + store), so net-zero.
+        boolean requiresQuota = dedupDecision instanceof
+                MemoryDeduplicationService.DedupDecision.StoreNew
+                || dedupDecision instanceof
+                MemoryDeduplicationService.DedupDecision.StoreIndependent;
+        if (requiresQuota) {
+            int maxFacts = resolveMaxFacts(tenantId);
+            long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenantId, userId);
+            if (activeCount >= maxFacts) {
+                return new MemoryOperationResult.QuotaExceeded(
+                        (int) activeCount, maxFacts);
+            }
+        }
 
         return switch (dedupDecision) {
             case MemoryDeduplicationService.DedupDecision.NoOpDedup noop -> {
@@ -264,7 +277,7 @@ public class PersonalMemoryService {
             fact.setOriginOperationId(opId.hash());
         }
         repository.save(fact);
-        vectorService.indexFact(fact);
+        scheduleVectorIndexAfterCommit(fact);
 
         if (opId != null) {
             operationLedger.recordOutcome(opId, "STORED", fact.getId());
@@ -299,7 +312,7 @@ public class PersonalMemoryService {
         String oldContent = predecessor.getContent();
         predecessor.forget(ActorType.ASSISTANT);
         repository.save(predecessor);
-        vectorService.removeFact(predecessor.getId());
+        scheduleVectorRemoveAfterCommit(predecessor.getId());
 
         UserFact successor = new UserFact(
                 tenantId, userId, content, norm.category(),
@@ -325,7 +338,7 @@ public class PersonalMemoryService {
             successor.setOriginOperationId(opId.hash());
         }
         repository.save(successor);
-        vectorService.indexFact(successor);
+        scheduleVectorIndexAfterCommit(successor);
 
         FactCorrection correction = new FactCorrection(
                 tenantId, userId, predecessor.getId(), successor.getId(),
@@ -379,7 +392,7 @@ public class PersonalMemoryService {
 
         fact.forget(ActorType.ASSISTANT);
         repository.save(fact);
-        vectorService.removeFact(fact.getId());
+        scheduleVectorRemoveAfterCommit(fact.getId());
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -496,7 +509,7 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.VersionConflict(current);
         }
 
-        vectorService.removeFact(fact.getId());
+        scheduleVectorRemoveAfterCommit(fact.getId());
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -521,25 +534,33 @@ public class PersonalMemoryService {
             return activeFacts.subList(0, Math.min(topK, activeFacts.size()));
         }
 
+        MemoryModuleConfig config = configResolver.resolve(tenantId);
+        double minScore = config.minRelevanceScore();
+        double strongThreshold = minScore * config.fringeRelevanceMultiplier();
+
         // Try vector-based retrieval first
         if (vectorService.isAvailable(tenantId)) {
             List<UserFact> vectorResult = retrieveByVector(
-                    tenantId, activeFacts, query, topK);
+                    tenantId, activeFacts, query, topK,
+                    minScore, strongThreshold);
             if (!vectorResult.isEmpty()) {
                 return vectorResult;
             }
         }
 
-        // Keyword fallback
+        // Keyword fallback (no relevance score filtering for keywords)
         return retrieveByKeywords(activeFacts, query, topK);
     }
 
     private List<UserFact> retrieveByVector(String tenantId, List<UserFact> activeFacts,
-                                             String query, int topK) {
+                                             String query, int topK,
+                                             double minScore, double strongThreshold) {
         List<String> factIds = activeFacts.stream()
                 .map(UserFact::getId).toList();
+        // Request more candidates than topK to allow fringe filling
         List<MemoryVectorService.ScoredFactId> scored =
-                vectorService.findSimilar(tenantId, factIds, query, topK);
+                vectorService.findSimilar(tenantId, factIds, query,
+                        Math.max(topK * 2, activeFacts.size()));
         if (scored.isEmpty()) {
             return List.of();
         }
@@ -547,12 +568,34 @@ public class PersonalMemoryService {
         for (UserFact f : activeFacts) {
             factMap.put(f.getId(), f);
         }
-        List<UserFact> result = new ArrayList<>(scored.size());
+
+        // Partition into primary (>= strong) and fringe (>= min, < strong)
+        List<UserFact> primary = new ArrayList<>();
+        List<UserFact> fringe = new ArrayList<>();
         for (MemoryVectorService.ScoredFactId s : scored) {
-            UserFact f = factMap.get(s.factId());
-            if (f != null) {
-                result.add(f);
+            if (s.similarity() < minScore) {
+                continue;
             }
+            UserFact f = factMap.get(s.factId());
+            if (f == null) {
+                continue;
+            }
+            if (s.similarity() >= strongThreshold) {
+                primary.add(f);
+            } else {
+                fringe.add(f);
+            }
+        }
+
+        // Primary candidates fill first, fringe fills remaining slots
+        List<UserFact> result = new ArrayList<>(Math.min(topK, primary.size() + fringe.size()));
+        for (UserFact f : primary) {
+            if (result.size() >= topK) break;
+            result.add(f);
+        }
+        for (UserFact f : fringe) {
+            if (result.size() >= topK) break;
+            result.add(f);
         }
         return result;
     }
@@ -709,7 +752,7 @@ public class PersonalMemoryService {
         }
 
         if (contentChanged) {
-            vectorService.indexFact(fact);
+            scheduleVectorIndexAfterCommit(fact);
 
             FactCorrection correction = new FactCorrection(
                     tenantId, userId, fact.getId(), null,
@@ -750,9 +793,15 @@ public class PersonalMemoryService {
             batch = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                     tenantId, userId,
                     PageRequest.of(page, QUERY_FETCH_LIMIT, EXPORT_ORDER));
-            batch.getContent().stream()
-                    .map(MemoryExportEntry::from)
-                    .forEach(entries::add);
+            for (UserFact fact : batch.getContent()) {
+                // Filter project-scoped facts by access policy
+                if (fact.getProjectId() != null && !fact.getProjectId().isBlank()
+                        && !projectAccessPolicy.canAccess(
+                                tenantId, userId, fact.getProjectId())) {
+                    continue;
+                }
+                entries.add(MemoryExportEntry.from(fact));
+            }
             page++;
         } while (batch.hasNext());
 
@@ -935,7 +984,7 @@ public class PersonalMemoryService {
         repository.saveAll(facts);
 
         for (UserFact fact : facts) {
-            vectorService.removeFact(fact.getId());
+            scheduleVectorRemoveAfterCommit(fact.getId());
             auditService.record(
                     AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN,
                                     AuditResourceType.USER_FACT)
@@ -1164,5 +1213,43 @@ public class PersonalMemoryService {
             return "manual";
         }
         return "ai";
+    }
+
+    private void scheduleVectorIndexAfterCommit(UserFact fact) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            try {
+                                vectorService.indexFact(fact);
+                            } catch (Exception e) {
+                                log.warn("Post-commit vector indexing failed for fact {}: {}",
+                                        fact.getId(), e.getMessage());
+                            }
+                        }
+                    });
+        } else {
+            vectorService.indexFact(fact);
+        }
+    }
+
+    private void scheduleVectorRemoveAfterCommit(String factId) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            try {
+                                vectorService.removeFact(factId);
+                            } catch (Exception e) {
+                                log.warn("Post-commit vector removal failed for fact {}: {}",
+                                        factId, e.getMessage());
+                            }
+                        }
+                    });
+        } else {
+            vectorService.removeFact(factId);
+        }
     }
 }

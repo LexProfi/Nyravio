@@ -85,18 +85,7 @@ public class MemoryUsageAccountingService {
             }
 
             try {
-                repository.findById(rev.factId()).ifPresent(fact -> {
-                    if (fact.isForgotten()) {
-                        return;
-                    }
-                    // Monotonic: only update if our timestamp is newer
-                    if (fact.getLastAccessedAt() == null
-                            || now.isAfter(fact.getLastAccessedAt())) {
-                        fact.setLastAccessedAt(now);
-                    }
-                    fact.setAccessCount(fact.getAccessCount() + 1);
-                    repository.save(fact);
-                });
+                repository.incrementAccessCount(rev.factId(), now);
             } catch (Exception e) {
                 log.warn("Usage accounting failed for fact {}: {}",
                         rev.factId(), e.getMessage());

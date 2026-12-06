@@ -448,6 +448,14 @@ public class CompletionService {
         String preparedUserMessageId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("nyravio.prepared_user_message_id")
                 : null;
+        String memoryFactIdsStr = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("nyravio.memory_fact_ids") : null;
+        java.util.List<String> dispatchedMemoryFactIds =
+                memoryFactIdsStr != null && !memoryFactIdsStr.isBlank()
+                        ? java.util.Arrays.stream(memoryFactIdsStr.split(","))
+                                .map(String::strip)
+                                .toList()
+                        : java.util.List.of();
         return new ToolDispatchContext(
                 route.tenantId(),
                 meta != null ? meta.userId() : null,
@@ -464,7 +472,8 @@ public class CompletionService {
                         && request.auxiliaryFields().containsKey("nyravio.request_id")
                         ? request.auxiliaryFields().get("nyravio.request_id")
                         : route.correlationId(),
-                preparedUserMessageId);
+                preparedUserMessageId,
+                dispatchedMemoryFactIds);
     }
 
     /** Headers that custom provider configuration must never override. */
