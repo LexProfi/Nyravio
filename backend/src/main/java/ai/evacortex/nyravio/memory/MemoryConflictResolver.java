@@ -28,10 +28,16 @@ import org.springframework.stereotype.Service;
 /**
  * Resolves conflicts between contradictory facts before budget selection (spec §3.6b).
  *
- * <p>Resolution rules in priority order:
+ * <p>Conflict detection requires structural evidence — lexical overlap, similarity
+ * scores, and shared category alone do not prove that two facts contradict each
+ * other. Only near-identical facts (same normalized content) across different
+ * scopes trigger scope-precedence resolution. All other active facts are
+ * independent assertions and are included without suppression.</p>
+ *
+ * <p>Resolution rules when a structural conflict is detected:
  * <ol>
- *   <li>Cross-scope precedence: project-scoped wins over global for same subject</li>
- *   <li>User-correction priority: last_modified_by=user wins over non-user</li>
+ *   <li>Cross-scope precedence: project-scoped wins over global</li>
+ *   <li>User-correction priority: last_modified_by=user wins</li>
  *   <li>Recency tiebreak: more recently modified wins</li>
  *   <li>Unresolvable: same authority, similar timestamps → omit both</li>
  * </ol>
@@ -97,37 +103,29 @@ public class MemoryConflictResolver {
     }
 
     /**
-     * Conflict detection: same category and high key-term overlap.
+     * Conflict detection based on structural evidence only.
      *
-     * <p>Uses conservative detection (≥75% key-term overlap) to reduce
-     * false positives compared to the previous 50% threshold. Only flags
-     * conflicts when facts share the same category, have at least 2 key
-     * terms each, and differ in at least one term — catching near-duplicates
-     * that differ in a value (e.g. contradictory language/framework preferences)
-     * while avoiding false positives from loosely related facts.</p>
+     * <p>Two facts are conflicting when they have near-identical normalized
+     * content AND differ in scope (one project-scoped, one global). This
+     * captures the cross-scope shadow case where a project fact was created
+     * to override a global fact.</p>
      *
-     * <p>Negation-sensitive terms ("not", "no") are preserved in key-term
-     * extraction to avoid conflating affirmative and negative statements.</p>
+     * <p>Lexical overlap, semantic similarity, and shared category alone
+     * do not prove contradiction. Independent assertions about different
+     * subjects are never suppressed.</p>
      */
     static boolean isConflicting(UserFact a, UserFact b) {
-        if (a.getCategory() == null || b.getCategory() == null) {
+        String normalizedA = normalize(a.getContent());
+        String normalizedB = normalize(b.getContent());
+        if (normalizedA.isEmpty() || normalizedB.isEmpty()) {
             return false;
         }
-        if (!a.getCategory().equals(b.getCategory())) {
+        if (!normalizedA.equals(normalizedB)) {
             return false;
         }
-
-        Set<String> tokensA = extractKeyTerms(a.getContent());
-        Set<String> tokensB = extractKeyTerms(b.getContent());
-
-        if (tokensA.size() < 2 || tokensB.size() < 2) {
-            return false;
-        }
-
-        long overlap = tokensA.stream().filter(tokensB::contains).count();
-        int minSize = Math.min(tokensA.size(), tokensB.size());
-        double overlapRatio = (double) overlap / minSize;
-        return overlapRatio >= 0.75 && !a.getContent().equalsIgnoreCase(b.getContent());
+        boolean aProjectScoped = a.getProjectId() != null && !a.getProjectId().isBlank();
+        boolean bProjectScoped = b.getProjectId() != null && !b.getProjectId().isBlank();
+        return aProjectScoped != bProjectScoped;
     }
 
     /**
@@ -166,29 +164,10 @@ public class MemoryConflictResolver {
         return null;
     }
 
-    private static final Set<String> STOP_WORDS = Set.of(
-            "the", "a", "an", "is", "are", "was", "were", "be", "been",
-            "have", "has", "had", "do", "does", "did", "will", "would",
-            "could", "should", "may", "might", "can", "must",
-            "i", "me", "my", "we", "our", "you", "your", "he", "she", "it",
-            "they", "them", "their", "this", "that", "these", "those",
-            "and", "or", "but", "if", "then", "so",
-            "in", "on", "at", "to", "for", "of", "with", "by", "from",
-            "up", "out", "about", "into", "over", "after");
-
-    static Set<String> extractKeyTerms(String content) {
+    static String normalize(String content) {
         if (content == null || content.isBlank()) {
-            return Set.of();
+            return "";
         }
-        String[] tokens = content.toLowerCase(Locale.ROOT)
-                .replaceAll("[^\\p{L}\\p{N}\\s]", " ")
-                .split("\\s+");
-        Set<String> terms = new HashSet<>();
-        for (String t : tokens) {
-            if (t.length() > 2 && !STOP_WORDS.contains(t)) {
-                terms.add(t);
-            }
-        }
-        return terms;
+        return content.strip().toLowerCase(Locale.ROOT);
     }
 }

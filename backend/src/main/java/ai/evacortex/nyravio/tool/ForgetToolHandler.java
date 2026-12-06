@@ -187,7 +187,12 @@ public class ForgetToolHandler implements BuiltInToolHandler {
 
     private void markClarificationPending(String executionId) {
         if (pendingClarificationExecutions.size() > MAX_PENDING_ENTRIES) {
-            pendingClarificationExecutions.clear();
+            int toRemove = MAX_PENDING_ENTRIES / 5;
+            var iterator = pendingClarificationExecutions.iterator();
+            for (int i = 0; i < toRemove && iterator.hasNext(); i++) {
+                iterator.next();
+                iterator.remove();
+            }
         }
         pendingClarificationExecutions.add(executionId);
     }

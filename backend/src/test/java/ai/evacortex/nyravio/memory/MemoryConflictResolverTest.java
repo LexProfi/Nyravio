@@ -36,9 +36,9 @@ class MemoryConflictResolverTest {
     }
 
     @Test
-    void projectScopedWinsOverGlobal() {
-        UserFact global = fact("f1", "preference", "User prefers Python for scripting", null);
-        UserFact project = fact("f2", "preference", "User prefers Rust for scripting", "proj-1");
+    void crossScopeShadow_projectScopedWinsOverGlobal() {
+        UserFact global = fact("f1", "preference", "User prefers Python", null);
+        UserFact project = fact("f2", "preference", "User prefers Python", "proj-1");
 
         List<UserFact> result = resolver.resolve(List.of(global, project));
 
@@ -46,37 +46,53 @@ class MemoryConflictResolverTest {
     }
 
     @Test
-    void userCorrectedWinsOverAssistant() {
-        UserFact assistantFact = fact("f1", "preference", "User prefers light mode for coding", null);
-        UserFact userFact = fact("f2", "preference", "User prefers dark mode for coding", null);
-        userFact.setLastModifiedBy("user");
-
-        List<UserFact> result = resolver.resolve(List.of(assistantFact, userFact));
-
-        assertThat(result).containsExactly(userFact);
-    }
-
-    @Test
-    void moreRecentWinsWhenSameAuthority() {
-        UserFact older = fact("f1", "preference", "User prefers Java for backend work", null);
-        setUpdatedAt(older, Instant.now().minus(1, ChronoUnit.HOURS));
-
-        UserFact newer = fact("f2", "preference", "User prefers Kotlin for backend work", null);
-        setUpdatedAt(newer, Instant.now());
-
-        List<UserFact> result = resolver.resolve(List.of(older, newer));
-
-        assertThat(result).containsExactly(newer);
-    }
-
-    @Test
-    void unresolvableConflict_omitsBoth() {
-        UserFact a = fact("f1", "preference", "User prefers Java for backend work", null);
-        UserFact b = fact("f2", "preference", "User prefers Python for backend work", null);
+    void independentAssertions_sameCategoryHighOverlap_bothRetained() {
+        UserFact a = fact("f1", "preference", "User prefers Python for backend", null);
+        UserFact b = fact("f2", "preference", "User prefers Java for backend", null);
 
         List<UserFact> result = resolver.resolve(List.of(a, b));
 
-        assertThat(result).isEmpty();
+        assertThat(result).containsExactly(a, b);
+    }
+
+    @Test
+    void independentAssertions_sameCategorySameScope_bothRetained() {
+        UserFact a = fact("f1", "preference", "User prefers dark mode for coding", null);
+        UserFact b = fact("f2", "preference", "User prefers light mode for coding", null);
+
+        List<UserFact> result = resolver.resolve(List.of(a, b));
+
+        assertThat(result).containsExactly(a, b);
+    }
+
+    @Test
+    void identicalContentDifferentScope_resolved() {
+        UserFact global = fact("f1", "preference", "User prefers Rust", null);
+        UserFact project = fact("f2", "preference", "User prefers Rust", "proj-1");
+
+        List<UserFact> result = resolver.resolve(List.of(global, project));
+
+        assertThat(result).containsExactly(project);
+    }
+
+    @Test
+    void identicalContentSameScope_noConflict() {
+        UserFact a = fact("f1", "preference", "User prefers Rust", null);
+        UserFact b = fact("f2", "preference", "User prefers Rust", null);
+
+        List<UserFact> result = resolver.resolve(List.of(a, b));
+
+        assertThat(result).containsExactly(a, b);
+    }
+
+    @Test
+    void identicalContentCaseInsensitive_crossScope_resolved() {
+        UserFact global = fact("f1", "preference", "User Prefers RUST", null);
+        UserFact project = fact("f2", "preference", "user prefers rust", "proj-1");
+
+        List<UserFact> result = resolver.resolve(List.of(global, project));
+
+        assertThat(result).containsExactly(project);
     }
 
     @Test
@@ -104,19 +120,51 @@ class MemoryConflictResolverTest {
     }
 
     @Test
-    void isConflicting_sameCategory_highOverlap_true() {
-        UserFact a = fact("f1", "preference", "User prefers Python for backend", null);
-        UserFact b = fact("f2", "preference", "User prefers Java for backend", null);
+    void isConflicting_identicalContentCrossScope_true() {
+        UserFact a = fact("f1", "preference", "User prefers Python", null);
+        UserFact b = fact("f2", "preference", "User prefers Python", "proj-1");
 
         assertThat(MemoryConflictResolver.isConflicting(a, b)).isTrue();
     }
 
     @Test
-    void isConflicting_sameCategory_lowOverlap_false() {
-        UserFact a = fact("f1", "preference", "User prefers dark mode", null);
-        UserFact b = fact("f2", "preference", "User likes eating sushi on fridays", null);
+    void isConflicting_differentContent_false() {
+        UserFact a = fact("f1", "preference", "User prefers Python for backend", null);
+        UserFact b = fact("f2", "preference", "User prefers Java for backend", "proj-1");
 
         assertThat(MemoryConflictResolver.isConflicting(a, b)).isFalse();
+    }
+
+    @Test
+    void isConflicting_sameContentSameScope_false() {
+        UserFact a = fact("f1", "preference", "User prefers dark mode", null);
+        UserFact b = fact("f2", "preference", "User prefers dark mode", null);
+
+        assertThat(MemoryConflictResolver.isConflicting(a, b)).isFalse();
+    }
+
+    @Test
+    void crossScopeShadow_userCorrectedWins() {
+        UserFact global = fact("f1", "preference", "User prefers Rust", null);
+        global.setLastModifiedBy("user");
+        UserFact project = fact("f2", "preference", "User prefers Rust", "proj-1");
+
+        List<UserFact> result = resolver.resolve(List.of(global, project));
+
+        assertThat(result).containsExactly(project);
+    }
+
+    @Test
+    void crossScopeShadow_recencyTiebreak() {
+        UserFact global = fact("f1", "preference", "User prefers Rust", null);
+        setUpdatedAt(global, Instant.now().minus(1, ChronoUnit.HOURS));
+
+        UserFact project = fact("f2", "preference", "User prefers Rust", "proj-1");
+        setUpdatedAt(project, Instant.now());
+
+        List<UserFact> result = resolver.resolve(List.of(global, project));
+
+        assertThat(result).containsExactly(project);
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────

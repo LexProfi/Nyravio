@@ -228,24 +228,35 @@ public class CompletionService {
                                ProviderRoute route,
                                LlmAdapter adapter) {
         return Flux.<StreamEvent>defer(() -> {
+            ChatCompletionRequest validated;
+            Flux<StreamEvent> auxPrefix;
             try {
-                ChatCompletionRequest validated = pipeline.validateFinalRequest(request, route);
+                validated = pipeline.validateFinalRequest(request, route);
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
-                Flux<StreamEvent> auxPrefix = Flux.just(
+                auxPrefix = Flux.just(
                         new StreamEvent.ValidatedAuxFields(
                                 validated.auxiliaryFields() != null
                                         ? validated.auxiliaryFields()
                                         : Map.of()));
+            } catch (IllegalStateException e) {
+                log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
+                        route.connection().providerType(),
+                        route.connection().connectionIndex(),
+                        e.getMessage());
+                return Flux.just(new StreamEvent.FinishEvent(
+                        FinishReason.ERROR,
+                        "A required pipeline stage failed"));
+            }
+
+            try {
                 String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
 
-                // Defence in depth: re-validate the provider URL at request
-                // time. Admin-configured URLs are validated on save, but DNS
-                // records may change between configuration and use.
-                // LOCAL providers (Ollama, etc.) may use private-network addresses.
+                // SSRF defence: re-validate at request time — DNS may change after config.
+                // LOCAL providers (Ollama, etc.) may legitimately use private addresses.
                 boolean allowPrivate =
                         route.connection().providerType() == ProviderType.LOCAL;
                 if (endpointValidator != null) {
@@ -278,8 +289,7 @@ public class CompletionService {
                 }
 
                 if (response.statusCode() >= 400) {
-                    // Never write provider error bodies to logs or SSE.
-                    // A provider may echo confidential prompts or credentials.
+                    // Never expose provider error bodies — may echo prompts or credentials.
                     try (InputStream rejectedBody = response.body()) {
                         log.warn("Provider HTTP {} for {} connection {}",
                                 response.statusCode(),
@@ -307,38 +317,32 @@ public class CompletionService {
                 return Flux.concat(auxPrefix,
                         adapter.translateStream(route, responseBody)
                                 .doFinally(signal -> closeQuietly(responseBody)));
-            } catch (IllegalStateException e) {
-                log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
-                        route.connection().providerType(),
-                        route.connection().connectionIndex(),
-                        e.getMessage());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "A required pipeline stage failed"));
             } catch (IllegalArgumentException e) {
-                // Outbound endpoint validation failure — SSRF protection.
                 log.warn("Outbound endpoint blocked for {} connection {}: {}",
                         route.connection().providerType(),
                         route.connection().connectionIndex(),
                         e.getMessage());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Provider endpoint is not reachable"));
+                return Flux.concat(auxPrefix, Flux.just(
+                        new StreamEvent.FinishEvent(
+                                FinishReason.ERROR,
+                                "Provider endpoint is not reachable")));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 log.warn("Provider dispatch interrupted for {} connection {}",
                         route.connection().providerType(),
                         route.connection().connectionIndex());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Model provider is currently unavailable"));
+                return Flux.concat(auxPrefix, Flux.just(
+                        new StreamEvent.FinishEvent(
+                                FinishReason.ERROR,
+                                "Model provider is currently unavailable")));
             } catch (IOException e) {
                 log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
                         route.connection().connectionIndex());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Model provider is currently unavailable"));
+                return Flux.concat(auxPrefix, Flux.just(
+                        new StreamEvent.FinishEvent(
+                                FinishReason.ERROR,
+                                "Model provider is currently unavailable")));
             }
         }).subscribeOn(Schedulers.boundedElastic());
     }
