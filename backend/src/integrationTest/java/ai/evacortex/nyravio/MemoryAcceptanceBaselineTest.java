@@ -206,14 +206,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
     /**
      * Verifies tenant/user/project consistency for every persisted UserFact
-     * belonging to the given TestContext, regardless of forgotten state.
-     * Covers facts created by service helpers, direct storeFact() calls,
-     * import paths, and manual factRepository.save().
+     * associated with the given TestContext, regardless of forgotten state.
+     *
+     * <p>Uses OR (not AND) to find facts matching either the context tenant
+     * or the context user. This ensures cross-entity violations are not
+     * excluded before inspection: a fact with the right tenant but wrong
+     * user (or vice versa) will still be selected and caught by assertions.
      */
-    @SuppressWarnings("unchecked")
     private void assertAllFactsConsistent(TestContext ctx) {
-        List<UserFact> allFacts = entityManager.createQuery(
-                        "SELECT f FROM UserFact f WHERE f.tenantId = :tenant AND f.userId = :user")
+        List<UserFact> allFacts = entityManager
+                .createQuery("SELECT f FROM UserFact f"
+                        + " WHERE f.tenantId = :tenant OR f.userId = :user",
+                        UserFact.class)
                 .setParameter("tenant", ctx.tenantId())
                 .setParameter("user", ctx.userId())
                 .getResultList();
@@ -1776,6 +1780,159 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 transactionTemplate.executeWithoutResult(status ->
                         factRepository.deleteById(factId));
             }
+        }
+
+        // ── assertAllFactsConsistent oracle detection ───────────────────
+
+        @Test
+        void sweepDetectsWrongUser() {
+            // Fact with correct tenant A but wrong user B.
+            // AND query would match tenantId=A but miss because userId≠A_user.
+            // OR query matches via tenantId=A and catches the userId violation.
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+
+            String factId = transactionTemplate.execute(status -> {
+                UserFact fact = new UserFact(
+                        ctxA.tenantId(), ctxB.userId(),
+                        "Sweep wrong-user fact", "general",
+                        null, null, null);
+                fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
+                fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
+                fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+                fact.setSource("manual");
+                factRepository.save(fact);
+                return fact.getId();
+            });
+
+            try {
+                // RED proof: AND query would silently miss this fact.
+                List<UserFact> andResult = entityManager
+                        .createQuery("SELECT f FROM UserFact f"
+                                + " WHERE f.tenantId = :tenant AND f.userId = :user",
+                                UserFact.class)
+                        .setParameter("tenant", ctxA.tenantId())
+                        .setParameter("user", ctxA.userId())
+                        .getResultList();
+                assertThat(andResult.stream().anyMatch(f -> f.getId().equals(factId)))
+                        .as("AND query must miss the wrong-user fact (RED proof)")
+                        .isFalse();
+
+                // GREEN proof: OR-based sweep catches it.
+                assertAllFactsConsistent(ctxA);
+                throw new AssertionError(
+                        "assertAllFactsConsistent must detect wrong user but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("user must match context user");
+            } finally {
+                transactionTemplate.executeWithoutResult(status ->
+                        factRepository.deleteById(factId));
+            }
+        }
+
+        @Test
+        void sweepDetectsWrongTenant() {
+            // Fact with wrong tenant B but correct user A.
+            // AND query would match userId=A_user but miss because tenantId≠A.
+            // OR query matches via userId=A_user and catches the tenant violation.
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+
+            String factId = transactionTemplate.execute(status -> {
+                UserFact fact = new UserFact(
+                        ctxB.tenantId(), ctxA.userId(),
+                        "Sweep wrong-tenant fact", "general",
+                        null, null, null);
+                fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
+                fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
+                fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+                fact.setSource("manual");
+                factRepository.save(fact);
+                return fact.getId();
+            });
+
+            try {
+                // RED proof: AND query would silently miss this fact.
+                List<UserFact> andResult = entityManager
+                        .createQuery("SELECT f FROM UserFact f"
+                                + " WHERE f.tenantId = :tenant AND f.userId = :user",
+                                UserFact.class)
+                        .setParameter("tenant", ctxA.tenantId())
+                        .setParameter("user", ctxA.userId())
+                        .getResultList();
+                assertThat(andResult.stream().anyMatch(f -> f.getId().equals(factId)))
+                        .as("AND query must miss the wrong-tenant fact (RED proof)")
+                        .isFalse();
+
+                // GREEN proof: OR-based sweep catches it.
+                assertAllFactsConsistent(ctxA);
+                throw new AssertionError(
+                        "assertAllFactsConsistent must detect wrong tenant but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("tenant must match context tenant");
+            } finally {
+                transactionTemplate.executeWithoutResult(status ->
+                        factRepository.deleteById(factId));
+            }
+        }
+
+        @Test
+        void sweepDetectsCrossTenantProject() {
+            // Fact with correct tenant A and user A, but project from tenant B.
+            // Both AND and OR queries find this fact, but the project assertion
+            // catches the cross-tenant project reference.
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+            Project projectB = createProject(ctxB.tenantId(), ctxB.userId());
+
+            String factId = transactionTemplate.execute(status -> {
+                UserFact fact = new UserFact(
+                        ctxA.tenantId(), ctxA.userId(),
+                        "Sweep cross-project fact", "general",
+                        null, projectB.getId(), null);
+                fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
+                fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
+                fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+                fact.setSource("manual");
+                factRepository.save(fact);
+                return fact.getId();
+            });
+
+            try {
+                assertAllFactsConsistent(ctxA);
+                throw new AssertionError(
+                        "assertAllFactsConsistent must detect cross-tenant project "
+                                + "but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("project tenant must match fact tenant");
+            } finally {
+                transactionTemplate.executeWithoutResult(status ->
+                        factRepository.deleteById(factId));
+            }
+        }
+
+        @Test
+        void sweepPassesOnCorrectActiveAndForgottenFacts() {
+            TestContext ctx = uniqueTenant();
+
+            // Create an active fact.
+            MemoryOperationResult active = storeDirect(
+                    ctx.tenantId(), ctx.userId(), "Active sweep fact");
+            assertThat(active).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Create and forget a fact.
+            MemoryOperationResult toForget = storeDirect(
+                    ctx.tenantId(), ctx.userId(), "Forgotten sweep fact");
+            assertThat(toForget).isInstanceOf(MemoryOperationResult.Stored.class);
+            String forgetId = ((MemoryOperationResult.Stored) toForget).fact().getId();
+            memoryService.forgetByIdV2(
+                    ctx.tenantId(), ctx.userId(), forgetId, null, ActorType.USER);
+
+            // Sweep must pass — both active and forgotten facts are consistent.
+            assertAllFactsConsistent(ctx);
         }
     }
 }
