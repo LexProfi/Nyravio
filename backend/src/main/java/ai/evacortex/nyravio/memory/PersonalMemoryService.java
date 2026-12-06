@@ -861,6 +861,13 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.AlreadyForgotten(factId);
         }
 
+        if (found.get().getProjectId() != null
+                && !projectAccessPolicy.canAccess(
+                        tenantId, userId, found.get().getProjectId())) {
+            return new MemoryOperationResult.Unauthorized(
+                    "no access to fact's project");
+        }
+
         if (content == null || content.isBlank()) {
             return new MemoryOperationResult.InvalidInput("content", "must not be blank");
         }
@@ -970,6 +977,13 @@ public class PersonalMemoryService {
 
         if (expectedVersion != null && expectedVersion != fact.getVersion()) {
             return new MemoryOperationResult.VersionConflict(fact);
+        }
+
+        // Verify access to source project — moving FROM an inaccessible project is denied
+        if (fact.getProjectId() != null
+                && !projectAccessPolicy.canAccess(tenantId, userId, fact.getProjectId())) {
+            return new MemoryOperationResult.Unauthorized(
+                    "No access to source project");
         }
 
         String effectiveProjectId = (newProjectId != null && !newProjectId.isBlank())
