@@ -30,12 +30,12 @@ public interface MemoryOperationLedgerRepository
             String tenantId, Instant cutoff);
 
     /**
-     * Delete tombstone entries whose expiry is before the given cutoff.
+     * Delete tombstone entries whose tombstone retention has expired.
      */
     @Modifying
     @Query("DELETE FROM MemoryOperationLedgerEntry e "
             + "WHERE e.tenantId = :tenantId AND e.tombstone = true "
-            + "AND e.expiresAt < :cutoff")
-    int deleteByTenantIdAndTombstoneTrueAndExpiresAtBefore(
+            + "AND e.tombstoneExpiresAt < :cutoff")
+    int deleteByTenantIdAndTombstoneTrueAndTombstoneExpiresAtBefore(
             String tenantId, Instant cutoff);
 }

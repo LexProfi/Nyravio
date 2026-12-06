@@ -75,6 +75,9 @@ public class MemoryOperationLedgerEntry {
     @Column(name = "origin_type", nullable = false, length = 16)
     private String originType = "CONTENT";
 
+    @Column(name = "tombstone_expires_at")
+    private Instant tombstoneExpiresAt;
+
     protected MemoryOperationLedgerEntry() {}
 
     public MemoryOperationLedgerEntry(String id, String tenantId, String userId,
@@ -112,4 +115,8 @@ public class MemoryOperationLedgerEntry {
     public void setToolCallId(String toolCallId) { this.toolCallId = toolCallId; }
     public String getOriginType() { return originType; }
     public void setOriginType(String originType) { this.originType = originType; }
+    public Instant getTombstoneExpiresAt() { return tombstoneExpiresAt; }
+    public void setTombstoneExpiresAt(Instant tombstoneExpiresAt) {
+        this.tombstoneExpiresAt = tombstoneExpiresAt;
+    }
 }

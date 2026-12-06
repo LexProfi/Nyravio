@@ -288,13 +288,15 @@ class MemoryOperationLedgerTest {
 
         assertThat(count).isEqualTo(1);
         assertThat(entry.isTombstone()).isTrue();
-        // Tombstone expires_at should be reset to now + tombstoneRetention
-        assertThat(entry.getExpiresAt()).isAfter(Instant.now().minusSeconds(1));
+        // tombstoneExpiresAt should be set to now + tombstoneRetention
+        assertThat(entry.getTombstoneExpiresAt()).isAfter(Instant.now().minusSeconds(1));
+        // expiresAt remains unchanged (preserves original identity validity)
+        assertThat(entry.getExpiresAt()).isBefore(Instant.now());
     }
 
     @Test
     void purgeTombstones_deletesExpiredTombstones() {
-        when(repository.deleteByTenantIdAndTombstoneTrueAndExpiresAtBefore(
+        when(repository.deleteByTenantIdAndTombstoneTrueAndTombstoneExpiresAtBefore(
                 org.mockito.ArgumentMatchers.eq("t1"), org.mockito.ArgumentMatchers.any()))
                 .thenReturn(3);
 

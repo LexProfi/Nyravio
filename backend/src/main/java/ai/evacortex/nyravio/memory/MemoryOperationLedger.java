@@ -191,7 +191,7 @@ public class MemoryOperationLedger {
         for (var entry : expired) {
             long tombstoneRetention = resolveTombstoneRetentionSeconds(tenantId);
             entry.setTombstone(true);
-            entry.setExpiresAt(Instant.now().plusSeconds(tombstoneRetention));
+            entry.setTombstoneExpiresAt(Instant.now().plusSeconds(tombstoneRetention));
         }
         repository.saveAll(expired);
         return expired.size();
@@ -202,7 +202,7 @@ public class MemoryOperationLedger {
      */
     @Transactional(propagation = Propagation.REQUIRED)
     public int purgeTombstones(String tenantId) {
-        return repository.deleteByTenantIdAndTombstoneTrueAndExpiresAtBefore(
+        return repository.deleteByTenantIdAndTombstoneTrueAndTombstoneExpiresAtBefore(
                 tenantId, Instant.now());
     }
 
