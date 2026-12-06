@@ -64,6 +64,7 @@ class PersonalMemoryServiceTest {
     private MemoryOperationLedger operationLedger;
     private MemoryDeduplicationService deduplicationService;
     private MemoryVectorService vectorService;
+    private ImportPreviewCache importPreviewCache;
     private PersonalMemoryService service;
 
     @BeforeEach
@@ -79,6 +80,7 @@ class PersonalMemoryServiceTest {
         operationLedger = mock(MemoryOperationLedger.class);
         deduplicationService = mock(MemoryDeduplicationService.class);
         vectorService = mock(MemoryVectorService.class);
+        importPreviewCache = new ImportPreviewCache();
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
         when(operationPolicy.checkAutoExtraction(any(), any()))
@@ -104,7 +106,7 @@ class PersonalMemoryServiceTest {
                 repository, correctionRepository, messageRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
                 operationPolicy, operationLedger, deduplicationService,
-                vectorService, new ObjectMapper());
+                vectorService, new ObjectMapper(), importPreviewCache);
         when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryDeduplicationService.DedupDecision.StoreNew());
     }
@@ -3323,6 +3325,138 @@ class PersonalMemoryServiceTest {
             service.forgetByScope(TENANT, USER, null);
 
             verify(auditService, never()).record(any());
+        }
+    }
+
+    // ── Import preview ────────────────────────────────────────────────
+
+    @Nested
+    class ImportPreview {
+
+        @Test
+        void previewReturnsCorrectCounts() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "fact 1", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null),
+                    new MemoryImportEntry(null, "fact 2", "preference", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+
+            assertThat(preview.totalEntries()).isEqualTo(2);
+            assertThat(preview.willImport()).isEqualTo(2);
+            assertThat(preview.previewToken()).isNotNull();
+            assertThat(preview.entries()).hasSize(2);
+            assertThat(preview.entries().get(0).predictedOutcome()).isEqualTo("WILL_IMPORT");
+        }
+
+        @Test
+        void previewIdentifiesDuplicates() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(TENANT, USER, "existing fact"))
+                    .thenReturn(true);
+            when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "Existing fact", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+
+            assertThat(preview.willSkipDuplicate()).isEqualTo(1);
+            assertThat(preview.entries().get(0).predictedOutcome()).isEqualTo("DUPLICATE");
+        }
+
+        @Test
+        void previewMarksResurrectionAsWarning() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(TENANT, USER, null, "forgotten fact"))
+                    .thenReturn(true);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "Forgotten fact", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+
+            assertThat(preview.willSkipResurrection()).isEqualTo(1);
+            assertThat(preview.entries().get(0).predictedOutcome())
+                    .isEqualTo("RESURRECTION_WARNING");
+        }
+
+        @Test
+        void previewTokenIsDeterministic() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "fact", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+
+            ImportPreviewResponse p1 = service.previewImport(TENANT, USER, request);
+            ImportPreviewResponse p2 = service.previewImport(TENANT, USER, request);
+
+            assertThat(p1.previewToken()).isEqualTo(p2.previewToken());
+        }
+
+        @Test
+        void previewCachesPayload() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "fact", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+
+            assertThat(importPreviewCache.get(preview.previewToken())).isPresent();
         }
     }
 

@@ -270,6 +270,24 @@ public class MemoryController {
         return ResponseEntity.ok(export);
     }
 
+    @PostMapping("/import/preview")
+    public ResponseEntity<ImportPreviewResponse> previewImport(
+            @RequestBody MemoryImportRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkImport(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
+        ImportPreviewResponse preview = memoryService.previewImport(
+                claims.tenantId(), claims.subject(), body);
+        return ResponseEntity.ok(preview);
+    }
+
     @PostMapping("/import")
     public ResponseEntity<MemoryImportResponse> importFacts(
             @RequestBody MemoryImportRequest body,

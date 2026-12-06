@@ -25,6 +25,9 @@ import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -85,6 +88,7 @@ public class PersonalMemoryService {
     private final MemoryDeduplicationService deduplicationService;
     private final MemoryVectorService vectorService;
     private final ObjectMapper objectMapper;
+    private final ImportPreviewCache importPreviewCache;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
@@ -97,7 +101,8 @@ public class PersonalMemoryService {
                                  MemoryOperationLedger operationLedger,
                                  MemoryDeduplicationService deduplicationService,
                                  MemoryVectorService vectorService,
-                                 ObjectMapper objectMapper) {
+                                 ObjectMapper objectMapper,
+                                 ImportPreviewCache importPreviewCache) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.messageRepository = messageRepository;
@@ -110,6 +115,7 @@ public class PersonalMemoryService {
         this.deduplicationService = deduplicationService;
         this.vectorService = vectorService;
         this.objectMapper = objectMapper;
+        this.importPreviewCache = importPreviewCache;
     }
 
     @Transactional
@@ -1167,6 +1173,147 @@ public class PersonalMemoryService {
                 skippedDuplicate, skippedResurrection, skippedProjectDenied,
                 skippedQuotaExceeded, skippedValidation,
                 "Import complete: " + imported + " imported, " + skipped + " skipped."));
+    }
+
+    /**
+     * Server-owned import preview. Evaluates each entry without persisting,
+     * caches the payload with a SHA-256 digest token for confirmation.
+     * Resurrection entries are marked as warnings (not blocked).
+     */
+    @Transactional(readOnly = true)
+    public ImportPreviewResponse previewImport(
+            String tenantId, String userId, MemoryImportRequest request) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+
+        int totalInFile = request.facts() != null ? request.facts().size() : 0;
+        if (request.facts() == null || request.facts().isEmpty()) {
+            return new ImportPreviewResponse(null, 0, 0, 0, 0, 0, 0, 0,
+                    List.of(), Instant.now());
+        }
+
+        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
+        int maxFacts = resolveMaxFacts(tenantId);
+        Set<String> batchSeen = new HashSet<>();
+
+        List<ImportPreviewEntry> entries = new ArrayList<>();
+        int willImport = 0;
+        int willSkipDuplicate = 0;
+        int willSkipResurrection = 0;
+        int willSkipProjectDenied = 0;
+        int willSkipQuotaExceeded = 0;
+        int willSkipValidation = 0;
+
+        for (MemoryImportEntry entry : request.facts()) {
+            String outcome = evaluateImportEntry(
+                    entry, tenantId, userId, batchSeen,
+                    activeCount + willImport, maxFacts);
+            NormalizationResult norm = normalizeCategory(
+                    entry != null ? entry.category() : null);
+            String projectId = entry != null && entry.projectId() != null
+                    && !entry.projectId().isBlank() ? entry.projectId() : null;
+            entries.add(new ImportPreviewEntry(
+                    entry != null ? entry.content() : null,
+                    norm.category(),
+                    projectId,
+                    outcome));
+
+            switch (outcome) {
+                case "WILL_IMPORT" -> willImport++;
+                case "DUPLICATE" -> willSkipDuplicate++;
+                case "RESURRECTION_WARNING" -> willSkipResurrection++;
+                case "PROJECT_DENIED" -> willSkipProjectDenied++;
+                case "QUOTA_EXCEEDED" -> willSkipQuotaExceeded++;
+                case "VALIDATION_FAILED" -> willSkipValidation++;
+                default -> willSkipValidation++;
+            }
+        }
+
+        String digest = computeImportDigest(tenantId, userId, request);
+        Instant expiresAt = Instant.now().plus(ImportPreviewCache.TTL);
+        ImportPreviewResponse preview = new ImportPreviewResponse(
+                digest, totalInFile, willImport, willSkipDuplicate,
+                willSkipResurrection, willSkipProjectDenied,
+                willSkipQuotaExceeded, willSkipValidation, entries, expiresAt);
+
+        importPreviewCache.put(digest, request, preview);
+        return preview;
+    }
+
+    /**
+     * Evaluate a single import entry without persisting.
+     * Returns the predicted outcome string.
+     */
+    String evaluateImportEntry(
+            MemoryImportEntry entry, String tenantId, String userId,
+            Set<String> batchSeen, long currentActiveCount, int maxFacts) {
+        if (entry == null || entry.content() == null || entry.content().isBlank()
+                || entry.content().length() > MAX_CONTENT_LENGTH) {
+            return "VALIDATION_FAILED";
+        }
+
+        String normalizedContent = entry.content().strip().toLowerCase(Locale.ROOT);
+        String projectId = entry.projectId() != null && !entry.projectId().isBlank()
+                ? entry.projectId() : null;
+
+        if (projectId != null
+                && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return "PROJECT_DENIED";
+        }
+
+        String scopeKey = (projectId != null ? projectId : "") + ":" + normalizedContent;
+        if (!batchSeen.add(scopeKey)) {
+            return "DUPLICATE";
+        }
+
+        boolean isDuplicate;
+        if (projectId == null) {
+            isDuplicate = repository.existsActiveGlobalWithContent(
+                    tenantId, userId, normalizedContent);
+        } else {
+            isDuplicate = repository.existsActiveProjectWithContent(
+                    tenantId, userId, projectId, normalizedContent);
+        }
+        if (isDuplicate) {
+            return "DUPLICATE";
+        }
+
+        if (repository.existsForgottenWithContent(tenantId, userId, projectId, normalizedContent)) {
+            return "RESURRECTION_WARNING";
+        }
+
+        if (correctionRepository.existsSupersededContentInScope(
+                tenantId, userId, projectId, normalizedContent)) {
+            return "RESURRECTION_WARNING";
+        }
+
+        if (currentActiveCount >= maxFacts) {
+            return "QUOTA_EXCEEDED";
+        }
+
+        return "WILL_IMPORT";
+    }
+
+    private String computeImportDigest(
+            String tenantId, String userId, MemoryImportRequest request) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            md.update(tenantId.getBytes(StandardCharsets.UTF_8));
+            md.update((byte) ':');
+            md.update(userId.getBytes(StandardCharsets.UTF_8));
+            md.update((byte) ':');
+            byte[] payload = objectMapper.writeValueAsBytes(request);
+            md.update(payload);
+            return java.util.HexFormat.of().formatHex(md.digest());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to compute import digest", e);
+        }
+    }
+
+    ImportPreviewCache getImportPreviewCache() {
+        return importPreviewCache;
     }
 
     @Transactional(readOnly = true)
