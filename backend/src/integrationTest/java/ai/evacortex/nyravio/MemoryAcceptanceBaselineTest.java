@@ -204,6 +204,43 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         return project;
     }
 
+    /**
+     * Verifies tenant/user/project consistency for every persisted UserFact
+     * belonging to the given TestContext, regardless of forgotten state.
+     * Covers facts created by service helpers, direct storeFact() calls,
+     * import paths, and manual factRepository.save().
+     */
+    @SuppressWarnings("unchecked")
+    private void assertAllFactsConsistent(TestContext ctx) {
+        List<UserFact> allFacts = entityManager.createQuery(
+                        "SELECT f FROM UserFact f WHERE f.tenantId = :tenant AND f.userId = :user")
+                .setParameter("tenant", ctx.tenantId())
+                .setParameter("user", ctx.userId())
+                .getResultList();
+        for (UserFact fact : allFacts) {
+            assertThat(fact.getTenantId())
+                    .as("Fact %s tenant must match context tenant", fact.getId())
+                    .isEqualTo(ctx.tenantId());
+            assertThat(fact.getUserId())
+                    .as("Fact %s user must match context user", fact.getId())
+                    .isEqualTo(ctx.userId());
+            User owner = userRepository.findById(fact.getUserId()).orElseThrow(
+                    () -> new AssertionError("Fact user " + fact.getUserId() + " not found"));
+            assertThat(owner.getTenantId())
+                    .as("Fact %s user's tenant must match fact tenant", fact.getId())
+                    .isEqualTo(ctx.tenantId());
+            if (fact.getProjectId() != null) {
+                Project project = projectRepository.findById(fact.getProjectId()).orElseThrow(
+                        () -> new AssertionError(
+                                "Fact " + fact.getId() + " project " + fact.getProjectId()
+                                        + " not found"));
+                assertThat(project.getTenantId())
+                        .as("Fact %s project tenant must match fact tenant", fact.getId())
+                        .isEqualTo(ctx.tenantId());
+            }
+        }
+    }
+
     // ── Centralized fixture integrity assertions ──────────────────────────
 
     /**
@@ -228,8 +265,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     }
 
     /**
-     * Verifies that a persisted ChatMessage belongs to the expected tenant
-     * and references the expected thread.
+     * Verifies that a persisted ChatMessage belongs to the expected tenant,
+     * references the expected thread, and that the parent thread exists and
+     * shares the same tenant.
      */
     private void assertMessageConsistency(
             String messageId, String expectedTenant, String expectedThreadId) {
@@ -241,6 +279,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         assertThat(message.getThreadId())
                 .as("Message %s must reference thread %s", messageId, expectedThreadId)
                 .isEqualTo(expectedThreadId);
+        ChatThread parentThread = threadRepository.findById(expectedThreadId).orElseThrow(
+                () -> new AssertionError("Parent thread " + expectedThreadId
+                        + " not found for message " + messageId));
+        assertThat(parentThread.getTenantId())
+                .as("Parent thread tenant must match message tenant")
+                .isEqualTo(expectedTenant);
     }
 
     /**
@@ -632,6 +676,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             + "resurrection check")
                     .isEqualTo(1);
             assertThat(importResult.imported()).isEqualTo(0);
+
+            assertAllFactsConsistent(ctx);
         }
     }
 
@@ -807,11 +853,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String user = ctx.userId();
 
             // Store a fact via assistant extraction.
-            MemoryOperationResult stored = memoryService.storeFact(
-                    new StoreFactCommand.ToolRemember(
+            MemoryOperationResult stored = verifyIfStored(
+                    memoryService.storeFact(new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in London", "location",
                             null, null, null, OriginAuthor.ASSISTANT,
-                            null, null, List.of(), null, null, null, null, null));
+                            null, null, List.of(), null, null, null, null, null)),
+                    tenant, user, null);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
 
@@ -833,6 +880,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
                     factId, tenant, user).orElseThrow();
             assertThat(reloaded.getContent()).isEqualTo("User lives in Berlin");
+
+            assertAllFactsConsistent(ctx);
         }
     }
 
@@ -866,6 +915,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // may not appear in vector-based retrieval.
             // We document this behavior without asserting vector presence
             // (no embedding adapter in test env).
+
+            assertAllFactsConsistent(ctx);
         }
     }
 
@@ -976,6 +1027,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(stats.totalFacts())
                     .as("Stats must exclude facts from inaccessible projects")
                     .isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1010,6 +1063,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("List must exclude facts from inaccessible projects")
                     .hasSize(1)
                     .allMatch(f -> f.getProjectId() == null);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1042,6 +1097,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Export must exclude inaccessible project facts")
                     .hasSize(1)
                     .allMatch(e -> e.content().equals("User prefers Vim"));
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1107,6 +1164,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(corrections.getContent())
                     .as("Correction history must exclude inaccessible project facts")
                     .allMatch(c -> !c.getOriginalFactId().equals(factId));
+
+            assertAllFactsConsistent(ctx);
         }
     }
 
@@ -1152,6 +1211,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             + "must be re-evaluated and skipped")
                     .isEqualTo(1);
             assertThat(summary.imported()).isEqualTo(0);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1195,6 +1256,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(active.getContent())
                     .hasSize(1)
                     .allMatch(f -> !f.getId().equals(originalId));
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1239,6 +1302,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(active)
                     .as("Idempotent replay must not create duplicate facts")
                     .isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1319,6 +1384,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .containsEntry(id2, "FORGOTTEN")
                     .containsEntry("nonexistent-id", "NOT_FOUND");
             assertThat(batch.forgottenCount()).isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1355,6 +1422,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(globalActive)
                     .as("Global facts must not be affected by project-scope deletion")
                     .isEqualTo(2);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1383,6 +1452,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(projectActive)
                     .as("Project facts must survive global-scope deletion")
                     .isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
         }
 
         @Test
@@ -1548,6 +1619,162 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                         "assertMessageConsistency must fail for wrong threadId but did not");
             } catch (AssertionError e) {
                 assertThat(e.getMessage()).contains("must reference thread");
+            }
+        }
+
+        // ── Genuine cross-tenant corruption scenarios ───────────────────
+
+        @Test
+        void detectsCrossTenantThreadOwner() {
+            // Thread in tenant A with owner from tenant B.
+            // DB allows this (FK is simple users.id, no tenant composite).
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+
+            String threadId = transactionTemplate.execute(status -> {
+                ChatThread thread = new ChatThread(
+                        ctxA.tenantId(), ctxB.userId(),
+                        "Cross-tenant owner thread", null, null, null);
+                threadRepository.save(thread);
+                return thread.getId();
+            });
+
+            try {
+                // Assert with tenant A as expected — should detect that
+                // the owner user belongs to tenant B, not tenant A.
+                assertThreadConsistency(threadId, ctxA.tenantId(), ctxB.userId());
+                throw new AssertionError(
+                        "Must detect cross-tenant thread owner but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("Thread owner must belong to the same tenant as the thread");
+            } finally {
+                transactionTemplate.executeWithoutResult(status ->
+                        threadRepository.deleteById(threadId));
+            }
+        }
+
+        @Test
+        void detectsCrossTenantMessageThread() {
+            // Message in tenant A referencing a thread in tenant B.
+            // DB allows this (FK is simple chat_threads.id, no tenant composite).
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+
+            String threadB = transactionTemplate.execute(status -> {
+                ChatThread thread = new ChatThread(
+                        ctxB.tenantId(), ctxB.userId(),
+                        "Thread in tenant B", null, null, null);
+                threadRepository.save(thread);
+                return thread.getId();
+            });
+
+            String messageId = transactionTemplate.execute(status -> {
+                String msgId = UUID.randomUUID().toString();
+                entityManager.createNativeQuery(
+                        "INSERT INTO chat_messages (id, thread_id, tenant_id, role, "
+                                + "content, content_type, edited, edit_count, created_at) "
+                                + "VALUES (:id, :tid, :ten, :role, :content, :ct, "
+                                + "false, 0, NOW())")
+                        .setParameter("id", msgId)
+                        .setParameter("tid", threadB)
+                        .setParameter("ten", ctxA.tenantId())
+                        .setParameter("role", "USER")
+                        .setParameter("content", "Cross-tenant message")
+                        .setParameter("ct", "text")
+                        .executeUpdate();
+                return msgId;
+            });
+
+            try {
+                // Assert with tenant A as expected — should detect that
+                // the parent thread belongs to tenant B, not tenant A.
+                assertMessageConsistency(messageId, ctxA.tenantId(), threadB);
+                throw new AssertionError(
+                        "Must detect cross-tenant message→thread but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("Parent thread tenant must match message tenant");
+            } finally {
+                transactionTemplate.executeWithoutResult(status -> {
+                    entityManager.createNativeQuery(
+                            "DELETE FROM chat_messages WHERE id = :id")
+                            .setParameter("id", messageId)
+                            .executeUpdate();
+                    threadRepository.deleteById(threadB);
+                });
+            }
+        }
+
+        @Test
+        void detectsCrossTenantFactUser() {
+            // Fact in tenant A with user from tenant B.
+            // DB allows this (FK is simple users.id, no tenant composite).
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+
+            String factId = transactionTemplate.execute(status -> {
+                UserFact fact = new UserFact(
+                        ctxA.tenantId(), ctxB.userId(),
+                        "Cross-tenant user fact", "general",
+                        null, null, null);
+                fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
+                fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
+                fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+                fact.setSource("manual");
+                factRepository.save(fact);
+                return fact.getId();
+            });
+
+            try {
+                // Assert with tenant A and user B — should detect that
+                // user B belongs to tenant B, not tenant A.
+                assertFactConsistency(factId, ctxA.tenantId(), ctxB.userId(), null);
+                throw new AssertionError(
+                        "Must detect cross-tenant fact user but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("Fact user must belong to the same tenant as the fact");
+            } finally {
+                transactionTemplate.executeWithoutResult(status ->
+                        factRepository.deleteById(factId));
+            }
+        }
+
+        @Test
+        void detectsCrossTenantFactProject() {
+            // Fact in tenant A scoped to project in tenant B.
+            // DB allows this (no FK from user_facts to projects).
+            TestContext ctxA = uniqueTenant();
+            TestContext ctxB = uniqueTenant();
+            Project projectB = createProject(ctxB.tenantId(), ctxB.userId());
+
+            String factId = transactionTemplate.execute(status -> {
+                UserFact fact = new UserFact(
+                        ctxA.tenantId(), ctxA.userId(),
+                        "Cross-tenant project fact", "general",
+                        null, projectB.getId(), null);
+                fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
+                fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
+                fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+                fact.setSource("manual");
+                factRepository.save(fact);
+                return fact.getId();
+            });
+
+            try {
+                // Assert with tenant A — should detect that the project
+                // belongs to tenant B, not tenant A.
+                assertFactConsistency(
+                        factId, ctxA.tenantId(), ctxA.userId(), projectB.getId());
+                throw new AssertionError(
+                        "Must detect cross-tenant fact project but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage())
+                        .contains("Fact project must belong to the same tenant as the fact");
+            } finally {
+                transactionTemplate.executeWithoutResult(status ->
+                        factRepository.deleteById(factId));
             }
         }
     }
