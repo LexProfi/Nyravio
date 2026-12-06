@@ -70,6 +70,9 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     List<UserFact> findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
             List<String> ids, String tenantId, String userId);
 
+    List<UserFact> findAllByIdInAndTenantIdAndUserId(
+            List<String> ids, String tenantId, String userId);
+
     @Query("SELECT f FROM UserFact f WHERE f.id IN :ids "
             + "AND f.tenantId = :tenantId AND f.userId = :userId AND f.forgotten = false "
             + "AND (f.projectId IS NULL OR f.projectId = :projectId)")

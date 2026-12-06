@@ -1186,6 +1186,66 @@ public class PersonalMemoryService {
         return facts.size();
     }
 
+    /**
+     * Batch forget with per-entry outcome tracking.
+     * Returns FORGOTTEN / ALREADY_FORGOTTEN / NOT_FOUND per fact ID.
+     */
+    @Transactional
+    public MemoryOperationResult batchForgetV2(
+            String tenantId, String userId, List<String> factIds) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+        if (factIds == null || factIds.isEmpty()) {
+            return new MemoryOperationResult.BatchForgetResult(Map.of(), 0);
+        }
+
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkManualForget(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
+        List<UserFact> allFound = repository.findAllByIdInAndTenantIdAndUserId(
+                factIds, tenantId, userId);
+        Map<String, UserFact> byId = new LinkedHashMap<>();
+        for (UserFact f : allFound) {
+            byId.put(f.getId(), f);
+        }
+
+        Map<String, String> outcomes = new LinkedHashMap<>();
+        List<UserFact> toSave = new ArrayList<>();
+        int forgottenCount = 0;
+
+        for (String id : factIds) {
+            UserFact fact = byId.get(id);
+            if (fact == null) {
+                outcomes.put(id, "NOT_FOUND");
+            } else if (fact.isForgotten()) {
+                outcomes.put(id, "ALREADY_FORGOTTEN");
+            } else {
+                fact.forget(ActorType.USER);
+                toSave.add(fact);
+                outcomes.put(id, "FORGOTTEN");
+                forgottenCount++;
+            }
+        }
+
+        if (!toSave.isEmpty()) {
+            repository.saveAll(toSave);
+            for (UserFact fact : toSave) {
+                scheduleVectorRemoveAfterCommit(fact.getId());
+                auditService.record(
+                        AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN,
+                                        AuditResourceType.USER_FACT)
+                                .actorId(userId)
+                                .resourceId(fact.getId())
+                                .build());
+            }
+        }
+
+        return new MemoryOperationResult.BatchForgetResult(outcomes, forgottenCount);
+    }
+
     static final int QUERY_FETCH_LIMIT = 2000;
     private static final Pageable FETCH_PAGE = PageRequest.of(0, QUERY_FETCH_LIMIT);
 

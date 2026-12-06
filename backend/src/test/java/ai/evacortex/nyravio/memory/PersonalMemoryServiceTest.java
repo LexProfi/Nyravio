@@ -3192,4 +3192,76 @@ class PersonalMemoryServiceTest {
         }
     }
 
+    // ── Batch forget V2 (per-entry outcomes) ────────────────────────────
+
+    @Nested
+    class BatchForgetV2 {
+
+        @Test
+        void returnsPerEntryOutcomes() {
+            UserFact active = new UserFact(TENANT, USER, "active fact", "general",
+                    null, null, null);
+            UserFact forgotten = new UserFact(TENANT, USER, "forgotten fact", "general",
+                    null, null, null);
+            forgotten.setForgotten(true);
+
+            when(repository.findAllByIdInAndTenantIdAndUserId(
+                    List.of(active.getId(), forgotten.getId(), "missing"),
+                    TENANT, USER))
+                    .thenReturn(List.of(active, forgotten));
+
+            MemoryOperationResult result = service.batchForgetV2(
+                    TENANT, USER,
+                    List.of(active.getId(), forgotten.getId(), "missing"));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
+            var br = (MemoryOperationResult.BatchForgetResult) result;
+            assertThat(br.forgottenCount()).isEqualTo(1);
+            assertThat(br.outcomes()).containsEntry(active.getId(), "FORGOTTEN");
+            assertThat(br.outcomes()).containsEntry(forgotten.getId(), "ALREADY_FORGOTTEN");
+            assertThat(br.outcomes()).containsEntry("missing", "NOT_FOUND");
+            assertThat(active.isForgotten()).isTrue();
+        }
+
+        @Test
+        void emptyListReturnsEmptyResult() {
+            MemoryOperationResult result = service.batchForgetV2(
+                    TENANT, USER, List.of());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
+            var br = (MemoryOperationResult.BatchForgetResult) result;
+            assertThat(br.forgottenCount()).isZero();
+            assertThat(br.outcomes()).isEmpty();
+        }
+
+        @Test
+        void returnsPolicyDeniedWhenModuleDisabled() {
+            when(operationPolicy.checkManualForget(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                            false, "Module disabled"));
+
+            MemoryOperationResult result = service.batchForgetV2(
+                    TENANT, USER, List.of("any-id"));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+        }
+
+        @Test
+        void auditsEachForgottenFact() {
+            UserFact a = new UserFact(TENANT, USER, "fact a", "general",
+                    null, null, null);
+            UserFact b = new UserFact(TENANT, USER, "fact b", "general",
+                    null, null, null);
+
+            when(repository.findAllByIdInAndTenantIdAndUserId(
+                    List.of(a.getId(), b.getId()), TENANT, USER))
+                    .thenReturn(List.of(a, b));
+
+            service.batchForgetV2(TENANT, USER, List.of(a.getId(), b.getId()));
+
+            verify(auditService, times(2)).record(
+                    argThat(entry -> entry.getAction() == AuditAction.FACT_BATCH_FORGOTTEN));
+        }
+    }
+
 }

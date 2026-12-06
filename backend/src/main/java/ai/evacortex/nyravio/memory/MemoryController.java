@@ -193,21 +193,23 @@ public class MemoryController {
     }
 
     @PostMapping("/facts/batch-forget")
-    public ResponseEntity<Map<String, Integer>> batchForget(
+    public ResponseEntity<BatchForgetResponse> batchForget(
             @RequestBody @jakarta.validation.constraints.Size(max = 500) List<String> factIds,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        MemoryOperationPolicy.PolicyResult policy =
-                operationPolicy.checkManualForget(claims.tenantId());
-        if (!policy.allowed()) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
-        }
-        int count = memoryService.batchForget(
+        MemoryOperationResult result = memoryService.batchForgetV2(
                 claims.tenantId(), claims.subject(), factIds);
-        return ResponseEntity.ok(Map.of("forgotten", count));
+        return switch (result) {
+            case MemoryOperationResult.BatchForgetResult r ->
+                    ResponseEntity.ok(new BatchForgetResponse(
+                            r.forgottenCount(), factIds.size(), r.outcomes()));
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            default -> ResponseEntity.badRequest().build();
+        };
     }
 
     @GetMapping("/stats")
