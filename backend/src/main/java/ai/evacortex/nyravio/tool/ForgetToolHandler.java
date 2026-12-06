@@ -26,7 +26,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,6 +56,10 @@ public class ForgetToolHandler implements BuiltInToolHandler {
     private final PersonalMemoryService memoryService;
     private final MemoryOperationPolicy operationPolicy;
     private final ObjectMapper objectMapper;
+
+    private final Set<String> pendingClarificationExecutions =
+            ConcurrentHashMap.newKeySet();
+    private static final int MAX_PENDING_ENTRIES = 10_000;
 
     public ForgetToolHandler(PersonalMemoryService memoryService,
                              MemoryOperationPolicy operationPolicy,
@@ -89,6 +95,15 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(), policy.reason()));
+        }
+
+        if (pendingClarificationExecutions.contains(context.executionId())) {
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Failure(
+                            call.toolCallId(), call.name(),
+                            "A previous forget call in this conversation returned "
+                                    + "ambiguous matches. User confirmation is required "
+                                    + "before retrying."));
         }
 
         try {
@@ -148,11 +163,13 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                                 new ToolCallResult.Success(
                                         call.toolCallId(), call.name(),
                                         "{\"status\":\"no_matches\",\"forgotten\":0}"));
-                case MemoryOperationResult.NeedsClarification nc ->
-                        CompletableFuture.completedFuture(
-                                new ToolCallResult.Success(
-                                        call.toolCallId(), call.name(),
-                                        formatNeedsClarification(nc.candidates())));
+                case MemoryOperationResult.NeedsClarification nc -> {
+                    markClarificationPending(context.executionId());
+                    yield CompletableFuture.completedFuture(
+                            new ToolCallResult.Success(
+                                    call.toolCallId(), call.name(),
+                                    formatNeedsClarification(nc.candidates())));
+                }
                 default ->
                         CompletableFuture.completedFuture(
                                 new ToolCallResult.Failure(
@@ -168,12 +185,22 @@ public class ForgetToolHandler implements BuiltInToolHandler {
         }
     }
 
+    private void markClarificationPending(String executionId) {
+        if (pendingClarificationExecutions.size() > MAX_PENDING_ENTRIES) {
+            pendingClarificationExecutions.clear();
+        }
+        pendingClarificationExecutions.add(executionId);
+    }
+
     private String formatNeedsClarification(List<UserFact> candidates) {
         try {
             Map<String, Object> response = new LinkedHashMap<>();
             response.put("status", "needs_clarification");
+            response.put("requires_user_action", true);
             response.put("message",
-                    "The target is not sufficiently certain. Ask the user to select it in memory settings.");
+                    "The target is not sufficiently certain. Present the matches to the user "
+                            + "and ask them to confirm which fact to forget. Do NOT re-call "
+                            + "this tool with a refined description without user confirmation.");
             response.put("match_count", candidates.size());
             List<Map<String, String>> matches = new ArrayList<>(candidates.size());
             for (UserFact fact : candidates) {

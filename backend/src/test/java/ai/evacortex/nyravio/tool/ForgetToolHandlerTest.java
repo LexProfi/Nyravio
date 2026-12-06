@@ -55,7 +55,7 @@ class ForgetToolHandlerTest {
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
-        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction(eq("tenant"), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         handler = new ForgetToolHandler(
                 memoryService, operationPolicy, new ObjectMapper());
@@ -330,6 +330,87 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).doesNotContain("\"id\":");
         assertThat(content).contains("\"status\":\"needs_clarification\"");
+    }
+
+    @Test
+    void needsClarificationResponseIncludesRequiresUserAction() {
+        UserFact fact1 = new UserFact(
+                "tenant", "user", "work email is work@test.com", "identity",
+                "conv", null, null);
+        UserFact fact2 = new UserFact(
+                "tenant", "user", "personal email is me@test.com", "identity",
+                "conv", null, null);
+        when(memoryService.forgetByDescriptionV2(
+                eq("tenant"), eq("user"), isNull(), eq("email"), any()))
+                .thenReturn(new MemoryOperationResult.NeedsClarification(
+                        List.of(fact1, fact2)));
+
+        var call = new AccumulatedToolCall(
+                0, "c20", "forget",
+                "{\"description\":\"email\"}");
+
+        ToolCallResult result = handler.execute(call, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
+        String content = ((ToolCallResult.Success) result).content();
+        assertThat(content).contains("\"requires_user_action\":true");
+    }
+
+    @Test
+    void reCallAfterNeedsClarificationIsRejected() {
+        UserFact fact1 = new UserFact(
+                "tenant", "user", "work email is work@test.com", "identity",
+                "conv", null, null);
+        UserFact fact2 = new UserFact(
+                "tenant", "user", "personal email is me@test.com", "identity",
+                "conv", null, null);
+        when(memoryService.forgetByDescriptionV2(
+                eq("tenant"), eq("user"), isNull(), eq("email"), any()))
+                .thenReturn(new MemoryOperationResult.NeedsClarification(
+                        List.of(fact1, fact2)));
+
+        var call1 = new AccumulatedToolCall(
+                0, "c21", "forget",
+                "{\"description\":\"email\"}");
+        handler.execute(call1, globalContext).join();
+
+        var call2 = new AccumulatedToolCall(
+                0, "c22", "forget",
+                "{\"description\":\"work email\"}");
+        ToolCallResult result = handler.execute(call2, globalContext).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("User confirmation is required");
+    }
+
+    @Test
+    void differentExecutionIdIsNotBlockedByOtherClarification() {
+        UserFact fact1 = new UserFact(
+                "tenant", "user", "work email is work@test.com", "identity",
+                "conv", null, null);
+        when(memoryService.forgetByDescriptionV2(
+                eq("tenant"), eq("user"), isNull(), eq("email"), any()))
+                .thenReturn(new MemoryOperationResult.NeedsClarification(
+                        List.of(fact1)));
+        when(memoryService.forgetByDescriptionV2(
+                eq("tenant"), eq("user"), isNull(), eq("phone"), any()))
+                .thenReturn(new MemoryOperationResult.NoMatches());
+
+        var call1 = new AccumulatedToolCall(
+                0, "c30", "forget",
+                "{\"description\":\"email\"}");
+        handler.execute(call1, globalContext).join();
+
+        ToolDispatchContext otherExecution =
+                new ToolDispatchContext(
+                        "tenant", "user", null, "corr2", "conv2");
+        var call2 = new AccumulatedToolCall(
+                0, "c31", "forget",
+                "{\"description\":\"phone\"}");
+        ToolCallResult result = handler.execute(call2, otherExecution).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Success.class);
     }
 
     @Test

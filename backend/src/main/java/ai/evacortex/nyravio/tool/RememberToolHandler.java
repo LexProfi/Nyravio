@@ -125,7 +125,14 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String originHint = originHintNode != null && originHintNode.isString()
                     ? originHintNode.asString() : null;
 
-            FactRelation relation = parseRelation(args.get("relation"));
+            RelationParseResult relationResult = parseRelation(args.get("relation"));
+            if (relationResult instanceof RelationParseResult.Invalid inv) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(), inv.reason()));
+            }
+            FactRelation relation = relationResult instanceof RelationParseResult.Parsed p
+                    ? p.relation() : null;
 
             GroundingResult grounding = groundingService.verifySource(
                     context.preparedUserMessageId(),
@@ -257,22 +264,31 @@ public class RememberToolHandler implements BuiltInToolHandler {
         return OriginAuthor.ASSISTANT;
     }
 
-    private static FactRelation parseRelation(JsonNode relationNode) {
+    sealed interface RelationParseResult {
+        record None() implements RelationParseResult {}
+        record Parsed(FactRelation relation) implements RelationParseResult {}
+        record Invalid(String reason) implements RelationParseResult {}
+    }
+
+    static RelationParseResult parseRelation(JsonNode relationNode) {
         if (relationNode == null || relationNode.isNull() || !relationNode.isObject()) {
-            return null;
+            return new RelationParseResult.None();
         }
         JsonNode typeNode = relationNode.get("type");
         if (typeNode == null || !typeNode.isString()) {
-            return null;
+            return new RelationParseResult.None();
         }
+        String typeValue = typeNode.asString();
         FactRelation.RelationType relType =
-                FactRelation.RelationType.fromString(typeNode.asString());
+                FactRelation.RelationType.fromString(typeValue);
         if (relType == null) {
-            return null;
+            return new RelationParseResult.Invalid(
+                    "Invalid relation type: '" + typeValue
+                            + "'. Valid types: independent, equivalent, supersedes");
         }
         JsonNode targetNode = relationNode.get("target");
         String target = targetNode != null && targetNode.isString()
                 ? targetNode.asString() : null;
-        return new FactRelation(relType, target);
+        return new RelationParseResult.Parsed(new FactRelation(relType, target));
     }
 }

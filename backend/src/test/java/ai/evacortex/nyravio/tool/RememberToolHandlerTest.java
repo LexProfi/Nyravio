@@ -34,6 +34,7 @@ import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
+import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -649,5 +650,96 @@ class RememberToolHandlerTest {
         assertGroundingScenario(
                 "Пользователь предпочитает тёмную тему", "msg-g14",
                 OriginAuthor.USER);
+    }
+
+    // ── Malformed relation rejection ──────────────────────────────────
+
+    @Test
+    void executeRejectsInvalidRelationType() {
+        var call = new AccumulatedToolCall(
+                0, "c40", "remember",
+                "{\"fact\":\"Updated preference\","
+                        + "\"relation\":{\"type\":\"SUPERSEDE\","
+                        + "\"target\":\"old preference\"}}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("Invalid relation type")
+                .contains("SUPERSEDE")
+                .contains("independent, equivalent, supersedes");
+        verify(memoryService, never()).storeFact(any());
+    }
+
+    @Test
+    void executeAcceptsValidRelationTypes() {
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(
+                        new UserFact("tenant", "user", "fact", "general",
+                                "conv", "proj", null)));
+
+        for (String type : List.of("independent", "equivalent", "supersedes")) {
+            var call = new AccumulatedToolCall(
+                    0, "c41-" + type, "remember",
+                    "{\"fact\":\"fact\","
+                            + "\"relation\":{\"type\":\"" + type + "\"}}");
+
+            ToolCallResult result = handler.execute(call, context).join();
+
+            assertThat(result).isNotInstanceOf(ToolCallResult.Failure.class);
+        }
+    }
+
+    @Test
+    void executeAcceptsNoRelation() {
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(
+                        new UserFact("tenant", "user", "fact", "general",
+                                "conv", "proj", null)));
+
+        var call = new AccumulatedToolCall(
+                0, "c42", "remember",
+                "{\"fact\":\"fact without relation\"}");
+
+        ToolCallResult result = handler.execute(call, context).join();
+
+        assertThat(result).isNotInstanceOf(ToolCallResult.Failure.class);
+    }
+
+    @Test
+    void parseRelation_validType_returnsParsed() {
+        tools.jackson.databind.ObjectMapper om = new tools.jackson.databind.ObjectMapper();
+        tools.jackson.databind.JsonNode node = om.readTree(
+                "{\"type\":\"supersedes\",\"target\":\"old fact\"}");
+        RememberToolHandler.RelationParseResult result =
+                RememberToolHandler.parseRelation(node);
+        assertThat(result).isInstanceOf(RememberToolHandler.RelationParseResult.Parsed.class);
+    }
+
+    @Test
+    void parseRelation_invalidType_returnsInvalid() {
+        tools.jackson.databind.ObjectMapper om = new tools.jackson.databind.ObjectMapper();
+        tools.jackson.databind.JsonNode node = om.readTree(
+                "{\"type\":\"REPLACES\"}");
+        RememberToolHandler.RelationParseResult result =
+                RememberToolHandler.parseRelation(node);
+        assertThat(result).isInstanceOf(RememberToolHandler.RelationParseResult.Invalid.class);
+    }
+
+    @Test
+    void parseRelation_missingTypeNode_returnsNone() {
+        tools.jackson.databind.ObjectMapper om = new tools.jackson.databind.ObjectMapper();
+        tools.jackson.databind.JsonNode node = om.readTree("{}");
+        RememberToolHandler.RelationParseResult result =
+                RememberToolHandler.parseRelation(node);
+        assertThat(result).isInstanceOf(RememberToolHandler.RelationParseResult.None.class);
+    }
+
+    @Test
+    void parseRelation_null_returnsNone() {
+        RememberToolHandler.RelationParseResult result =
+                RememberToolHandler.parseRelation(null);
+        assertThat(result).isInstanceOf(RememberToolHandler.RelationParseResult.None.class);
     }
 }
