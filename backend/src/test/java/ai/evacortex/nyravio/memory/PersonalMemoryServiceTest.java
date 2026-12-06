@@ -56,6 +56,7 @@ class PersonalMemoryServiceTest {
     private AdvisoryLockService advisoryLockService;
     private MemoryModuleConfigResolver configResolver;
     private ProjectAccessPolicy projectAccessPolicy;
+    private MemoryOperationPolicy operationPolicy;
     private MemoryOperationLedger operationLedger;
     private MemoryDeduplicationService deduplicationService;
     private MemoryVectorService vectorService;
@@ -69,11 +70,23 @@ class PersonalMemoryServiceTest {
         advisoryLockService = mock(AdvisoryLockService.class);
         configResolver = mock(MemoryModuleConfigResolver.class);
         projectAccessPolicy = mock(ProjectAccessPolicy.class);
+        operationPolicy = mock(MemoryOperationPolicy.class);
         operationLedger = mock(MemoryOperationLedger.class);
         deduplicationService = mock(MemoryDeduplicationService.class);
         vectorService = mock(MemoryVectorService.class);
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
+        // Default: all policy checks pass
+        when(operationPolicy.checkAutoExtraction(any(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkManualCreate(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkManualEdit(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkManualForget(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkImport(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         // Default mock for dedup query used by storeFactV2.
         when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 any(), any(), any(Pageable.class)))
@@ -81,15 +94,15 @@ class PersonalMemoryServiceTest {
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
-                operationLedger, deduplicationService, vectorService,
-                new ObjectMapper());
+                operationPolicy, operationLedger, deduplicationService,
+                vectorService, new ObjectMapper());
         when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryDeduplicationService.DedupDecision.StoreNew());
     }
 
     private static MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", "");
     }
 
@@ -904,7 +917,7 @@ class PersonalMemoryServiceTest {
     @Test
     void storeFactV2ReturnsQuotaExceededWhenAtConfigLimit() {
         MemoryModuleConfig limitedConfig = new MemoryModuleConfig(
-                true, true, true, 10, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 10, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", "");
         when(configResolver.resolve(TENANT)).thenReturn(limitedConfig);
         when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -1283,7 +1296,7 @@ class PersonalMemoryServiceTest {
         @Test
         void failClosedQuotaBlocksAllStoresForNegativeMax() {
             MemoryModuleConfig negativeConfig = new MemoryModuleConfig(
-                    true, true, true, -1, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                    MemoryModuleConfig.ConfigState.ACTIVE, true, true, -1, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                     "instruction", "opening", "");
             when(configResolver.resolve(TENANT)).thenReturn(negativeConfig);
 
@@ -1300,7 +1313,7 @@ class PersonalMemoryServiceTest {
         @Test
         void quotaAllowsZeroConfigExplicitly() {
             MemoryModuleConfig zeroConfig = new MemoryModuleConfig(
-                    true, true, true, 0, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                    MemoryModuleConfig.ConfigState.ACTIVE, true, true, 0, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                     "instruction", "opening", "");
             when(configResolver.resolve(TENANT)).thenReturn(zeroConfig);
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -1349,7 +1362,7 @@ class PersonalMemoryServiceTest {
         @Test
         void importStopsAcceptingFactsAtQuota() {
             MemoryModuleConfig smallConfig = new MemoryModuleConfig(
-                    true, true, true, 2, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                    MemoryModuleConfig.ConfigState.ACTIVE, true, true, 2, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                     "instruction", "opening", "");
             when(configResolver.resolve(TENANT)).thenReturn(smallConfig);
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -2489,6 +2502,153 @@ class PersonalMemoryServiceTest {
         assertThat(service.verifyActiveByIds(TENANT, USER, PROJECT_A, List.of("fact-id")))
                 .isEmpty();
         verify(repository, never()).findActiveVisibleByIds(any(), any(), any(), any());
+    }
+
+    // ── Domain boundary policy enforcement ──────────────────────────────
+
+    @Nested
+    class DomainPolicyEnforcement {
+
+        @Test
+        void storeFact_toolRemember_returnsPolicyDenied_whenModuleSuspended() {
+            when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is suspended due to configuration issue"));
+
+            MemoryOperationResult result = service.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            TENANT, USER, "fact", "general",
+                            "conv1", null, 0.9,
+                            OriginAuthor.ASSISTANT, null, null,
+                            List.of(), null, "msg-1", null));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            assertThat(((MemoryOperationResult.PolicyDenied) result).reason())
+                    .contains("suspended");
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void storeFact_userDirect_returnsPolicyDenied_whenModuleSuspended() {
+            when(operationPolicy.checkManualCreate(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is suspended due to configuration issue"));
+
+            MemoryOperationResult result = service.storeFact(
+                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void storeFact_userDirect_returnsPolicyDenied_whenModuleDisabled() {
+            when(operationPolicy.checkManualCreate(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            MemoryOperationResult result = service.storeFact(
+                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            assertThat(((MemoryOperationResult.PolicyDenied) result).reason())
+                    .contains("disabled");
+        }
+
+        @Test
+        void forgetByIdV2_returnsPolicyDenied_whenModuleDisabled() {
+            when(operationPolicy.checkManualForget(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void forgetByIdV2_allowedWhenModuleSuspended() {
+            // Manual forget is allowed in SUSPENDED state (user managing own data)
+            when(operationPolicy.checkManualForget(TENANT))
+                    .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+
+            UserFact fact = new UserFact(TENANT, USER, "some fact", "general", null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        }
+
+        @Test
+        void updateFactV2_returnsPolicyDenied_whenModuleDisabled() {
+            when(operationPolicy.checkManualEdit(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            MemoryOperationResult result = service.updateFactV2(
+                    TENANT, USER, "fact-1", "new content", "general",
+                    null, ActorType.USER);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void updateFactV2_allowedWhenModuleSuspended() {
+            // Manual edit is allowed in SUSPENDED state
+            when(operationPolicy.checkManualEdit(TENANT))
+                    .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+
+            UserFact fact = new UserFact(TENANT, USER, "old content", "general", null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.updateFactV2(
+                    TENANT, USER, "fact-1", "new content", "general",
+                    null, ActorType.USER);
+
+            assertThat(result).isNotInstanceOf(MemoryOperationResult.PolicyDenied.class);
+        }
+
+        @Test
+        void forgetByDescription_returnsPolicyDenied_whenModuleSuspended() {
+            when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is suspended due to configuration issue"));
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "some description");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void importFacts_returnsPolicyDenied_whenModuleSuspended() {
+            when(operationPolicy.checkImport(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is suspended due to configuration issue"));
+
+            MemoryImportRequest request = new MemoryImportRequest(
+                    2, TENANT, List.of(new MemoryImportEntry(
+                            null, "fact", "general", null, null,
+                            null, null, null, null, null, null, null,
+                            null, null, null, null)));
+
+            MemoryOperationResult.ImportResult result = service.importFacts(
+                    TENANT, USER, request);
+
+            assertThat(result.summary().imported()).isZero();
+            assertThat(result.summary().message()).contains("suspended");
+            verify(repository, never()).save(any());
+        }
     }
 
 }

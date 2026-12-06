@@ -41,9 +41,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class MemoryController {
 
     private final PersonalMemoryService memoryService;
+    private final MemoryOperationPolicy operationPolicy;
 
-    public MemoryController(PersonalMemoryService memoryService) {
+    public MemoryController(PersonalMemoryService memoryService,
+                            MemoryOperationPolicy operationPolicy) {
         this.memoryService = memoryService;
+        this.operationPolicy = operationPolicy;
     }
 
     @GetMapping("/facts")
@@ -55,6 +58,11 @@ public class MemoryController {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         Page<MemoryFactResponse> page = memoryService
                 .listFacts(claims.tenantId(), claims.subject(), search, category, pageable)
@@ -88,6 +96,8 @@ public class MemoryController {
                     ResponseEntity.unprocessableEntity().build();
             case MemoryOperationResult.Unauthorized ignored ->
                     ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             case MemoryOperationResult.InvalidInput ignored ->
                     ResponseEntity.badRequest().build();
             default -> ResponseEntity.badRequest().build();
@@ -119,6 +129,8 @@ public class MemoryController {
                     ResponseEntity.status(HttpStatus.CONFLICT).build();
             case MemoryOperationResult.NotFound ignored ->
                     ResponseEntity.notFound().build();
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             case MemoryOperationResult.InvalidInput ignored ->
                     ResponseEntity.badRequest().build();
             default -> ResponseEntity.notFound().build();
@@ -144,6 +156,8 @@ public class MemoryController {
                     ResponseEntity.status(HttpStatus.CONFLICT).build();
             case MemoryOperationResult.NotFound ignored ->
                     ResponseEntity.notFound().build();
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             default -> ResponseEntity.notFound().build();
         };
     }
@@ -156,6 +170,11 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkManualForget(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         int count = memoryService.batchForget(
                 claims.tenantId(), claims.subject(), factIds);
         return ResponseEntity.ok(Map.of("forgotten", count));
@@ -166,6 +185,11 @@ public class MemoryController {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         MemoryStatsResponse stats = memoryService.getStats(
                 claims.tenantId(), claims.subject());
@@ -179,6 +203,11 @@ public class MemoryController {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkExport(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         MemoryExportResponse export = memoryService.exportFacts(
                 claims.tenantId(), claims.subject());
@@ -206,6 +235,11 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         Page<FactCorrectionResponse> page = memoryService
                 .listCorrections(claims.tenantId(), claims.subject(), pageable)
                 .map(FactCorrectionResponse::from);
@@ -219,6 +253,11 @@ public class MemoryController {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyResult policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         List<FactCorrectionResponse> corrections = memoryService
                 .listCorrectionsForFact(claims.tenantId(), claims.subject(), factId)

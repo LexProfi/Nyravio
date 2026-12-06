@@ -333,7 +333,7 @@ class MemoryDeduplicationServiceTest {
 
     private MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.2, 1.5, 0.5,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, 10, 0.2, 1.5, 0.5,
                 120, 300, 300, 500,
                 true, null,
                 "Known facts about the current user:",

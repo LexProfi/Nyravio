@@ -14,8 +14,20 @@
  */
 package ai.evacortex.nyravio.memory;
 
+/**
+ * Resolved configuration for the personal memory module.
+ *
+ * <p>{@link ConfigState} distinguishes three operational states:
+ * <ul>
+ *   <li>{@code ACTIVE} — module is on, all operations follow per-field flags</li>
+ *   <li>{@code EXPLICITLY_DISABLED} — operator disabled the module; all operations denied</li>
+ *   <li>{@code SUSPENDED} — safety-critical config unreadable or malformed;
+ *       automatic operations denied, but users retain access to manage existing data
+ *       (edit, forget, list, view, export)</li>
+ * </ul>
+ */
 public record MemoryModuleConfig(
-        boolean enabled,
+        ConfigState configState,
         boolean autoInjectionEnabled,
         boolean toolExposureEnabled,
         int maxFactsPerUser,
@@ -31,4 +43,19 @@ public record MemoryModuleConfig(
         String memoryToolInstruction,
         String userProfileOpeningLine,
         String userProfileTrailingLine
-) {}
+) {
+
+    public enum ConfigState {
+        ACTIVE,
+        EXPLICITLY_DISABLED,
+        SUSPENDED
+    }
+
+    /**
+     * Backward-compatible convenience method. Returns true only when the module
+     * is fully active (not disabled, not suspended).
+     */
+    public boolean enabled() {
+        return configState == ConfigState.ACTIVE;
+    }
+}

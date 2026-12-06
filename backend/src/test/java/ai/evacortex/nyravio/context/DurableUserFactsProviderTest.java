@@ -77,7 +77,7 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenAutoInjectionDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(configWith(true, false));
+        when(configResolver.resolve(TENANT)).thenReturn(configWith(MemoryModuleConfig.ConfigState.ACTIVE, false));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -88,7 +88,7 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenModuleDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(configWith(false, true));
+        when(configResolver.resolve(TENANT)).thenReturn(configWith(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED, true));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -310,7 +310,7 @@ class DurableUserFactsProviderTest {
     void provideUsesConfigTopK() {
         int customTopK = 5;
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
-                true, true, true, 500, customTopK, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, customTopK, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", DEFAULT_OPENING, ""));
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK)))
@@ -325,7 +325,7 @@ class DurableUserFactsProviderTest {
     @Test
     void provideUsesConfigOpeningAndTrailingLines() {
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
-                true, true, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "Custom opening:", "End of facts."));
 
         UserFact fact = new UserFact(TENANT, USER, "fact A", "general", null, null, null);
@@ -353,13 +353,13 @@ class DurableUserFactsProviderTest {
 
     private static MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92, 120, 300, 300, 500,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92, 120, 300, 300, 500,
                 true, "instruction", DEFAULT_OPENING, "");
     }
 
-    private static MemoryModuleConfig configWith(boolean enabled, boolean autoInjection) {
+    private static MemoryModuleConfig configWith(MemoryModuleConfig.ConfigState configState, boolean autoInjection) {
         return new MemoryModuleConfig(
-                enabled, autoInjection, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92,
+                configState, autoInjection, true, 500, DEFAULT_TOP_K, 0.2, 1.5, 0.92,
                 120, 300, 300, 500, true, "instruction", DEFAULT_OPENING, "");
     }
 }

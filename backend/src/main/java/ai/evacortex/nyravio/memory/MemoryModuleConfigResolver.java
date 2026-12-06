@@ -29,7 +29,8 @@ public class MemoryModuleConfigResolver {
 
     static final String ADMIN_CONFIG_KEY = "personal-memory";
 
-    static final boolean DEFAULT_ENABLED = true;
+    static final MemoryModuleConfig.ConfigState DEFAULT_STATE =
+            MemoryModuleConfig.ConfigState.ACTIVE;
     static final boolean DEFAULT_AUTO_INJECTION_ENABLED = true;
     static final boolean DEFAULT_TOOL_EXPOSURE_ENABLED = true;
     static final int DEFAULT_MAX_FACTS_PER_USER = 500;
@@ -55,7 +56,7 @@ public class MemoryModuleConfigResolver {
     static final String DEFAULT_USER_PROFILE_TRAILING_LINE = "";
 
     private static final MemoryModuleConfig DEFAULTS = new MemoryModuleConfig(
-            DEFAULT_ENABLED,
+            DEFAULT_STATE,
             DEFAULT_AUTO_INJECTION_ENABLED,
             DEFAULT_TOOL_EXPOSURE_ENABLED,
             DEFAULT_MAX_FACTS_PER_USER,
@@ -73,7 +74,7 @@ public class MemoryModuleConfigResolver {
             DEFAULT_USER_PROFILE_TRAILING_LINE);
 
     static final MemoryModuleConfig SAFETY_CLOSED = new MemoryModuleConfig(
-            false,
+            MemoryModuleConfig.ConfigState.SUSPENDED,
             false,
             false,
             0,
@@ -199,8 +200,13 @@ public class MemoryModuleConfigResolver {
                 syncExportThreshold = DEFAULT_SYNC_EXPORT_THRESHOLD;
             }
 
+            boolean explicitlyEnabled = booleanField(node, "memoryModuleEnabled", true);
+            MemoryModuleConfig.ConfigState state = explicitlyEnabled
+                    ? MemoryModuleConfig.ConfigState.ACTIVE
+                    : MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED;
+
             return new MemoryModuleConfig(
-                    booleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
+                    state,
                     booleanField(node, "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED),
                     booleanField(node, "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED),
                     maxFacts,

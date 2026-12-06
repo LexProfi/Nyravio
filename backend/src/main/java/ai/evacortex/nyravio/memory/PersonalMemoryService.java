@@ -76,6 +76,7 @@ public class PersonalMemoryService {
     private final AdvisoryLockService advisoryLockService;
     private final MemoryModuleConfigResolver configResolver;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final MemoryOperationPolicy operationPolicy;
     private final MemoryOperationLedger operationLedger;
     private final MemoryDeduplicationService deduplicationService;
     private final MemoryVectorService vectorService;
@@ -87,6 +88,7 @@ public class PersonalMemoryService {
                                  AdvisoryLockService advisoryLockService,
                                  MemoryModuleConfigResolver configResolver,
                                  ProjectAccessPolicy projectAccessPolicy,
+                                 MemoryOperationPolicy operationPolicy,
                                  MemoryOperationLedger operationLedger,
                                  MemoryDeduplicationService deduplicationService,
                                  MemoryVectorService vectorService,
@@ -97,6 +99,7 @@ public class PersonalMemoryService {
         this.advisoryLockService = advisoryLockService;
         this.configResolver = configResolver;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.operationPolicy = operationPolicy;
         this.operationLedger = operationLedger;
         this.deduplicationService = deduplicationService;
         this.vectorService = vectorService;
@@ -106,6 +109,17 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command) {
         Objects.requireNonNull(command, "command");
+
+        MemoryOperationPolicy.PolicyResult policyResult = switch (command) {
+            case StoreFactCommand.ToolRemember tr ->
+                    operationPolicy.checkAutoExtraction(tr.tenantId(), tr.conversationId());
+            case StoreFactCommand.UserDirect ud ->
+                    operationPolicy.checkManualCreate(ud.tenantId());
+        };
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
         return storeFactV2(
                 command.tenantId(), command.userId(), command.content(),
                 command.category(), command.conversationId(), command.projectId(),
@@ -368,6 +382,14 @@ public class PersonalMemoryService {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
+        // Tool-initiated forget — requires at minimum an ACTIVE module.
+        // Conversation-level toggle is enforced by the calling tool handler.
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkAutoExtraction(tenantId, null);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
         if (projectId != null && !projectId.isBlank()
                 && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
             return new MemoryOperationResult.Unauthorized("no access to project");
@@ -479,6 +501,13 @@ public class PersonalMemoryService {
             throw new IllegalArgumentException(
                     "Forget actor must be USER or ASSISTANT, got: " + actor);
         }
+
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkManualForget(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
         if (actor == ActorType.ASSISTANT) {
             return new MemoryOperationResult.PolicyDenied(
                     "Forgetting by fact ID requires direct user authorization");
@@ -692,6 +721,12 @@ public class PersonalMemoryService {
                     "Update actor must be USER or ASSISTANT, got: " + actor);
         }
 
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkManualEdit(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
         if (found.isEmpty()) {
@@ -813,6 +848,16 @@ public class PersonalMemoryService {
                                                           MemoryImportRequest request) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
+
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkImport(tenantId);
+        if (!policyResult.allowed()) {
+            int totalInFile = request.facts() != null ? request.facts().size() : 0;
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    totalInFile, request.version(), 0, 0, 0, 0, 0, totalInFile,
+                    policyResult.reason()));
+        }
+
         int totalInFile = request.facts() != null ? request.facts().size() : 0;
         int fmtVersion = request.version();
 

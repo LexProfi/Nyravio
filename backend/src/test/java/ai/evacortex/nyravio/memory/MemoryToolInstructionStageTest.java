@@ -820,13 +820,13 @@ class MemoryToolInstructionStageTest {
 
     private MemoryModuleConfig enabledConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 INSTRUCTION, "opening", "");
     }
 
     private MemoryModuleConfig disabledConfig() {
         return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
+                MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED, true, true, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 INSTRUCTION, "opening", "");
     }
 }
