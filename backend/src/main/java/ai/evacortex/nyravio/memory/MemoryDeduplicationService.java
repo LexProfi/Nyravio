@@ -45,11 +45,14 @@ public class MemoryDeduplicationService {
 
     private final UserFactRepository factRepository;
     private final MemoryModuleConfigResolver configResolver;
+    private final MemoryVectorService vectorService;
 
     public MemoryDeduplicationService(UserFactRepository factRepository,
-                                       MemoryModuleConfigResolver configResolver) {
+                                       MemoryModuleConfigResolver configResolver,
+                                       MemoryVectorService vectorService) {
         this.factRepository = factRepository;
         this.configResolver = configResolver;
+        this.vectorService = vectorService;
     }
 
     public sealed interface DedupDecision {
@@ -262,24 +265,47 @@ public class MemoryDeduplicationService {
                 tenantId, userId, projectId, normalizedContent);
     }
 
-    /**
-     * Finds similarity candidates using keyword overlap as a heuristic
-     * fallback when the embedding adapter is not available.
-     */
     List<UserFact> findSimilarityCandidates(
             String tenantId, String userId, String projectId,
             String candidateContent) {
 
         double threshold = resolveThreshold(tenantId);
         List<UserFact> activeFacts = loadActiveFacts(tenantId, userId, projectId);
-        String[] candidateTokens = tokenize(candidateContent);
 
-        if (candidateTokens.length == 0) {
+        if (activeFacts.isEmpty()) {
             return List.of();
         }
 
+        if (vectorService != null && vectorService.isAvailable(tenantId)) {
+            try {
+                List<String> factIds = activeFacts.stream()
+                        .map(UserFact::getId).toList();
+                List<MemoryVectorService.ScoredFactId> scored =
+                        vectorService.findSimilar(
+                                tenantId, factIds, candidateContent,
+                                factIds.size());
+                if (!scored.isEmpty()) {
+                    Set<String> matchingIds = scored.stream()
+                            .filter(s -> s.similarity() >= threshold)
+                            .map(MemoryVectorService.ScoredFactId::factId)
+                            .collect(Collectors.toSet());
+                    return activeFacts.stream()
+                            .filter(f -> matchingIds.contains(f.getId()))
+                            .toList();
+                }
+            } catch (Exception e) {
+                log.debug("Vector similarity failed, falling back to "
+                        + "lexical: {}", e.getMessage());
+            }
+        }
+
+        String[] candidateTokens = tokenize(candidateContent);
+        if (candidateTokens.length == 0) {
+            return List.of();
+        }
         return activeFacts.stream()
-                .filter(f -> computeSimilarity(candidateTokens, f.getContent()) >= threshold)
+                .filter(f -> computeSimilarity(candidateTokens,
+                        f.getContent()) >= threshold)
                 .toList();
     }
 

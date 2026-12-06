@@ -21,6 +21,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.memory.MemoryDeduplicationService.DedupDecision;
+import ai.evacortex.nyravio.memory.MemoryVectorService.ScoredFactId;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,12 +39,13 @@ class MemoryDeduplicationServiceTest {
 
     @Mock private UserFactRepository factRepository;
     @Mock private MemoryModuleConfigResolver configResolver;
+    @Mock private MemoryVectorService vectorService;
 
     private MemoryDeduplicationService service;
 
     @BeforeEach
     void setUp() {
-        service = new MemoryDeduplicationService(factRepository, configResolver);
+        service = new MemoryDeduplicationService(factRepository, configResolver, vectorService);
         lenient().when(configResolver.resolve(any())).thenReturn(defaultConfig());
     }
 
@@ -297,6 +299,58 @@ class MemoryDeduplicationServiceTest {
                 null, relation, List.of());
 
         assertThat(decision).isInstanceOf(DedupDecision.StoreIndependent.class);
+    }
+
+    // ── Semantic candidate discovery ───────────────────────────────────
+
+    @Test
+    void vectorServiceAvailable_usesSemanticCandidates() {
+        UserFact f1 = fact("f10", "user prefers dark mode");
+        UserFact f2 = fact("f11", "user likes cats");
+        when(factRepository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                any(), any(), any(Pageable.class)))
+                .thenReturn(List.of(f1, f2));
+        when(vectorService.isAvailable(TENANT)).thenReturn(true);
+        when(vectorService.findSimilar(eq(TENANT), any(), eq("User prefers dark theme"), eq(2)))
+                .thenReturn(List.of(new ScoredFactId("f10", 0.95)));
+
+        List<UserFact> candidates = service.findSimilarityCandidates(
+                TENANT, USER, null, "User prefers dark theme");
+
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.getFirst().getId()).isEqualTo("f10");
+    }
+
+    @Test
+    void vectorServiceUnavailable_fallsBackToJaccard() {
+        UserFact f1 = fact("f12", "user prefers dark mode theme");
+        when(factRepository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                any(), any(), any(Pageable.class)))
+                .thenReturn(List.of(f1));
+        when(vectorService.isAvailable(TENANT)).thenReturn(false);
+
+        List<UserFact> candidates = service.findSimilarityCandidates(
+                TENANT, USER, null, "User prefers dark mode theme always");
+
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.getFirst().getId()).isEqualTo("f12");
+    }
+
+    @Test
+    void vectorServiceThrows_fallsBackToJaccard() {
+        UserFact f1 = fact("f13", "user prefers dark mode theme");
+        when(factRepository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                any(), any(), any(Pageable.class)))
+                .thenReturn(List.of(f1));
+        when(vectorService.isAvailable(TENANT)).thenReturn(true);
+        when(vectorService.findSimilar(eq(TENANT), any(), any(), eq(1)))
+                .thenThrow(new RuntimeException("embedding service down"));
+
+        List<UserFact> candidates = service.findSimilarityCandidates(
+                TENANT, USER, null, "User prefers dark mode theme always");
+
+        assertThat(candidates).hasSize(1);
+        assertThat(candidates.getFirst().getId()).isEqualTo("f13");
     }
 
     // ── Similarity computation ─────────────────────────────────────────
