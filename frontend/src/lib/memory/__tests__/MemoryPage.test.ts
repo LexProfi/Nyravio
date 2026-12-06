@@ -321,17 +321,17 @@ describe('Memory Page', () => {
 		);
 	});
 
-	it('shows source indicator on facts', async () => {
+	it('shows origin indicator on facts', async () => {
 		mockFacts = [
-			makeFact({ id: 'f1', content: 'AI fact', source: 'ai' }),
-			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual' })
+			makeFact({ id: 'f1', content: 'AI fact', source: 'ai', originAuthor: 'assistant' }),
+			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual', originAuthor: 'user' })
 		];
 		const Page = (await importPage()).default;
 		const { container } = render(Page);
-		const sources = container.querySelectorAll('.memory-card-source');
-		expect(sources.length).toBe(2);
-		expect(sources[0].textContent?.trim()).toBe('AI-extracted');
-		expect(sources[1].textContent?.trim()).toBe('User-authored');
+		const origins = container.querySelectorAll('.memory-card-origin');
+		expect(origins.length).toBe(2);
+		expect(origins[0].textContent?.trim()).toBe('Inferred by assistant');
+		expect(origins[1].textContent?.trim()).toBe('User-authored');
 	});
 
 	it('shows export and import buttons', async () => {

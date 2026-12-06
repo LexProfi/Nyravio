@@ -55,6 +55,18 @@
 			: 0
 	);
 
+	const adjustedWillImport = $derived.by(() => {
+		const p = serverPreview;
+		if (!p) return 0;
+		return p.willImport + (allowResurrection ? p.willSkipResurrection : 0);
+	});
+
+	const adjustedSkipResurrection = $derived.by(() => {
+		const p = serverPreview;
+		if (!p) return 0;
+		return allowResurrection ? 0 : p.willSkipResurrection;
+	});
+
 	onMount(() => {
 		memoryStore.loadFacts();
 		memoryStore.loadStats();
@@ -282,13 +294,6 @@
 		return cat.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
 	}
 
-	function sourceLabel(source: string): string {
-		if (source === 'manual') return 'User-authored';
-		if (source === 'user_corrected') return 'User-corrected';
-		if (source === 'import') return 'Imported';
-		return 'AI-extracted';
-	}
-
 	function originLabel(fact: MemoryFact): string {
 		const origin = fact.originAuthor;
 		if (origin === 'user') return 'User-authored';
@@ -311,12 +316,11 @@
 
 	async function handleForgetByScope() {
 		const scope = memoryStore.scopeFilter;
-		if (scope === 'ALL') return;
+		// PROJECT scope requires a specific projectId which this view doesn't provide
+		if (scope === 'ALL' || scope === 'PROJECT') return;
 		try {
-			// GLOBAL scope → no projectId (deletes all global facts)
-			// PROJECT scope → not currently actionable without specific project ID selection
-			const count = await memoryStore.forgetByScope(scope === 'GLOBAL' ? undefined : undefined);
-			toast.success(`Deleted ${count} facts in scope`);
+			const count = await memoryStore.forgetByScope(undefined);
+			toast.success(`Deleted ${count} global facts`);
 		} catch {
 			toast.error('Failed to delete facts by scope.');
 		}
@@ -586,15 +590,13 @@
 						<div class="memory-card-meta">
 							<span class="memory-card-category">{categoryLabel(fact.category)}</span>
 							<span
-								class="memory-card-source"
-								class:source-ai={fact.source === 'ai'}
-								class:source-manual={fact.source === 'manual'}
+								class="memory-card-origin"
+								class:source-ai={fact.originAuthor === 'assistant'}
+								class:source-manual={fact.originAuthor === 'user'}
 								class:source-edited={fact.source === 'user_corrected'}
-								class:source-import={fact.source === 'import'}
+								class:source-import={fact.originAuthor === 'unknown' && fact.source === 'import'}
+								title="Origin: {originLabel(fact)}"
 							>
-								{sourceLabel(fact.source)}
-							</span>
-							<span class="memory-card-origin" title="Origin: {originLabel(fact)}">
 								{originLabel(fact)}
 							</span>
 							<time class="memory-card-date" datetime={fact.createdAt}>
@@ -766,15 +768,15 @@
 						Server preview: {serverPreview.totalEntries} entries
 					</p>
 					<div class="import-preview-summary">
-						<span class="import-stat import-stat-ok">{serverPreview.willImport} will import</span>
+						<span class="import-stat import-stat-ok">{adjustedWillImport} will import</span>
 						{#if serverPreview.willSkipDuplicate}
 							<span class="import-stat import-stat-skip"
 								>{serverPreview.willSkipDuplicate} duplicates</span
 							>
 						{/if}
-						{#if serverPreview.willSkipResurrection}
+						{#if adjustedSkipResurrection}
 							<span class="import-stat import-stat-warn"
-								>{serverPreview.willSkipResurrection} previously forgotten</span
+								>{adjustedSkipResurrection} previously forgotten</span
 							>
 						{/if}
 						{#if serverPreview.willSkipProjectDenied}
@@ -1241,12 +1243,6 @@
 		border-radius: var(--radius-full);
 	}
 
-	.memory-card-source {
-		font-size: var(--font-size-xs);
-		padding: var(--space-0_5) var(--space-1_5);
-		border-radius: var(--radius-sm);
-	}
-
 	.source-ai {
 		color: var(--color-text-tertiary);
 		background: var(--color-surface-elevated);
@@ -1559,6 +1555,8 @@
 	.memory-card-origin {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
+		padding: var(--space-0_5) var(--space-1_5);
+		border-radius: var(--radius-sm);
 	}
 
 	.source-import {
