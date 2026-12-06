@@ -41,6 +41,9 @@ import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
 import ai.evacortex.nyravio.project.Project;
 import ai.evacortex.nyravio.project.ProjectRepository;
+import ai.evacortex.nyravio.tenant.Tenant;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import jakarta.persistence.EntityManager;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -78,12 +81,41 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private ThreadRepository threadRepository;
     @Autowired private ProjectRepository projectRepository;
     @Autowired private MemoryOperationLedger operationLedger;
+    @Autowired private TenantRepository tenantRepository;
+    @Autowired private EntityManager entityManager;
     @Autowired private TransactionTemplate transactionTemplate;
 
     private static final String USER = "baseline-user";
 
+    private void ensureUser(String tenantId, String userId) {
+        transactionTemplate.executeWithoutResult(status -> {
+            Long exists = (Long) entityManager
+                    .createNativeQuery("SELECT COUNT(*) FROM users WHERE id = :id")
+                    .setParameter("id", userId)
+                    .getSingleResult();
+            if (exists == 0) {
+                entityManager.createNativeQuery(
+                        "INSERT INTO users (id, tenant_id, email, display_name, password_hash, "
+                                + "role, enabled, mfa_enabled, failed_login_attempts, "
+                                + "lockout_level, security_epoch, created_at, updated_at) "
+                                + "VALUES (:id, :tenant, :email, :name, :pw, 'USER', true, "
+                                + "false, 0, 0, 0, NOW(), NOW())")
+                        .setParameter("id", userId)
+                        .setParameter("tenant", tenantId)
+                        .setParameter("email", userId + "@test.local")
+                        .setParameter("name", userId)
+                        .setParameter("pw", "$2a$04$dummy")
+                        .executeUpdate();
+            }
+        });
+    }
+
     private String uniqueTenant() {
-        return "abl-" + UUID.randomUUID().toString().substring(0, 8);
+        String tenantId = "abl-" + UUID.randomUUID().toString().substring(0, 8);
+        transactionTemplate.executeWithoutResult(status ->
+                tenantRepository.save(new Tenant(tenantId, "Test tenant " + tenantId)));
+        ensureUser(tenantId, USER);
+        return tenantId;
     }
 
     private MemoryOperationResult storeWithToolCall(
@@ -127,6 +159,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     }
 
     private Project createProject(String tenant, String ownerId) {
+        ensureUser(tenant, ownerId);
         return transactionTemplate.execute(status -> {
             Project p = new Project(tenant, ownerId, "Test project", "");
             projectRepository.save(p);
@@ -206,7 +239,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = uniqueTenant();
             String sharedToolCallId = "tc-" + UUID.randomUUID();
 
-            // Remember with tool call ID TC-1.
+            // Remember with tool call ID TC-1 (no sourceMessageId — tool call
+            // identity is derived solely from the tool call ID).
             MemoryOperationResult rememberResult = storeWithToolCall(
                     tenant, "User speaks French", null, sharedToolCallId);
             assertThat(rememberResult).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -372,12 +406,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 return thread.getId();
             });
             String messageId = transactionTemplate.execute(status -> {
-                ChatMessage msg = new ChatMessage(
-                        threadId, tenant, MessageRole.USER, "Tell me about cats", "text");
-                msg.setEdited(true);
-                msg.setEditCount(2);
-                messageRepository.save(msg);
-                return msg.getId();
+                String msgId = UUID.randomUUID().toString();
+                entityManager.createNativeQuery(
+                        "INSERT INTO chat_messages (id, thread_id, tenant_id, role, "
+                                + "content, content_type, edited, edit_count, created_at) "
+                                + "VALUES (:id, :tid, :ten, :role, :content, :ct, "
+                                + "true, 2, NOW())")
+                        .setParameter("id", msgId)
+                        .setParameter("tid", threadId)
+                        .setParameter("ten", tenant)
+                        .setParameter("role", "USER")
+                        .setParameter("content", "Tell me about cats")
+                        .setParameter("ct", "text")
+                        .executeUpdate();
+                return msgId;
             });
 
             // Try to store a fact referencing revision 1 of a message that is now at revision 2.
@@ -984,7 +1026,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         @Test
-        void repeatConfirmationAfterTokenConsumedReturnsExpired() {
+        void repeatConfirmationReturnsOriginalResult() {
             String tenant = uniqueTenant();
 
             // Preview.
@@ -1000,14 +1042,29 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult first = memoryService.confirmImport(
                     tenant, USER, preview.previewToken(), false);
             assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse firstSummary =
+                    ((MemoryOperationResult.ImportResult) first).summary();
 
-            // Second confirm with same token — token was consumed.
+            // Second confirm with same token — spec §3.5a: idempotent replay
+            // returns the original confirmed result (lost-response recovery).
             MemoryOperationResult second = memoryService.confirmImport(
                     tenant, USER, preview.previewToken(), false);
             assertThat(second)
-                    .as("Repeated confirmation after token consumption must "
-                            + "return ExpiredIdentity")
-                    .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
+                    .as("Repeated confirmation must return original result "
+                            + "(spec §3.5a idempotent replay, §3.14 import replay)")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse secondSummary =
+                    ((MemoryOperationResult.ImportResult) second).summary();
+            assertThat(secondSummary.imported())
+                    .as("Replay must return same import count as original")
+                    .isEqualTo(firstSummary.imported());
+
+            // DB: only 1 fact exists — no double import.
+            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, USER);
+            assertThat(active)
+                    .as("Idempotent replay must not create duplicate facts")
+                    .isEqualTo(1);
         }
 
         @Test
