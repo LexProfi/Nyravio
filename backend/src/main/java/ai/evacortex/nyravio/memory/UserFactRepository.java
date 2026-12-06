@@ -152,6 +152,17 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("userId") String userId,
             @Param("sourceMessageId") String sourceMessageId);
 
+    @Query("SELECT COUNT(f) > 0 FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.forgotten = true "
+            + "AND f.sourceMessageId = :sourceMessageId "
+            + "AND ((:projectId IS NULL AND f.projectId IS NULL) "
+            + "OR f.projectId = :projectId)")
+    boolean existsForgottenWithSourceMessageIdInScope(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("sourceMessageId") String sourceMessageId,
+            @Param("projectId") String projectId);
+
     @Modifying
     @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW(), "
             + "version = version + 1, forgotten_by = 'system' "

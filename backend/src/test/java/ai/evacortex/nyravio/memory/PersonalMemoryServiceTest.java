@@ -2362,8 +2362,8 @@ class PersonalMemoryServiceTest {
         void blocksParaphraseFromSameSourceMessage() {
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
-            when(repository.existsForgottenWithSourceMessageId(
-                    TENANT, USER, "msg-forgotten"))
+            when(repository.existsForgottenWithSourceMessageIdInScope(
+                    TENANT, USER, "msg-forgotten", null))
                     .thenReturn(true);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
@@ -2391,8 +2391,8 @@ class PersonalMemoryServiceTest {
         void allowsDifferentSourceMessageAfterForget() {
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
-            when(repository.existsForgottenWithSourceMessageId(
-                    TENANT, USER, "msg-new"))
+            when(repository.existsForgottenWithSourceMessageIdInScope(
+                    TENANT, USER, "msg-new", null))
                     .thenReturn(false);
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
@@ -2433,16 +2433,16 @@ class PersonalMemoryServiceTest {
                     null, null, null, null, List.of(), null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
-            verify(repository, never()).existsForgottenWithSourceMessageId(
-                    any(), any(), any());
+            verify(repository, never()).existsForgottenWithSourceMessageIdInScope(
+                    any(), any(), any(), any());
         }
 
         @Test
         void sourceResurrectionRecordsLedgerOutcome() {
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
-            when(repository.existsForgottenWithSourceMessageId(
-                    TENANT, USER, "msg-block"))
+            when(repository.existsForgottenWithSourceMessageIdInScope(
+                    TENANT, USER, "msg-block", null))
                     .thenReturn(true);
 
             var opId = new MemoryOperationLedger.OperationIdentity(

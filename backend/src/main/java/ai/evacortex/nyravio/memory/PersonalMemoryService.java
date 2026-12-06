@@ -203,8 +203,8 @@ public class PersonalMemoryService {
         }
 
         if (sourceMessageId != null
-                && repository.existsForgottenWithSourceMessageId(
-                        tenantId, userId, sourceMessageId)) {
+                && repository.existsForgottenWithSourceMessageIdInScope(
+                        tenantId, userId, sourceMessageId, projectId)) {
             if (opId != null) {
                 operationLedger.recordOutcome(opId, "RESURRECTION_BLOCKED", null);
             }
@@ -1495,34 +1495,11 @@ public class PersonalMemoryService {
 
     @Transactional
     public int batchForget(String tenantId, String userId, List<String> factIds) {
-        Objects.requireNonNull(tenantId, "tenantId");
-        Objects.requireNonNull(userId, "userId");
-        if (factIds == null || factIds.isEmpty()) {
-            return 0;
+        MemoryOperationResult result = batchForgetV2(tenantId, userId, factIds);
+        if (result instanceof MemoryOperationResult.BatchForgetResult r) {
+            return r.forgottenCount();
         }
-
-        List<UserFact> facts = repository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
-                factIds, tenantId, userId);
-        if (facts.isEmpty()) {
-            return 0;
-        }
-
-        for (UserFact fact : facts) {
-            fact.forget(ActorType.USER);
-        }
-        repository.saveAll(facts);
-
-        for (UserFact fact : facts) {
-            scheduleVectorRemoveAfterCommit(fact.getId());
-            auditService.record(
-                    AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN,
-                                    AuditResourceType.USER_FACT)
-                            .actorId(userId)
-                            .resourceId(fact.getId())
-                            .build());
-        }
-
-        return facts.size();
+        return 0;
     }
 
     /**
