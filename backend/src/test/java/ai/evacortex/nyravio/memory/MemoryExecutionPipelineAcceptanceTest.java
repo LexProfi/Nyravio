@@ -375,7 +375,7 @@ class MemoryExecutionPipelineAcceptanceTest {
         void needsClarificationBlocksSubsequentRetry() throws Exception {
             UserFact candidate1 = stubFact("fc1", "User likes dark mode");
             UserFact candidate2 = stubFact("fc2", "User likes dark theme");
-            when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any()))
+            when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any(), any()))
                     .thenReturn(new MemoryOperationResult.NeedsClarification(
                             List.of(candidate1, candidate2)));
 
@@ -406,7 +406,7 @@ class MemoryExecutionPipelineAcceptanceTest {
         @Test
         void differentExecutionIdNotBlocked() throws Exception {
             UserFact candidate = stubFact("fc3", "User likes Java");
-            when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any()))
+            when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any(), any()))
                     .thenReturn(new MemoryOperationResult.NeedsClarification(
                             List.of(candidate)));
 
@@ -419,7 +419,7 @@ class MemoryExecutionPipelineAcceptanceTest {
 
             handler.execute(call, ctx1).get();
 
-            when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any()))
+            when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any(), any()))
                     .thenReturn(new MemoryOperationResult.Forgotten(List.of(candidate), 1));
 
             ToolDispatchContext ctx2 = new ToolDispatchContext(
