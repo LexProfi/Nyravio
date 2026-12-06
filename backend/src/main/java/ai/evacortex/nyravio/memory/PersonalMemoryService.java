@@ -1186,6 +1186,7 @@ public class PersonalMemoryService {
             }
 
             repository.save(fact);
+            scheduleVectorIndexAfterCommit(fact);
             activeCount++;
             imported++;
         }
@@ -1429,6 +1430,7 @@ public class PersonalMemoryService {
                         fact.setMetadata(norm.metadata());
                     }
                     repository.save(fact);
+                    scheduleVectorIndexAfterCommit(fact);
                     imported++;
                 }
                 case "DUPLICATE" -> skippedDuplicate++;
