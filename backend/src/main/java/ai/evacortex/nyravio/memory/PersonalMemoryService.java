@@ -879,6 +879,77 @@ public class PersonalMemoryService {
         return new MemoryOperationResult.Stored(fact);
     }
 
+    /**
+     * Changes a fact's scope (global ↔ project). Increments version and sets
+     * lastModifiedBy to USER per spec §3.10.
+     */
+    @Transactional
+    public MemoryOperationResult changeScopeV2(
+            String tenantId, String userId, String factId,
+            String newProjectId, Long expectedVersion) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkManualEdit(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
+        Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
+                factId, tenantId, userId);
+        if (found.isEmpty()) {
+            return new MemoryOperationResult.NotFound();
+        }
+        UserFact fact = found.get();
+        if (fact.isForgotten()) {
+            return new MemoryOperationResult.AlreadyForgotten(factId);
+        }
+
+        if (expectedVersion != null && expectedVersion != fact.getVersion()) {
+            return new MemoryOperationResult.VersionConflict(fact);
+        }
+
+        String effectiveProjectId = (newProjectId != null && !newProjectId.isBlank())
+                ? newProjectId : null;
+
+        // No-op: already in the requested scope
+        String currentProjectId = fact.getProjectId();
+        if (Objects.equals(currentProjectId, effectiveProjectId)) {
+            return new MemoryOperationResult.ScopeChanged(fact);
+        }
+
+        // Verify access to target project
+        if (effectiveProjectId != null
+                && !projectAccessPolicy.canAccess(tenantId, userId, effectiveProjectId)) {
+            return new MemoryOperationResult.Unauthorized(
+                    "No access to target project");
+        }
+
+        fact.setProjectId(effectiveProjectId);
+        fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+
+        try {
+            repository.save(fact);
+        } catch (ObjectOptimisticLockingFailureException e) {
+            log.debug("Optimistic lock conflict on scope change: {}", factId);
+            UserFact current = repository.findByIdAndTenantIdAndUserId(
+                    factId, tenantId, userId).orElse(null);
+            return new MemoryOperationResult.VersionConflict(current);
+        }
+
+        scheduleVectorIndexAfterCommit(fact);
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.FACT_SCOPE_CHANGED,
+                                AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .resourceId(fact.getId())
+                        .build());
+
+        return new MemoryOperationResult.ScopeChanged(fact);
+    }
+
     private static final Sort EXPORT_ORDER =
             Sort.by("createdAt").ascending().and(Sort.by("id").ascending());
 

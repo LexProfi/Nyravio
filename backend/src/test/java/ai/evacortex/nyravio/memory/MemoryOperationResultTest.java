@@ -116,6 +116,8 @@ class MemoryOperationResultTest {
             case MemoryOperationResult.AlreadyForgotten r -> "already_forgotten";
             case MemoryOperationResult.ExpiredIdentity r -> "expired_identity";
             case MemoryOperationResult.SourceRevisionMismatch r -> "source_revision_mismatch";
+            case MemoryOperationResult.ScopeChanged r -> "scope_changed";
+            case MemoryOperationResult.BatchForgetResult r -> "batch_forget_result";
         };
         assertThat(label).isEqualTo("no_matches");
     }

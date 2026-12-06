@@ -3032,4 +3032,164 @@ class PersonalMemoryServiceTest {
         }
     }
 
+    // ── Scope change ────────────────────────────────────────────────────
+
+    @Nested
+    class ScopeChange {
+
+        @Test
+        void changeScopeGlobalToProject() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
+            var sc = (MemoryOperationResult.ScopeChanged) result;
+            assertThat(sc.updated().getProjectId()).isEqualTo(PROJECT_A);
+            assertThat(sc.updated().getLastModifiedBy()).isEqualTo("user");
+            verify(repository).save(fact);
+            verify(auditService).record(
+                    argThat(entry -> entry.getAction() == AuditAction.FACT_SCOPE_CHANGED));
+        }
+
+        @Test
+        void changeScopeProjectToGlobal() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, PROJECT_A, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), null, fact.getVersion());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
+            assertThat(((MemoryOperationResult.ScopeChanged) result).updated().getProjectId())
+                    .isNull();
+        }
+
+        @Test
+        void changeScopeProjectToProject() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, PROJECT_A, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_B, fact.getVersion());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
+            assertThat(((MemoryOperationResult.ScopeChanged) result).updated().getProjectId())
+                    .isEqualTo(PROJECT_B);
+        }
+
+        @Test
+        void changeScopeReturnsVersionConflictOnStaleLock() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_A,
+                    fact.getVersion() + 999L);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void changeScopeReturnsNotFoundWhenMissing() {
+            when(repository.findByIdAndTenantIdAndUserId("unknown", TENANT, USER))
+                    .thenReturn(Optional.empty());
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, "unknown", PROJECT_A, 0L);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.NotFound.class);
+        }
+
+        @Test
+        void changeScopeReturnsAlreadyForgottenOnDeletedFact() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            fact.setForgotten(true);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyForgotten.class);
+        }
+
+        @Test
+        void changeScopeReturnsUnauthorizedWhenNoProjectAccess() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(projectAccessPolicy.canAccess(TENANT, USER, PROJECT_A))
+                    .thenReturn(false);
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
+            verify(repository, never()).save(any());
+        }
+
+        @Test
+        void changeScopeReturnsPolicyDeniedWhenModuleDisabled() {
+            when(operationPolicy.checkManualEdit(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                            false, "Module disabled"));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, "any-id", PROJECT_A, 0L);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+        }
+
+        @Test
+        void changeScopeNoOpWhenScopeUnchanged() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, PROJECT_A, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
+            verify(repository, never()).save(any());
+            verify(auditService, never()).record(any());
+        }
+
+        @Test
+        void changeScopeCatchesOptimisticLockException() {
+            UserFact fact = new UserFact(TENANT, USER, "fact", "general",
+                    null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+            when(repository.save(any(UserFact.class)))
+                    .thenThrow(new ObjectOptimisticLockingFailureException(
+                            UserFact.class.getName(), fact.getId()));
+
+            MemoryOperationResult result = service.changeScopeV2(
+                    TENANT, USER, fact.getId(), PROJECT_A, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+        }
+    }
+
 }

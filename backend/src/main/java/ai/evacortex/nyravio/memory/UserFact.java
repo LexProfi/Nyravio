@@ -189,6 +189,10 @@ public class UserFact {
         return projectId;
     }
 
+    public void setProjectId(String projectId) {
+        this.projectId = projectId;
+    }
+
     public Double getConfidence() {
         return confidence;
     }

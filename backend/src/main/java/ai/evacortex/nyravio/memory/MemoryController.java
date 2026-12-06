@@ -26,6 +26,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -159,6 +160,35 @@ public class MemoryController {
             case MemoryOperationResult.PolicyDenied ignored ->
                     ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             default -> ResponseEntity.notFound().build();
+        };
+    }
+
+    @PatchMapping("/facts/{factId}/scope")
+    public ResponseEntity<MemoryFactResponse> changeScope(
+            @PathVariable String factId,
+            @Valid @RequestBody ChangeScopeRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationResult result = memoryService.changeScopeV2(
+                claims.tenantId(), claims.subject(), factId,
+                body.projectId(), body.expectedVersion());
+        return switch (result) {
+            case MemoryOperationResult.ScopeChanged s ->
+                    ResponseEntity.ok(MemoryFactResponse.from(s.updated()));
+            case MemoryOperationResult.VersionConflict vc ->
+                    ResponseEntity.status(HttpStatus.CONFLICT).build();
+            case MemoryOperationResult.NotFound ignored ->
+                    ResponseEntity.notFound().build();
+            case MemoryOperationResult.AlreadyForgotten ignored ->
+                    ResponseEntity.notFound().build();
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            case MemoryOperationResult.Unauthorized ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            default -> ResponseEntity.badRequest().build();
         };
     }
 

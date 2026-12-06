@@ -92,4 +92,11 @@ public sealed interface MemoryOperationResult {
     /** Source message was edited after extraction dispatch. */
     record SourceRevisionMismatch(int expected, int actual)
             implements MemoryOperationResult {}
+
+    /** Fact scope was changed (e.g. global → project or vice versa). */
+    record ScopeChanged(UserFact updated) implements MemoryOperationResult {}
+
+    /** Aggregated per-entry result for a bulk forget operation. */
+    record BatchForgetResult(java.util.Map<String, String> outcomes, int forgottenCount)
+            implements MemoryOperationResult {}
 }
