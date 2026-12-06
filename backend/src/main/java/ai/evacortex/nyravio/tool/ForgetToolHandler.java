@@ -115,7 +115,8 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                                 "Provide a description"));
             }
 
-            return handleForgetByDescription(call, context, descNode.asString());
+            return handleForgetByDescription(
+                    call, context, descNode.asString());
         } catch (Exception ex) {
             log.error("Failed to execute forget tool", ex);
             return CompletableFuture.completedFuture(
@@ -131,7 +132,8 @@ public class ForgetToolHandler implements BuiltInToolHandler {
         try {
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
                     context.tenantId(), context.userId(),
-                    context.projectId(), description);
+                    context.projectId(), description,
+                    call.toolCallId());
 
             return switch (result) {
                 case MemoryOperationResult.Forgotten f ->

@@ -252,31 +252,22 @@ public class PersonalMemoryService {
 
         return switch (dedupDecision) {
             case MemoryDeduplicationService.DedupDecision.NoOpDedup noop -> {
-                if (opId != null) {
-                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED", noop.existingFactId());
-                }
+                // No-op dedup: content already exists as a fact. This is a domain
+                // equivalence check, not a state change — do not record in ledger.
+                // Re-evaluation on replay produces the same result deterministically.
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         noop.existingFactId(), tenantId, userId);
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
             }
             case MemoryDeduplicationService.DedupDecision.NoOpEquivalence equiv -> {
-                if (opId != null) {
-                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED", equiv.existingFactId());
-                }
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         equiv.existingFactId(), tenantId, userId);
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
             }
             case MemoryDeduplicationService.DedupDecision.ConservativeSkip skip -> {
-                if (opId != null) {
-                    operationLedger.recordOutcome(opId, "CONSERVATIVE_SKIP", null);
-                }
                 yield new MemoryOperationResult.ConservativeSkip(skip.reason());
             }
             case MemoryDeduplicationService.DedupDecision.Reject rej -> {
-                if (opId != null) {
-                    operationLedger.recordOutcome(opId, "REJECTED", null);
-                }
                 yield new MemoryOperationResult.InvalidInput("relation", rej.reason());
             }
             case MemoryDeduplicationService.DedupDecision.Supersede sup -> {
@@ -430,6 +421,14 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByDescriptionV2(
             String tenantId, String userId,
             String projectId, String description) {
+        return forgetByDescriptionV2(tenantId, userId, projectId, description, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByDescriptionV2(
+            String tenantId, String userId,
+            String projectId, String description,
+            String toolCallId) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -439,6 +438,20 @@ public class PersonalMemoryService {
                 operationPolicy.checkAutoExtraction(tenantId, null);
         if (!policyResult.allowed()) {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
+        MemoryOperationLedger.OperationIdentity opId = null;
+        if (toolCallId != null && !toolCallId.isBlank()) {
+            opId = operationLedger.computeToolCallIdentity(tenantId, userId, toolCallId);
+            Optional<MemoryOperationLedger.PriorOutcome> prior =
+                    operationLedger.findPriorOutcome(opId);
+            if (prior.isPresent()) {
+                if (operationLedger.isExpired(prior.get())) {
+                    return new MemoryOperationResult.ExpiredIdentity(
+                            "Operation identity has expired");
+                }
+                return reconstructResult(prior.get(), tenantId, userId);
+            }
         }
 
         if (projectId != null && !projectId.isBlank()
@@ -466,6 +479,10 @@ public class PersonalMemoryService {
         fact.forget(ActorType.ASSISTANT);
         repository.save(fact);
         scheduleVectorRemoveAfterCommit(fact.getId());
+
+        if (opId != null) {
+            operationLedger.recordOutcome(opId, "FORGOTTEN", fact.getId());
+        }
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -1279,6 +1296,16 @@ public class PersonalMemoryService {
             }
             case "REJECTED" ->
                     new MemoryOperationResult.InvalidInput("relation", "previously rejected");
+            case "FORGOTTEN" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    if (fact.isPresent()) {
+                        yield new MemoryOperationResult.Forgotten(List.of(fact.get()), 1);
+                    }
+                }
+                yield new MemoryOperationResult.Forgotten(List.of(), 0);
+            }
             default ->
                     new MemoryOperationResult.AlreadyApplied(null);
         };

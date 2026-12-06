@@ -2483,7 +2483,8 @@ class PersonalMemoryServiceTest {
         assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         assertThat(((MemoryOperationResult.AlreadyApplied) result).existing())
                 .isSameAs(existing);
-        verify(operationLedger).recordOutcome(identity, "ALREADY_APPLIED", existing.getId());
+        // No-op dedup does not record in ledger — it does not change state
+        verify(operationLedger, never()).recordOutcome(any(), any(), any());
     }
 
 
@@ -2866,6 +2867,109 @@ class PersonalMemoryServiceTest {
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             var stored = (MemoryOperationResult.Stored) result;
             assertThat(stored.fact().getOriginAuthor()).isEqualTo("user");
+        }
+    }
+
+    @Nested
+    class ForgetIdempotency {
+
+        @Test
+        void forgetByDescriptionWithToolCallId_recordsInLedger() {
+            UserFact fact = new UserFact(TENANT, USER, "likes Java", "general", null, null, null);
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                    eq(TENANT), eq(USER), any()))
+                    .thenReturn(List.of(fact));
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-f", TENANT, USER, "REMEMBER", null,
+                    null, "", "TOOL_CALL", "call-forget-1");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "call-forget-1"))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.empty());
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "likes Java", "call-forget-1");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            verify(operationLedger).recordOutcome(opId, "FORGOTTEN", fact.getId());
+        }
+
+        @Test
+        void forgetByDescriptionReplay_returnsPriorResult() {
+            UserFact fact = new UserFact(TENANT, USER, "likes Java", "general", null, null, null);
+
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-f", TENANT, USER, "REMEMBER", null,
+                    null, "", "TOOL_CALL", "call-forget-1");
+            var prior = new MemoryOperationLedger.PriorOutcome(
+                    "FORGOTTEN", fact.getId(),
+                    java.time.Instant.now().minusSeconds(30),
+                    java.time.Instant.now().plusSeconds(270));
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "call-forget-1"))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId))
+                    .thenReturn(Optional.of(prior));
+            when(operationLedger.isExpired(prior)).thenReturn(false);
+            when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "likes Java", "call-forget-1");
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            verify(repository, never()).save(any());
+        }
+    }
+
+    @Nested
+    class DedupDoesNotRecordInLedger {
+
+        @Test
+        void noOpDedupDoesNotRecordInLedger() {
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-d", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
+            when(operationLedger.computeIdentity(any(), any(), any(), any(), any(), any()))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+
+            UserFact existing = new UserFact(TENANT, USER, "fact", "general", null, null, null);
+            when(repository.findByIdAndTenantIdAndUserId(existing.getId(), TENANT, USER))
+                    .thenReturn(Optional.of(existing));
+            when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
+                    .thenReturn(new MemoryDeduplicationService.DedupDecision.NoOpDedup(existing.getId()));
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "fact", "general",
+                    null, null, null, OriginAuthor.USER,
+                    ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-1", null, null, List.of(), null, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            verify(operationLedger, never()).recordOutcome(any(), any(), any());
+        }
+
+        @Test
+        void storeNewRecordsInLedger() {
+            var opId = new MemoryOperationLedger.OperationIdentity(
+                    "hash-s", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
+            when(operationLedger.computeIdentity(any(), any(), any(), any(), any(), any()))
+                    .thenReturn(opId);
+            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
+                    .thenReturn(new MemoryDeduplicationService.DedupDecision.StoreNew());
+
+            MemoryOperationResult result = service.storeFactV2(
+                    TENANT, USER, "new fact", "general",
+                    null, null, null, OriginAuthor.USER,
+                    ExtractionMethod.TOOL_EXTRACTION, null,
+                    "msg-1", null, null, List.of(), null, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+            verify(operationLedger).recordOutcome(eq(opId), eq("STORED"), any());
         }
     }
 
