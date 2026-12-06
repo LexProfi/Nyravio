@@ -3460,6 +3460,137 @@ class PersonalMemoryServiceTest {
         }
     }
 
+    // ── Import confirmation ────────────────────────────────────────────
+
+    @Nested
+    class ImportConfirmation {
+
+        private String setupPreviewAndGetToken() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "fact 1", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+            return preview.previewToken();
+        }
+
+        @Test
+        void confirmValidTokenImportsFacts() {
+            String token = setupPreviewAndGetToken();
+
+            MemoryOperationResult result = service.confirmImport(
+                    TENANT, USER, token, false);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ImportResult.class);
+            var ir = (MemoryOperationResult.ImportResult) result;
+            assertThat(ir.summary().imported()).isEqualTo(1);
+            verify(repository).save(any(UserFact.class));
+        }
+
+        @Test
+        void confirmExpiredTokenReturnsExpiredIdentity() {
+            MemoryOperationResult result = service.confirmImport(
+                    TENANT, USER, "nonexistent-token", false);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
+        }
+
+        @Test
+        void confirmRemovesTokenFromCache() {
+            String token = setupPreviewAndGetToken();
+
+            service.confirmImport(TENANT, USER, token, false);
+
+            assertThat(importPreviewCache.get(token)).isEmpty();
+        }
+
+        @Test
+        void confirmWithResurrectionOptInCreatesNewFact() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(TENANT, USER, null, "forgotten fact"))
+                    .thenReturn(true);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+            when(repository.save(any(UserFact.class)))
+                    .thenAnswer(inv -> inv.getArgument(0));
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "Forgotten fact", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+            assertThat(preview.willSkipResurrection()).isEqualTo(1);
+
+            MemoryOperationResult result = service.confirmImport(
+                    TENANT, USER, preview.previewToken(), true);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ImportResult.class);
+            assertThat(((MemoryOperationResult.ImportResult) result).summary().imported())
+                    .isEqualTo(1);
+        }
+
+        @Test
+        void confirmWithResurrectionOptOutSkips() {
+            when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
+                    .thenReturn(0L);
+            when(repository.existsActiveGlobalWithContent(eq(TENANT), eq(USER), any()))
+                    .thenReturn(false);
+            when(repository.existsForgottenWithContent(TENANT, USER, null, "forgotten fact"))
+                    .thenReturn(true);
+            when(correctionRepository.existsSupersededContentInScope(
+                    eq(TENANT), eq(USER), any(), any()))
+                    .thenReturn(false);
+
+            var request = new MemoryImportRequest(2, null, List.of(
+                    new MemoryImportEntry(null, "Forgotten fact", "general", null,
+                            null, null, null, null, null, null, null, null,
+                            null, null, null, null)
+            ));
+            ImportPreviewResponse preview = service.previewImport(TENANT, USER, request);
+
+            MemoryOperationResult result = service.confirmImport(
+                    TENANT, USER, preview.previewToken(), false);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.ImportResult.class);
+            var ir = (MemoryOperationResult.ImportResult) result;
+            assertThat(ir.summary().imported()).isZero();
+            assertThat(ir.summary().skippedResurrection()).isEqualTo(1);
+        }
+
+        @Test
+        void confirmReturnsPolicyDeniedWhenModuleDisabled() {
+            String token = setupPreviewAndGetToken();
+
+            when(operationPolicy.checkImport(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                            false, "Module disabled"));
+
+            MemoryOperationResult result = service.confirmImport(
+                    TENANT, USER, token, false);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+        }
+    }
+
     // ── List facts with scope/source filters ────────────────────────────
 
     @Nested

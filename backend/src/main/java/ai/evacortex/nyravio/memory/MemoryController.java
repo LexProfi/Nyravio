@@ -288,6 +288,29 @@ public class MemoryController {
         return ResponseEntity.ok(preview);
     }
 
+    @PostMapping("/import/confirm")
+    public ResponseEntity<MemoryImportResponse> confirmImport(
+            @Valid @RequestBody ImportConfirmRequest body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationResult result = memoryService.confirmImport(
+                claims.tenantId(), claims.subject(),
+                body.previewToken(), body.allowResurrection());
+        return switch (result) {
+            case MemoryOperationResult.ImportResult ir ->
+                    ResponseEntity.ok(ir.summary());
+            case MemoryOperationResult.ExpiredIdentity ignored ->
+                    ResponseEntity.status(HttpStatus.GONE).build();
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            default -> ResponseEntity.badRequest().build();
+        };
+    }
+
+    @Deprecated
     @PostMapping("/import")
     public ResponseEntity<MemoryImportResponse> importFacts(
             @RequestBody MemoryImportRequest body,

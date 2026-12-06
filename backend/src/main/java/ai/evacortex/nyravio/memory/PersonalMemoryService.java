@@ -1312,6 +1312,113 @@ public class PersonalMemoryService {
         }
     }
 
+    /**
+     * Confirm a previously previewed import. Re-evaluates all entries
+     * (identity/scope/policy re-evaluation per spec §3.14).
+     * If allowResurrection is true, resurrection-warned entries become new facts.
+     *
+     * @return ImportResult on success, or appropriate error variant
+     */
+    @Transactional
+    public MemoryOperationResult confirmImport(
+            String tenantId, String userId,
+            String previewToken, boolean allowResurrection) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkImport(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
+        Optional<ImportPreviewCache.CachedPreview> cached =
+                importPreviewCache.get(previewToken);
+        if (cached.isEmpty()) {
+            return new MemoryOperationResult.ExpiredIdentity(
+                    "Preview token expired or not found");
+        }
+
+        ImportPreviewCache.CachedPreview preview = cached.get();
+        MemoryImportRequest request = preview.request();
+        importPreviewCache.remove(previewToken);
+
+        if (request.facts() == null || request.facts().isEmpty()) {
+            return new MemoryOperationResult.ImportResult(buildImportSummary(
+                    0, request.version(), 0, 0, 0, 0, 0, 0,
+                    "No facts to import."));
+        }
+
+        int totalInFile = request.facts().size();
+        int fmtVersion = request.version();
+
+        advisoryLockService.acquireLock("memory_quota", tenantId, userId);
+        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
+                tenantId, userId);
+        int maxFacts = resolveMaxFacts(tenantId);
+        Set<String> batchSeen = new HashSet<>();
+
+        int imported = 0;
+        int skippedDuplicate = 0;
+        int skippedResurrection = 0;
+        int skippedProjectDenied = 0;
+        int skippedQuotaExceeded = 0;
+        int skippedValidation = 0;
+
+        for (MemoryImportEntry entry : request.facts()) {
+            String outcome = evaluateImportEntry(
+                    entry, tenantId, userId, batchSeen,
+                    activeCount + imported, maxFacts);
+
+            if ("RESURRECTION_WARNING".equals(outcome)) {
+                if (allowResurrection) {
+                    outcome = "WILL_IMPORT";
+                } else {
+                    skippedResurrection++;
+                    continue;
+                }
+            }
+
+            switch (outcome) {
+                case "WILL_IMPORT" -> {
+                    String projectId = entry.projectId() != null
+                            && !entry.projectId().isBlank() ? entry.projectId() : null;
+                    NormalizationResult norm = normalizeCategory(entry.category());
+                    UserFact fact = new UserFact(
+                            tenantId, userId, entry.content().strip(),
+                            norm.category(), null, projectId, null);
+                    fact.setOriginAuthor(OriginAuthor.UNKNOWN.toStorageValue());
+                    fact.setLastModifiedBy(ActorType.IMPORT.toStorageValue());
+                    fact.setExtractionMethod(ExtractionMethod.IMPORT.toStorageValue());
+                    fact.setSource(entry.source() != null ? entry.source() : "import");
+                    if (norm.metadata() != null) {
+                        fact.setMetadata(norm.metadata());
+                    }
+                    repository.save(fact);
+                    imported++;
+                }
+                case "DUPLICATE" -> skippedDuplicate++;
+                case "PROJECT_DENIED" -> skippedProjectDenied++;
+                case "QUOTA_EXCEEDED" -> skippedQuotaExceeded++;
+                default -> skippedValidation++;
+            }
+        }
+
+        int skipped = skippedDuplicate + skippedResurrection + skippedProjectDenied
+                + skippedQuotaExceeded + skippedValidation;
+
+        auditService.record(
+                AuditEntry.builder(tenantId, AuditAction.IMPORTED, AuditResourceType.USER_FACT)
+                        .actorId(userId)
+                        .build());
+
+        return new MemoryOperationResult.ImportResult(buildImportSummary(
+                totalInFile, fmtVersion, imported,
+                skippedDuplicate, skippedResurrection, skippedProjectDenied,
+                skippedQuotaExceeded, skippedValidation,
+                "Import complete: " + imported + " imported, " + skipped + " skipped."));
+    }
+
     ImportPreviewCache getImportPreviewCache() {
         return importPreviewCache;
     }
