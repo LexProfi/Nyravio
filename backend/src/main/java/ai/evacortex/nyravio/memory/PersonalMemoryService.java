@@ -417,7 +417,7 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByDescriptionV2(
             String tenantId, String userId,
             String projectId, String description) {
-        return forgetByDescriptionV2(tenantId, userId, projectId, description, null);
+        return forgetByDescriptionV2(tenantId, userId, projectId, description, null, null);
     }
 
     @Transactional
@@ -425,11 +425,19 @@ public class PersonalMemoryService {
             String tenantId, String userId,
             String projectId, String description,
             String toolCallId) {
+        return forgetByDescriptionV2(tenantId, userId, projectId, description, toolCallId, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByDescriptionV2(
+            String tenantId, String userId,
+            String projectId, String description,
+            String toolCallId, String conversationId) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
         MemoryOperationPolicy.PolicyResult policyResult =
-                operationPolicy.checkAutoExtraction(tenantId, null);
+                operationPolicy.checkAutoExtraction(tenantId, conversationId);
         if (!policyResult.allowed()) {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
