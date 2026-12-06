@@ -18,7 +18,13 @@
 	import { toast } from 'svelte-sonner';
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
 	import { KNOWN_CATEGORIES } from '#lib/memory/types.ts';
-	import type { MemoryFact, SortOption, MemoryExportEntry } from '#lib/memory/types.ts';
+	import type {
+		MemoryFact,
+		SortOption,
+		ScopeFilter,
+		MemoryExportEntry,
+		ImportPreviewResponse
+	} from '#lib/memory/types.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -39,6 +45,8 @@
 	let showImportDialog = $state(false);
 	let importFile: File | null = $state(null);
 	let importPreview: MemoryExportEntry[] | null = $state(null);
+	let serverPreview: ImportPreviewResponse | null = $state(null);
+	let allowResurrection = $state(false);
 	let isImporting = $state(false);
 	let isExporting = $state(false);
 
@@ -149,8 +157,8 @@
 
 	async function confirmBatchDelete() {
 		try {
-			const count = await memoryStore.batchDelete();
-			toast.success(`${count} fact${count === 1 ? '' : 's'} forgotten`);
+			const result = await memoryStore.batchDelete();
+			toast.success(`${result.forgotten} fact${result.forgotten === 1 ? '' : 's'} forgotten`);
 		} catch {
 			toast.error('Failed to forget selected facts');
 		}
@@ -184,6 +192,8 @@
 	function openImportDialog() {
 		importFile = null;
 		importPreview = null;
+		serverPreview = null;
+		allowResurrection = false;
 		showImportDialog = true;
 	}
 
@@ -193,11 +203,21 @@
 		if (!file) return;
 		importFile = file;
 		importPreview = null;
+		serverPreview = null;
+		allowResurrection = false;
 		try {
 			const text = await file.text();
 			const data = JSON.parse(text);
 			if (data.facts && Array.isArray(data.facts)) {
 				importPreview = data.facts.slice(0, 10);
+				// Request server-owned preview
+				isImporting = true;
+				const preview = await memoryStore.previewImport({
+					version: data.version ?? 1,
+					tenantId: data.tenantId,
+					facts: data.facts
+				});
+				serverPreview = preview;
 			} else {
 				toast.error('File does not contain a valid facts array');
 				importFile = null;
@@ -205,24 +225,19 @@
 		} catch {
 			toast.error('Invalid file format');
 			importFile = null;
+		} finally {
+			isImporting = false;
 		}
 	}
 
 	async function handleImport() {
-		if (!importFile) return;
+		if (!serverPreview?.previewToken) {
+			toast.error('No valid preview — please re-select the file');
+			return;
+		}
 		isImporting = true;
 		try {
-			const text = await importFile.text();
-			const data = JSON.parse(text);
-			if (!data.facts || !Array.isArray(data.facts)) {
-				toast.error('File does not contain a valid facts array');
-				return;
-			}
-			const result = await memoryStore.importMemories({
-				version: data.version ?? 1,
-				tenantId: data.tenantId,
-				facts: data.facts
-			});
+			const result = await memoryStore.confirmImport(serverPreview.previewToken, allowResurrection);
 			let msg = result.message;
 			if (result.skipped) {
 				const parts: string[] = [];
@@ -250,9 +265,63 @@
 	}
 
 	function sourceLabel(source: string): string {
-		if (source === 'manual') return 'Manual';
-		if (source === 'user_corrected') return 'Edited';
-		return 'AI';
+		if (source === 'manual') return 'User-authored';
+		if (source === 'user_corrected') return 'User-corrected';
+		if (source === 'import') return 'Imported';
+		return 'AI-extracted';
+	}
+
+	function originLabel(fact: MemoryFact): string {
+		const origin = fact.originAuthor;
+		if (origin === 'user') return 'User-authored';
+		if (origin === 'assistant') return 'Inferred by assistant';
+		if (origin === 'unknown' && fact.source === 'import') return 'Imported';
+		return 'Unknown';
+	}
+
+	function handleScopeFilterChange(e: Event) {
+		const value = (e.target as HTMLSelectElement).value as ScopeFilter;
+		memoryStore.setScope(value);
+		memoryStore.loadFacts(0);
+	}
+
+	function handleSourceTypeChange(e: Event) {
+		const value = (e.target as HTMLSelectElement).value;
+		memoryStore.setSourceType(value);
+		memoryStore.loadFacts(0);
+	}
+
+	async function handleBatchDeleteWithOutcomes() {
+		showBatchDeleteConfirm = false;
+		try {
+			const result = await memoryStore.batchDelete();
+			const parts: string[] = [];
+			let forgottenCount = 0;
+			let alreadyForgotten = 0;
+			let notFound = 0;
+			for (const outcome of Object.values(result.outcomes)) {
+				if (outcome === 'FORGOTTEN') forgottenCount++;
+				else if (outcome === 'ALREADY_FORGOTTEN') alreadyForgotten++;
+				else if (outcome === 'NOT_FOUND') notFound++;
+			}
+			parts.push(`${forgottenCount} deleted`);
+			if (alreadyForgotten) parts.push(`${alreadyForgotten} already deleted`);
+			if (notFound) parts.push(`${notFound} not found`);
+			toast.success(parts.join(', '));
+		} catch {
+			toast.error('Failed to delete selected facts.');
+		}
+	}
+
+	async function handleForgetByScope() {
+		const scope = memoryStore.scopeFilter;
+		const projectId = scope === 'PROJECT' ? undefined : undefined;
+		try {
+			const count = await memoryStore.forgetByScope(scope === 'GLOBAL' ? undefined : undefined);
+			toast.success(`Deleted ${count} facts in scope`);
+		} catch {
+			toast.error('Failed to delete facts by scope.');
+		}
 	}
 </script>
 
@@ -408,6 +477,28 @@
 
 		<select
 			class="memory-toolbar-select"
+			value={memoryStore.scopeFilter}
+			onchange={handleScopeFilterChange}
+		>
+			<option value="ALL">All scopes</option>
+			<option value="GLOBAL">Global only</option>
+			<option value="PROJECT">Project-scoped</option>
+		</select>
+
+		<select
+			class="memory-toolbar-select"
+			value={memoryStore.sourceTypeFilter}
+			onchange={handleSourceTypeChange}
+		>
+			<option value="">All sources</option>
+			<option value="ai">AI-extracted</option>
+			<option value="manual">User-authored</option>
+			<option value="user_corrected">User-corrected</option>
+			<option value="import">Imported</option>
+		</select>
+
+		<select
+			class="memory-toolbar-select"
 			value={memoryStore.sortOption}
 			onchange={handleSortChange}
 		>
@@ -423,7 +514,9 @@
 			<span class="memory-selection-count">{memoryStore.selectedIds.size} selected</span>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.selectAll()}>Select all</Button>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.clearSelection()}>Clear</Button>
-			<Button variant="destructive" size="sm" onclick={handleBatchDelete}>Forget selected</Button>
+			<Button variant="destructive" size="sm" onclick={handleBatchDeleteWithOutcomes}
+				>Forget selected</Button
+			>
 		</div>
 	{/if}
 
@@ -501,14 +594,20 @@
 								class:source-ai={fact.source === 'ai'}
 								class:source-manual={fact.source === 'manual'}
 								class:source-edited={fact.source === 'user_corrected'}
+								class:source-import={fact.source === 'import'}
 							>
 								{sourceLabel(fact.source)}
+							</span>
+							<span class="memory-card-origin" title="Origin: {originLabel(fact)}">
+								{originLabel(fact)}
 							</span>
 							<time class="memory-card-date" datetime={fact.createdAt}>
 								{formatTimestamp(fact.createdAt, displaySettingsStore.timestampFormat)}
 							</time>
 							{#if fact.projectId}
-								<span class="memory-card-scope">project</span>
+								<span class="memory-card-scope">project: {fact.projectId}</span>
+							{:else}
+								<span class="memory-card-scope">global</span>
 							{/if}
 							{#if fact.accessCount > 0}
 								<span class="memory-card-usage" title="{fact.accessCount} times accessed">
@@ -665,21 +764,70 @@
 					onchange={handleImportFileSelect}
 				/>
 			</div>
-			{#if importPreview}
+			{#if serverPreview}
 				<div class="import-preview">
 					<p class="import-preview-title">
-						Preview ({importPreview.length} of {importFile ? '...' : '0'} facts)
+						Server preview: {serverPreview.totalEntries} entries
 					</p>
+					<div class="import-preview-summary">
+						<span class="import-stat import-stat-ok">{serverPreview.willImport} will import</span>
+						{#if serverPreview.willSkipDuplicate}
+							<span class="import-stat import-stat-skip"
+								>{serverPreview.willSkipDuplicate} duplicates</span
+							>
+						{/if}
+						{#if serverPreview.willSkipResurrection}
+							<span class="import-stat import-stat-warn"
+								>{serverPreview.willSkipResurrection} previously forgotten</span
+							>
+						{/if}
+						{#if serverPreview.willSkipProjectDenied}
+							<span class="import-stat import-stat-skip"
+								>{serverPreview.willSkipProjectDenied} project denied</span
+							>
+						{/if}
+						{#if serverPreview.willSkipQuotaExceeded}
+							<span class="import-stat import-stat-skip"
+								>{serverPreview.willSkipQuotaExceeded} quota exceeded</span
+							>
+						{/if}
+						{#if serverPreview.willSkipValidation}
+							<span class="import-stat import-stat-skip"
+								>{serverPreview.willSkipValidation} validation errors</span
+							>
+						{/if}
+					</div>
+					{#if serverPreview.willSkipResurrection > 0}
+						<label class="import-resurrection-opt-in">
+							<input type="checkbox" bind:checked={allowResurrection} />
+							Re-import {serverPreview.willSkipResurrection} previously forgotten facts as new entries
+						</label>
+					{/if}
 					<div class="import-preview-list">
-						{#each importPreview as entry, i (i)}
+						{#each serverPreview.entries.slice(0, 10) as entry, i (i)}
 							<div class="import-preview-item">
 								<span class="import-preview-content"
-									>{entry.content.slice(0, 80)}{entry.content.length > 80 ? '...' : ''}</span
+									>{entry.content?.slice(0, 80)}{(entry.content?.length ?? 0) > 80
+										? '...'
+										: ''}</span
 								>
 								<span class="import-preview-category">{categoryLabel(entry.category)}</span>
+								<span
+									class="import-preview-outcome"
+									class:outcome-ok={entry.predictedOutcome === 'WILL_IMPORT'}
+									class:outcome-warn={entry.predictedOutcome === 'RESURRECTION_WARNING'}
+									class:outcome-skip={entry.predictedOutcome !== 'WILL_IMPORT' &&
+										entry.predictedOutcome !== 'RESURRECTION_WARNING'}
+								>
+									{entry.predictedOutcome.replace(/_/g, ' ').toLowerCase()}
+								</span>
 							</div>
 						{/each}
 					</div>
+				</div>
+			{:else if importPreview}
+				<div class="import-preview">
+					<p class="import-preview-title">Loading server preview…</p>
 				</div>
 			{/if}
 			<div class="form-actions">
@@ -690,10 +838,10 @@
 					variant="primary"
 					size="sm"
 					loading={isImporting}
-					disabled={!importFile || !importPreview}
+					disabled={!serverPreview?.previewToken}
 					onclick={handleImport}
 				>
-					Import
+					Confirm import
 				</Button>
 			</div>
 		</div>
@@ -1357,6 +1505,69 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		flex-shrink: 0;
+	}
+
+	.import-preview-summary {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+
+	.import-stat {
+		font-size: var(--font-size-xs);
+		padding: var(--space-0-5) var(--space-1-5);
+		border-radius: var(--radius-full);
+	}
+
+	.import-stat-ok {
+		background: var(--color-success-subtle);
+		color: var(--color-success);
+	}
+
+	.import-stat-skip {
+		background: var(--color-bg-tertiary);
+		color: var(--color-text-tertiary);
+	}
+
+	.import-stat-warn {
+		background: var(--color-warning-subtle);
+		color: var(--color-warning);
+	}
+
+	.import-resurrection-opt-in {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		cursor: pointer;
+	}
+
+	.import-preview-outcome {
+		font-size: var(--font-size-xs);
+		flex-shrink: 0;
+	}
+
+	.outcome-ok {
+		color: var(--color-success);
+	}
+
+	.outcome-warn {
+		color: var(--color-warning);
+	}
+
+	.outcome-skip {
+		color: var(--color-text-tertiary);
+	}
+
+	.memory-card-origin {
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+	}
+
+	.source-import {
+		background: var(--color-bg-tertiary);
+		color: var(--color-text-tertiary);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

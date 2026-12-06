@@ -94,6 +94,44 @@ export interface MemoryImportResponse {
 	message: string;
 }
 
+export interface ChangeScopeRequest {
+	projectId: string | null;
+	expectedVersion: number;
+}
+
+export interface BatchForgetResponse {
+	forgotten: number;
+	total: number;
+	outcomes: Record<string, string>;
+}
+
+export interface ImportPreviewEntry {
+	content: string | null;
+	category: string;
+	projectId: string | null;
+	predictedOutcome: string;
+}
+
+export interface ImportPreviewResponse {
+	previewToken: string | null;
+	totalEntries: number;
+	willImport: number;
+	willSkipDuplicate: number;
+	willSkipResurrection: number;
+	willSkipProjectDenied: number;
+	willSkipQuotaExceeded: number;
+	willSkipValidation: number;
+	entries: ImportPreviewEntry[];
+	expiresAt: string;
+}
+
+export interface ImportConfirmRequest {
+	previewToken: string;
+	allowResurrection: boolean;
+}
+
+export type ScopeFilter = 'ALL' | 'GLOBAL' | 'PROJECT';
+
 export type SortOption = 'createdAt,desc' | 'createdAt,asc' | 'updatedAt,desc' | 'content,asc';
 
 export const KNOWN_CATEGORIES = [

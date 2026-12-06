@@ -19,10 +19,15 @@ import type {
 	MemoryFact,
 	CreateMemoryFactRequest,
 	UpdateMemoryFactRequest,
+	ChangeScopeRequest,
 	MemoryStats,
 	MemoryExportResponse,
 	MemoryImportRequest,
-	MemoryImportResponse
+	MemoryImportResponse,
+	BatchForgetResponse,
+	ImportPreviewResponse,
+	ImportConfirmRequest,
+	ScopeFilter
 } from './types.ts';
 
 const BASE = '/api/memory';
@@ -32,6 +37,8 @@ export function listFacts(params: {
 	size?: number;
 	search?: string;
 	category?: string;
+	scope?: ScopeFilter;
+	sourceType?: string;
 	sort?: string;
 }): Promise<PageResponse<MemoryFact>> {
 	const query = new URLSearchParams();
@@ -39,6 +46,8 @@ export function listFacts(params: {
 	query.set('size', String(params.size ?? 20));
 	if (params.search) query.set('search', params.search);
 	if (params.category) query.set('category', params.category);
+	if (params.scope && params.scope !== 'ALL') query.set('scope', params.scope);
+	if (params.sourceType) query.set('sourceType', params.sourceType);
 	query.set('sort', params.sort ?? 'createdAt,desc');
 	return api.get<PageResponse<MemoryFact>>(`${BASE}/facts?${query.toString()}`);
 }
@@ -57,8 +66,8 @@ export function deleteFact(id: string, expectedVersion: number): Promise<void> {
 	);
 }
 
-export function batchForget(ids: string[]): Promise<{ forgotten: number }> {
-	return api.post<{ forgotten: number }>(`${BASE}/facts/batch-forget`, ids);
+export function batchForget(ids: string[]): Promise<BatchForgetResponse> {
+	return api.post<BatchForgetResponse>(`${BASE}/facts/batch-forget`, ids);
 }
 
 export function getStats(): Promise<MemoryStats> {
@@ -71,4 +80,21 @@ export function exportFacts(): Promise<MemoryExportResponse> {
 
 export function importFacts(req: MemoryImportRequest): Promise<MemoryImportResponse> {
 	return api.post<MemoryImportResponse>(`${BASE}/import`, req);
+}
+
+export function changeScope(factId: string, req: ChangeScopeRequest): Promise<MemoryFact> {
+	return api.patch<MemoryFact>(`${BASE}/facts/${encodeURIComponent(factId)}/scope`, req);
+}
+
+export function previewImport(req: MemoryImportRequest): Promise<ImportPreviewResponse> {
+	return api.post<ImportPreviewResponse>(`${BASE}/import/preview`, req);
+}
+
+export function confirmImport(req: ImportConfirmRequest): Promise<MemoryImportResponse> {
+	return api.post<MemoryImportResponse>(`${BASE}/import/confirm`, req);
+}
+
+export function forgetByScope(projectId?: string): Promise<{ forgotten: number }> {
+	const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+	return api.delete<{ forgotten: number }>(`${BASE}/facts/by-scope${query}`);
 }

@@ -21,9 +21,14 @@ import type {
 	CreateMemoryFactRequest,
 	UpdateMemoryFactRequest,
 	SortOption,
+	ScopeFilter,
 	MemoryExportResponse,
 	MemoryImportRequest,
-	MemoryImportResponse
+	MemoryImportResponse,
+	BatchForgetResponse,
+	ImportPreviewResponse,
+	ImportConfirmRequest,
+	ChangeScopeRequest
 } from './types.ts';
 import * as memoryApi from './api.ts';
 import { registerSessionStore } from '#lib/session/registry.ts';
@@ -39,6 +44,8 @@ let currentPage = $state(0);
 const pageSize = 20;
 let searchQuery = $state('');
 let categoryFilter = $state('');
+let scopeFilter: ScopeFilter = $state('ALL');
+let sourceTypeFilter = $state('');
 let sortOption: SortOption = $state('createdAt,desc');
 const selectedIds = new SvelteSet<string>();
 
@@ -56,6 +63,8 @@ async function loadFacts(page = 0) {
 			size: pageSize,
 			search: searchQuery || undefined,
 			category: categoryFilter || undefined,
+			scope: scopeFilter !== 'ALL' ? scopeFilter : undefined,
+			sourceType: sourceTypeFilter || undefined,
 			sort: sortOption
 		});
 		if (!guard.isValid() || gen !== generation) return;
@@ -132,20 +141,20 @@ async function deleteFact(id: string, expectedVersion: number): Promise<void> {
 	}
 }
 
-async function batchDelete(): Promise<number> {
-	if (selectedIds.size === 0) return 0;
+async function batchDelete(): Promise<BatchForgetResponse> {
+	if (selectedIds.size === 0) return { forgotten: 0, total: 0, outcomes: {} };
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
 		const ids = [...selectedIds];
 		const result = await memoryApi.batchForget(ids);
-		if (!guard.isValid()) return 0;
+		if (!guard.isValid()) return result;
 		for (const id of ids) {
 			selectedIds.delete(id);
 		}
 		await loadFacts(currentPage);
 		await loadStats();
-		return result.forgotten;
+		return result;
 	} catch {
 		throw new Error('Failed to delete selected facts.');
 	}
@@ -173,12 +182,82 @@ async function importMemories(req: MemoryImportRequest): Promise<MemoryImportRes
 	}
 }
 
+async function changeScope(
+	factId: string,
+	projectId: string | null,
+	expectedVersion: number
+): Promise<MemoryFact | null> {
+	const guard = authService.createSessionGuard();
+	generation++;
+	try {
+		const fact = await memoryApi.changeScope(factId, { projectId, expectedVersion });
+		if (!guard.isValid()) return null;
+		const idx = facts.findIndex((f) => f.id === factId);
+		if (idx !== -1) {
+			facts[idx] = fact;
+		}
+		return fact;
+	} catch {
+		throw new Error('Failed to change fact scope.');
+	}
+}
+
+async function previewImport(req: MemoryImportRequest): Promise<ImportPreviewResponse> {
+	try {
+		return await memoryApi.previewImport(req);
+	} catch {
+		throw new Error('Failed to preview import.');
+	}
+}
+
+async function confirmImport(
+	previewToken: string,
+	allowResurrection: boolean
+): Promise<MemoryImportResponse> {
+	const guard = authService.createSessionGuard();
+	generation++;
+	try {
+		const result = await memoryApi.confirmImport({
+			previewToken,
+			allowResurrection
+		});
+		if (!guard.isValid()) return result;
+		await loadFacts(0);
+		await loadStats();
+		return result;
+	} catch {
+		throw new Error('Failed to confirm import.');
+	}
+}
+
+async function forgetByScope(projectId?: string): Promise<number> {
+	const guard = authService.createSessionGuard();
+	generation++;
+	try {
+		const result = await memoryApi.forgetByScope(projectId);
+		if (!guard.isValid()) return 0;
+		await loadFacts(currentPage);
+		await loadStats();
+		return result.forgotten;
+	} catch {
+		throw new Error('Failed to delete facts by scope.');
+	}
+}
+
 function setSearch(query: string) {
 	searchQuery = query;
 }
 
 function setCategory(category: string) {
 	categoryFilter = category;
+}
+
+function setScope(scope: ScopeFilter) {
+	scopeFilter = scope;
+}
+
+function setSourceType(source: string) {
+	sourceTypeFilter = source;
 }
 
 function setSort(sort: SortOption) {
@@ -215,6 +294,8 @@ function clearOnLogout() {
 	currentPage = 0;
 	searchQuery = '';
 	categoryFilter = '';
+	scopeFilter = 'ALL';
+	sourceTypeFilter = '';
 	sortOption = 'createdAt,desc';
 	selectedIds.clear();
 }
@@ -255,6 +336,12 @@ export const memoryStore = {
 	get categoryFilter() {
 		return categoryFilter;
 	},
+	get scopeFilter() {
+		return scopeFilter;
+	},
+	get sourceTypeFilter() {
+		return sourceTypeFilter;
+	},
 	get sortOption() {
 		return sortOption;
 	},
@@ -272,8 +359,14 @@ export const memoryStore = {
 	batchDelete,
 	exportMemories,
 	importMemories,
+	changeScope,
+	previewImport,
+	confirmImport,
+	forgetByScope,
 	setSearch,
 	setCategory,
+	setScope,
+	setSourceType,
 	setSort,
 	toggleSelection,
 	selectAll,

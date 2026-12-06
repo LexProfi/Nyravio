@@ -307,16 +307,18 @@ describe('Memory Page', () => {
 		mockFacts = [makeFact({ id: 'f1', content: 'project-scoped fact', projectId: 'proj-123' })];
 		const Page = (await importPage()).default;
 		render(Page);
-		expect(screen.getByText('project')).toBeTruthy();
+		expect(screen.getByText('project: proj-123')).toBeTruthy();
 	});
 
-	it('has category and sort selects in toolbar', async () => {
+	it('has category, scope, source, and sort selects in toolbar', async () => {
 		const Page = (await importPage()).default;
 		const { container } = render(Page);
 		const selects = container.querySelectorAll('.memory-toolbar-select');
-		expect(selects.length).toBe(2);
+		expect(selects.length).toBe(4);
 		expect(selects[0].querySelector('option[value=""]')?.textContent).toBe('All categories');
-		expect(selects[1].querySelector('option[value="createdAt,desc"]')?.textContent).toBe(
+		expect(selects[1].querySelector('option[value="ALL"]')?.textContent).toBe('All scopes');
+		expect(selects[2].querySelector('option[value=""]')?.textContent).toBe('All sources');
+		expect(selects[3].querySelector('option[value="createdAt,desc"]')?.textContent).toBe(
 			'Newest first'
 		);
 	});
@@ -330,8 +332,8 @@ describe('Memory Page', () => {
 		const { container } = render(Page);
 		const sources = container.querySelectorAll('.memory-card-source');
 		expect(sources.length).toBe(2);
-		expect(sources[0].textContent?.trim()).toBe('AI');
-		expect(sources[1].textContent?.trim()).toBe('Manual');
+		expect(sources[0].textContent?.trim()).toBe('AI-extracted');
+		expect(sources[1].textContent?.trim()).toBe('User-authored');
 	});
 
 	it('shows export and import buttons', async () => {
