@@ -83,7 +83,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
         MemoryOperationPolicy.PolicyResult policy =
-                operationPolicy.checkToolOperation(
+                operationPolicy.checkAutoExtraction(
                         context.tenantId(), context.conversationId());
         if (!policy.allowed()) {
             return CompletableFuture.completedFuture(

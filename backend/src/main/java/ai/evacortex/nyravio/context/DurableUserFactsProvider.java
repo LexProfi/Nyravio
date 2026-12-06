@@ -63,6 +63,10 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("auto-injection disabled");
         }
 
+        if (budgetTokens <= 0) {
+            return emptyBlock("no context budget");
+        }
+
         MemoryModuleConfig config = configResolver.resolve(context.tenantId());
 
         List<UserFact> facts = memoryService.retrieveForContext(
@@ -81,10 +85,6 @@ public class DurableUserFactsProvider implements ContentProvider {
         }
 
         int factsSelected = facts.size();
-
-        if (budgetTokens <= 0) {
-            return emptyBlock("no context budget");
-        }
 
         facts = selectWholeFactBudget(facts, config, budgetTokens);
         if (facts.isEmpty()) {

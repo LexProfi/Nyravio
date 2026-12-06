@@ -62,9 +62,9 @@ class MemoryToolInstructionStageTest {
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
         when(configResolver.resolve(TENANT)).thenReturn(enabledConfig());
-        when(operationPolicy.checkRecallPermission(any()))
+        when(operationPolicy.checkAutoRecall(any(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
-        when(operationPolicy.checkToolOperation(any(), any()))
+        when(operationPolicy.checkAutoExtraction(any(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
     }
 
@@ -123,7 +123,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void stripsMemoryToolsWhenPolicyDenies() {
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "Memory management is currently disabled"));
 
@@ -140,7 +140,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void stripsMemoryToolsWhenPolicyDeniesPerConversation() {
         String chatId = "thread-123";
-        when(operationPolicy.checkToolOperation(TENANT, chatId))
+        when(operationPolicy.checkAutoExtraction(TENANT, chatId))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "Memory extraction is disabled for this conversation"));
 
@@ -173,7 +173,7 @@ class MemoryToolInstructionStageTest {
 
         stage.preDispatch(request, route);
 
-        verify(operationPolicy).checkToolOperation(TENANT, chatId);
+        verify(operationPolicy).checkAutoExtraction(TENANT, chatId);
     }
 
     @Test
@@ -182,7 +182,7 @@ class MemoryToolInstructionStageTest {
 
         stage.preDispatch(request, route);
 
-        verify(operationPolicy).checkToolOperation(eq(TENANT), any());
+        verify(operationPolicy).checkAutoExtraction(eq(TENANT), any());
     }
 
     @Test
@@ -349,9 +349,9 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatch_configDisabled_stripsMemoryTools() {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
-        when(operationPolicy.checkRecallPermission(TENANT))
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
 
         UserFact fact = stubFact("f1", "User likes Java");
@@ -574,9 +574,9 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void recallOnToolsOff_forgottenFactRemovedFromPayload() {
-        when(operationPolicy.checkRecallPermission(TENANT))
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "extraction disabled"));
 
@@ -596,9 +596,9 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void recallOnToolsOff_activeFactRetainedToolsStripped() {
-        when(operationPolicy.checkRecallPermission(TENANT))
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "extraction disabled"));
 
@@ -621,9 +621,9 @@ class MemoryToolInstructionStageTest {
     void recallOnToolsOff_preservesRecallBlockStripsTools() {
         MemoryModuleConfig config = enabledConfig();
         when(configResolver.resolve(TENANT)).thenReturn(config);
-        when(operationPolicy.checkRecallPermission(TENANT))
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "extraction disabled"));
 
@@ -646,10 +646,10 @@ class MemoryToolInstructionStageTest {
     void recallOffToolsOn_removesRecallBlockKeepsTools() {
         MemoryModuleConfig config = enabledConfig();
         when(configResolver.resolve(TENANT)).thenReturn(config);
-        when(operationPolicy.checkRecallPermission(TENANT))
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "auto-injection disabled"));
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
 
         UserFact fact = stubFact("f1", "Likes Java");
@@ -667,9 +667,9 @@ class MemoryToolInstructionStageTest {
     void bothRecallAndToolsOff_removesEverything() {
         MemoryModuleConfig config = enabledConfig();
         when(configResolver.resolve(TENANT)).thenReturn(config);
-        when(operationPolicy.checkRecallPermission(TENANT))
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
-        when(operationPolicy.checkToolOperation(eq(TENANT), any()))
+        when(operationPolicy.checkAutoExtraction(eq(TENANT), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(false, "disabled"));
 
         UserFact fact = stubFact("f1", "Likes Java");

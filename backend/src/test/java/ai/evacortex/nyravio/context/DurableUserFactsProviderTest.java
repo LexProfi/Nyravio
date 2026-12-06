@@ -116,6 +116,15 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
+    void provideReturnsEmptyWithZeroBudgetBeforeRetrieval() {
+        ContentBlock block = provider.provide(globalContext(), 0);
+
+        assertThat(block.included()).isFalse();
+        assertThat(block.degradationReason()).isEqualTo("no context budget");
+        verify(memoryService, never()).retrieveForContext(any(), any(), any(), any(), eq(DEFAULT_TOP_K));
+    }
+
+    @Test
     void provideReturnsEmptyWhenNoFactsStored() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),

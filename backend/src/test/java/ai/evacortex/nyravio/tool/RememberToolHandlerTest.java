@@ -55,7 +55,7 @@ class RememberToolHandlerTest {
         memoryService = mock(PersonalMemoryService.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
         groundingService = mock(MemoryGroundingService.class);
-        when(operationPolicy.checkToolOperation("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         when(groundingService.verifySource(any(), any(), any(), any(), any()))
                 .thenReturn(GroundingResult.SKIPPED);
@@ -219,7 +219,7 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenPolicyDenies() {
-        when(operationPolicy.checkToolOperation("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "Memory storage is currently disabled"));
 
@@ -237,7 +237,7 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenConversationExtractionDisabled() {
-        when(operationPolicy.checkToolOperation("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "Memory extraction is disabled for this conversation"));
 

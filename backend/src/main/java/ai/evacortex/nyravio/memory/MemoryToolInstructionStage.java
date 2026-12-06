@@ -78,7 +78,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
                 ? request.auxiliaryFields().get("chat_id") : null;
 
         MemoryOperationPolicy.PolicyResult policy =
-                operationPolicy.checkToolOperation(route.tenantId(), chatId);
+                operationPolicy.checkAutoExtraction(route.tenantId(), chatId);
 
         if (!policy.allowed()) {
             return stripMemoryTools(request);
@@ -150,15 +150,16 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return removeUnverifiedMemory(request);
         }
 
+        String chatId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("chat_id") : null;
+
         MemoryModuleConfig config = configResolver.resolve(route.tenantId());
 
         MemoryOperationPolicy.PolicyResult recallPolicy =
-                operationPolicy.checkRecallPermission(route.tenantId());
+                operationPolicy.checkAutoRecall(route.tenantId(), chatId);
 
-        String chatId = request.auxiliaryFields() != null
-                ? request.auxiliaryFields().get("chat_id") : null;
         MemoryOperationPolicy.PolicyResult toolPolicy =
-                operationPolicy.checkToolOperation(route.tenantId(), chatId);
+                operationPolicy.checkAutoExtraction(route.tenantId(), chatId);
 
         boolean recallAllowed = recallPolicy.allowed();
         boolean toolsAllowed = toolPolicy.allowed();

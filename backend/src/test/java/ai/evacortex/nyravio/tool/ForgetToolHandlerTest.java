@@ -55,7 +55,7 @@ class ForgetToolHandlerTest {
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
-        when(operationPolicy.checkToolOperation("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         handler = new ForgetToolHandler(
                 memoryService, operationPolicy, new ObjectMapper());
@@ -228,7 +228,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenPolicyDenies() {
-        when(operationPolicy.checkToolOperation("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "Memory management is currently disabled"));
 
@@ -334,7 +334,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenConversationExtractionDisabled() {
-        when(operationPolicy.checkToolOperation("tenant", "conv"))
+        when(operationPolicy.checkAutoExtraction("tenant", "conv"))
                 .thenReturn(new MemoryOperationPolicy.PolicyResult(
                         false, "Memory extraction is disabled for this conversation"));
 
