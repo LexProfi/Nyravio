@@ -81,7 +81,6 @@ class PersonalMemoryServiceTest {
         vectorService = mock(MemoryVectorService.class);
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
-        // Default: all policy checks pass
         when(operationPolicy.checkAutoExtraction(any(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         when(operationPolicy.checkManualCreate(any()))
@@ -92,7 +91,12 @@ class PersonalMemoryServiceTest {
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         when(operationPolicy.checkImport(any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
-        // Default mock for dedup query used by storeFactV2.
+        when(operationPolicy.checkAutoRecall(any(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkListView(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationPolicy.checkExport(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 any(), any(), any(Pageable.class)))
                 .thenReturn(Page.empty());
@@ -2483,7 +2487,6 @@ class PersonalMemoryServiceTest {
         assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         assertThat(((MemoryOperationResult.AlreadyApplied) result).existing())
                 .isSameAs(existing);
-        // No-op dedup does not record in ledger — it does not change state
         verify(operationLedger, never()).recordOutcome(any(), any(), any());
     }
 
@@ -2509,8 +2512,6 @@ class PersonalMemoryServiceTest {
                 .isEmpty();
         verify(repository, never()).findActiveVisibleByIds(any(), any(), any(), any());
     }
-
-    // ── Domain boundary policy enforcement ──────────────────────────────
 
     @Nested
     class DomainPolicyEnforcement {
@@ -2576,7 +2577,6 @@ class PersonalMemoryServiceTest {
 
         @Test
         void forgetByIdV2_allowedWhenModuleSuspended() {
-            // Manual forget is allowed in SUSPENDED state (user managing own data)
             when(operationPolicy.checkManualForget(TENANT))
                     .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
 
@@ -2607,7 +2607,6 @@ class PersonalMemoryServiceTest {
 
         @Test
         void updateFactV2_allowedWhenModuleSuspended() {
-            // Manual edit is allowed in SUSPENDED state
             when(operationPolicy.checkManualEdit(TENANT))
                     .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
 
@@ -2919,6 +2918,66 @@ class PersonalMemoryServiceTest {
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             verify(repository, never()).save(any());
+        }
+    }
+
+    @Nested
+    class ReadOnlyPolicyEnforcement {
+
+        @Test
+        void retrieveForContextReturnsEmptyWhenPolicyDenied() {
+            when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            List<UserFact> result = service.retrieveForContext(
+                    TENANT, USER, null, "query", 10);
+
+            assertThat(result).isEmpty();
+            verify(repository, never()).findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class));
+        }
+
+        @Test
+        void listFactsReturnsEmptyWhenPolicyDenied() {
+            when(operationPolicy.checkListView(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            Page<UserFact> result = service.listFacts(
+                    TENANT, USER, null, null, Pageable.unpaged());
+
+            assertThat(result).isEmpty();
+            verify(repository, never()).findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class));
+        }
+
+        @Test
+        void getStatsReturnsZerosWhenPolicyDenied() {
+            when(operationPolicy.checkListView(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            MemoryStatsResponse result = service.getStats(TENANT, USER);
+
+            assertThat(result.totalFacts()).isZero();
+            assertThat(result.maxFacts()).isZero();
+            assertThat(result.categoryCounts()).isEmpty();
+            verify(repository, never()).countByTenantIdAndUserIdAndForgottenFalse(any(), any());
+        }
+
+        @Test
+        void exportFactsReturnsEmptyWhenPolicyDenied() {
+            when(operationPolicy.checkExport(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                            "Memory module is disabled"));
+
+            MemoryExportResponse result = service.exportFacts(TENANT, USER);
+
+            assertThat(result.totalFacts()).isZero();
+            assertThat(result.facts()).isEmpty();
+            verify(repository, never()).findAllByTenantIdAndUserIdAndForgottenFalse(
+                    any(), any(), any(Pageable.class));
         }
     }
 

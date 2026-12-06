@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.ArrayList;
@@ -33,13 +34,16 @@ public class DurableUserFactsProvider implements ContentProvider {
     private final PersonalMemoryService memoryService;
     private final MemoryModuleConfigResolver configResolver;
     private final MemoryConflictResolver conflictResolver;
+    private final MemoryOperationPolicy operationPolicy;
 
     public DurableUserFactsProvider(PersonalMemoryService memoryService,
                                     MemoryModuleConfigResolver configResolver,
-                                    MemoryConflictResolver conflictResolver) {
+                                    MemoryConflictResolver conflictResolver,
+                                    MemoryOperationPolicy operationPolicy) {
         this.memoryService = memoryService;
         this.configResolver = configResolver;
         this.conflictResolver = conflictResolver;
+        this.operationPolicy = operationPolicy;
     }
 
     @Override
@@ -53,10 +57,13 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("no user context");
         }
 
-        MemoryModuleConfig config = configResolver.resolve(context.tenantId());
-        if (!config.enabled() || !config.autoInjectionEnabled()) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkAutoRecall(context.tenantId(), context.chatId());
+        if (!policyResult.allowed()) {
             return emptyBlock("auto-injection disabled");
         }
+
+        MemoryModuleConfig config = configResolver.resolve(context.tenantId());
 
         List<UserFact> facts = memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),

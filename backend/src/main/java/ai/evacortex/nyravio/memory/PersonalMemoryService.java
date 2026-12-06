@@ -205,9 +205,6 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.ResurrectionBlocked(null);
         }
 
-        // Source actuality and structural provenance check.
-        // Re-reads the source message within the write transaction to detect
-        // edits that occurred between grounding (read-only) and persist.
         if (sourceMessageId != null && sourceMessageRevision != null) {
             Optional<ChatMessage> sourceOpt =
                     messageRepository.findByIdAndTenantId(sourceMessageId, tenantId);
@@ -220,7 +217,6 @@ public class PersonalMemoryService {
                 return new MemoryOperationResult.SourceRevisionMismatch(
                         sourceMessageRevision, source.getEditCount());
             }
-            // Structural provenance: assistant-authored source → ASSISTANT origin
             if (source.getRole() == MessageRole.ASSISTANT
                     && originAuthor == OriginAuthor.USER) {
                 originAuthor = OriginAuthor.ASSISTANT;
@@ -233,9 +229,6 @@ public class PersonalMemoryService {
                         projectId, relation,
                         dispatchedFactIds != null ? dispatchedFactIds : List.of());
 
-        // Quota check: only enforce for decisions that add a net-new fact.
-        // NoOpDedup, NoOpEquivalence, ConservativeSkip, Reject are quota-neutral.
-        // Supersede replaces one fact (forget + store), so net-zero.
         boolean requiresQuota = dedupDecision instanceof
                 MemoryDeduplicationService.DedupDecision.StoreNew
                 || dedupDecision instanceof
@@ -252,9 +245,6 @@ public class PersonalMemoryService {
 
         return switch (dedupDecision) {
             case MemoryDeduplicationService.DedupDecision.NoOpDedup noop -> {
-                // No-op dedup: content already exists as a fact. This is a domain
-                // equivalence check, not a state change — do not record in ledger.
-                // Re-evaluation on replay produces the same result deterministically.
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         noop.existingFactId(), tenantId, userId);
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
@@ -432,8 +422,6 @@ public class PersonalMemoryService {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
-        // Tool-initiated forget — requires at minimum an ACTIVE module.
-        // Conversation-level toggle is enforced by the calling tool handler.
         MemoryOperationPolicy.PolicyResult policyResult =
                 operationPolicy.checkAutoExtraction(tenantId, null);
         if (!policyResult.allowed()) {
@@ -621,6 +609,12 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public List<UserFact> retrieveForContext(String tenantId, String userId,
                                              String projectId, String query, int topK) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkAutoRecall(tenantId, null);
+        if (!policyResult.allowed()) {
+            return List.of();
+        }
+
         List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
 
         if (activeFacts.isEmpty()) {
@@ -635,7 +629,6 @@ public class PersonalMemoryService {
         double minScore = config.minRelevanceScore();
         double strongThreshold = minScore * config.fringeRelevanceMultiplier();
 
-        // Try vector-based retrieval first
         if (vectorService.isAvailable(tenantId)) {
             List<UserFact> vectorResult = retrieveByVector(
                     tenantId, activeFacts, query, topK,
@@ -645,7 +638,6 @@ public class PersonalMemoryService {
             }
         }
 
-        // Keyword fallback (no relevance score filtering for keywords)
         return retrieveByKeywords(activeFacts, query, topK);
     }
 
@@ -654,7 +646,6 @@ public class PersonalMemoryService {
                                              double minScore, double strongThreshold) {
         List<String> factIds = activeFacts.stream()
                 .map(UserFact::getId).toList();
-        // Request more candidates than topK to allow fringe filling
         List<MemoryVectorService.ScoredFactId> scored =
                 vectorService.findSimilar(tenantId, factIds, query,
                         Math.max(topK * 2, activeFacts.size()));
@@ -666,7 +657,6 @@ public class PersonalMemoryService {
             factMap.put(f.getId(), f);
         }
 
-        // Partition into primary (>= strong) and fringe (>= min, < strong)
         List<UserFact> primary = new ArrayList<>();
         List<UserFact> fringe = new ArrayList<>();
         for (MemoryVectorService.ScoredFactId s : scored) {
@@ -684,7 +674,6 @@ public class PersonalMemoryService {
             }
         }
 
-        // Primary candidates fill first, fringe fills remaining slots
         List<UserFact> result = new ArrayList<>(Math.min(topK, primary.size() + fringe.size()));
         for (UserFact f : primary) {
             if (result.size() >= topK) break;
@@ -757,6 +746,12 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<UserFact> listFacts(String tenantId, String userId,
                                      String search, String category, Pageable pageable) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkListView(tenantId);
+        if (!policyResult.allowed()) {
+            return Page.empty();
+        }
+
         pageable = capPageSize(pageable);
         boolean hasSearch = search != null && !search.isBlank();
         boolean hasCategory = category != null && !category.isBlank();
@@ -889,6 +884,12 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkExport(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryExportResponse(2, tenantId, Instant.now(), 0, List.of());
+        }
+
         List<MemoryExportEntry> entries = new ArrayList<>();
         int page = 0;
         Page<UserFact> batch;
@@ -897,7 +898,6 @@ public class PersonalMemoryService {
                     tenantId, userId,
                     PageRequest.of(page, QUERY_FETCH_LIMIT, EXPORT_ORDER));
             for (UserFact fact : batch.getContent()) {
-                // Filter project-scoped facts by access policy
                 if (fact.getProjectId() != null && !fact.getProjectId().isBlank()
                         && !projectAccessPolicy.canAccess(
                                 tenantId, userId, fact.getProjectId())) {
@@ -1060,6 +1060,12 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryStatsResponse getStats(String tenantId, String userId) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkListView(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryStatsResponse(0, 0, Map.of(), 0, 0);
+        }
+
         long totalFacts = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         List<Object[]> rawCounts = repository.countByCategory(tenantId, userId);
         Map<String, Long> categoryCounts = new LinkedHashMap<>();

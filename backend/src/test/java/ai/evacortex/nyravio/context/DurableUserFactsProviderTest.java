@@ -27,6 +27,7 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.List;
@@ -44,6 +45,7 @@ class DurableUserFactsProviderTest {
     private PersonalMemoryService memoryService;
     private MemoryModuleConfigResolver configResolver;
     private MemoryConflictResolver conflictResolver;
+    private MemoryOperationPolicy operationPolicy;
     private DurableUserFactsProvider provider;
 
     @BeforeEach
@@ -51,10 +53,13 @@ class DurableUserFactsProviderTest {
         memoryService = mock(PersonalMemoryService.class);
         configResolver = mock(MemoryModuleConfigResolver.class);
         conflictResolver = mock(MemoryConflictResolver.class);
+        operationPolicy = mock(MemoryOperationPolicy.class);
         when(configResolver.resolve(any())).thenReturn(defaultConfig());
         when(conflictResolver.resolve(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(operationPolicy.checkAutoRecall(any(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         provider = new DurableUserFactsProvider(
-                memoryService, configResolver, conflictResolver);
+                memoryService, configResolver, conflictResolver, operationPolicy);
     }
 
     @Test
@@ -77,7 +82,9 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenAutoInjectionDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(configWith(MemoryModuleConfig.ConfigState.ACTIVE, false));
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                        "Memory auto-injection is disabled"));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -88,12 +95,24 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenModuleDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(configWith(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED, true));
+        when(operationPolicy.checkAutoRecall(eq(TENANT), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyResult(false,
+                        "Memory module is disabled"));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
         assertThat(block.included()).isFalse();
         assertThat(block.degradationReason()).isEqualTo("auto-injection disabled");
+    }
+
+    @Test
+    void providePassesChatIdAsConversationIdToPolicyCheck() {
+        when(memoryService.retrieveForContext(any(), any(), any(), any(), eq(DEFAULT_TOP_K)))
+                .thenReturn(List.of());
+
+        provider.provide(globalContext(), 500);
+
+        verify(operationPolicy).checkAutoRecall(TENANT, "chat");
     }
 
     @Test
@@ -179,7 +198,6 @@ class DurableUserFactsProviderTest {
                 eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b, c));
 
-        // Budget enough for 1 fact with formatting overhead, but not all 3
         ContentBlock block = provider.provide(globalContext(), 150);
 
         assertThat(block.included()).isTrue();
@@ -302,7 +320,6 @@ class DurableUserFactsProviderTest {
 
         assertThat(block.metadata()).containsKey("fact_ids");
         String factIds = block.metadata().get("fact_ids");
-        // Format: uuid:version — the version part should be a number
         assertThat(factIds).matches("[a-f0-9\\-]+:\\d+");
     }
 
