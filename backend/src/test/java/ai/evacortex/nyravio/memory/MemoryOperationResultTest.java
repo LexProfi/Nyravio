@@ -114,6 +114,8 @@ class MemoryOperationResultTest {
             case MemoryOperationResult.ConservativeSkip r -> "conservative_skip";
             case MemoryOperationResult.Superseded r -> "superseded";
             case MemoryOperationResult.AlreadyForgotten r -> "already_forgotten";
+            case MemoryOperationResult.ExpiredIdentity r -> "expired_identity";
+            case MemoryOperationResult.SourceRevisionMismatch r -> "source_revision_mismatch";
         };
         assertThat(label).isEqualTo("no_matches");
     }

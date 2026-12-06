@@ -14,8 +14,28 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import java.time.Instant;
+import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 
 public interface MemoryOperationLedgerRepository
         extends JpaRepository<MemoryOperationLedgerEntry, String> {
+
+    /**
+     * Find non-tombstone entries that have expired — ready for tombstone transition.
+     */
+    List<MemoryOperationLedgerEntry> findByTenantIdAndTombstoneFalseAndExpiresAtBefore(
+            String tenantId, Instant cutoff);
+
+    /**
+     * Delete tombstone entries whose expiry is before the given cutoff.
+     */
+    @Modifying
+    @Query("DELETE FROM MemoryOperationLedgerEntry e "
+            + "WHERE e.tenantId = :tenantId AND e.tombstone = true "
+            + "AND e.expiresAt < :cutoff")
+    int deleteByTenantIdAndTombstoneTrueAndExpiresAtBefore(
+            String tenantId, Instant cutoff);
 }

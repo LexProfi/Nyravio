@@ -126,7 +126,8 @@ public class PersonalMemoryService {
                 command.confidence(), command.originAuthor(),
                 command.extractionMethod(), command.sourceReference(),
                 command.sourceMessageId(), command.sourceConversationId(),
-                command.relation(), command.dispatchedFactIds());
+                command.relation(), command.dispatchedFactIds(),
+                command.toolCallId());
     }
 
     MemoryOperationResult storeFactV2(
@@ -135,7 +136,8 @@ public class PersonalMemoryService {
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
-            FactRelation relation, List<String> dispatchedFactIds) {
+            FactRelation relation, List<String> dispatchedFactIds,
+            String toolCallId) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -153,13 +155,21 @@ public class PersonalMemoryService {
         }
 
         MemoryOperationLedger.OperationIdentity opId = null;
-        if (sourceMessageId != null) {
+        if (toolCallId != null && !toolCallId.isBlank()) {
+            opId = operationLedger.computeToolCallIdentity(tenantId, userId, toolCallId);
+        } else if (sourceMessageId != null) {
             opId = operationLedger.computeIdentity(
                     tenantId, userId, "REMEMBER", sourceMessageId,
                     content, projectId);
+        }
+        if (opId != null) {
             Optional<MemoryOperationLedger.PriorOutcome> prior =
                     operationLedger.findPriorOutcome(opId);
-            if (prior.isPresent() && !operationLedger.isExpired(prior.get(), tenantId)) {
+            if (prior.isPresent()) {
+                if (operationLedger.isExpired(prior.get())) {
+                    return new MemoryOperationResult.ExpiredIdentity(
+                            "Operation identity has expired");
+                }
                 return reconstructResult(prior.get(), tenantId, userId);
             }
         }
@@ -168,11 +178,14 @@ public class PersonalMemoryService {
 
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
 
-        if (sourceMessageId != null && opId != null) {
+        if (opId != null) {
             Optional<MemoryOperationLedger.PriorOutcome> postLockPrior =
                     operationLedger.findPriorOutcome(opId);
-            if (postLockPrior.isPresent()
-                    && !operationLedger.isExpired(postLockPrior.get(), tenantId)) {
+            if (postLockPrior.isPresent()) {
+                if (operationLedger.isExpired(postLockPrior.get())) {
+                    return new MemoryOperationResult.ExpiredIdentity(
+                            "Operation identity has expired");
+                }
                 return reconstructResult(postLockPrior.get(), tenantId, userId);
             }
         }

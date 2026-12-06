@@ -59,6 +59,7 @@ public class MemoryOperationLedger {
 
     /**
      * Stable domain identity for a memory operation.
+     * {@code originType} distinguishes the derivation method.
      */
     public record OperationIdentity(
             String hash,
@@ -67,16 +68,28 @@ public class MemoryOperationLedger {
             String commandType,
             String sourceMessageId,
             String contentHash,
-            String scopeKey
-    ) {}
+            String scopeKey,
+            String originType,
+            String toolCallId
+    ) {
+        /** Content-derived identity (backward compatible). */
+        public OperationIdentity(String hash, String tenantId, String userId,
+                                  String commandType, String sourceMessageId,
+                                  String contentHash, String scopeKey) {
+            this(hash, tenantId, userId, commandType, sourceMessageId,
+                    contentHash, scopeKey, "CONTENT", null);
+        }
+    }
 
     /**
      * A previously recorded outcome for a domain operation.
+     * {@code expiresAt} is the immutable expiry set at recording time.
      */
     public record PriorOutcome(
             String outcome,
             String resultFactId,
-            Instant createdAt
+            Instant createdAt,
+            Instant expiresAt
     ) {}
 
     /**
@@ -105,23 +118,36 @@ public class MemoryOperationLedger {
     }
 
     /**
+     * Computes identity derived from a tool call ID. This binds the operation
+     * to the specific tool invocation rather than to content, enabling
+     * idempotency across retries of the same tool call.
+     */
+    public OperationIdentity computeToolCallIdentity(
+            String tenantId, String userId, String toolCallId) {
+        String identityInput = tenantId + '\0' + userId + "\0TOOL:" + toolCallId;
+        String hash = sha256(identityInput);
+        return new OperationIdentity(
+                hash, tenantId, userId, "REMEMBER", null,
+                null, "", "TOOL_CALL", toolCallId);
+    }
+
+    /**
      * Looks up a previously recorded outcome for the given operation identity.
      */
     public Optional<PriorOutcome> findPriorOutcome(OperationIdentity identity) {
         return repository.findById(identity.hash())
                 .map(e -> new PriorOutcome(
-                        e.getOutcome(), e.getResultFactId(), e.getCreatedAt()));
+                        e.getOutcome(), e.getResultFactId(),
+                        e.getCreatedAt(), e.getExpiresAt()));
     }
 
     /**
-     * Checks if a prior outcome has expired beyond the identity validity period.
+     * Checks if a prior outcome has expired using its persisted {@code expiresAt},
+     * not the current configuration. This ensures config changes do not
+     * retroactively extend or shorten existing entries.
      */
-    public boolean isExpired(PriorOutcome prior, String tenantId) {
-        if (prior.createdAt() == null) {
-            return false;
-        }
-        long validitySeconds = resolveIdentityValiditySeconds(tenantId);
-        return Instant.now().isAfter(prior.createdAt().plusSeconds(validitySeconds));
+    public boolean isExpired(PriorOutcome prior) {
+        return prior.expiresAt() != null && Instant.now().isAfter(prior.expiresAt());
     }
 
     /**
@@ -142,10 +168,50 @@ public class MemoryOperationLedger {
                 identity.commandType(), identity.sourceMessageId(),
                 identity.contentHash(), identity.scopeKey(),
                 outcome, resultFactId);
+        entry.setToolCallId(identity.toolCallId());
+        entry.setOriginType(identity.originType() != null ? identity.originType() : "CONTENT");
         long validitySeconds = resolveIdentityValiditySeconds(identity.tenantId());
         entry.setExpiresAt(Instant.now().plusSeconds(validitySeconds));
         entityManager.persist(entry);
-        return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt());
+        return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt(),
+                entry.getExpiresAt());
+    }
+
+    /**
+     * Transitions expired non-tombstone entries to tombstone state.
+     * Tombstones prevent identity reuse during the retention window.
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public int transitionToTombstones(String tenantId) {
+        var expired = repository.findByTenantIdAndTombstoneFalseAndExpiresAtBefore(
+                tenantId, Instant.now());
+        if (expired.isEmpty()) {
+            return 0;
+        }
+        for (var entry : expired) {
+            long tombstoneRetention = resolveTombstoneRetentionSeconds(tenantId);
+            entry.setTombstone(true);
+            entry.setExpiresAt(Instant.now().plusSeconds(tombstoneRetention));
+        }
+        repository.saveAll(expired);
+        return expired.size();
+    }
+
+    /**
+     * Purges tombstone entries past their retention period.
+     */
+    @Transactional(propagation = Propagation.REQUIRED)
+    public int purgeTombstones(String tenantId) {
+        return repository.deleteByTenantIdAndTombstoneTrueAndExpiresAtBefore(
+                tenantId, Instant.now());
+    }
+
+    private long resolveTombstoneRetentionSeconds(String tenantId) {
+        try {
+            return configResolver.resolve(tenantId).tombstoneRetentionPeriodSeconds();
+        } catch (Exception e) {
+            return 300L;
+        }
     }
 
     private long resolveIdentityValiditySeconds(String tenantId) {

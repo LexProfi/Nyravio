@@ -20,6 +20,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -150,5 +151,161 @@ class MemoryOperationLedgerTest {
         assertThat(result.outcome()).isEqualTo("STORED");
         assertThat(result.resultFactId()).isEqualTo("fact-42");
         verifyNoInteractions(entityManager);
+    }
+
+    // ── isExpired must use persisted expires_at, not current config ──────
+
+    @Test
+    void isExpired_usesPersistedExpiresAt_notCurrentConfig() {
+        // Prior was persisted with expires_at in the past
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1",
+                Instant.now().minusSeconds(600),
+                Instant.now().minusSeconds(60));  // expired 60s ago
+
+        // Even if current config says validity is 10000s, the persisted
+        // expires_at should be used
+        assertThat(ledger.isExpired(prior)).isTrue();
+    }
+
+    @Test
+    void isExpired_notExpired_whenExpiresAtInFuture() {
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1",
+                Instant.now().minusSeconds(60),
+                Instant.now().plusSeconds(300));  // still valid
+
+        assertThat(ledger.isExpired(prior)).isFalse();
+    }
+
+    @Test
+    void isExpired_notExpired_whenExpiresAtNull() {
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1",
+                Instant.now().minusSeconds(60),
+                null);
+
+        assertThat(ledger.isExpired(prior)).isFalse();
+    }
+
+    // ── PriorOutcome includes expiresAt ─────────────────────────────────
+
+    @Test
+    void findPriorOutcome_includesExpiresAt() {
+        var identity = new MemoryOperationLedger.OperationIdentity(
+                "hash-1", "t1", "u1", "REMEMBER", "msg-1", "ch", "");
+
+        Instant expiresAt = Instant.now().plusSeconds(300);
+        var entry = new MemoryOperationLedgerEntry(
+                "hash-1", "t1", "u1", "REMEMBER", "msg-1", "ch", "",
+                "STORED", "fact-1");
+        entry.setExpiresAt(expiresAt);
+        when(repository.findById("hash-1")).thenReturn(Optional.of(entry));
+
+        var prior = ledger.findPriorOutcome(identity);
+        assertThat(prior).isPresent();
+        assertThat(prior.get().expiresAt()).isEqualTo(expiresAt);
+    }
+
+    // ── Tool-call-based identity ────────────────────────────────────────
+
+    @Test
+    void computeToolCallIdentity_deterministicHash() {
+        var id1 = ledger.computeToolCallIdentity("t1", "u1", "call-abc-123");
+        var id2 = ledger.computeToolCallIdentity("t1", "u1", "call-abc-123");
+
+        assertThat(id1.hash()).isEqualTo(id2.hash());
+        assertThat(id1.hash()).hasSize(64);
+    }
+
+    @Test
+    void computeToolCallIdentity_differentCallId_differentHash() {
+        var id1 = ledger.computeToolCallIdentity("t1", "u1", "call-1");
+        var id2 = ledger.computeToolCallIdentity("t1", "u1", "call-2");
+
+        assertThat(id1.hash()).isNotEqualTo(id2.hash());
+    }
+
+    @Test
+    void computeToolCallIdentity_differentFromContentIdentity() {
+        var toolId = ledger.computeToolCallIdentity("t1", "u1", "call-1");
+        var contentId = ledger.computeIdentity("t1", "u1", "REMEMBER", "msg-1", "fact", null);
+
+        assertThat(toolId.hash()).isNotEqualTo(contentId.hash());
+    }
+
+    // ── Ledger entry persists origin_type and tool_call_id ──────────────
+
+    @Test
+    void recordOutcome_persistsOriginTypeAndToolCallId() {
+        var identity = ledger.computeToolCallIdentity("t1", "u1", "call-42");
+
+        when(repository.findById(identity.hash())).thenReturn(Optional.empty());
+
+        ledger.recordOutcome(identity, "STORED", "fact-1");
+
+        ArgumentCaptor<MemoryOperationLedgerEntry> captor =
+                ArgumentCaptor.forClass(MemoryOperationLedgerEntry.class);
+        verify(entityManager).persist(captor.capture());
+
+        MemoryOperationLedgerEntry saved = captor.getValue();
+        assertThat(saved.getToolCallId()).isEqualTo("call-42");
+        assertThat(saved.getOriginType()).isEqualTo("TOOL_CALL");
+    }
+
+    @Test
+    void recordOutcome_contentDerived_setsOriginTypeContent() {
+        var identity = ledger.computeIdentity("t1", "u1", "REMEMBER", "msg-1", "fact", null);
+
+        when(repository.findById(identity.hash())).thenReturn(Optional.empty());
+
+        ledger.recordOutcome(identity, "STORED", "fact-1");
+
+        ArgumentCaptor<MemoryOperationLedgerEntry> captor =
+                ArgumentCaptor.forClass(MemoryOperationLedgerEntry.class);
+        verify(entityManager).persist(captor.capture());
+
+        MemoryOperationLedgerEntry saved = captor.getValue();
+        assertThat(saved.getToolCallId()).isNull();
+        assertThat(saved.getOriginType()).isEqualTo("CONTENT");
+    }
+
+    // ── Tombstone lifecycle ─────────────────────────────────────────────
+
+    @Test
+    void transitionToTombstones_marksExpiredEntries() {
+        var entry = new MemoryOperationLedgerEntry(
+                "hash-1", "t1", "u1", "REMEMBER", "msg-1", "ch", "",
+                "STORED", "fact-1");
+        entry.setExpiresAt(Instant.now().minusSeconds(60));
+
+        when(repository.findByTenantIdAndTombstoneFalseAndExpiresAtBefore(
+                org.mockito.ArgumentMatchers.eq("t1"), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(java.util.List.of(entry));
+        when(configResolver.resolve("t1")).thenReturn(defaultConfig());
+
+        int count = ledger.transitionToTombstones("t1");
+
+        assertThat(count).isEqualTo(1);
+        assertThat(entry.isTombstone()).isTrue();
+        // Tombstone expires_at should be reset to now + tombstoneRetention
+        assertThat(entry.getExpiresAt()).isAfter(Instant.now().minusSeconds(1));
+    }
+
+    @Test
+    void purgeTombstones_deletesExpiredTombstones() {
+        when(repository.deleteByTenantIdAndTombstoneTrueAndExpiresAtBefore(
+                org.mockito.ArgumentMatchers.eq("t1"), org.mockito.ArgumentMatchers.any()))
+                .thenReturn(3);
+
+        int purged = ledger.purgeTombstones("t1");
+
+        assertThat(purged).isEqualTo(3);
+    }
+
+    private static MemoryModuleConfig defaultConfig() {
+        return new MemoryModuleConfig(
+                MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, 10, 0.2, 1.5, 0.92,
+                120, 300, 300, 500, true, "instruction", "opening", "");
     }
 }

@@ -85,4 +85,11 @@ public sealed interface MemoryOperationResult {
     /** Aggregated result for a bulk import operation (spec §3.14). */
     record ImportResult(MemoryImportResponse summary)
             implements MemoryOperationResult {}
+
+    /** The operation identity has expired — do not proceed as new. */
+    record ExpiredIdentity(String reason) implements MemoryOperationResult {}
+
+    /** Source message was edited after extraction dispatch. */
+    record SourceRevisionMismatch(int expected, int actual)
+            implements MemoryOperationResult {}
 }

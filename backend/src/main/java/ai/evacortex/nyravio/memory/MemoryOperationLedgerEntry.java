@@ -69,6 +69,12 @@ public class MemoryOperationLedgerEntry {
     @Column(nullable = false)
     private boolean tombstone;
 
+    @Column(name = "tool_call_id", length = 255)
+    private String toolCallId;
+
+    @Column(name = "origin_type", nullable = false, length = 16)
+    private String originType = "CONTENT";
+
     protected MemoryOperationLedgerEntry() {}
 
     public MemoryOperationLedgerEntry(String id, String tenantId, String userId,
@@ -102,4 +108,8 @@ public class MemoryOperationLedgerEntry {
     public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }
     public boolean isTombstone() { return tombstone; }
     public void setTombstone(boolean tombstone) { this.tombstone = tombstone; }
+    public String getToolCallId() { return toolCallId; }
+    public void setToolCallId(String toolCallId) { this.toolCallId = toolCallId; }
+    public String getOriginType() { return originType; }
+    public void setOriginType(String originType) { this.originType = originType; }
 }
