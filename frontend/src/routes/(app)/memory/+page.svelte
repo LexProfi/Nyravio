@@ -22,9 +22,9 @@
 		MemoryFact,
 		SortOption,
 		ScopeFilter,
-		MemoryExportEntry,
 		ImportPreviewResponse
 	} from '#lib/memory/types.ts';
+	import { HttpError } from '#lib/api/types.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -44,7 +44,6 @@
 	// Import/export
 	let showImportDialog = $state(false);
 	let importFile: File | null = $state(null);
-	let importPreview: MemoryExportEntry[] | null = $state(null);
 	let serverPreview: ImportPreviewResponse | null = $state(null);
 	let allowResurrection = $state(false);
 	let isImporting = $state(false);
@@ -125,8 +124,14 @@
 				toast.success('Fact created');
 			}
 			closeForm();
-		} catch {
-			toast.error(editingFact ? 'Failed to update fact' : 'Failed to create fact');
+		} catch (err) {
+			if (editingFact && err instanceof HttpError && err.status === 409) {
+				toast.error(
+					'This fact was modified elsewhere. Your draft is preserved — reload to see the latest version.'
+				);
+			} else {
+				toast.error(editingFact ? 'Failed to update fact' : 'Failed to create fact');
+			}
 		} finally {
 			saving = false;
 		}
@@ -158,7 +163,19 @@
 	async function confirmBatchDelete() {
 		try {
 			const result = await memoryStore.batchDelete();
-			toast.success(`${result.forgotten} fact${result.forgotten === 1 ? '' : 's'} forgotten`);
+			const parts: string[] = [];
+			let forgottenCount = 0;
+			let alreadyForgotten = 0;
+			let notFound = 0;
+			for (const outcome of Object.values(result.outcomes)) {
+				if (outcome === 'FORGOTTEN') forgottenCount++;
+				else if (outcome === 'ALREADY_FORGOTTEN') alreadyForgotten++;
+				else if (outcome === 'NOT_FOUND') notFound++;
+			}
+			parts.push(`${forgottenCount} deleted`);
+			if (alreadyForgotten) parts.push(`${alreadyForgotten} already deleted`);
+			if (notFound) parts.push(`${notFound} not found`);
+			toast.success(parts.join(', '));
 		} catch {
 			toast.error('Failed to forget selected facts');
 		}
@@ -176,9 +193,12 @@
 			const data = await memoryStore.exportMemories();
 			const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
 			const url = URL.createObjectURL(blob);
+			const exportDate = data.exportedAt
+				? new Date(data.exportedAt).toISOString().slice(0, 10)
+				: new Date().toISOString().slice(0, 10);
 			const a = document.createElement('a');
 			a.href = url;
-			a.download = `nyravio-memories-${new Date().toISOString().slice(0, 10)}.json`;
+			a.download = `nyravio-memories-${exportDate}.json`;
 			a.click();
 			URL.revokeObjectURL(url);
 			toast.success(`Exported ${data.totalFacts} memories`);
@@ -191,7 +211,6 @@
 
 	function openImportDialog() {
 		importFile = null;
-		importPreview = null;
 		serverPreview = null;
 		allowResurrection = false;
 		showImportDialog = true;
@@ -202,28 +221,21 @@
 		const file = input.files?.[0];
 		if (!file) return;
 		importFile = file;
-		importPreview = null;
 		serverPreview = null;
 		allowResurrection = false;
+		isImporting = true;
 		try {
 			const text = await file.text();
 			const data = JSON.parse(text);
-			if (data.facts && Array.isArray(data.facts)) {
-				importPreview = data.facts.slice(0, 10);
-				// Request server-owned preview
-				isImporting = true;
-				const preview = await memoryStore.previewImport({
-					version: data.version ?? 1,
-					tenantId: data.tenantId,
-					facts: data.facts
-				});
-				serverPreview = preview;
-			} else {
-				toast.error('File does not contain a valid facts array');
-				importFile = null;
-			}
+			// Delegate all validation to the server preview endpoint
+			const preview = await memoryStore.previewImport({
+				version: data.version ?? 1,
+				tenantId: data.tenantId,
+				facts: data.facts ?? []
+			});
+			serverPreview = preview;
 		} catch {
-			toast.error('Invalid file format');
+			toast.error('Failed to preview import — check the file format');
 			importFile = null;
 		} finally {
 			isImporting = false;
@@ -233,6 +245,12 @@
 	async function handleImport() {
 		if (!serverPreview?.previewToken) {
 			toast.error('No valid preview — please re-select the file');
+			return;
+		}
+		if (serverPreview.expiresAt && new Date(serverPreview.expiresAt).getTime() < Date.now()) {
+			toast.error('Preview expired — please re-select the file');
+			serverPreview = null;
+			importFile = null;
 			return;
 		}
 		isImporting = true;
@@ -291,32 +309,12 @@
 		memoryStore.loadFacts(0);
 	}
 
-	async function handleBatchDeleteWithOutcomes() {
-		showBatchDeleteConfirm = false;
-		try {
-			const result = await memoryStore.batchDelete();
-			const parts: string[] = [];
-			let forgottenCount = 0;
-			let alreadyForgotten = 0;
-			let notFound = 0;
-			for (const outcome of Object.values(result.outcomes)) {
-				if (outcome === 'FORGOTTEN') forgottenCount++;
-				else if (outcome === 'ALREADY_FORGOTTEN') alreadyForgotten++;
-				else if (outcome === 'NOT_FOUND') notFound++;
-			}
-			parts.push(`${forgottenCount} deleted`);
-			if (alreadyForgotten) parts.push(`${alreadyForgotten} already deleted`);
-			if (notFound) parts.push(`${notFound} not found`);
-			toast.success(parts.join(', '));
-		} catch {
-			toast.error('Failed to delete selected facts.');
-		}
-	}
-
 	async function handleForgetByScope() {
 		const scope = memoryStore.scopeFilter;
-		const projectId = scope === 'PROJECT' ? undefined : undefined;
+		if (scope === 'ALL') return;
 		try {
+			// GLOBAL scope → no projectId (deletes all global facts)
+			// PROJECT scope → not currently actionable without specific project ID selection
 			const count = await memoryStore.forgetByScope(scope === 'GLOBAL' ? undefined : undefined);
 			toast.success(`Deleted ${count} facts in scope`);
 		} catch {
@@ -514,9 +512,7 @@
 			<span class="memory-selection-count">{memoryStore.selectedIds.size} selected</span>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.selectAll()}>Select all</Button>
 			<Button variant="ghost" size="sm" onclick={() => memoryStore.clearSelection()}>Clear</Button>
-			<Button variant="destructive" size="sm" onclick={handleBatchDeleteWithOutcomes}
-				>Forget selected</Button
-			>
+			<Button variant="destructive" size="sm" onclick={handleBatchDelete}>Forget selected</Button>
 		</div>
 	{/if}
 
@@ -825,7 +821,7 @@
 						{/each}
 					</div>
 				</div>
-			{:else if importPreview}
+			{:else if isImporting}
 				<div class="import-preview">
 					<p class="import-preview-title">Loading server preview…</p>
 				</div>

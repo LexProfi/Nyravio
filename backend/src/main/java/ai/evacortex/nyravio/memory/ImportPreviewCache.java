@@ -34,6 +34,8 @@ public class ImportPreviewCache {
     static final Duration TTL = Duration.ofMinutes(5);
 
     record CachedPreview(
+            String tenantId,
+            String userId,
             MemoryImportRequest request,
             ImportPreviewResponse preview,
             Instant expiresAt
@@ -45,12 +47,14 @@ public class ImportPreviewCache {
 
     private final ConcurrentHashMap<String, CachedPreview> cache = new ConcurrentHashMap<>();
 
-    public void put(String token, MemoryImportRequest request, ImportPreviewResponse preview) {
+    public void put(String token, String tenantId, String userId,
+                    MemoryImportRequest request, ImportPreviewResponse preview) {
         evictExpired();
         if (cache.size() >= MAX_ENTRIES) {
             evictOldest();
         }
-        cache.put(token, new CachedPreview(request, preview, Instant.now().plus(TTL)));
+        cache.put(token, new CachedPreview(
+                tenantId, userId, request, preview, Instant.now().plus(TTL)));
     }
 
     public Optional<CachedPreview> get(String token) {

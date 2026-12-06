@@ -112,18 +112,14 @@ async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | nu
 async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact | null> {
 	const guard = authService.createSessionGuard();
 	generation++;
-	try {
-		const fact = await memoryApi.updateFact(id, req);
-		if (!guard.isValid()) return null;
-		const idx = facts.findIndex((f) => f.id === id);
-		if (idx !== -1) {
-			facts[idx] = fact;
-		}
-		await loadStats();
-		return fact;
-	} catch {
-		throw new Error('Failed to update memory fact.');
+	const fact = await memoryApi.updateFact(id, req);
+	if (!guard.isValid()) return null;
+	const idx = facts.findIndex((f) => f.id === id);
+	if (idx !== -1) {
+		facts[idx] = fact;
 	}
+	await loadStats();
+	return fact;
 }
 
 async function deleteFact(id: string, expectedVersion: number): Promise<void> {

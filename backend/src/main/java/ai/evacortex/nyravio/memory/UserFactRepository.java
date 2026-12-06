@@ -179,6 +179,33 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     int forgetGlobalByUser(@Param("tenantId") String tenantId,
                            @Param("userId") String userId);
 
+    // ── Scope-deletion ID pre-fetch (for vector cleanup) ─────────────
+
+    @Query("SELECT f.id FROM UserFact f WHERE f.projectId = :projectId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId AND f.forgotten = false")
+    List<String> findActiveIdsByProjectIdAndUser(
+            @Param("projectId") String projectId,
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    @Query("SELECT f.id FROM UserFact f WHERE f.projectId IS NULL "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId AND f.forgotten = false")
+    List<String> findActiveGlobalIdsByUser(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    // ── Project access filtering ───────────────────────────────────────
+
+    @Query("SELECT DISTINCT f.projectId FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.projectId IS NOT NULL")
+    List<String> findDistinctProjectIds(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    long countByTenantIdAndUserIdAndProjectIdInAndForgottenFalse(
+            String tenantId, String userId, java.util.Collection<String> projectIds);
+
     // ── Scope/source filtered list queries ──────────────────────────────
 
     Page<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(

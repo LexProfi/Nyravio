@@ -3273,6 +3273,8 @@ class PersonalMemoryServiceTest {
 
         @Test
         void forgetsByScopeProject() {
+            when(repository.findActiveIdsByProjectIdAndUser(PROJECT_A, TENANT, USER))
+                    .thenReturn(List.of("f1", "f2", "f3"));
             when(repository.forgetByProjectIdAndUser(PROJECT_A, TENANT, USER))
                     .thenReturn(3);
 
@@ -3285,6 +3287,8 @@ class PersonalMemoryServiceTest {
 
         @Test
         void forgetsByScopeGlobal() {
+            when(repository.findActiveGlobalIdsByUser(TENANT, USER))
+                    .thenReturn(List.of("g1", "g2", "g3", "g4", "g5"));
             when(repository.forgetGlobalByUser(TENANT, USER))
                     .thenReturn(5);
 
@@ -3293,6 +3297,19 @@ class PersonalMemoryServiceTest {
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(5);
+        }
+
+        @Test
+        void forgetByScopeSchedulesVectorRemovalForAffectedFacts() {
+            when(repository.findActiveIdsByProjectIdAndUser(PROJECT_A, TENANT, USER))
+                    .thenReturn(List.of("v1", "v2"));
+            when(repository.forgetByProjectIdAndUser(PROJECT_A, TENANT, USER))
+                    .thenReturn(2);
+
+            service.forgetByScope(TENANT, USER, PROJECT_A);
+
+            verify(vectorService).removeFact("v1");
+            verify(vectorService).removeFact("v2");
         }
 
         @Test
@@ -3320,6 +3337,8 @@ class PersonalMemoryServiceTest {
 
         @Test
         void emptyResultDoesNotAudit() {
+            when(repository.findActiveGlobalIdsByUser(TENANT, USER))
+                    .thenReturn(List.of());
             when(repository.forgetGlobalByUser(TENANT, USER)).thenReturn(0);
 
             service.forgetByScope(TENANT, USER, null);
@@ -3588,6 +3607,29 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, token, false);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+        }
+
+        @Test
+        void confirmRejectsTokenFromDifferentUser() {
+            String token = setupPreviewAndGetToken();
+
+            MemoryOperationResult result = service.confirmImport(
+                    TENANT, "other-user", token, false);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
+        }
+
+        @Test
+        void confirmRejectsTokenFromDifferentTenant() {
+            String token = setupPreviewAndGetToken();
+
+            when(operationPolicy.checkImport("other-tenant"))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(true, null));
+
+            MemoryOperationResult result = service.confirmImport(
+                    "other-tenant", USER, token, false);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
         }
     }
 
