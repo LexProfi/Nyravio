@@ -746,6 +746,20 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<UserFact> listFacts(String tenantId, String userId,
                                      String search, String category, Pageable pageable) {
+        return listFacts(tenantId, userId, search, category, null, null, pageable);
+    }
+
+    /**
+     * Extended list with scope and source type filters.
+     *
+     * @param scope      null/ALL = all, GLOBAL = projectId IS NULL, PROJECT = projectId IS NOT NULL
+     * @param sourceType null = all, otherwise exact match on source column
+     */
+    @Transactional(readOnly = true)
+    public Page<UserFact> listFacts(String tenantId, String userId,
+                                     String search, String category,
+                                     String scope, String sourceType,
+                                     Pageable pageable) {
         MemoryOperationPolicy.PolicyResult policyResult =
                 operationPolicy.checkListView(tenantId);
         if (!policyResult.allowed()) {
@@ -756,6 +770,7 @@ public class PersonalMemoryService {
         boolean hasSearch = search != null && !search.isBlank();
         boolean hasCategory = category != null && !category.isBlank();
 
+        // Search queries have their own JPQL — scope/source filters not combined with them
         if (hasSearch && hasCategory) {
             return repository.searchByContentAndCategory(
                     tenantId, userId, search.strip(), category, pageable);
@@ -766,6 +781,31 @@ public class PersonalMemoryService {
         if (hasCategory) {
             return repository.findAllByTenantIdAndUserIdAndCategoryAndForgottenFalse(
                     tenantId, userId, category, pageable);
+        }
+
+        boolean hasSource = sourceType != null && !sourceType.isBlank();
+        boolean isGlobal = "GLOBAL".equalsIgnoreCase(scope);
+        boolean isProject = "PROJECT".equalsIgnoreCase(scope);
+
+        if (isGlobal && hasSource) {
+            return repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
+                    tenantId, userId, sourceType, pageable);
+        }
+        if (isProject && hasSource) {
+            return repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndSourceAndForgottenFalse(
+                    tenantId, userId, sourceType, pageable);
+        }
+        if (isGlobal) {
+            return repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
+                    tenantId, userId, pageable);
+        }
+        if (isProject) {
+            return repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
+                    tenantId, userId, pageable);
+        }
+        if (hasSource) {
+            return repository.findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
+                    tenantId, userId, sourceType, pageable);
         }
         return repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 tenantId, userId, pageable);
@@ -1244,6 +1284,49 @@ public class PersonalMemoryService {
         }
 
         return new MemoryOperationResult.BatchForgetResult(outcomes, forgottenCount);
+    }
+
+    /**
+     * Forget all active facts in a given scope (project or global) for a user.
+     *
+     * @param projectId specific project ID, or null for global-scope facts
+     * @return number of facts forgotten
+     */
+    @Transactional
+    public MemoryOperationResult forgetByScope(
+            String tenantId, String userId, String projectId) {
+        Objects.requireNonNull(tenantId, "tenantId");
+        Objects.requireNonNull(userId, "userId");
+
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkManualForget(tenantId);
+        if (!policyResult.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(policyResult.reason());
+        }
+
+        int count;
+        if (projectId != null && !projectId.isBlank()) {
+            if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+                return new MemoryOperationResult.Unauthorized(
+                        "No access to target project");
+            }
+            count = repository.forgetByProjectIdAndUser(projectId, tenantId, userId);
+        } else {
+            count = repository.forgetGlobalByUser(tenantId, userId);
+        }
+
+        if (count > 0) {
+            String scope = (projectId != null && !projectId.isBlank())
+                    ? projectId : "global";
+            auditService.record(
+                    AuditEntry.builder(tenantId, AuditAction.FACT_BATCH_FORGOTTEN,
+                                    AuditResourceType.USER_FACT)
+                            .actorId(userId)
+                            .details("scopeForget:" + scope + ",count:" + count)
+                            .build());
+        }
+
+        return new MemoryOperationResult.Forgotten(List.of(), count);
     }
 
     static final int QUERY_FETCH_LIMIT = 2000;

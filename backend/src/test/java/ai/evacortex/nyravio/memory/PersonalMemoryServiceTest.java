@@ -3264,4 +3264,124 @@ class PersonalMemoryServiceTest {
         }
     }
 
+    // ── Scope-level deletion ────────────────────────────────────────────
+
+    @Nested
+    class ForgetByScope {
+
+        @Test
+        void forgetsByScopeProject() {
+            when(repository.forgetByProjectIdAndUser(PROJECT_A, TENANT, USER))
+                    .thenReturn(3);
+
+            MemoryOperationResult result = service.forgetByScope(
+                    TENANT, USER, PROJECT_A);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(3);
+        }
+
+        @Test
+        void forgetsByScopeGlobal() {
+            when(repository.forgetGlobalByUser(TENANT, USER))
+                    .thenReturn(5);
+
+            MemoryOperationResult result = service.forgetByScope(
+                    TENANT, USER, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(5);
+        }
+
+        @Test
+        void returnsPolicyDeniedWhenModuleDisabled() {
+            when(operationPolicy.checkManualForget(TENANT))
+                    .thenReturn(new MemoryOperationPolicy.PolicyResult(
+                            false, "Module disabled"));
+
+            MemoryOperationResult result = service.forgetByScope(
+                    TENANT, USER, PROJECT_A);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+        }
+
+        @Test
+        void returnsUnauthorizedWhenNoProjectAccess() {
+            when(projectAccessPolicy.canAccess(TENANT, USER, PROJECT_A))
+                    .thenReturn(false);
+
+            MemoryOperationResult result = service.forgetByScope(
+                    TENANT, USER, PROJECT_A);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
+        }
+
+        @Test
+        void emptyResultDoesNotAudit() {
+            when(repository.forgetGlobalByUser(TENANT, USER)).thenReturn(0);
+
+            service.forgetByScope(TENANT, USER, null);
+
+            verify(auditService, never()).record(any());
+        }
+    }
+
+    // ── List facts with scope/source filters ────────────────────────────
+
+    @Nested
+    class ListFactsFiltered {
+
+        @Test
+        void globalScopeFilterDelegatesCorrectly() {
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+
+            service.listFacts(TENANT, USER, null, null, "GLOBAL", null,
+                    Pageable.ofSize(20));
+
+            verify(repository).findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
+                    eq(TENANT), eq(USER), any(Pageable.class));
+        }
+
+        @Test
+        void projectScopeFilterDelegatesCorrectly() {
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
+                    eq(TENANT), eq(USER), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+
+            service.listFacts(TENANT, USER, null, null, "PROJECT", null,
+                    Pageable.ofSize(20));
+
+            verify(repository).findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
+                    eq(TENANT), eq(USER), any(Pageable.class));
+        }
+
+        @Test
+        void sourceTypeFilterDelegatesCorrectly() {
+            when(repository.findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
+                    eq(TENANT), eq(USER), eq("ai"), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+
+            service.listFacts(TENANT, USER, null, null, null, "ai",
+                    Pageable.ofSize(20));
+
+            verify(repository).findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
+                    eq(TENANT), eq(USER), eq("ai"), any(Pageable.class));
+        }
+
+        @Test
+        void globalScopeWithSourceFilterCombines() {
+            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
+                    eq(TENANT), eq(USER), eq("user"), any(Pageable.class)))
+                    .thenReturn(Page.empty());
+
+            service.listFacts(TENANT, USER, null, null, "GLOBAL", "user",
+                    Pageable.ofSize(20));
+
+            verify(repository).findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
+                    eq(TENANT), eq(USER), eq("user"), any(Pageable.class));
+        }
+    }
+
 }

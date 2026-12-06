@@ -160,6 +160,42 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     int forgetByProjectId(@Param("projectId") String projectId,
                           @Param("tenantId") String tenantId);
 
+    @Modifying
+    @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW(), "
+            + "version = version + 1, forgotten_by = 'user' "
+            + "WHERE project_id = :projectId AND tenant_id = :tenantId "
+            + "AND user_id = :userId AND forgotten = false",
+            nativeQuery = true)
+    int forgetByProjectIdAndUser(@Param("projectId") String projectId,
+                                 @Param("tenantId") String tenantId,
+                                 @Param("userId") String userId);
+
+    @Modifying
+    @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW(), "
+            + "version = version + 1, forgotten_by = 'user' "
+            + "WHERE project_id IS NULL AND tenant_id = :tenantId "
+            + "AND user_id = :userId AND forgotten = false",
+            nativeQuery = true)
+    int forgetGlobalByUser(@Param("tenantId") String tenantId,
+                           @Param("userId") String userId);
+
+    // ── Scope/source filtered list queries ──────────────────────────────
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
+            String tenantId, String userId, Pageable pageable);
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
+            String tenantId, String userId, Pageable pageable);
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
+            String tenantId, String userId, String source, Pageable pageable);
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
+            String tenantId, String userId, String source, Pageable pageable);
+
+    Page<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndSourceAndForgottenFalse(
+            String tenantId, String userId, String source, Pageable pageable);
+
     /**
      * Atomically increments access_count and updates last_accessed_at without
      * touching the JPA version column. Used by usage accounting to avoid

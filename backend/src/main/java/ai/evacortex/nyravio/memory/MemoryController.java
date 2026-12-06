@@ -54,6 +54,8 @@ public class MemoryController {
     public ResponseEntity<Page<MemoryFactResponse>> listFacts(
             @RequestParam(required = false) String search,
             @RequestParam(required = false) String category,
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String sourceType,
             Pageable pageable,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
@@ -66,7 +68,8 @@ public class MemoryController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         Page<MemoryFactResponse> page = memoryService
-                .listFacts(claims.tenantId(), claims.subject(), search, category, pageable)
+                .listFacts(claims.tenantId(), claims.subject(),
+                        search, category, scope, sourceType, pageable)
                 .map(MemoryFactResponse::from);
         return ResponseEntity.ok(page);
     }
@@ -207,6 +210,27 @@ public class MemoryController {
                     ResponseEntity.ok(new BatchForgetResponse(
                             r.forgottenCount(), factIds.size(), r.outcomes()));
             case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            default -> ResponseEntity.badRequest().build();
+        };
+    }
+
+    @DeleteMapping("/facts/by-scope")
+    public ResponseEntity<Map<String, Integer>> forgetByScope(
+            @RequestParam(required = false) String projectId,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationResult result = memoryService.forgetByScope(
+                claims.tenantId(), claims.subject(), projectId);
+        return switch (result) {
+            case MemoryOperationResult.Forgotten f ->
+                    ResponseEntity.ok(Map.of("forgotten", f.count()));
+            case MemoryOperationResult.PolicyDenied ignored ->
+                    ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+            case MemoryOperationResult.Unauthorized ignored ->
                     ResponseEntity.status(HttpStatus.FORBIDDEN).build();
             default -> ResponseEntity.badRequest().build();
         };
