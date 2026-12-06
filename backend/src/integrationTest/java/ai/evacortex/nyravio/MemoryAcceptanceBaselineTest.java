@@ -18,7 +18,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
@@ -78,6 +80,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private FactCorrectionRepository correctionRepository;
     @Autowired private AdminConfigRepository adminConfigRepository;
     @Autowired private ThreadRepository threadRepository;
+    @Autowired private MessageRepository messageRepository;
     @Autowired private ProjectRepository projectRepository;
     @Autowired private MemoryOperationLedger operationLedger;
     @Autowired private TenantRepository tenantRepository;
@@ -113,14 +116,28 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         return new TestContext(tenantId, userId);
     }
 
+    /**
+     * If the result is a Stored outcome, verify the persisted fact's tenant/user/project
+     * consistency. Returns the original result unchanged.
+     */
+    private MemoryOperationResult verifyIfStored(
+            MemoryOperationResult result, String tenant, String userId, String projectId) {
+        if (result instanceof MemoryOperationResult.Stored stored) {
+            assertFactConsistency(stored.fact().getId(), tenant, userId, projectId);
+        }
+        return result;
+    }
+
     private MemoryOperationResult storeWithToolCall(
             String tenant, String userId, String content,
             String sourceMessageId, String toolCallId) {
-        return memoryService.storeFact(new StoreFactCommand.ToolRemember(
-                tenant, userId, content, "general", null, null, null,
-                OriginAuthor.USER, null, null, List.of(),
-                sourceMessageId != null ? "msg:" + sourceMessageId : null,
-                sourceMessageId, null, toolCallId, null));
+        return verifyIfStored(
+                memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                        tenant, userId, content, "general", null, null, null,
+                        OriginAuthor.USER, null, null, List.of(),
+                        sourceMessageId != null ? "msg:" + sourceMessageId : null,
+                        sourceMessageId, null, toolCallId, null)),
+                tenant, userId, null);
     }
 
     private MemoryOperationResult store(
@@ -130,22 +147,29 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
     private MemoryOperationResult storeInProject(
             String tenant, String userId, String content, String projectId) {
-        return memoryService.storeFact(new StoreFactCommand.ToolRemember(
-                tenant, userId, content, "general", null, projectId, null,
-                OriginAuthor.USER, null, null, List.of(),
-                null, null, null, null, null));
+        return verifyIfStored(
+                memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                        tenant, userId, content, "general", null, projectId, null,
+                        OriginAuthor.USER, null, null, List.of(),
+                        null, null, null, null, null)),
+                tenant, userId, projectId);
     }
 
     private MemoryOperationResult storeDirect(
             String tenant, String userId, String content) {
-        return memoryService.storeFact(
-                new StoreFactCommand.UserDirect(tenant, userId, content, "general", null));
+        return verifyIfStored(
+                memoryService.storeFact(
+                        new StoreFactCommand.UserDirect(tenant, userId, content, "general", null)),
+                tenant, userId, null);
     }
 
     private MemoryOperationResult storeDirectInProject(
             String tenant, String userId, String content, String projectId) {
-        return memoryService.storeFact(
-                new StoreFactCommand.UserDirect(tenant, userId, content, "general", projectId));
+        return verifyIfStored(
+                memoryService.storeFact(
+                        new StoreFactCommand.UserDirect(
+                                tenant, userId, content, "general", projectId)),
+                tenant, userId, projectId);
     }
 
     private void setConfig(String tenant, String json) {
@@ -178,6 +202,82 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 .as("Project owner must belong to the same tenant as the project")
                 .isEqualTo(tenant);
         return project;
+    }
+
+    // ── Centralized fixture integrity assertions ──────────────────────────
+
+    /**
+     * Verifies that a persisted ChatThread belongs to the expected tenant and
+     * owner, and that the owner user belongs to the same tenant.
+     */
+    private void assertThreadConsistency(
+            String threadId, String expectedTenant, String expectedOwner) {
+        ChatThread thread = threadRepository.findById(threadId).orElseThrow(
+                () -> new AssertionError("ChatThread " + threadId + " not found after save"));
+        assertThat(thread.getTenantId())
+                .as("Thread %s must belong to tenant %s", threadId, expectedTenant)
+                .isEqualTo(expectedTenant);
+        assertThat(thread.getOwnerId())
+                .as("Thread %s owner must be %s", threadId, expectedOwner)
+                .isEqualTo(expectedOwner);
+        User owner = userRepository.findById(expectedOwner).orElseThrow(
+                () -> new AssertionError("Thread owner " + expectedOwner + " not found"));
+        assertThat(owner.getTenantId())
+                .as("Thread owner must belong to the same tenant as the thread")
+                .isEqualTo(expectedTenant);
+    }
+
+    /**
+     * Verifies that a persisted ChatMessage belongs to the expected tenant
+     * and references the expected thread.
+     */
+    private void assertMessageConsistency(
+            String messageId, String expectedTenant, String expectedThreadId) {
+        ChatMessage message = messageRepository.findById(messageId).orElseThrow(
+                () -> new AssertionError("ChatMessage " + messageId + " not found after save"));
+        assertThat(message.getTenantId())
+                .as("Message %s must belong to tenant %s", messageId, expectedTenant)
+                .isEqualTo(expectedTenant);
+        assertThat(message.getThreadId())
+                .as("Message %s must reference thread %s", messageId, expectedThreadId)
+                .isEqualTo(expectedThreadId);
+    }
+
+    /**
+     * Verifies that a persisted UserFact belongs to the expected tenant and user,
+     * the user belongs to the same tenant, and (if project-scoped) the project
+     * belongs to the same tenant.
+     */
+    private void assertFactConsistency(
+            String factId, String expectedTenant, String expectedUser,
+            String expectedProjectId) {
+        UserFact fact = factRepository.findById(factId).orElseThrow(
+                () -> new AssertionError("UserFact " + factId + " not found after save"));
+        assertThat(fact.getTenantId())
+                .as("Fact %s must belong to tenant %s", factId, expectedTenant)
+                .isEqualTo(expectedTenant);
+        assertThat(fact.getUserId())
+                .as("Fact %s must belong to user %s", factId, expectedUser)
+                .isEqualTo(expectedUser);
+        User user = userRepository.findById(expectedUser).orElseThrow(
+                () -> new AssertionError("Fact user " + expectedUser + " not found"));
+        assertThat(user.getTenantId())
+                .as("Fact user must belong to the same tenant as the fact")
+                .isEqualTo(expectedTenant);
+        if (expectedProjectId != null) {
+            assertThat(fact.getProjectId())
+                    .as("Fact %s must be scoped to project %s", factId, expectedProjectId)
+                    .isEqualTo(expectedProjectId);
+            Project project = projectRepository.findById(expectedProjectId).orElseThrow(
+                    () -> new AssertionError("Fact project " + expectedProjectId + " not found"));
+            assertThat(project.getTenantId())
+                    .as("Fact project must belong to the same tenant as the fact")
+                    .isEqualTo(expectedTenant);
+        } else {
+            assertThat(fact.getProjectId())
+                    .as("Fact %s must have null projectId (global scope)", factId)
+                    .isNull();
+        }
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -337,6 +437,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 threadRepository.save(thread);
                 return thread.getId();
             });
+            assertThreadConsistency(threadId, tenant, user);
 
             // Store a fact via direct create first (no conversation binding).
             storeDirect(tenant, user, "User likes Java");
@@ -434,6 +535,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 threadRepository.save(thread);
                 return thread.getId();
             });
+            assertThreadConsistency(threadId, tenant, user);
             String messageId = transactionTemplate.execute(status -> {
                 String msgId = UUID.randomUUID().toString();
                 entityManager.createNativeQuery(
@@ -450,6 +552,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                         .executeUpdate();
                 return msgId;
             });
+            assertMessageConsistency(messageId, tenant, threadId);
 
             // Try to store a fact referencing revision 1 of a message that is now at revision 2.
             MemoryOperationResult result = memoryService.storeFact(
@@ -851,7 +954,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Store a project-scoped fact — manually insert with the projectId
             // since the user doesn't have access to this project.
-            transactionTemplate.executeWithoutResult(status -> {
+            String projFactId = transactionTemplate.execute(status -> {
                 UserFact fact = new UserFact(
                         tenant, user, "Project fact", "general",
                         null, project.getId(), null);
@@ -860,7 +963,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 fact.setLastModifiedBy(ActorType.USER.toStorageValue());
                 fact.setSource("manual");
                 factRepository.save(fact);
+                return fact.getId();
             });
+            assertFactConsistency(projFactId, tenant, user, project.getId());
 
             // Verify: user has 2 facts total (1 global + 1 project-scoped).
             long total = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
@@ -885,7 +990,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             storeDirect(tenant, user, "User prefers IntelliJ");
 
             // Insert a project-scoped fact directly (user has no access).
-            transactionTemplate.executeWithoutResult(status -> {
+            String secretFactId = transactionTemplate.execute(status -> {
                 UserFact fact = new UserFact(
                         tenant, user, "Secret project fact", "general",
                         null, project.getId(), null);
@@ -894,7 +999,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 fact.setLastModifiedBy(ActorType.USER.toStorageValue());
                 fact.setSource("manual");
                 factRepository.save(fact);
+                return fact.getId();
             });
+            assertFactConsistency(secretFactId, tenant, user, project.getId());
 
             // listFacts should filter out the inaccessible project fact.
             Page<UserFact> page = memoryService.listFacts(
@@ -917,7 +1024,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             storeDirect(tenant, user, "User prefers Vim");
 
             // Insert inaccessible project fact.
-            transactionTemplate.executeWithoutResult(status -> {
+            String exportFactId = transactionTemplate.execute(status -> {
                 UserFact fact = new UserFact(
                         tenant, user, "Secret export fact", "general",
                         null, project.getId(), null);
@@ -926,7 +1033,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 fact.setLastModifiedBy(ActorType.USER.toStorageValue());
                 fact.setSource("manual");
                 factRepository.save(fact);
+                return fact.getId();
             });
+            assertFactConsistency(exportFactId, tenant, user, project.getId());
 
             var export = memoryService.exportFacts(tenant, user);
             assertThat(export.facts())
@@ -983,6 +1092,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
                 return fact.getId();
             });
+            assertFactConsistency(factId, tenant, user, project.getId());
 
             // Create and correct a global fact.
             MemoryOperationResult globalStored = storeDirect(tenant, user, "Global correction target");
@@ -1304,6 +1414,141 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // it forgets regardless. This is correct for user-initiated bulk delete
             // from the UI which shows the latest version.
             assertThat(batch.outcomes()).containsEntry(factId, "FORGOTTEN");
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Fixture integrity detection: proves assertions detect mismatches
+    // ═══════════════════════════════════════════════════════════════════════
+
+    @Nested
+    class FixtureIntegrityDetection {
+
+        @Test
+        void assertThreadConsistencyDetectsTenantMismatch() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            String threadId = transactionTemplate.execute(status -> {
+                ChatThread thread = new ChatThread(
+                        tenant, user, "Detection thread", null, null, null);
+                threadRepository.save(thread);
+                return thread.getId();
+            });
+
+            // Prove the assertion succeeds with correct parameters.
+            assertThreadConsistency(threadId, tenant, user);
+
+            // Prove the assertion fails with an incorrect tenant.
+            String wrongTenant = "wrong-" + UUID.randomUUID().toString().substring(0, 8);
+            try {
+                assertThreadConsistency(threadId, wrongTenant, user);
+                throw new AssertionError(
+                        "assertThreadConsistency must fail for wrong tenant but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage()).contains("must belong to tenant");
+            }
+        }
+
+        @Test
+        void assertFactConsistencyDetectsUserMismatch() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            MemoryOperationResult stored = memoryService.storeFact(
+                    new StoreFactCommand.UserDirect(
+                            tenant, user, "Detection fact", "general", null));
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
+
+            // Prove the assertion succeeds with correct parameters.
+            assertFactConsistency(factId, tenant, user, null);
+
+            // Prove the assertion fails with a different user.
+            String otherUser = createUser(tenant);
+            try {
+                assertFactConsistency(factId, tenant, otherUser, null);
+                throw new AssertionError(
+                        "assertFactConsistency must fail for wrong user but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage()).contains("must belong to user");
+            }
+        }
+
+        @Test
+        void assertFactConsistencyDetectsProjectMismatch() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            Project project = createProject(tenant, user);
+
+            String factId = transactionTemplate.execute(status -> {
+                UserFact fact = new UserFact(
+                        tenant, user, "Project detection fact", "general",
+                        null, project.getId(), null);
+                fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
+                fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
+                fact.setLastModifiedBy(ActorType.USER.toStorageValue());
+                fact.setSource("manual");
+                factRepository.save(fact);
+                return fact.getId();
+            });
+
+            // Prove the assertion succeeds with correct project.
+            assertFactConsistency(factId, tenant, user, project.getId());
+
+            // Prove the assertion fails when expecting null (global) but fact is project-scoped.
+            try {
+                assertFactConsistency(factId, tenant, user, null);
+                throw new AssertionError(
+                        "assertFactConsistency must fail for wrong projectId but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage()).contains("must have null projectId");
+            }
+        }
+
+        @Test
+        void assertMessageConsistencyDetectsThreadMismatch() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            String threadId = transactionTemplate.execute(status -> {
+                ChatThread thread = new ChatThread(
+                        tenant, user, "Msg detection thread", null, null, null);
+                threadRepository.save(thread);
+                return thread.getId();
+            });
+            String messageId = transactionTemplate.execute(status -> {
+                String msgId = UUID.randomUUID().toString();
+                entityManager.createNativeQuery(
+                        "INSERT INTO chat_messages (id, thread_id, tenant_id, role, "
+                                + "content, content_type, edited, edit_count, created_at) "
+                                + "VALUES (:id, :tid, :ten, :role, :content, :ct, "
+                                + "false, 0, NOW())")
+                        .setParameter("id", msgId)
+                        .setParameter("tid", threadId)
+                        .setParameter("ten", tenant)
+                        .setParameter("role", "USER")
+                        .setParameter("content", "Detection message")
+                        .setParameter("ct", "text")
+                        .executeUpdate();
+                return msgId;
+            });
+
+            // Prove the assertion succeeds with correct parameters.
+            assertMessageConsistency(messageId, tenant, threadId);
+
+            // Prove the assertion fails with a wrong thread ID.
+            try {
+                assertMessageConsistency(messageId, tenant, "wrong-thread-id");
+                throw new AssertionError(
+                        "assertMessageConsistency must fail for wrong threadId but did not");
+            } catch (AssertionError e) {
+                assertThat(e.getMessage()).contains("must reference thread");
+            }
         }
     }
 }
