@@ -23,6 +23,9 @@ import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.ExtractionMethod;
 import ai.evacortex.nyravio.memory.FactCorrection;
@@ -82,72 +85,64 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private ProjectRepository projectRepository;
     @Autowired private MemoryOperationLedger operationLedger;
     @Autowired private TenantRepository tenantRepository;
+    @Autowired private UserRepository userRepository;
     @Autowired private EntityManager entityManager;
     @Autowired private TransactionTemplate transactionTemplate;
 
-    private static final String USER = "baseline-user";
+    private record TestContext(String tenantId, String userId) {}
 
-    private void ensureUser(String tenantId, String userId) {
-        transactionTemplate.executeWithoutResult(status -> {
-            Long exists = (Long) entityManager
-                    .createNativeQuery("SELECT COUNT(*) FROM users WHERE id = :id")
-                    .setParameter("id", userId)
-                    .getSingleResult();
-            if (exists == 0) {
-                entityManager.createNativeQuery(
-                        "INSERT INTO users (id, tenant_id, email, display_name, password_hash, "
-                                + "role, enabled, mfa_enabled, failed_login_attempts, "
-                                + "lockout_level, security_epoch, created_at, updated_at) "
-                                + "VALUES (:id, :tenant, :email, :name, :pw, 'USER', true, "
-                                + "false, 0, 0, 0, NOW(), NOW())")
-                        .setParameter("id", userId)
-                        .setParameter("tenant", tenantId)
-                        .setParameter("email", userId + "@test.local")
-                        .setParameter("name", userId)
-                        .setParameter("pw", "$2a$04$dummy")
-                        .executeUpdate();
-            }
+    private String createUser(String tenantId) {
+        return transactionTemplate.execute(status -> {
+            User user = new User(tenantId,
+                    UUID.randomUUID() + "@test.local",
+                    "Test User",
+                    "$2a$04$dummy",
+                    Role.USER);
+            return userRepository.save(user).getId();
         });
     }
 
-    private String uniqueTenant() {
+    private TestContext uniqueTenant() {
         String tenantId = "abl-" + UUID.randomUUID().toString().substring(0, 8);
         transactionTemplate.executeWithoutResult(status ->
                 tenantRepository.save(new Tenant(tenantId, "Test tenant " + tenantId)));
-        ensureUser(tenantId, USER);
-        return tenantId;
+        String userId = createUser(tenantId);
+        return new TestContext(tenantId, userId);
     }
 
     private MemoryOperationResult storeWithToolCall(
-            String tenant, String content, String sourceMessageId, String toolCallId) {
+            String tenant, String userId, String content,
+            String sourceMessageId, String toolCallId) {
         return memoryService.storeFact(new StoreFactCommand.ToolRemember(
-                tenant, USER, content, "general", null, null, null,
+                tenant, userId, content, "general", null, null, null,
                 OriginAuthor.USER, null, null, List.of(),
                 sourceMessageId != null ? "msg:" + sourceMessageId : null,
                 sourceMessageId, null, toolCallId, null));
     }
 
-    private MemoryOperationResult store(String tenant, String content, String sourceMessageId) {
-        return storeWithToolCall(tenant, content, sourceMessageId, null);
+    private MemoryOperationResult store(
+            String tenant, String userId, String content, String sourceMessageId) {
+        return storeWithToolCall(tenant, userId, content, sourceMessageId, null);
     }
 
     private MemoryOperationResult storeInProject(
-            String tenant, String content, String projectId) {
+            String tenant, String userId, String content, String projectId) {
         return memoryService.storeFact(new StoreFactCommand.ToolRemember(
-                tenant, USER, content, "general", null, projectId, null,
+                tenant, userId, content, "general", null, projectId, null,
                 OriginAuthor.USER, null, null, List.of(),
                 null, null, null, null, null));
     }
 
-    private MemoryOperationResult storeDirect(String tenant, String content) {
+    private MemoryOperationResult storeDirect(
+            String tenant, String userId, String content) {
         return memoryService.storeFact(
-                new StoreFactCommand.UserDirect(tenant, USER, content, "general", null));
+                new StoreFactCommand.UserDirect(tenant, userId, content, "general", null));
     }
 
     private MemoryOperationResult storeDirectInProject(
-            String tenant, String content, String projectId) {
+            String tenant, String userId, String content, String projectId) {
         return memoryService.storeFact(
-                new StoreFactCommand.UserDirect(tenant, USER, content, "general", projectId));
+                new StoreFactCommand.UserDirect(tenant, userId, content, "general", projectId));
     }
 
     private void setConfig(String tenant, String json) {
@@ -159,7 +154,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     }
 
     private Project createProject(String tenant, String ownerId) {
-        ensureUser(tenant, ownerId);
         return transactionTemplate.execute(status -> {
             Project p = new Project(tenant, ownerId, "Test project", "");
             projectRepository.save(p);
@@ -176,7 +170,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void expiredOperationReturnsExpiredIdentity() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             // Configure very short identity validity for testability.
             setConfig(tenant, """
                     {"identityValidityPeriodSeconds": 1,
@@ -184,14 +180,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                      "replayRetentionWindowSeconds": 300}""");
 
             String msgId = "msg-" + UUID.randomUUID();
-            MemoryOperationResult first = store(tenant, "User likes Rust", msgId);
+            MemoryOperationResult first = store(tenant, user, "User likes Rust", msgId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Wait for the ledger entry to expire.
             try { Thread.sleep(1500); } catch (InterruptedException ignored) {}
 
             // Replay the same operation — should return ExpiredIdentity.
-            MemoryOperationResult replay = store(tenant, "User likes Rust", msgId);
+            MemoryOperationResult replay = store(tenant, user, "User likes Rust", msgId);
             assertThat(replay)
                     .as("Replay of expired operation must return ExpiredIdentity")
                     .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
@@ -199,7 +195,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void afterFullPurgeReplayWithChangedPayloadCreatesNewFact() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             // Very short validity + tombstone retention.
             setConfig(tenant, """
                     {"identityValidityPeriodSeconds": 1,
@@ -207,7 +205,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                      "replayRetentionWindowSeconds": 60}""");
 
             String msgId = "msg-" + UUID.randomUUID();
-            MemoryOperationResult first = store(tenant, "User likes Python", msgId);
+            MemoryOperationResult first = store(tenant, user, "User likes Python", msgId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Wait for expiry + tombstone retention.
@@ -222,7 +220,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // after the original ledger entry was fully purged.
             // Spec: after full purge, the identity slot is free — a genuinely new operation
             // with the same sourceMessageId should be accepted as new.
-            MemoryOperationResult replay = store(tenant, "User likes Java", msgId);
+            MemoryOperationResult replay = store(tenant, user, "User likes Java", msgId);
             assertThat(replay)
                     .as("After full purge, same sourceMessageId with new content "
                             + "should store as new fact")
@@ -230,19 +228,21 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Verify two distinct facts exist (one from each store).
             long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, USER);
+                    tenant, user);
             assertThat(activeCount).isEqualTo(2);
         }
 
         @Test
         void rememberAndForgetWithSameToolCallIdSharesLedgerIdentity() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             String sharedToolCallId = "tc-" + UUID.randomUUID();
 
             // Remember with tool call ID TC-1 (no sourceMessageId — tool call
             // identity is derived solely from the tool call ID).
             MemoryOperationResult rememberResult = storeWithToolCall(
-                    tenant, "User speaks French", null, sharedToolCallId);
+                    tenant, user, "User speaks French", null, sharedToolCallId);
             assertThat(rememberResult).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact stored = ((MemoryOperationResult.Stored) rememberResult).fact();
 
@@ -250,7 +250,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // The ledger has a "STORED" entry for this tool call.
             // The forget should detect the collision and NOT perform the forget.
             MemoryOperationResult forgetResult = memoryService.forgetByDescriptionV2(
-                    tenant, USER, null, "User speaks French", sharedToolCallId);
+                    tenant, user, null, "User speaks French", sharedToolCallId);
 
             // The fact should still be active because the forget reused the
             // remember's tool call ID and the ledger returned the STORED outcome.
@@ -261,7 +261,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // DB verification: fact is NOT forgotten.
             UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
-                    stored.getId(), tenant, USER).orElseThrow();
+                    stored.getId(), tenant, user).orElseThrow();
             assertThat(reloaded.isForgotten())
                     .as("Fact must remain active when forget shares remember's tool call ID")
                     .isFalse();
@@ -277,26 +277,28 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void extractionOffRecallAllowed() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             // Extraction disabled, recall enabled.
             setConfig(tenant, """
                     {"toolExposureEnabled": false, "autoInjectionEnabled": true}""");
 
             // Extraction (tool remember) should be denied.
-            MemoryOperationResult extractResult = store(tenant, "User likes tea", null);
+            MemoryOperationResult extractResult = store(tenant, user, "User likes tea", null);
             assertThat(extractResult)
                     .as("Tool extraction must be denied when toolExposureEnabled=false")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // But manual create should still work (UserDirect).
-            MemoryOperationResult directResult = storeDirect(tenant, "User likes coffee");
+            MemoryOperationResult directResult = storeDirect(tenant, user, "User likes coffee");
             assertThat(directResult)
                     .as("Manual user-direct creation must succeed even when tool exposure is off")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Recall (retrieveForContext) should still work.
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, USER, null, "coffee", 10);
+                    tenant, user, null, "coffee", 10);
             assertThat(recalled)
                     .as("Auto-recall must work when autoInjectionEnabled=true")
                     .isNotEmpty();
@@ -304,24 +306,26 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void conversationToggleDisabledBlocksBothExtractionAndRecall() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Create a thread with memory extraction disabled.
             String threadId = transactionTemplate.execute(status -> {
                 ChatThread thread = new ChatThread(
-                        tenant, USER, "Test thread", null, null, null);
+                        tenant, user, "Test thread", null, null, null);
                 thread.setMemoryExtractionEnabled(false);
                 threadRepository.save(thread);
                 return thread.getId();
             });
 
             // Store a fact via direct create first (no conversation binding).
-            storeDirect(tenant, "User likes Java");
+            storeDirect(tenant, user, "User likes Java");
 
             // Extraction with conversation binding should be denied.
             MemoryOperationResult extractResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
-                            tenant, USER, "User likes Python", "general",
+                            tenant, user, "User likes Python", "general",
                             threadId, null, null, OriginAuthor.ASSISTANT,
                             null, null, List.of(), null, null, null, null, null));
             assertThat(extractResult)
@@ -330,7 +334,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Recall with conversation binding should also be denied (fail-closed).
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, USER, null, "Java", 10);
+                    tenant, user, null, "Java", 10);
             // Note: retrieveForContext without conversationId does NOT check the toggle.
             // The toggle is per-conversation; without conversation binding, recall proceeds.
             assertThat(recalled).isNotEmpty();
@@ -338,10 +342,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void suspendedStateAllowsManagementButBlocksNewData() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store a fact first while config is active.
-            MemoryOperationResult pre = storeDirect(tenant, "User likes databases");
+            MemoryOperationResult pre = storeDirect(tenant, user, "User likes databases");
             assertThat(pre).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) pre).fact().getId();
 
@@ -350,14 +356,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     {"maxFactsPerUser": "not-a-number"}""");
 
             // New data creation (manual) should be denied under SUSPENDED.
-            MemoryOperationResult createResult = storeDirect(tenant, "User likes SQL");
+            MemoryOperationResult createResult = storeDirect(tenant, user, "User likes SQL");
             assertThat(createResult)
                     .as("Manual create must be denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // Edit should still work under SUSPENDED (user managing existing data).
             MemoryOperationResult editResult = memoryService.updateFactV2(
-                    tenant, USER, factId, "User likes PostgreSQL",
+                    tenant, user, factId, "User likes PostgreSQL",
                     "general", null, ActorType.USER);
             assertThat(editResult)
                     .as("Edit must be allowed when SUSPENDED — user manages own data")
@@ -365,7 +371,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget should still work under SUSPENDED.
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, USER, factId, null, ActorType.USER);
+                    tenant, user, factId, null, ActorType.USER);
             assertThat(forgetResult)
                     .as("Forget must be allowed when SUSPENDED — user manages own data")
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
@@ -373,14 +379,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void malformedNonSafetyConfigDoesNotSuspend() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             // fringeRelevanceMultiplier is a non-safety field. Invalid value should
             // fall back to default, NOT trigger suspension.
             setConfig(tenant, """
                     {"fringeRelevanceMultiplier": "invalid-string"}""");
 
             // Create should still work — module is ACTIVE.
-            MemoryOperationResult result = storeDirect(tenant, "User likes Kotlin");
+            MemoryOperationResult result = storeDirect(tenant, user, "User likes Kotlin");
             assertThat(result)
                     .as("Malformed non-safety config field must not suspend the module")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
@@ -396,12 +404,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void editedSourceMessageBlocksExtraction() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Create a thread and a message with editCount=2 (edited after dispatch).
             String threadId = transactionTemplate.execute(status -> {
                 ChatThread thread = new ChatThread(
-                        tenant, USER, "Msg test thread", null, null, null);
+                        tenant, user, "Msg test thread", null, null, null);
                 threadRepository.save(thread);
                 return thread.getId();
             });
@@ -425,7 +435,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Try to store a fact referencing revision 1 of a message that is now at revision 2.
             MemoryOperationResult result = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
-                            tenant, USER, "User likes cats", "preference",
+                            tenant, user, "User likes cats", "preference",
                             threadId, null, null, OriginAuthor.USER,
                             null, null, List.of(), null, messageId, null, null, 1));
             assertThat(result)
@@ -440,12 +450,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void missingSourceMessageBlocksExtraction() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Reference a non-existent message ID with a revision.
             MemoryOperationResult result = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
-                            tenant, USER, "User likes dogs", "preference",
+                            tenant, user, "User likes dogs", "preference",
                             null, null, null, OriginAuthor.USER,
                             null, null, List.of(), null,
                             "nonexistent-msg-id", null, null, 1));
@@ -465,26 +477,28 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void supersededContentCannotBeImportedAfterCorrection() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store fact A: "User lives in Paris".
-            MemoryOperationResult storeA = storeDirect(tenant, "User lives in Paris");
+            MemoryOperationResult storeA = storeDirect(tenant, user, "User lives in Paris");
             assertThat(storeA).isInstanceOf(MemoryOperationResult.Stored.class);
             String factIdA = ((MemoryOperationResult.Stored) storeA).fact().getId();
 
             // Correct A → B: "User lives in Berlin".
             MemoryOperationResult corrected = memoryService.updateFactV2(
-                    tenant, USER, factIdA, "User lives in Berlin",
+                    tenant, user, factIdA, "User lives in Berlin",
                     "location", null, ActorType.USER);
             assertThat(corrected).isInstanceOf(MemoryOperationResult.Corrected.class);
 
             // Forget B.
-            memoryService.forgetByIdV2(tenant, USER, factIdA, null, ActorType.USER);
+            memoryService.forgetByIdV2(tenant, user, factIdA, null, ActorType.USER);
 
             // Try to import the superseded content "User lives in Paris".
             // This should be blocked by correction-aware resurrection check.
             MemoryImportResponse importResult = memoryService.importFacts(
-                    tenant, USER,
+                    tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
                             new MemoryImportEntry(null, "User lives in Paris",
                                     "location", null, null, null, null, null,
@@ -508,10 +522,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void concurrentStoreAndForgetProducesConsistentOutcome() throws Exception {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Pre-store a fact to forget.
-            MemoryOperationResult preStore = storeDirect(tenant, "User owns a bicycle");
+            MemoryOperationResult preStore = storeDirect(tenant, user, "User owns a bicycle");
             assertThat(preStore).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) preStore).fact().getId();
 
@@ -527,7 +543,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 futures.add(exec.submit(() -> {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
-                        storeResult.set(storeDirect(tenant, "User owns a motorcycle"));
+                        storeResult.set(storeDirect(tenant, user, "User owns a motorcycle"));
                     } catch (Exception e) {
                         storeResult.set(new MemoryOperationResult.InvalidInput(
                                 "thread", e.getMessage()));
@@ -539,7 +555,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
                         forgetResult.set(memoryService.forgetByIdV2(
-                                tenant, USER, factId, null, ActorType.USER));
+                                tenant, user, factId, null, ActorType.USER));
                     } catch (Exception e) {
                         forgetResult.set(new MemoryOperationResult.InvalidInput(
                                 "thread", e.getMessage()));
@@ -566,7 +582,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
 
             // DB: 1 active (motorcycle), 1 forgotten (bicycle).
-            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, USER);
+            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(active).as("One active fact after concurrent ops").isEqualTo(1);
         }
     }
@@ -580,15 +596,17 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void ambiguousDescriptionRequiresClarification() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Create two overlapping facts.
-            storeDirect(tenant, "User works at Google on search");
-            storeDirect(tenant, "User works at Google on maps");
+            storeDirect(tenant, user, "User works at Google on search");
+            storeDirect(tenant, user, "User works at Google on maps");
 
             // Forget-by-description with ambiguous query matching both.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
-                    tenant, USER, null, "User works at Google");
+                    tenant, user, null, "User works at Google");
             assertThat(result)
                     .as("Ambiguous description must yield NeedsClarification")
                     .isInstanceOf(MemoryOperationResult.NeedsClarification.class);
@@ -597,20 +615,22 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(candidates).hasSize(2);
 
             // No mutation occurred — both facts still active.
-            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, USER);
+            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(active).as("No facts forgotten during disambiguation").isEqualTo(2);
         }
 
         @Test
         void lowConfidenceSingleMatchAlsoRequiresClarification() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Create one fact.
-            storeDirect(tenant, "User works at Google on search");
+            storeDirect(tenant, user, "User works at Google on search");
 
             // Forget with a very short, low-confidence description.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
-                    tenant, USER, null, "search");
+                    tenant, user, null, "search");
             assertThat(result)
                     .as("Single word descriptions below confidence threshold "
                             + "must require clarification or return no matches")
@@ -631,18 +651,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void globalAndProjectFactsWithSameContentCoexist() {
-            String tenant = uniqueTenant();
-            Project project = createProject(tenant, USER);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            Project project = createProject(tenant, user);
 
             // Global: "User prefers dark mode".
             MemoryOperationResult globalResult = storeDirect(
-                    tenant, "User prefers dark mode");
+                    tenant, user, "User prefers dark mode");
             assertThat(globalResult).isInstanceOf(MemoryOperationResult.Stored.class);
             String globalFactId = ((MemoryOperationResult.Stored) globalResult).fact().getId();
 
             // Project-scoped: same content "User prefers dark mode".
             MemoryOperationResult projectResult = storeDirectInProject(
-                    tenant, "User prefers dark mode", project.getId());
+                    tenant, user, "User prefers dark mode", project.getId());
             assertThat(projectResult)
                     .as("Same content in different scope must not be deduped")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
@@ -652,18 +674,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(globalFactId).isNotEqualTo(projectFactId);
 
             // Both active.
-            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, USER);
+            long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(active).isEqualTo(2);
         }
 
         @Test
         void userCorrectionProtectsFactFromAssistantOverwrite() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store a fact via assistant extraction.
             MemoryOperationResult stored = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
-                            tenant, USER, "User lives in London", "location",
+                            tenant, user, "User lives in London", "location",
                             null, null, null, OriginAuthor.ASSISTANT,
                             null, null, List.of(), null, null, null, null, null));
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -671,13 +695,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // User corrects the fact.
             MemoryOperationResult corrected = memoryService.updateFactV2(
-                    tenant, USER, factId, "User lives in Berlin",
+                    tenant, user, factId, "User lives in Berlin",
                     "location", null, ActorType.USER);
             assertThat(corrected).isInstanceOf(MemoryOperationResult.Corrected.class);
 
             // Assistant tries to overwrite the user-corrected fact.
             MemoryOperationResult assistantEdit = memoryService.updateFactV2(
-                    tenant, USER, factId, "User lives in Paris",
+                    tenant, user, factId, "User lives in Paris",
                     "location", null, ActorType.ASSISTANT);
             assertThat(assistantEdit)
                     .as("Assistant must not overwrite a user-corrected fact")
@@ -685,7 +709,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Verify fact content is unchanged.
             UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
-                    factId, tenant, USER).orElseThrow();
+                    factId, tenant, user).orElseThrow();
             assertThat(reloaded.getContent()).isEqualTo("User lives in Berlin");
         }
     }
@@ -699,13 +723,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void importDoesNotScheduleVectorIndexing() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Import facts — the legacy importFacts path should NOT schedule
             // vector indexing (potential gap: imported facts are invisible
             // to semantic retrieval until manually reindexed).
             MemoryImportResponse result = memoryService.importFacts(
-                    tenant, USER,
+                    tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
                             new MemoryImportEntry(null, "User likes embeddings",
                                     "general", null, null, null, null, null,
@@ -730,15 +756,17 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void retrievalWithoutEmbeddingAdapterFallsBackToKeywords() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store facts — no embedding adapter configured in test env.
-            storeDirect(tenant, "User prefers PostgreSQL for data storage");
-            storeDirect(tenant, "User likes Redis for caching");
+            storeDirect(tenant, user, "User prefers PostgreSQL for data storage");
+            storeDirect(tenant, user, "User likes Redis for caching");
 
             // Retrieve — should fall back to keyword matching.
             List<UserFact> results = memoryService.retrieveForContext(
-                    tenant, USER, null, "PostgreSQL", 10);
+                    tenant, user, null, "PostgreSQL", 10);
             assertThat(results)
                     .as("Retrieval without embedding adapter must fall back to keywords")
                     .isNotEmpty()
@@ -755,12 +783,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void editFactInRevokedProjectFails() {
-            String tenant = uniqueTenant();
-            Project project = createProject(tenant, USER);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            Project project = createProject(tenant, user);
 
             // Store fact in project (user is owner).
             MemoryOperationResult stored = storeDirectInProject(
-                    tenant, "Project prefers TypeScript", project.getId());
+                    tenant, user, "Project prefers TypeScript", project.getId());
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
 
@@ -768,9 +798,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             transactionTemplate.executeWithoutResult(status -> {
                 Project p = projectRepository.findById(project.getId()).orElseThrow();
                 p.setName("Transferred project");
-                // We change the owner to revoke USER's access.
-                // Note: this is a workaround. The real entity has no setOwnerId,
-                // so we use native query.
+                // This is a workaround. The real entity has no setOwnerId,
+                // so we cannot actually transfer ownership here.
             });
 
             // Since Project entity doesn't expose setOwnerId, we verify that
@@ -779,7 +808,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // This counter-example exposes a gap: updateFactV2 does NOT check
             // the fact's projectId for access — it only validates on storeFactV2.
             MemoryOperationResult editResult = memoryService.updateFactV2(
-                    tenant, USER, factId, "Project prefers JavaScript",
+                    tenant, user, factId, "Project prefers JavaScript",
                     "general", null, ActorType.USER);
 
             // Spec says: edit should verify the user still has access to the fact's
@@ -792,18 +821,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void statsExcludeFactsFromInaccessibleProjects() {
-            String tenant = uniqueTenant();
-            String otherOwner = "other-owner-" + UUID.randomUUID().toString().substring(0, 8);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String otherOwner = createUser(tenant);
             Project project = createProject(tenant, otherOwner);
 
             // Store a global fact.
-            storeDirect(tenant, "User likes Java");
+            storeDirect(tenant, user, "User likes Java");
 
             // Store a project-scoped fact — manually insert with the projectId
             // since the user doesn't have access to this project.
             transactionTemplate.executeWithoutResult(status -> {
                 UserFact fact = new UserFact(
-                        tenant, USER, "Project fact", "general",
+                        tenant, user, "Project fact", "general",
                         null, project.getId(), null);
                 fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
                 fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
@@ -813,11 +844,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             });
 
             // Verify: user has 2 facts total (1 global + 1 project-scoped).
-            long total = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, USER);
+            long total = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(total).isEqualTo(2);
 
             // Stats should exclude the inaccessible project fact.
-            MemoryStatsResponse stats = memoryService.getStats(tenant, USER);
+            MemoryStatsResponse stats = memoryService.getStats(tenant, user);
             assertThat(stats.totalFacts())
                     .as("Stats must exclude facts from inaccessible projects")
                     .isEqualTo(1);
@@ -825,17 +856,19 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void listFactsExcludesInaccessibleProjectFacts() {
-            String tenant = uniqueTenant();
-            String otherOwner = "other-owner-" + UUID.randomUUID().toString().substring(0, 8);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String otherOwner = createUser(tenant);
             Project project = createProject(tenant, otherOwner);
 
             // Store a global fact.
-            storeDirect(tenant, "User prefers IntelliJ");
+            storeDirect(tenant, user, "User prefers IntelliJ");
 
             // Insert a project-scoped fact directly (user has no access).
             transactionTemplate.executeWithoutResult(status -> {
                 UserFact fact = new UserFact(
-                        tenant, USER, "Secret project fact", "general",
+                        tenant, user, "Secret project fact", "general",
                         null, project.getId(), null);
                 fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
                 fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
@@ -846,7 +879,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // listFacts should filter out the inaccessible project fact.
             Page<UserFact> page = memoryService.listFacts(
-                    tenant, USER, null, null, PageRequest.of(0, 20));
+                    tenant, user, null, null, PageRequest.of(0, 20));
             assertThat(page.getContent())
                     .as("List must exclude facts from inaccessible projects")
                     .hasSize(1)
@@ -855,17 +888,19 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void exportExcludesInaccessibleProjectFacts() {
-            String tenant = uniqueTenant();
-            String otherOwner = "other-owner-" + UUID.randomUUID().toString().substring(0, 8);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String otherOwner = createUser(tenant);
             Project project = createProject(tenant, otherOwner);
 
             // Store global fact.
-            storeDirect(tenant, "User prefers Vim");
+            storeDirect(tenant, user, "User prefers Vim");
 
             // Insert inaccessible project fact.
             transactionTemplate.executeWithoutResult(status -> {
                 UserFact fact = new UserFact(
-                        tenant, USER, "Secret export fact", "general",
+                        tenant, user, "Secret export fact", "general",
                         null, project.getId(), null);
                 fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
                 fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
@@ -874,7 +909,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 factRepository.save(fact);
             });
 
-            var export = memoryService.exportFacts(tenant, USER);
+            var export = memoryService.exportFacts(tenant, user);
             assertThat(export.facts())
                     .as("Export must exclude inaccessible project facts")
                     .hasSize(1)
@@ -883,18 +918,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void scopeChangeToInaccessibleProjectDenied() {
-            String tenant = uniqueTenant();
-            String otherOwner = "other-" + UUID.randomUUID().toString().substring(0, 8);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String otherOwner = createUser(tenant);
             Project inaccessible = createProject(tenant, otherOwner);
 
             // Store global fact.
-            MemoryOperationResult stored = storeDirect(tenant, "Global fact to move");
+            MemoryOperationResult stored = storeDirect(tenant, user, "Global fact to move");
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
 
             // Try to scope-change to an inaccessible project.
             MemoryOperationResult scopeResult = memoryService.changeScopeV2(
-                    tenant, USER, factId, inaccessible.getId(), null);
+                    tenant, user, factId, inaccessible.getId(), null);
             assertThat(scopeResult)
                     .as("Scope change to inaccessible project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -902,14 +939,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void correctionHistoryExcludesInaccessibleProjectFacts() {
-            String tenant = uniqueTenant();
-            String otherOwner = "other-" + UUID.randomUUID().toString().substring(0, 8);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String otherOwner = createUser(tenant);
             Project project = createProject(tenant, otherOwner);
 
             // Create and correct a project-scoped fact directly.
             String factId = transactionTemplate.execute(status -> {
                 UserFact fact = new UserFact(
-                        tenant, USER, "Project correction target", "general",
+                        tenant, user, "Project correction target", "general",
                         null, project.getId(), null);
                 fact.setOriginAuthor(OriginAuthor.USER.toStorageValue());
                 fact.setExtractionMethod(ExtractionMethod.USER_DIRECT.toStorageValue());
@@ -918,7 +957,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 factRepository.save(fact);
 
                 FactCorrection correction = new FactCorrection(
-                        tenant, USER, fact.getId(), null,
+                        tenant, user, fact.getId(), null,
                         "Old content", "Project correction target",
                         0, 1, ActorType.USER.toStorageValue());
                 correctionRepository.save(correction);
@@ -927,15 +966,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             });
 
             // Create and correct a global fact.
-            MemoryOperationResult globalStored = storeDirect(tenant, "Global correction target");
+            MemoryOperationResult globalStored = storeDirect(tenant, user, "Global correction target");
             assertThat(globalStored).isInstanceOf(MemoryOperationResult.Stored.class);
             String globalId = ((MemoryOperationResult.Stored) globalStored).fact().getId();
-            memoryService.updateFactV2(tenant, USER, globalId,
+            memoryService.updateFactV2(tenant, user, globalId,
                     "Global corrected", "general", null, ActorType.USER);
 
             // listCorrections should exclude corrections for inaccessible project facts.
             Page<FactCorrection> corrections = memoryService.listCorrections(
-                    tenant, USER, PageRequest.of(0, 20));
+                    tenant, user, PageRequest.of(0, 20));
             assertThat(corrections.getContent())
                     .as("Correction history must exclude inaccessible project facts")
                     .allMatch(c -> !c.getOriginalFactId().equals(factId));
@@ -951,16 +990,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void quotaExhaustedBetweenPreviewAndConfirm() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             setConfig(tenant, """
                     {"maxFactsPerUser": 2}""");
 
             // Store 1 fact — quota is 2, so 1 slot remains.
-            storeDirect(tenant, "Existing fact 1");
+            storeDirect(tenant, user, "Existing fact 1");
 
             // Preview an import of 1 fact — should show WILL_IMPORT.
             ImportPreviewResponse preview = memoryService.previewImport(
-                    tenant, USER,
+                    tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
                             new MemoryImportEntry(null, "Import candidate",
                                     "general", null, null, null, null, null,
@@ -969,11 +1010,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(preview.previewToken()).isNotNull();
 
             // Fill the quota between preview and confirm.
-            storeDirect(tenant, "Existing fact 2");
+            storeDirect(tenant, user, "Existing fact 2");
 
             // Confirm the import — quota is now full, should re-evaluate.
             MemoryOperationResult confirmResult = memoryService.confirmImport(
-                    tenant, USER, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false);
             assertThat(confirmResult).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) confirmResult).summary();
@@ -986,17 +1027,19 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void resurrectionOptInCreatesNewFact() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store and forget a fact.
-            MemoryOperationResult stored = storeDirect(tenant, "User likes Ruby");
+            MemoryOperationResult stored = storeDirect(tenant, user, "User likes Ruby");
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String originalId = ((MemoryOperationResult.Stored) stored).fact().getId();
-            memoryService.forgetByIdV2(tenant, USER, originalId, null, ActorType.USER);
+            memoryService.forgetByIdV2(tenant, user, originalId, null, ActorType.USER);
 
             // Preview: same content triggers RESURRECTION_WARNING.
             ImportPreviewResponse preview = memoryService.previewImport(
-                    tenant, USER,
+                    tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
                             new MemoryImportEntry(null, "User likes Ruby",
                                     "general", null, null, null, null, null,
@@ -1007,7 +1050,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm with allowResurrection=true.
             MemoryOperationResult confirmResult = memoryService.confirmImport(
-                    tenant, USER, preview.previewToken(), true);
+                    tenant, user, preview.previewToken(), true);
             assertThat(confirmResult).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) confirmResult).summary();
@@ -1018,7 +1061,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // The new fact has a different ID from the original.
             Page<UserFact> active = factRepository
                     .findAllByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, USER,
+                            tenant, user,
                             PageRequest.of(0, 10));
             assertThat(active.getContent())
                     .hasSize(1)
@@ -1027,11 +1070,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void repeatConfirmationReturnsOriginalResult() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Preview.
             ImportPreviewResponse preview = memoryService.previewImport(
-                    tenant, USER,
+                    tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
                             new MemoryImportEntry(null, "User likes Go",
                                     "general", null, null, null, null, null,
@@ -1040,7 +1085,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // First confirm — succeeds.
             MemoryOperationResult first = memoryService.confirmImport(
-                    tenant, USER, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false);
             assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse firstSummary =
                     ((MemoryOperationResult.ImportResult) first).summary();
@@ -1048,7 +1093,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Second confirm with same token — spec §3.5a: idempotent replay
             // returns the original confirmed result (lost-response recovery).
             MemoryOperationResult second = memoryService.confirmImport(
-                    tenant, USER, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false);
             assertThat(second)
                     .as("Repeated confirmation must return original result "
                             + "(spec §3.5a idempotent replay, §3.14 import replay)")
@@ -1061,7 +1106,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // DB: only 1 fact exists — no double import.
             long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, USER);
+                    tenant, user);
             assertThat(active)
                     .as("Idempotent replay must not create duplicate facts")
                     .isEqualTo(1);
@@ -1069,23 +1114,25 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void resurrectionOptInWithExhaustedQuotaSkipsQuotaExceededFacts() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
             setConfig(tenant, """
                     {"maxFactsPerUser": 1}""");
 
             // Store and forget a fact.
-            MemoryOperationResult stored = storeDirect(tenant, "User likes Scala");
+            MemoryOperationResult stored = storeDirect(tenant, user, "User likes Scala");
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
-            memoryService.forgetByIdV2(tenant, USER,
+            memoryService.forgetByIdV2(tenant, user,
                     ((MemoryOperationResult.Stored) stored).fact().getId(),
                     null, ActorType.USER);
 
             // Fill quota.
-            storeDirect(tenant, "New fact filling quota");
+            storeDirect(tenant, user, "New fact filling quota");
 
             // Preview (quota=1, 1 active → try to import 1 resurrection).
             ImportPreviewResponse preview = memoryService.previewImport(
-                    tenant, USER,
+                    tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
                             new MemoryImportEntry(null, "User likes Scala",
                                     "general", null, null, null, null, null,
@@ -1093,7 +1140,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm with resurrection opt-in — but quota is full.
             MemoryOperationResult confirm = memoryService.confirmImport(
-                    tenant, USER, preview.previewToken(), true);
+                    tenant, user, preview.previewToken(), true);
             assertThat(confirm).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) confirm).summary();
@@ -1115,22 +1162,24 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void batchForgetReturnsPerEntryOutcomes() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store 2 facts.
-            MemoryOperationResult s1 = storeDirect(tenant, "Fact alpha");
-            MemoryOperationResult s2 = storeDirect(tenant, "Fact beta");
+            MemoryOperationResult s1 = storeDirect(tenant, user, "Fact alpha");
+            MemoryOperationResult s2 = storeDirect(tenant, user, "Fact beta");
             assertThat(s1).isInstanceOf(MemoryOperationResult.Stored.class);
             assertThat(s2).isInstanceOf(MemoryOperationResult.Stored.class);
             String id1 = ((MemoryOperationResult.Stored) s1).fact().getId();
             String id2 = ((MemoryOperationResult.Stored) s2).fact().getId();
 
             // Forget one first.
-            memoryService.forgetByIdV2(tenant, USER, id1, null, ActorType.USER);
+            memoryService.forgetByIdV2(tenant, user, id1, null, ActorType.USER);
 
             // Batch forget: id1 (already forgotten), id2 (active), "ghost" (not found).
             MemoryOperationResult batchResult = memoryService.batchForgetV2(
-                    tenant, USER, List.of(id1, id2, "nonexistent-id"));
+                    tenant, user, List.of(id1, id2, "nonexistent-id"));
             assertThat(batchResult)
                     .isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
             var batch = (MemoryOperationResult.BatchForgetResult) batchResult;
@@ -1145,24 +1194,26 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void forgetByScopeOnlyAffectsTargetScope() {
-            String tenant = uniqueTenant();
-            Project project = createProject(tenant, USER);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            Project project = createProject(tenant, user);
 
             // Store global facts.
-            storeDirect(tenant, "Global fact one");
-            storeDirect(tenant, "Global fact two");
+            storeDirect(tenant, user, "Global fact one");
+            storeDirect(tenant, user, "Global fact two");
 
             // Store project-scoped facts.
-            storeDirectInProject(tenant, "Project fact one", project.getId());
-            storeDirectInProject(tenant, "Project fact two", project.getId());
+            storeDirectInProject(tenant, user, "Project fact one", project.getId());
+            storeDirectInProject(tenant, user, "Project fact two", project.getId());
 
             long totalBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, USER);
+                    tenant, user);
             assertThat(totalBefore).isEqualTo(4);
 
             // Forget by project scope — should only affect project facts.
             MemoryOperationResult scopeResult = memoryService.forgetByScope(
-                    tenant, USER, project.getId());
+                    tenant, user, project.getId());
             assertThat(scopeResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
             int forgottenCount = ((MemoryOperationResult.Forgotten) scopeResult).count();
             assertThat(forgottenCount)
@@ -1171,7 +1222,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Global facts unaffected.
             long globalActive = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, USER);
+                    tenant, user);
             assertThat(globalActive)
                     .as("Global facts must not be affected by project-scope deletion")
                     .isEqualTo(2);
@@ -1179,16 +1230,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void forgetByScopeGlobalOnlyAffectsGlobalFacts() {
-            String tenant = uniqueTenant();
-            Project project = createProject(tenant, USER);
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            Project project = createProject(tenant, user);
 
             // Store global and project facts.
-            storeDirect(tenant, "Global to delete");
-            storeDirectInProject(tenant, "Project to keep", project.getId());
+            storeDirect(tenant, user, "Global to delete");
+            storeDirectInProject(tenant, user, "Project to keep", project.getId());
 
             // Forget by global scope (projectId=null).
             MemoryOperationResult scopeResult = memoryService.forgetByScope(
-                    tenant, USER, null);
+                    tenant, user, null);
             assertThat(scopeResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
             int forgottenCount = ((MemoryOperationResult.Forgotten) scopeResult).count();
             assertThat(forgottenCount)
@@ -1197,7 +1250,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Project fact unaffected.
             long projectActive = factRepository
-                    .countByTenantIdAndUserIdAndForgottenFalse(tenant, USER);
+                    .countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(projectActive)
                     .as("Project facts must survive global-scope deletion")
                     .isEqualTo(1);
@@ -1205,23 +1258,25 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
         @Test
         void batchForgetVersionConflictDoesNotCorruptOtherEntries() {
-            String tenant = uniqueTenant();
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
 
             // Store a fact and get its version.
-            MemoryOperationResult stored = storeDirect(tenant, "Versioned fact");
+            MemoryOperationResult stored = storeDirect(tenant, user, "Versioned fact");
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact fact = ((MemoryOperationResult.Stored) stored).fact();
             String factId = fact.getId();
 
             // Edit the fact to increment version.
-            memoryService.updateFactV2(tenant, USER, factId,
+            memoryService.updateFactV2(tenant, user, factId,
                     "Versioned fact updated", "general", null, ActorType.USER);
 
             // Try to forget with the old (stale) version.
             // Note: batchForgetV2 does NOT take expectedVersion per entry —
             // this is a gap in the API. The test documents the current behavior.
             MemoryOperationResult batchResult = memoryService.batchForgetV2(
-                    tenant, USER, List.of(factId));
+                    tenant, user, List.of(factId));
             assertThat(batchResult)
                     .isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
             var batch = (MemoryOperationResult.BatchForgetResult) batchResult;
