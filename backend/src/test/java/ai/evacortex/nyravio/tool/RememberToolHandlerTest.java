@@ -311,7 +311,7 @@ class RememberToolHandlerTest {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "I like Java"))
-                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.8f));
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.8f, 0));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Java", "preference",
@@ -342,7 +342,7 @@ class RememberToolHandlerTest {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "User is a database expert"))
-                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.1f));
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.1f, 0));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "User is a database expert", "preference",
@@ -370,7 +370,7 @@ class RememberToolHandlerTest {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "I like Python"))
-                .thenReturn(GroundingResult.valid("msg-42", "user"));
+                .thenReturn(GroundingResult.valid("msg-42", "user", 0));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "I like Python", "preference",
@@ -399,7 +399,7 @@ class RememberToolHandlerTest {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "User prefers dark mode"))
-                .thenReturn(GroundingResult.valid("msg-42", "assistant"));
+                .thenReturn(GroundingResult.valid("msg-42", "assistant", 0));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "User prefers dark mode", "preference",
@@ -454,7 +454,7 @@ class RememberToolHandlerTest {
         var contextWithMsg = context.withPreparedUserMessageId("msg-42");
         when(groundingService.verifySource("msg-42", "tenant", "user", "conv",
                 "User likes Java"))
-                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.5f));
+                .thenReturn(GroundingResult.validWithRelevance("msg-42", "user", 0.5f, 0));
 
         UserFact stored = new UserFact(
                 "tenant", "user", "User likes Java", "preference",
@@ -529,7 +529,7 @@ class RememberToolHandlerTest {
         if (sourceMessageId != null) {
             when(groundingService.verifySource(
                     sourceMessageId, "tenant", "user", "conv", fact))
-                    .thenReturn(GroundingResult.validWithRelevance(sourceMessageId, "user", 0.5f));
+                    .thenReturn(GroundingResult.validWithRelevance(sourceMessageId, "user", 0.5f, 0));
         } else {
             when(groundingService.verifySource(isNull(), any(), any(), any(), any()))
                     .thenReturn(GroundingResult.SKIPPED);

@@ -114,6 +114,9 @@ public class UserFact {
     @Column(name = "content_version", nullable = false)
     private int contentVersion = 1;
 
+    @Column(name = "source_message_revision")
+    private Integer sourceMessageRevision;
+
     protected UserFact() {}
 
     public UserFact(String tenantId, String userId, String content,
@@ -324,6 +327,14 @@ public class UserFact {
 
     public void setContentVersion(int contentVersion) {
         this.contentVersion = contentVersion;
+    }
+
+    public Integer getSourceMessageRevision() {
+        return sourceMessageRevision;
+    }
+
+    public void setSourceMessageRevision(Integer sourceMessageRevision) {
+        this.sourceMessageRevision = sourceMessageRevision;
     }
 
     // ── Domain mutation methods ──────────────────────────────────────

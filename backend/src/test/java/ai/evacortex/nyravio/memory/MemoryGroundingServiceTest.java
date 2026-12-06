@@ -365,4 +365,35 @@ class MemoryGroundingServiceTest {
         assertThat(result.sourceMessageId()).isEqualTo(MSG_ID);
         assertThat(result.contentRelevance()).isNull();
     }
+
+    @Test
+    void verifySource_capturesEditCountAsSourceMessageRevision() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I like Java", "text/plain");
+        msg.setEditCount(7);
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID);
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageRevision()).isEqualTo(7);
+    }
+
+    @Test
+    void verifySource_zeroEditCount_returnedAsRevision() {
+        var msg = new ChatMessage(THREAD_ID, TENANT, MessageRole.USER,
+                "I like Java", "text/plain");
+        when(messageRepository.findByIdAndTenantId(MSG_ID, TENANT))
+                .thenReturn(Optional.of(msg));
+        when(threadRepository.findByIdAndTenantId(THREAD_ID, TENANT))
+                .thenReturn(Optional.of(ownedThread()));
+
+        var result = service.verifySource(MSG_ID, TENANT, USER, THREAD_ID, "Java");
+
+        assertThat(result.valid()).isTrue();
+        assertThat(result.sourceMessageRevision()).isEqualTo(0);
+    }
 }

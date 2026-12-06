@@ -68,7 +68,7 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
                 tenant, USER, content, "general", null, null, null,
                 OriginAuthor.USER, null, null, List.of(),
                 sourceMessageId != null ? "msg:" + sourceMessageId : null,
-                sourceMessageId, null, null));
+                sourceMessageId, null, null, null));
     }
 
     // ── Concurrent store tests ──────────────────────────────────────────

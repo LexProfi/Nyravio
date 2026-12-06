@@ -36,6 +36,7 @@ public sealed interface StoreFactCommand {
         return java.util.List.of();
     }
     default String toolCallId() { return null; }
+    default Integer sourceMessageRevision() { return null; }
 
     record ToolRemember(
             String tenantId, String userId, String content, String category,
@@ -44,7 +45,8 @@ public sealed interface StoreFactCommand {
             java.util.List<String> dispatchedFactIds,
             String sourceReference, String sourceMessageId,
             String sourceConversationId,
-            String toolCallId
+            String toolCallId,
+            Integer sourceMessageRevision
     ) implements StoreFactCommand {
         public ToolRemember {
             if (originAuthor != OriginAuthor.USER

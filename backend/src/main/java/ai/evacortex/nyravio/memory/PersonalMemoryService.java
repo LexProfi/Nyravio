@@ -18,6 +18,9 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import tools.jackson.core.type.TypeReference;
@@ -72,6 +75,7 @@ public class PersonalMemoryService {
 
     private final UserFactRepository repository;
     private final FactCorrectionRepository correctionRepository;
+    private final MessageRepository messageRepository;
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
     private final MemoryModuleConfigResolver configResolver;
@@ -84,6 +88,7 @@ public class PersonalMemoryService {
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
+                                 MessageRepository messageRepository,
                                  AuditService auditService,
                                  AdvisoryLockService advisoryLockService,
                                  MemoryModuleConfigResolver configResolver,
@@ -95,6 +100,7 @@ public class PersonalMemoryService {
                                  ObjectMapper objectMapper) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
+        this.messageRepository = messageRepository;
         this.auditService = auditService;
         this.advisoryLockService = advisoryLockService;
         this.configResolver = configResolver;
@@ -127,7 +133,7 @@ public class PersonalMemoryService {
                 command.extractionMethod(), command.sourceReference(),
                 command.sourceMessageId(), command.sourceConversationId(),
                 command.relation(), command.dispatchedFactIds(),
-                command.toolCallId());
+                command.toolCallId(), command.sourceMessageRevision());
     }
 
     MemoryOperationResult storeFactV2(
@@ -137,7 +143,7 @@ public class PersonalMemoryService {
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
             FactRelation relation, List<String> dispatchedFactIds,
-            String toolCallId) {
+            String toolCallId, Integer sourceMessageRevision) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -199,6 +205,28 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.ResurrectionBlocked(null);
         }
 
+        // Source actuality and structural provenance check.
+        // Re-reads the source message within the write transaction to detect
+        // edits that occurred between grounding (read-only) and persist.
+        if (sourceMessageId != null && sourceMessageRevision != null) {
+            Optional<ChatMessage> sourceOpt =
+                    messageRepository.findByIdAndTenantId(sourceMessageId, tenantId);
+            if (sourceOpt.isEmpty()) {
+                return new MemoryOperationResult.GroundingFailed(
+                        "source message not found at mutation boundary");
+            }
+            ChatMessage source = sourceOpt.get();
+            if (source.getEditCount() != sourceMessageRevision.intValue()) {
+                return new MemoryOperationResult.SourceRevisionMismatch(
+                        sourceMessageRevision, source.getEditCount());
+            }
+            // Structural provenance: assistant-authored source → ASSISTANT origin
+            if (source.getRole() == MessageRole.ASSISTANT
+                    && originAuthor == OriginAuthor.USER) {
+                originAuthor = OriginAuthor.ASSISTANT;
+            }
+        }
+
         MemoryDeduplicationService.DedupDecision dedupDecision =
                 deduplicationService.evaluate(
                         tenantId, userId, content, norm.category(),
@@ -256,19 +284,21 @@ public class PersonalMemoryService {
                         tenantId, userId, content, norm, conversationId,
                         projectId, confidence, originAuthor, extractionMethod,
                         sourceReference, sourceMessageId, sourceConversationId,
-                        sup.predecessorId(), opId);
+                        sup.predecessorId(), opId, sourceMessageRevision);
             }
             case MemoryDeduplicationService.DedupDecision.StoreNew ignored -> {
                 yield executeStore(
                         tenantId, userId, content, norm, conversationId,
                         projectId, confidence, originAuthor, extractionMethod,
-                        sourceReference, sourceMessageId, sourceConversationId, opId);
+                        sourceReference, sourceMessageId, sourceConversationId,
+                        opId, sourceMessageRevision);
             }
             case MemoryDeduplicationService.DedupDecision.StoreIndependent ignored -> {
                 yield executeStore(
                         tenantId, userId, content, norm, conversationId,
                         projectId, confidence, originAuthor, extractionMethod,
-                        sourceReference, sourceMessageId, sourceConversationId, opId);
+                        sourceReference, sourceMessageId, sourceConversationId,
+                        opId, sourceMessageRevision);
             }
         };
     }
@@ -279,7 +309,8 @@ public class PersonalMemoryService {
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
-            MemoryOperationLedger.OperationIdentity opId) {
+            MemoryOperationLedger.OperationIdentity opId,
+            Integer sourceMessageRevision) {
 
         UserFact fact = new UserFact(
                 tenantId, userId, content, norm.category(),
@@ -299,6 +330,9 @@ public class PersonalMemoryService {
         }
         if (sourceConversationId != null) {
             fact.setSourceConversationId(sourceConversationId);
+        }
+        if (sourceMessageRevision != null) {
+            fact.setSourceMessageRevision(sourceMessageRevision);
         }
         if (opId != null) {
             fact.setOriginOperationId(opId.hash());
@@ -326,7 +360,8 @@ public class PersonalMemoryService {
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
-            String predecessorId, MemoryOperationLedger.OperationIdentity opId) {
+            String predecessorId, MemoryOperationLedger.OperationIdentity opId,
+            Integer sourceMessageRevision) {
 
         Optional<UserFact> predOpt = repository.findByIdAndTenantIdAndUserId(
                 predecessorId, tenantId, userId);
@@ -360,6 +395,9 @@ public class PersonalMemoryService {
         }
         if (sourceConversationId != null) {
             successor.setSourceConversationId(sourceConversationId);
+        }
+        if (sourceMessageRevision != null) {
+            successor.setSourceMessageRevision(sourceMessageRevision);
         }
         if (opId != null) {
             successor.setOriginOperationId(opId.hash());

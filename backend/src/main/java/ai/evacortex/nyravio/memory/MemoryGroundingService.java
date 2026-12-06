@@ -77,22 +77,26 @@ public class MemoryGroundingService {
      */
     public record GroundingResult(boolean valid, String reason,
                                    String sourceMessageId, String sourceMessageRole,
-                                   Float contentRelevance) {
+                                   Float contentRelevance,
+                                   Integer sourceMessageRevision) {
 
         public static final GroundingResult SKIPPED =
-                new GroundingResult(true, null, null, null, null);
+                new GroundingResult(true, null, null, null, null, null);
 
-        public static GroundingResult valid(String messageId, String role) {
-            return new GroundingResult(true, null, messageId, role, null);
+        public static GroundingResult valid(String messageId, String role,
+                                             Integer revision) {
+            return new GroundingResult(true, null, messageId, role, null, revision);
         }
 
         public static GroundingResult validWithRelevance(
-                String messageId, String role, float relevance) {
-            return new GroundingResult(true, null, messageId, role, relevance);
+                String messageId, String role, float relevance,
+                Integer revision) {
+            return new GroundingResult(true, null, messageId, role, relevance,
+                    revision);
         }
 
         public static GroundingResult failed(String reason) {
-            return new GroundingResult(false, reason, null, null, null);
+            return new GroundingResult(false, reason, null, null, null, null);
         }
     }
 
@@ -175,17 +179,18 @@ public class MemoryGroundingService {
         }
 
         String role = message.getRole().name().toLowerCase(java.util.Locale.ROOT);
+        Integer revision = message.getEditCount();
 
         if (factContent != null && !factContent.isBlank()) {
             String sourceContent = message.getContent();
             if (sourceContent != null && !sourceContent.isBlank()) {
                 float relevance = computeContentRelevance(factContent, sourceContent);
                 return GroundingResult.validWithRelevance(
-                        preparedUserMessageId, role, relevance);
+                        preparedUserMessageId, role, relevance, revision);
             }
         }
 
-        return GroundingResult.valid(preparedUserMessageId, role);
+        return GroundingResult.valid(preparedUserMessageId, role, revision);
     }
 
     /**
