@@ -44,11 +44,14 @@ public class MemoryVectorService {
 
     private final MemoryFactVectorRepository vectorRepository;
     private final EmbeddingAdapterResolver embeddingResolver;
+    private final UserFactRepository factRepository;
 
     public MemoryVectorService(MemoryFactVectorRepository vectorRepository,
-                               EmbeddingAdapterResolver embeddingResolver) {
+                               EmbeddingAdapterResolver embeddingResolver,
+                               UserFactRepository factRepository) {
         this.vectorRepository = vectorRepository;
         this.embeddingResolver = embeddingResolver;
+        this.factRepository = factRepository;
     }
 
     /**
@@ -68,11 +71,25 @@ public class MemoryVectorService {
      */
     @Transactional
     public void indexFact(UserFact fact) {
+        indexFact(fact, -1);
+    }
+
+    @Transactional
+    public void indexFact(UserFact fact, long expectedVersion) {
         Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(fact.getTenantId());
         if (adapterOpt.isEmpty()) {
             return;
         }
         try {
+            if (expectedVersion >= 0) {
+                Optional<UserFact> current = factRepository.findById(fact.getId());
+                if (current.isEmpty() || current.get().getVersion() != expectedVersion) {
+                    log.debug("Skipping vector indexing for fact {} — version mismatch "
+                            + "(expected={}, current={})", fact.getId(), expectedVersion,
+                            current.map(UserFact::getVersion).orElse(-1L));
+                    return;
+                }
+            }
             EmbeddingAdapter adapter = adapterOpt.get();
             float[] vector = adapter.encode(fact.getContent());
             if (vector == null) {

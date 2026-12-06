@@ -40,12 +40,13 @@ class MemoryVectorServiceTest {
     @Mock private MemoryFactVectorRepository vectorRepository;
     @Mock private EmbeddingAdapterResolver embeddingResolver;
     @Mock private EmbeddingAdapter embeddingAdapter;
+    @Mock private UserFactRepository factRepository;
 
     private MemoryVectorService service;
 
     @BeforeEach
     void setUp() {
-        service = new MemoryVectorService(vectorRepository, embeddingResolver);
+        service = new MemoryVectorService(vectorRepository, embeddingResolver, factRepository);
     }
 
     // ── Availability ────────────────────────────────────────────────────
@@ -94,6 +95,60 @@ class MemoryVectorServiceTest {
         service.indexFact(fact);
 
         verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void indexFact_matchingVersion_indexesSuccessfully() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(embeddingAdapter));
+        when(embeddingAdapter.encode("User likes Java"))
+                .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+        when(vectorRepository.findById("f1")).thenReturn(Optional.empty());
+
+        UserFact fact = testFactWithVersion("f1", "User likes Java", 3);
+        when(factRepository.findById("f1")).thenReturn(Optional.of(fact));
+
+        service.indexFact(fact, 3);
+
+        verify(vectorRepository).save(any(MemoryFactVector.class));
+    }
+
+    @Test
+    void indexFact_outdatedVersion_skipsIndexing() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(embeddingAdapter));
+
+        UserFact fact = testFactWithVersion("f1", "User likes Java", 1);
+        UserFact currentFact = testFactWithVersion("f1", "User likes Kotlin", 2);
+        when(factRepository.findById("f1")).thenReturn(Optional.of(currentFact));
+
+        service.indexFact(fact, 1);
+
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void indexFact_factDeletedBeforeIndex_skipsIndexing() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(embeddingAdapter));
+
+        UserFact fact = testFactWithVersion("f1", "User likes Java", 0);
+        when(factRepository.findById("f1")).thenReturn(Optional.empty());
+
+        service.indexFact(fact, 0);
+
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void indexFact_negativeExpectedVersion_skipsVersionCheck() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(embeddingAdapter));
+        when(embeddingAdapter.encode("User likes Java"))
+                .thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+        when(vectorRepository.findById("f1")).thenReturn(Optional.empty());
+
+        UserFact fact = testFact("f1", "User likes Java");
+        service.indexFact(fact, -1);
+
+        verify(factRepository, never()).findById(any());
+        verify(vectorRepository).save(any(MemoryFactVector.class));
     }
 
     // ── Batch indexing ──────────────────────────────────────────────────
@@ -248,11 +303,18 @@ class MemoryVectorServiceTest {
     // ── Helpers ─────────────────────────────────────────────────────────
 
     private UserFact testFact(String id, String content) {
+        return testFactWithVersion(id, content, 0);
+    }
+
+    private UserFact testFactWithVersion(String id, String content, long version) {
         UserFact f = new UserFact(TENANT, "u1", content, "general", null, null, null);
         try {
             var idField = UserFact.class.getDeclaredField("id");
             idField.setAccessible(true);
             idField.set(f, id);
+            var versionField = UserFact.class.getDeclaredField("version");
+            versionField.setAccessible(true);
+            versionField.set(f, version);
         } catch (ReflectiveOperationException e) {
             throw new RuntimeException(e);
         }

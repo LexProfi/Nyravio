@@ -1345,13 +1345,14 @@ public class PersonalMemoryService {
     }
 
     private void scheduleVectorIndexAfterCommit(UserFact fact) {
+        long version = fact.getVersion();
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
                             try {
-                                vectorService.indexFact(fact);
+                                vectorService.indexFact(fact, version);
                             } catch (Exception e) {
                                 log.warn("Post-commit vector indexing failed for fact {}: {}",
                                         fact.getId(), e.getMessage());
@@ -1359,7 +1360,7 @@ public class PersonalMemoryService {
                         }
                     });
         } else {
-            vectorService.indexFact(fact);
+            vectorService.indexFact(fact, version);
         }
     }
 
