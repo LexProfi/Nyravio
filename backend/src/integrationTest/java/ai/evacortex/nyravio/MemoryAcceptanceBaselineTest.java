@@ -18,10 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
-import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.MessageRepository;
-import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
@@ -80,7 +77,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private UserFactRepository factRepository;
     @Autowired private FactCorrectionRepository correctionRepository;
     @Autowired private AdminConfigRepository adminConfigRepository;
-    @Autowired private MessageRepository messageRepository;
     @Autowired private ThreadRepository threadRepository;
     @Autowired private ProjectRepository projectRepository;
     @Autowired private MemoryOperationLedger operationLedger;
@@ -92,7 +88,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     private record TestContext(String tenantId, String userId) {}
 
     private String createUser(String tenantId) {
-        return transactionTemplate.execute(status -> {
+        String userId = transactionTemplate.execute(status -> {
             User user = new User(tenantId,
                     UUID.randomUUID() + "@test.local",
                     "Test User",
@@ -100,6 +96,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     Role.USER);
             return userRepository.save(user).getId();
         });
+        // Verify persisted user belongs to the expected tenant.
+        User persisted = userRepository.findById(userId).orElseThrow(
+                () -> new AssertionError("User " + userId + " not found after save"));
+        assertThat(persisted.getTenantId())
+                .as("Persisted user must belong to tenant %s", tenantId)
+                .isEqualTo(tenantId);
+        return userId;
     }
 
     private TestContext uniqueTenant() {
@@ -154,11 +157,27 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     }
 
     private Project createProject(String tenant, String ownerId) {
-        return transactionTemplate.execute(status -> {
+        Project project = transactionTemplate.execute(status -> {
             Project p = new Project(tenant, ownerId, "Test project", "");
             projectRepository.save(p);
             return p;
         });
+        // Verify persisted project belongs to the expected tenant and owner.
+        Project persisted = projectRepository.findById(project.getId()).orElseThrow(
+                () -> new AssertionError("Project " + project.getId() + " not found after save"));
+        assertThat(persisted.getTenantId())
+                .as("Persisted project must belong to tenant %s", tenant)
+                .isEqualTo(tenant);
+        assertThat(persisted.getOwnerId())
+                .as("Persisted project owner must match %s", ownerId)
+                .isEqualTo(ownerId);
+        // Verify owner user belongs to the same tenant.
+        User owner = userRepository.findById(ownerId).orElseThrow(
+                () -> new AssertionError("Owner " + ownerId + " not found"));
+        assertThat(owner.getTenantId())
+                .as("Project owner must belong to the same tenant as the project")
+                .isEqualTo(tenant);
+        return project;
     }
 
     // ═══════════════════════════════════════════════════════════════════════
