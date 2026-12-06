@@ -29,6 +29,14 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
     List<FactCorrection> findAllByOriginalFactIdAndTenantIdAndUserId(
             String factId, String tenantId, String userId, Pageable pageable);
 
+    @Query("SELECT COUNT(c) FROM FactCorrection c "
+            + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
+            + "AND c.originalFactId IN :factIds")
+    long countByTenantIdAndUserIdAndOriginalFactIdIn(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("factIds") java.util.Collection<String> factIds);
+
     @Query("SELECT COUNT(c) > 0 FROM FactCorrection c "
             + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
             + "AND LOWER(c.originalContent) = :contentLower "

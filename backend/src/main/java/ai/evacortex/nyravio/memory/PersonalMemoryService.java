@@ -1489,6 +1489,15 @@ public class PersonalMemoryService {
                     .countByTenantIdAndUserIdAndProjectIdInAndForgottenFalse(
                             tenantId, userId, inaccessible);
             totalFacts = Math.max(0, totalFacts - inaccessibleCount);
+
+            List<Object[]> inaccessibleCategoryCounts =
+                    repository.countByCategoryForProjects(tenantId, userId, inaccessible);
+            for (Object[] row : inaccessibleCategoryCounts) {
+                String cat = (String) row[0];
+                long count = (Long) row[1];
+                categoryCounts.merge(cat, -count, Long::sum);
+            }
+            categoryCounts.entrySet().removeIf(e -> e.getValue() <= 0);
         }
 
         Instant sevenDaysAgo = Instant.now().minus(7, ChronoUnit.DAYS);
@@ -1709,8 +1718,13 @@ public class PersonalMemoryService {
         List<FactCorrection> filtered = page.getContent().stream()
                 .filter(c -> !inaccessibleFactIds.contains(c.getOriginalFactId()))
                 .toList();
+        long inaccessibleCorrectionCount = correctionRepository
+                .countByTenantIdAndUserIdAndOriginalFactIdIn(
+                        tenantId, userId, inaccessibleFactIds);
+        long adjustedTotal = Math.max(0,
+                page.getTotalElements() - inaccessibleCorrectionCount);
         return new org.springframework.data.domain.PageImpl<>(
-                filtered, pageable, page.getTotalElements());
+                filtered, pageable, adjustedTotal);
     }
 
     @Transactional(readOnly = true)

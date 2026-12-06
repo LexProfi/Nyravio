@@ -67,6 +67,15 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             @Param("tenantId") String tenantId,
             @Param("userId") String userId);
 
+    @Query("SELECT f.category, COUNT(f) FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.projectId IN :projectIds "
+            + "GROUP BY f.category")
+    List<Object[]> countByCategoryForProjects(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("projectIds") java.util.Collection<String> projectIds);
+
     List<UserFact> findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
             List<String> ids, String tenantId, String userId);
 
