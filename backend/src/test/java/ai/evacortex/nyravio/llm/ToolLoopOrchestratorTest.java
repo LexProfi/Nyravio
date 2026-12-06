@@ -25,6 +25,7 @@ import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -1309,6 +1310,220 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(finish.errorDetail())
                 .contains("Iteration limit reached (1)");
+    }
+
+    @Test
+    void followUpRequestUsesValidatedAuxFieldsFromDispatch() {
+        AtomicReference<ChatCompletionRequest> captured =
+                new AtomicReference<>();
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        Map<String, String> originalAux = Map.of(
+                "nyravio.memory_fact_ids", "f1:0,f2:0",
+                "nyravio.memory_facts_count", "2");
+        Map<String, String> validatedAux = Map.of(
+                "nyravio.memory_fact_ids", "f1:1",
+                "nyravio.memory_facts_count", "1");
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(new MessageEntry(
+                        LlmRole.USER, "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, originalAux);
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t == 0) {
+                        return Flux.just(
+                                new StreamEvent.ValidatedAuxFields(
+                                        validatedAux),
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    captured.set(req);
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        orchestrator.execute(
+                request, null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        ChatCompletionRequest followUp = captured.get();
+        assertThat(followUp).isNotNull();
+        assertThat(followUp.auxiliaryFields())
+                .isEqualTo(validatedAux);
+        assertThat(followUp.auxiliaryFields().get(
+                "nyravio.memory_fact_ids"))
+                .isEqualTo("f1:1");
+    }
+
+    @Test
+    void validatedAuxFieldsEventFilteredFromOutput() {
+        ToolLoopOrchestrator orchestrator = defaultOrchestrator();
+
+        Map<String, String> validatedAux = Map.of("key", "value");
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> Flux.just(
+                        new StreamEvent.ValidatedAuxFields(validatedAux),
+                        new StreamEvent.ContentDelta("Hello"),
+                        new StreamEvent.FinishEvent(
+                                FinishReason.STOP, null));
+
+        List<StreamEvent> events = orchestrator.execute(
+                minimalRequest(), null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        assertThat(events).hasSize(2);
+        assertThat(events).noneMatch(e ->
+                e instanceof StreamEvent.ValidatedAuxFields);
+        assertThat(events.get(0)).isInstanceOf(
+                StreamEvent.ContentDelta.class);
+        assertThat(events.get(1)).isInstanceOf(
+                StreamEvent.FinishEvent.class);
+    }
+
+    @Test
+    void noValidatedAuxFieldsFallsBackToOriginalAuxFields() {
+        AtomicReference<ChatCompletionRequest> captured =
+                new AtomicReference<>();
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        Map<String, String> originalAux = Map.of(
+                "nyravio.memory_fact_ids", "f1:0,f2:0");
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(new MessageEntry(
+                        LlmRole.USER, "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, originalAux);
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t == 0) {
+                        return Flux.just(
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    captured.set(req);
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        orchestrator.execute(
+                request, null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        ChatCompletionRequest followUp = captured.get();
+        assertThat(followUp).isNotNull();
+        assertThat(followUp.auxiliaryFields())
+                .isEqualTo(originalAux);
+    }
+
+    @Test
+    void multiIterationPropagatesLatestValidatedAuxFields() {
+        AtomicReference<ChatCompletionRequest> captured =
+                new AtomicReference<>();
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        Map<String, String> originalAux = Map.of(
+                "nyravio.memory_fact_ids", "f1:0,f2:0");
+        Map<String, String> validatedAux1 = Map.of(
+                "nyravio.memory_fact_ids", "f1:1,f2:0");
+        Map<String, String> validatedAux2 = Map.of(
+                "nyravio.memory_fact_ids", "f1:1");
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(new MessageEntry(
+                        LlmRole.USER, "Hello", null, null)),
+                true, null, null, null, null, null,
+                null, null, originalAux);
+
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t == 0) {
+                        return Flux.just(
+                                new StreamEvent.ValidatedAuxFields(
+                                        validatedAux1),
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    if (t == 1) {
+                        return Flux.just(
+                                new StreamEvent.ValidatedAuxFields(
+                                        validatedAux2),
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c2", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    captured.set(req);
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        orchestrator.execute(
+                request, null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        ChatCompletionRequest followUp = captured.get();
+        assertThat(followUp).isNotNull();
+        assertThat(followUp.auxiliaryFields())
+                .isEqualTo(validatedAux2);
+        assertThat(followUp.auxiliaryFields().get(
+                "nyravio.memory_fact_ids"))
+                .isEqualTo("f1:1");
     }
 
     private static ToolLoopOrchestrator defaultOrchestrator() {

@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import java.util.List;
+import java.util.Map;
 
 public sealed interface StreamEvent {
 
@@ -75,4 +76,7 @@ public sealed interface StreamEvent {
                        String summary) implements StreamEvent {
         public enum MemoryEventType { RECALLED, STORED }
     }
+
+    record ValidatedAuxFields(Map<String, String> auxiliaryFields)
+            implements StreamEvent {}
 }

@@ -213,7 +213,8 @@ public class CompletionService {
         // eventual consistency: the count reflects initial assembly, not post-recheck.
         raw = prependMemoryEvent(prepared, raw);
 
-        return pipeline.wrapStream(raw);
+        return pipeline.wrapStream(raw)
+                .filter(event -> !(event instanceof StreamEvent.ValidatedAuxFields));
     }
 
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
@@ -225,6 +226,11 @@ public class CompletionService {
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
+                Flux<StreamEvent> auxPrefix = Flux.just(
+                        new StreamEvent.ValidatedAuxFields(
+                                validated.auxiliaryFields() != null
+                                        ? validated.auxiliaryFields()
+                                        : Map.of()));
                 String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
@@ -273,15 +279,17 @@ public class CompletionService {
                                 route.connection().providerType(),
                                 route.connection().connectionIndex());
                     }
-                    return Flux.just(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR, extractProviderErrorDetail(
-                                    response.statusCode())));
+                    return Flux.concat(auxPrefix, Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.ERROR, extractProviderErrorDetail(
+                                            response.statusCode()))));
                 }
 
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
-                return adapter.translateStream(route, responseBody)
-                        .doFinally(signal -> closeQuietly(responseBody));
+                return Flux.concat(auxPrefix,
+                        adapter.translateStream(route, responseBody)
+                                .doFinally(signal -> closeQuietly(responseBody)));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),

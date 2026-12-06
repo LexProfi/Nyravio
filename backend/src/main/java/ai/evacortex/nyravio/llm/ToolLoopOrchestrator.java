@@ -19,11 +19,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -156,16 +158,27 @@ public class ToolLoopOrchestrator {
 
         ToolCallAccumulator accumulator =
                 new ToolCallAccumulator(maxCalls);
+        AtomicReference<Map<String, String>> validatedAuxRef =
+                new AtomicReference<>();
 
         return dispatchFn.dispatch(request, route, adapter)
-                .doOnNext(accumulator::observe)
+                .doOnNext(event -> {
+                    if (event instanceof StreamEvent.ValidatedAuxFields vaf) {
+                        validatedAuxRef.set(vaf.auxiliaryFields());
+                    } else {
+                        accumulator.observe(event);
+                    }
+                })
+                .filter(event ->
+                        !(event instanceof StreamEvent.ValidatedAuxFields))
                 .concatWith(Flux.defer(() ->
                         continueIfToolCalls(
                                 request, route, adapter, context,
                                 dispatchFn, accumulator,
                                 iteration, deadline,
                                 maxIter, maxCalls,
-                                perCallTimeout)));
+                                perCallTimeout,
+                                validatedAuxRef.get())));
     }
 
     private Flux<StreamEvent> continueIfToolCalls(
@@ -179,7 +192,8 @@ public class ToolLoopOrchestrator {
             Instant deadline,
             int maxIter,
             int maxCalls,
-            long perCallTimeout) {
+            long perCallTimeout,
+            Map<String, String> validatedAuxFields) {
 
         if (accumulator.hasMalformedToolCalls()) {
             log.warn("Provider returned an invalid tool-call envelope "
@@ -269,7 +283,8 @@ public class ToolLoopOrchestrator {
                                 ChatCompletionRequest followUp =
                                         buildFollowUpRequest(
                                                 request, calls,
-                                                results);
+                                                results,
+                                                validatedAuxFields);
 
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
@@ -486,6 +501,14 @@ public class ToolLoopOrchestrator {
             ChatCompletionRequest original,
             List<AccumulatedToolCall> calls,
             List<ToolCallResult> results) {
+        return buildFollowUpRequest(original, calls, results, null);
+    }
+
+    ChatCompletionRequest buildFollowUpRequest(
+            ChatCompletionRequest original,
+            List<AccumulatedToolCall> calls,
+            List<ToolCallResult> results,
+            Map<String, String> validatedAuxFields) {
 
         List<MessageEntry> messages =
                 new ArrayList<>(original.messages());
@@ -496,7 +519,6 @@ public class ToolLoopOrchestrator {
 
         for (ToolCallResult result : results) {
             if (result instanceof ToolCallResult.ApprovalPending) {
-                // A pending approval cannot be presented as a completed tool call.
                 throw new IllegalStateException("Unresolved tool approval in model continuation");
             }
             String content = switch (result) {
@@ -528,7 +550,9 @@ public class ToolLoopOrchestrator {
                 original.thinkingBudget(),
                 original.routingHints(),
                 original.metadata(),
-                original.auxiliaryFields());
+                validatedAuxFields != null
+                        ? validatedAuxFields
+                        : original.auxiliaryFields());
     }
 
     public static String serializeToolCallsForHistory(

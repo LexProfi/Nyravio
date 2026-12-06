@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.llm;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class StreamEventTest {
@@ -78,7 +79,8 @@ class StreamEventTest {
                 new StreamEvent.TaskStateChange("t1", "completed", "natural", 5, 10000L),
                 new StreamEvent.IterationComplete(0),
                 new StreamEvent.MemoryEvent(
-                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED, 3, null)
+                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED, 3, null),
+                new StreamEvent.ValidatedAuxFields(Map.of("key", "value"))
         );
 
         for (StreamEvent event : events) {
@@ -100,6 +102,7 @@ class StreamEventTest {
                 case StreamEvent.IterationComplete e -> "iteration_complete";
                 case StreamEvent.MemoryEvent e -> "memory";
                 case StreamEvent.AgentParentResolved e -> "agent_parent_resolved";
+                case StreamEvent.ValidatedAuxFields e -> "validated_aux_fields";
             };
             assertThat(type).isNotBlank();
         }
