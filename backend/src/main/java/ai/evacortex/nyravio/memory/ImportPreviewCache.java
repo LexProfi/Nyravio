@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.memory;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Iterator;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,6 +25,10 @@ import org.springframework.stereotype.Component;
  * In-memory bounded cache for import preview payloads.
  * Max 100 entries, 5-minute TTL per entry.
  * Key: SHA-256 digest of serialized import payload scoped to tenant:user.
+ *
+ * Supports lost-response recovery: after a successful confirm, the result
+ * is stored back so a retry with the same token returns the same outcome
+ * until TTL expiry.
  */
 @Component
 public class ImportPreviewCache {
@@ -38,10 +41,15 @@ public class ImportPreviewCache {
             String userId,
             MemoryImportRequest request,
             ImportPreviewResponse preview,
-            Instant expiresAt
+            Instant expiresAt,
+            MemoryOperationResult completedResult
     ) {
         boolean isExpired() {
             return Instant.now().isAfter(expiresAt);
+        }
+
+        boolean isCompleted() {
+            return completedResult != null;
         }
     }
 
@@ -51,10 +59,11 @@ public class ImportPreviewCache {
                     MemoryImportRequest request, ImportPreviewResponse preview) {
         evictExpired();
         if (cache.size() >= MAX_ENTRIES) {
-            evictOldest();
+            evictEarliestExpiry();
         }
         cache.put(token, new CachedPreview(
-                tenantId, userId, request, preview, Instant.now().plus(TTL)));
+                tenantId, userId, request, preview,
+                Instant.now().plus(TTL), null));
     }
 
     public Optional<CachedPreview> get(String token) {
@@ -69,6 +78,21 @@ public class ImportPreviewCache {
         return Optional.of(entry);
     }
 
+    /**
+     * Mark a preview token as completed with the given import result.
+     * Retains the entry in cache so lost-response retries return the same outcome.
+     */
+    public void markCompleted(String token, MemoryOperationResult result) {
+        CachedPreview existing = cache.get(token);
+        if (existing == null || existing.isExpired()) {
+            return;
+        }
+        cache.put(token, new CachedPreview(
+                existing.tenantId(), existing.userId(),
+                existing.request(), existing.preview(),
+                existing.expiresAt(), result));
+    }
+
     public void remove(String token) {
         cache.remove(token);
     }
@@ -81,11 +105,17 @@ public class ImportPreviewCache {
         cache.entrySet().removeIf(e -> e.getValue().isExpired());
     }
 
-    private void evictOldest() {
-        Iterator<Map.Entry<String, CachedPreview>> it = cache.entrySet().iterator();
-        if (it.hasNext()) {
-            it.next();
-            it.remove();
+    private void evictEarliestExpiry() {
+        String oldestKey = null;
+        Instant oldestExpiry = Instant.MAX;
+        for (Map.Entry<String, CachedPreview> e : cache.entrySet()) {
+            if (e.getValue().expiresAt().isBefore(oldestExpiry)) {
+                oldestExpiry = e.getValue().expiresAt();
+                oldestKey = e.getKey();
+            }
+        }
+        if (oldestKey != null) {
+            cache.remove(oldestKey);
         }
     }
 }

@@ -78,10 +78,6 @@ export function exportFacts(): Promise<MemoryExportResponse> {
 	return api.get<MemoryExportResponse>(`${BASE}/export`);
 }
 
-export function importFacts(req: MemoryImportRequest): Promise<MemoryImportResponse> {
-	return api.post<MemoryImportResponse>(`${BASE}/import`, req);
-}
-
 export function changeScope(factId: string, req: ChangeScopeRequest): Promise<MemoryFact> {
 	return api.patch<MemoryFact>(`${BASE}/facts/${encodeURIComponent(factId)}/scope`, req);
 }

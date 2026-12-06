@@ -32,8 +32,7 @@ import {
 	deleteFact,
 	batchForget,
 	getStats,
-	exportFacts,
-	importFacts
+	exportFacts
 } from '../api.ts';
 
 const mockGet = api.get as ReturnType<typeof vi.fn>;
@@ -145,29 +144,5 @@ describe('memory api', () => {
 		const result = await exportFacts();
 		expect(mockGet).toHaveBeenCalledWith('/api/memory/export');
 		expect(result.totalFacts).toBe(5);
-	});
-
-	it('importFacts posts to /api/memory/import', async () => {
-		mockPost.mockResolvedValue({
-			totalInFile: 12,
-			imported: 10,
-			skipped: 2,
-			skippedDuplicate: 2,
-			skippedResurrection: 0,
-			skippedProjectDenied: 0,
-			skippedQuotaExceeded: 0,
-			skippedValidation: 0,
-			formatVersion: 2,
-			message: 'ok'
-		});
-		const result = await importFacts({
-			version: 1,
-			facts: []
-		});
-		expect(mockPost).toHaveBeenCalledWith(
-			'/api/memory/import',
-			expect.objectContaining({ version: 1 })
-		);
-		expect(result.imported).toBe(10);
 	});
 });

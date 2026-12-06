@@ -73,7 +73,6 @@ const mockToggleSelection = vi.fn();
 const mockSelectAll = vi.fn();
 const mockClearSelection = vi.fn();
 const mockExportMemories = vi.fn();
-const mockImportMemories = vi.fn();
 
 vi.mock('#lib/memory/store.svelte.ts', () => ({
 	memoryStore: {
@@ -132,7 +131,6 @@ vi.mock('#lib/memory/store.svelte.ts', () => ({
 		selectAll: mockSelectAll,
 		clearSelection: mockClearSelection,
 		exportMemories: mockExportMemories,
-		importMemories: mockImportMemories,
 		clearOnLogout: vi.fn()
 	}
 }));

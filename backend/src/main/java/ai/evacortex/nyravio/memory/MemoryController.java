@@ -312,16 +312,10 @@ public class MemoryController {
 
     @Deprecated
     @PostMapping("/import")
-    public ResponseEntity<MemoryImportResponse> importFacts(
+    public ResponseEntity<Void> importFacts(
             @RequestBody MemoryImportRequest body,
             HttpServletRequest request) {
-        TokenClaims claims = requireClaims(request);
-        if (claims == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
-        }
-        MemoryOperationResult.ImportResult result = memoryService.importFacts(
-                claims.tenantId(), claims.subject(), body);
-        return ResponseEntity.ok(result.summary());
+        return ResponseEntity.status(HttpStatus.GONE).build();
     }
 
     @GetMapping("/corrections")

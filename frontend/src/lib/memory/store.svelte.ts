@@ -164,20 +164,6 @@ async function exportMemories(): Promise<MemoryExportResponse> {
 	}
 }
 
-async function importMemories(req: MemoryImportRequest): Promise<MemoryImportResponse> {
-	const guard = authService.createSessionGuard();
-	generation++;
-	try {
-		const result = await memoryApi.importFacts(req);
-		if (!guard.isValid()) return result;
-		await loadFacts(0);
-		await loadStats();
-		return result;
-	} catch {
-		throw new Error('Failed to import memories.');
-	}
-}
-
 async function changeScope(
 	factId: string,
 	projectId: string | null,
@@ -354,7 +340,6 @@ export const memoryStore = {
 	deleteFact,
 	batchDelete,
 	exportMemories,
-	importMemories,
 	changeScope,
 	previewImport,
 	confirmImport,

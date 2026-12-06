@@ -3529,12 +3529,13 @@ class PersonalMemoryServiceTest {
         }
 
         @Test
-        void confirmRemovesTokenFromCache() {
+        void confirmMarksTokenAsCompletedForLostResponseRecovery() {
             String token = setupPreviewAndGetToken();
 
             service.confirmImport(TENANT, USER, token, false);
 
-            assertThat(importPreviewCache.get(token)).isEmpty();
+            assertThat(importPreviewCache.get(token)).isPresent();
+            assertThat(importPreviewCache.get(token).get().isCompleted()).isTrue();
         }
 
         @Test

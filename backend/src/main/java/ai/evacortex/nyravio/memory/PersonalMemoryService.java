@@ -1383,8 +1383,13 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Unauthorized(
                     "Preview token does not belong to the requesting user");
         }
+
+        // Lost-response recovery: if already confirmed, return the cached result
+        if (preview.isCompleted()) {
+            return preview.completedResult();
+        }
+
         MemoryImportRequest request = preview.request();
-        importPreviewCache.remove(previewToken);
 
         if (request.facts() == null || request.facts().isEmpty()) {
             return new MemoryOperationResult.ImportResult(buildImportSummary(
@@ -1456,11 +1461,14 @@ public class PersonalMemoryService {
                         .actorId(userId)
                         .build());
 
-        return new MemoryOperationResult.ImportResult(buildImportSummary(
-                totalInFile, fmtVersion, imported,
-                skippedDuplicate, skippedResurrection, skippedProjectDenied,
-                skippedQuotaExceeded, skippedValidation,
-                "Import complete: " + imported + " imported, " + skipped + " skipped."));
+        MemoryOperationResult.ImportResult importResult =
+                new MemoryOperationResult.ImportResult(buildImportSummary(
+                        totalInFile, fmtVersion, imported,
+                        skippedDuplicate, skippedResurrection, skippedProjectDenied,
+                        skippedQuotaExceeded, skippedValidation,
+                        "Import complete: " + imported + " imported, " + skipped + " skipped."));
+        importPreviewCache.markCompleted(previewToken, importResult);
+        return importResult;
     }
 
     ImportPreviewCache getImportPreviewCache() {
