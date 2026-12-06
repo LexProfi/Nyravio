@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
 import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.memory.MemoryToolInstructionStage;
 import ai.evacortex.nyravio.model.ModelNotFoundException;
 import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.ModelRepository;
@@ -64,6 +65,12 @@ public class CompletionService {
     private final SsrfSafeTransport transport;
     private final HttpClient httpClient;
     private final CompletionProperties completionProperties;
+    private MemoryToolInstructionStage memoryUsageRecorder;
+
+    @Autowired(required = false)
+    void setMemoryUsageRecorder(MemoryToolInstructionStage recorder) {
+        this.memoryUsageRecorder = recorder;
+    }
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
@@ -283,6 +290,16 @@ public class CompletionService {
                             new StreamEvent.FinishEvent(
                                     FinishReason.ERROR, extractProviderErrorDetail(
                                             response.statusCode()))));
+                }
+
+                if (memoryUsageRecorder != null) {
+                    try {
+                        memoryUsageRecorder.recordDispatchedUsage(
+                                validated, route.correlationId());
+                    } catch (Exception e) {
+                        log.debug("Memory usage recording failed: {}",
+                                e.getMessage());
+                    }
                 }
 
                 InputStream responseBody = BoundedBodyHandler.bounded(

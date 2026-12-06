@@ -92,9 +92,13 @@ public class MemoryUsageAccountingService {
             }
         }
 
-        // Bounded eviction
         if (recentUsageKeys.size() > MAX_DEDUP_ENTRIES) {
-            recentUsageKeys.clear();
+            int toRemove = MAX_DEDUP_ENTRIES / 5;
+            var iterator = recentUsageKeys.iterator();
+            for (int i = 0; i < toRemove && iterator.hasNext(); i++) {
+                iterator.next();
+                iterator.remove();
+            }
         }
     }
 

@@ -102,6 +102,56 @@ class MemoryUsageAccountingServiceTest {
         verify(repository).incrementAccessCount(eq("f-missing"), any());
     }
 
+    @Test
+    void recordUsage_boundedEvictionPreservesEntries() {
+        when(repository.incrementAccessCount(any(), any())).thenReturn(1);
+        MemoryUsageAccountingService bounded =
+                new MemoryUsageAccountingService(repository);
+
+        for (int i = 0; i < 100_001; i++) {
+            bounded.recordUsage("req-" + i,
+                    List.of(new MemoryUsageAccountingService.FactRevision(
+                            "f-" + i, 0)));
+        }
+
+        verify(repository, org.mockito.Mockito.times(100_001))
+                .incrementAccessCount(any(), any());
+
+        bounded.recordUsage("req-after-eviction",
+                List.of(new MemoryUsageAccountingService.FactRevision(
+                        "f-after", 0)));
+        verify(repository).incrementAccessCount(eq("f-after"), any());
+    }
+
+    @Test
+    void recordUsage_evictionDoesNotClearAll() {
+        when(repository.incrementAccessCount(any(), any())).thenReturn(1);
+        MemoryUsageAccountingService bounded =
+                new MemoryUsageAccountingService(repository);
+
+        for (int i = 0; i < 100_001; i++) {
+            bounded.recordUsage("req-" + i,
+                    List.of(new MemoryUsageAccountingService.FactRevision(
+                            "f-" + i, 0)));
+        }
+
+        int dupCount = 0;
+        for (int i = 0; i < 100_001; i++) {
+            bounded.recordUsage("req-" + i,
+                    List.of(new MemoryUsageAccountingService.FactRevision(
+                            "f-" + i, 0)));
+        }
+        int totalInvocations =
+                org.mockito.Mockito.mockingDetails(repository)
+                        .getInvocations().size();
+        assertThat(totalInvocations)
+                .as("After eviction, most entries should still be deduped")
+                .isLessThan(100_001 + 100_001);
+        assertThat(totalInvocations)
+                .as("Eviction removed only ~20%, so ~80% should be deduped")
+                .isLessThan(100_001 + 25_000);
+    }
+
     // ── parseDispatchedRevisions ─────────────────────────────────────────
 
     @Test

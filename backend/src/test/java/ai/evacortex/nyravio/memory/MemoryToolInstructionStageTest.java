@@ -683,6 +683,59 @@ class MemoryToolInstructionStageTest {
                 .doesNotContain("remember", "forget");
     }
 
+    // ── recordDispatchedUsage ────────────────────────────────────────────
+
+    @Test
+    void recordDispatchedUsage_delegatesToAccountingService() {
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_fact_ids", "f1:0,f2:1");
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(),
+                null, null, null, null, aux);
+
+        stage.recordDispatchedUsage(request, "req-123");
+
+        verify(usageAccountingService).recordUsage(eq("req-123"), any());
+    }
+
+    @Test
+    void recordDispatchedUsage_noAuxFields_doesNothing() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(),
+                null, null, null, null, null);
+
+        stage.recordDispatchedUsage(request, "req-123");
+
+        verify(usageAccountingService, org.mockito.Mockito.never())
+                .recordUsage(any(), any());
+    }
+
+    @Test
+    void recordDispatchedUsage_noFactIds_doesNothing() {
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(),
+                null, null, null, null, Map.of());
+
+        stage.recordDispatchedUsage(request, "req-123");
+
+        verify(usageAccountingService, org.mockito.Mockito.never())
+                .recordUsage(any(), any());
+    }
+
+    @Test
+    void recordDispatchedUsage_nullRequestId_doesNothing() {
+        Map<String, String> aux = new HashMap<>();
+        aux.put("nyravio.memory_fact_ids", "f1:0");
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model", List.of(), true, null, null, List.of(),
+                null, null, null, null, aux);
+
+        stage.recordDispatchedUsage(request, null);
+
+        verify(usageAccountingService, org.mockito.Mockito.never())
+                .recordUsage(any(), any());
+    }
+
     private ChatCompletionRequest requestWithMemoryFacts(List<UserFact> facts) {
         List<MessageEntry> messages = new ArrayList<>();
         messages.add(new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
