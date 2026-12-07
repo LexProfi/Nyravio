@@ -155,33 +155,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         return result;
     }
 
-    private MemoryOperationResult storeWithToolCall(
-            String tenant, String userId, String content,
-            String sourceMessageId, String toolCallId) {
-        return verifyIfStored(
-                memoryService.storeFact(new StoreFactCommand.ToolRemember(
-                        tenant, userId, content, "general", null, null, null,
-                        OriginAuthor.USER, null, null, List.of(),
-                        sourceMessageId != null ? "msg:" + sourceMessageId : null,
-                        sourceMessageId, null, toolCallId, null)),
-                tenant, userId, null);
-    }
-
-    private MemoryOperationResult store(
-            String tenant, String userId, String content, String sourceMessageId) {
-        return storeWithToolCall(tenant, userId, content, sourceMessageId, null);
-    }
-
-    private MemoryOperationResult storeInProject(
-            String tenant, String userId, String content, String projectId) {
-        return verifyIfStored(
-                memoryService.storeFact(new StoreFactCommand.ToolRemember(
-                        tenant, userId, content, "general", null, projectId, null,
-                        OriginAuthor.USER, null, null, List.of(),
-                        null, null, null, null, null)),
-                tenant, userId, projectId);
-    }
-
     private MemoryOperationResult storeDirect(
             String tenant, String userId, String content) {
         return verifyIfStored(
@@ -201,6 +174,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
     private String createThread(String tenantId, String userId) {
         ChatThread thread = new ChatThread(tenantId, userId, "test-thread", null, null, null);
+        thread.setMemoryExtractionEnabled(true);
+        threadRepository.save(thread);
+        return thread.getId();
+    }
+
+    private String createThreadInProject(String tenantId, String userId, String projectId) {
+        ChatThread thread = new ChatThread(
+                tenantId, userId, "test-project-thread", projectId, null, null);
         thread.setMemoryExtractionEnabled(true);
         threadRepository.save(thread);
         return thread.getId();
@@ -1553,7 +1534,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Tools OFF: import allowed").isTrue();
 
             // Service: tool remember denied.
-            MemoryOperationResult extractResult = store(tenant, user, "User likes tea", null);
+            MemoryOperationResult extractResult = store(
+                    tenant, user, "User likes tea", null, threadId);
             assertThat(extractResult)
                     .as("Tool remember must be denied when toolExposureEnabled=false")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1561,7 +1543,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Service: tool auto-forget denied.
             MemoryOperationResult autoForgetResult = memoryService.forgetByDescriptionV2(
                     tenant, user, null, "User likes coffee",
-                    null, null);
+                    null, threadId);
             assertThat(autoForgetResult)
                     .as("Tool auto-forget must be denied when toolExposureEnabled=false")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1757,9 +1739,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEqualTo(MemoryModuleConfig.ConfigState.SUSPENDED);
 
             // Policy checks: denied operations.
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                     .as("SUSPENDED: auto-extraction denied").isFalse();
-            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoRecall(tenant, threadId).allowed())
                     .as("SUSPENDED: auto-recall denied").isFalse();
             assertThat(operationPolicy.checkManualCreate(tenant).allowed())
                     .as("SUSPENDED: manual create denied").isFalse();
@@ -1779,13 +1761,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // 4. Denied mutations with full snapshot verification.
             List<FactSnapshot> snapshotBeforeDenied = snapshotAllFacts(tenant, user);
 
-            MemoryOperationResult toolRemember = store(tenant, user, "SUSPENDED tool remember", null);
+            MemoryOperationResult toolRemember = store(
+                    tenant, user, "SUSPENDED tool remember", null, threadId);
             assertThat(toolRemember)
                     .as("Tool remember denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes databases", null, null);
+                    tenant, user, null, "User likes databases", null, threadId);
             assertThat(toolForget)
                     .as("Tool forget denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1807,7 +1790,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // 5. Recall returns empty despite active fact.
             List<UserFact> recallAfter = memoryService.retrieveForContext(
-                    tenant, user, null, "databases", 10, null);
+                    tenant, user, null, "databases", 10, threadId);
             assertThat(recallAfter)
                     .as("Recall must return empty when SUSPENDED (fact exists)")
                     .isEmpty();
@@ -1901,6 +1884,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Pre-store data while module is ACTIVE.
             MemoryOperationResult preStored = storeDirect(tenant, user, "User likes Haskell");
@@ -1919,9 +1903,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEqualTo(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED);
 
             // All eight policy gates denied.
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                     .as("Module OFF: auto-extraction denied").isFalse();
-            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoRecall(tenant, threadId).allowed())
                     .as("Module OFF: auto-recall denied").isFalse();
             assertThat(operationPolicy.checkManualCreate(tenant).allowed())
                     .as("Module OFF: manual create denied").isFalse();
@@ -1937,14 +1921,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Module OFF: import denied").isFalse();
 
             // Service: auto-remember (tool) denied.
-            MemoryOperationResult toolRemember = store(tenant, user, "Module OFF tool", null);
+            MemoryOperationResult toolRemember = store(
+                    tenant, user, "Module OFF tool", null, threadId);
             assertThat(toolRemember)
                     .as("Module OFF: tool remember denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // Service: auto-forget (tool) denied.
             MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes Haskell", null, null);
+                    tenant, user, null, "User likes Haskell", null, threadId);
             assertThat(toolForget)
                     .as("Module OFF: tool auto-forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1972,7 +1957,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: recall returns empty (data existed before OFF).
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, user, null, "Haskell", 10, null);
+                    tenant, user, null, "Haskell", 10, threadId);
             assertThat(recalled)
                     .as("Module OFF: recall must be empty (data existed before OFF)")
                     .isEmpty();
@@ -2081,6 +2066,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Create owned fact before applying restrictive config.
             MemoryOperationResult stored = storeDirect(
@@ -2109,9 +2095,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             .as("Module OFF must take precedence — "
                                     + "expected EXPLICITLY_DISABLED, not SUSPENDED")
                             .isEqualTo(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED),
-                    () -> assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+                    () -> assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                             .as("Module OFF: auto-extraction denied").isFalse(),
-                    () -> assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+                    () -> assertThat(operationPolicy.checkAutoRecall(tenant, threadId).allowed())
                             .as("Module OFF: auto-recall denied").isFalse(),
                     () -> assertThat(operationPolicy.checkManualCreate(tenant).allowed())
                             .as("Module OFF: manual create denied").isFalse(),
@@ -2187,15 +2173,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // 7. Real auto-forget operation → PolicyDenied.
             MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes composition", null, null);
+                    tenant, user, null, "User likes composition", null, threadId);
             assertThat(autoForget)
                     .as("SUSPENDED prevails over quota row: auto-forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // Policy gates: auto ops denied, manual management allowed.
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                     .as("SUSPENDED prevails: auto-extraction denied").isFalse();
-            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoRecall(tenant, threadId).allowed())
                     .as("SUSPENDED prevails: auto-recall denied").isFalse();
             assertThat(operationPolicy.checkManualEdit(tenant).allowed())
                     .as("SUSPENDED: manual edit still allowed").isTrue();
@@ -2794,7 +2780,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String ownerId = ctx.userId();
             String memberId = createUser(tenant);
-            String memberThreadId = createThread(tenant, memberId);
+            String memberGlobalThreadId = createThread(tenant, memberId);
             Project project = createProject(tenant, ownerId);
 
             // Add member via real ProjectService.
@@ -2805,6 +2791,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Member must be persisted after addMember").isTrue();
             assertThat(projectAccessPolicy.canAccess(tenant, memberId, project.getId()))
                     .as("Member must have access before revocation").isTrue();
+
+            // Project conversation — created after membership for project-scoped ops.
+            String memberProjectThreadId =
+                    createThreadInProject(tenant, memberId, project.getId());
 
             // Member stores a project-scoped fact and a global fact.
             MemoryOperationResult projStored = storeDirectInProject(
@@ -2821,10 +2811,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // ── Pre-revocation positive controls ──
 
-            // Recall project fact in project context using edited content query.
+            // Recall project fact in project context.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
                     tenant, memberId, project.getId(),
-                    "Member project preference", 10, memberThreadId);
+                    "Member project preference", 10, memberProjectThreadId);
             assertThat(recallBefore)
                     .as("Project fact must be recallable before revocation")
                     .anyMatch(f -> f.getId().equals(projFactId));
@@ -2894,7 +2884,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // A2: Recall with the same project context excludes project fact.
             List<UserFact> recallAfterProj = memoryService.retrieveForContext(
                     tenant, memberId, project.getId(),
-                    "Member project preference", 10, memberThreadId);
+                    "Member project preference", 10, memberProjectThreadId);
             assertThat(recallAfterProj)
                     .as("Recall in revoked project must not contain project fact ID")
                     .noneMatch(f -> f.getId().equals(projFactId));
@@ -2904,7 +2894,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // A2: Global recall remains accessible via null project context.
             List<UserFact> recallGlobal = memoryService.retrieveForContext(
-                    tenant, memberId, null, "Member global preference", 10, memberThreadId);
+                    tenant, memberId, null, "Member global preference", 10,
+                    memberGlobalThreadId);
             assertThat(recallGlobal)
                     .as("Global fact must remain accessible after project revocation")
                     .anyMatch(f -> f.getId().equals(globalFactId));
@@ -2971,7 +2962,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Auto-forget in revoked project context denied.
             MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
                     tenant, memberId, project.getId(),
-                    "Member project preference v2", null, memberThreadId);
+                    "Member project preference v2", null, memberProjectThreadId);
             assertThat(autoForget)
                     .as("Auto-forget in revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);

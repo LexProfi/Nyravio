@@ -592,4 +592,81 @@ class MemoryModuleConfigResolverTest {
         }
     }
 
+    @Test
+    void resolveMistypedStringField_fallsBackToDefault() {
+        // memoryToolInstruction as a number, userProfileOpeningLine as boolean
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"memoryToolInstruction": 42, "userProfileOpeningLine": true}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.memoryToolInstruction())
+                .as("Mistyped memoryToolInstruction must fall back to default")
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_MEMORY_TOOL_INSTRUCTION);
+        assertThat(config.userProfileOpeningLine())
+                .as("Mistyped userProfileOpeningLine must fall back to default")
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_USER_PROFILE_OPENING_LINE);
+    }
+
+    @Test
+    void resolveBlankRequiredStringField_fallsBackToDefault() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"memoryToolInstruction": "", "userProfileOpeningLine": "   "}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.memoryToolInstruction())
+                .as("Blank memoryToolInstruction must fall back to default")
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_MEMORY_TOOL_INSTRUCTION);
+        assertThat(config.userProfileOpeningLine())
+                .as("Blank userProfileOpeningLine must fall back to default")
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_USER_PROFILE_OPENING_LINE);
+    }
+
+    @Test
+    void resolveBlankTrailingLine_preservedAsBlank() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"userProfileTrailingLine": ""}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.userProfileTrailingLine())
+                .as("Blank trailing line is normatively valid")
+                .isEmpty();
+    }
+
+    @Test
+    void resolveMistypedTrailingLine_fallsBackToDefault() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"userProfileTrailingLine": 123}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        assertThat(config.userProfileTrailingLine())
+                .as("Mistyped trailing line must fall back to default")
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_USER_PROFILE_TRAILING_LINE);
+    }
+
 }

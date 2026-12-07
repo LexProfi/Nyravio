@@ -131,4 +131,50 @@ class MemoryConfigUpdateValidatorTest {
         assertThat(error).isPresent()
                 .hasValueSatisfying(msg -> assertThat(msg).containsIgnoringCase("replay"));
     }
+
+    @Test
+    void rejectsMistypedStringField() {
+        JsonNode node = mapper.valueToTree(java.util.Map.of(
+                "memoryToolInstruction", 42));
+        Optional<String> error = validator.validate(KEY, node);
+        assertThat(error).isPresent()
+                .hasValueSatisfying(msg -> assertThat(msg)
+                        .contains("memoryToolInstruction").contains("string"));
+    }
+
+    @Test
+    void rejectsBlankRequiredStringField() {
+        JsonNode node = mapper.valueToTree(java.util.Map.of(
+                "memoryToolInstruction", ""));
+        Optional<String> error = validator.validate(KEY, node);
+        assertThat(error).isPresent()
+                .hasValueSatisfying(msg -> assertThat(msg)
+                        .contains("memoryToolInstruction").contains("blank"));
+    }
+
+    @Test
+    void acceptsBlankTrailingLine() {
+        JsonNode node = mapper.valueToTree(java.util.Map.of(
+                "userProfileTrailingLine", ""));
+        assertThat(validator.validate(KEY, node)).isEmpty();
+    }
+
+    @Test
+    void rejectsMistypedTrailingLine() {
+        JsonNode node = mapper.valueToTree(java.util.Map.of(
+                "userProfileTrailingLine", 123));
+        Optional<String> error = validator.validate(KEY, node);
+        assertThat(error).isPresent()
+                .hasValueSatisfying(msg -> assertThat(msg)
+                        .contains("userProfileTrailingLine").contains("string"));
+    }
+
+    @Test
+    void acceptsValidStringFields() {
+        JsonNode node = mapper.valueToTree(java.util.Map.of(
+                "memoryToolInstruction", "Custom instruction",
+                "userProfileOpeningLine", "User profile:",
+                "userProfileTrailingLine", ""));
+        assertThat(validator.validate(KEY, node)).isEmpty();
+    }
 }

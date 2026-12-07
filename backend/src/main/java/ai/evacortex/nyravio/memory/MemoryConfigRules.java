@@ -62,10 +62,6 @@ final class MemoryConfigRules {
     static final long TOMBSTONE_RETENTION_MIN = 0;
     static final long IDENTITY_VALIDITY_MIN = 0;
 
-    // ── String parameter bounds ─────────────────────────────────────────
-
-    static final int STRING_MAX_LENGTH = 4000;
-
     // ── Type + range validation (shared by resolver and validator) ─────
 
     /**
@@ -85,10 +81,6 @@ final class MemoryConfigRules {
         if (child.asString().isBlank()) {
             return Optional.of("Field '" + field + "' must not be blank");
         }
-        if (child.asString().length() > STRING_MAX_LENGTH) {
-            return Optional.of("Field '" + field + "' exceeds maximum length of "
-                    + STRING_MAX_LENGTH);
-        }
         return Optional.empty();
     }
 
@@ -104,10 +96,6 @@ final class MemoryConfigRules {
         if (!child.isTextual()) {
             return Optional.of("Field '" + field + "' must be a string, got: "
                     + child.getNodeType());
-        }
-        if (child.asString().length() > STRING_MAX_LENGTH) {
-            return Optional.of("Field '" + field + "' exceeds maximum length of "
-                    + STRING_MAX_LENGTH);
         }
         return Optional.empty();
     }
