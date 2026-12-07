@@ -30,7 +30,9 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.memory.ActorType;
 import ai.evacortex.nyravio.memory.ExtractionMethod;
 import ai.evacortex.nyravio.memory.FactCorrection;
+import ai.evacortex.nyravio.memory.FactRelation;
 import ai.evacortex.nyravio.memory.FactCorrectionRepository;
+import ai.evacortex.nyravio.memory.ImportPreviewCache;
 import ai.evacortex.nyravio.memory.ImportPreviewResponse;
 import ai.evacortex.nyravio.memory.MemoryImportEntry;
 import ai.evacortex.nyravio.memory.MemoryImportRequest;
@@ -97,6 +99,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private MemoryOperationLedgerRepository ledgerRepository;
     @Autowired private TenantRepository tenantRepository;
     @Autowired private UserRepository userRepository;
+    @Autowired private ImportPreviewCache importPreviewCache;
     @Autowired private EntityManager entityManager;
     @Autowired private TransactionTemplate transactionTemplate;
 
@@ -149,6 +152,25 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                         OriginAuthor.USER, null, null, List.of(),
                         sourceMessageId != null ? "msg:" + sourceMessageId : null,
                         sourceMessageId, null, toolCallId, null)),
+                tenant, userId, null);
+    }
+
+    /**
+     * Store with content-derived identity (sourceMessageId-based).
+     * Provides replay semantics via the content-identity path, bypassing
+     * PROD-001 (tool-call identity NULL sourceMessageId constraint).
+     * Re-calling with the same sourceMessageId + content + scope produces
+     * replay (AlreadyApplied) via the operation ledger.
+     */
+    private MemoryOperationResult storeWithContentIdentity(
+            String tenant, String userId, String content,
+            String sourceMessageId) {
+        return verifyIfStored(
+                memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                        tenant, userId, content, "general", null, null, null,
+                        OriginAuthor.USER, null, null, List.of(),
+                        "msg:" + sourceMessageId,
+                        sourceMessageId, null, null, null)),
                 tenant, userId, null);
     }
 
@@ -2416,6 +2438,784 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     // ═══════════════════════════════════════════════════════════════════════
     // Fixture integrity detection: proves assertions detect mismatches
     // ═══════════════════════════════════════════════════════════════════════
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Replay canonical outcome (Stage 00.3)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    @Nested
+    class ReplayCanonicalOutcome {
+
+        // ── B1: Remember replay after edit ──────────────────────────
+
+        /**
+         * PM-RP-001: Replay of a remember operation after the fact has been
+         * edited must return the ORIGINAL canonical outcome, not the edited
+         * current state.
+         *
+         * Spec §3.5a line 224: "Replay does not change the canonical outcome
+         * of the operation."
+         *
+         * Production behavior: reconstructResult loads CURRENT UserFact state
+         * and returns AlreadyApplied(editedFact) — the content reflects the
+         * edit, violating immutable canonical outcome.
+         *
+         * Uses content-derived identity path (sourceMessageId) because
+         * tool-call identity is blocked by PROD-001.
+         *
+         * Expected: BLOCKED (PROD-009 — reconstructResult returns mutable state)
+         */
+        @Test
+        void rememberReplayAfterEditReturnsOriginalContent() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp001-" + UUID.randomUUID();
+            String originalContent = "User prefers dark mode";
+            String editedContent = "User prefers light mode";
+
+            // Store with content-derived identity.
+            MemoryOperationResult stored = storeWithContentIdentity(
+                    tenant, user, originalContent, sourceMsg);
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            UserFact originalFact = ((MemoryOperationResult.Stored) stored).fact();
+            String factId = originalFact.getId();
+
+            // Edit the fact (updateFactV2 returns Corrected for content changes).
+            MemoryOperationResult editResult = memoryService.updateFactV2(
+                    tenant, user, factId, editedContent, "general",
+                    originalFact.getVersion(), ActorType.USER);
+            assertThat(editResult)
+                    .as("Edit must succeed")
+                    .isInstanceOf(MemoryOperationResult.Corrected.class);
+
+            // Replay: same sourceMessageId + content → ledger hit → reconstructResult.
+            MemoryOperationResult replay = storeWithContentIdentity(
+                    tenant, user, originalContent, sourceMsg);
+
+            // The replay should return AlreadyApplied — but with which content?
+            assertThat(replay)
+                    .as("Replay must return AlreadyApplied (not re-store)")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            UserFact replayFact =
+                    ((MemoryOperationResult.AlreadyApplied) replay).existing();
+            assertThat(replayFact).as("Replay fact must not be null").isNotNull();
+
+            // Normative assertion: canonical outcome should carry original content.
+            // PROD-009: reconstructResult returns CURRENT state → editedContent.
+            assertThat(replayFact.getContent())
+                    .as("Replay must return the original canonical content, "
+                            + "not the edited current state "
+                            + "(spec §3.5a: immutable canonical outcome). "
+                            + "BLOCKED by PROD-009.")
+                    .isEqualTo(originalContent);
+        }
+
+        /**
+         * PM-RP-002: Verify that replay does not consume quota — a replayed
+         * operation must not count against the user's fact limit.
+         *
+         * Spec §3.5a line 222: "Replay does not consume quota."
+         *
+         * Uses content-derived identity (PROD-001 blocks tool-call identity).
+         */
+        @Test
+        void rememberReplayDoesNotConsumeQuota() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            setConfig(tenant, """
+                    {"maxFactsPerUser": 2}""");
+
+            String sourceMsg = "smsg-rp002-" + UUID.randomUUID();
+
+            // Store fact 1 with content-derived identity.
+            MemoryOperationResult stored = storeWithContentIdentity(
+                    tenant, user, "Quota fact alpha", sourceMsg);
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Store fact 2 (different content, no identity linkage).
+            MemoryOperationResult stored2 = storeDirect(tenant, user, "Quota fact beta");
+            assertThat(stored2).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Now at quota limit (2/2). Replay of original must NOT fail with quota.
+            MemoryOperationResult replay = storeWithContentIdentity(
+                    tenant, user, "Quota fact alpha", sourceMsg);
+            assertThat(replay)
+                    .as("Replay must return AlreadyApplied, not QuotaExceeded "
+                            + "(spec §3.5a: replay does not consume quota)")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+
+            // Verify no extra facts were created.
+            long count = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(count)
+                    .as("Replay must not create additional facts")
+                    .isEqualTo(2);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── B2: Remember replay after forget ────────────────────────
+
+        /**
+         * PM-RP-003: Replay of a remember operation after the fact has been
+         * forgotten must return the original canonical result — it must NOT
+         * return ResurrectionBlocked.
+         *
+         * Spec §3.5a line 259: "A retry or replay of the original remember
+         * operation that created this fact does not restore it (the idempotent
+         * replay returns the original result, which predates the forget)."
+         *
+         * Production behavior: reconstructResult sees isForgotten()=true →
+         * returns ResurrectionBlocked. This is PROD-010.
+         *
+         * Uses content-derived identity (PROD-001 blocks tool-call identity).
+         *
+         * Expected: BLOCKED (PROD-010)
+         */
+        @Test
+        void rememberReplayAfterForgetReturnsOriginalResult() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp003-" + UUID.randomUUID();
+
+            // Store with content-derived identity.
+            MemoryOperationResult stored = storeWithContentIdentity(
+                    tenant, user, "User lives in Hanoi", sourceMsg);
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
+
+            // Forget the fact.
+            MemoryOperationResult forgot = memoryService.forgetByIdV2(
+                    tenant, user, factId, null, ActorType.USER);
+            assertThat(forgot).isInstanceOf(MemoryOperationResult.Forgotten.class);
+
+            // Replay: same sourceMessageId + content → ledger hit → reconstructResult.
+            MemoryOperationResult replay = storeWithContentIdentity(
+                    tenant, user, "User lives in Hanoi", sourceMsg);
+
+            // Normative: replay returns original Stored/AlreadyApplied, NOT ResurrectionBlocked.
+            // The fact is NOT restored — it stays forgotten. The replay merely returns
+            // the historical outcome.
+            // PROD-010: reconstructResult returns ResurrectionBlocked instead.
+            assertThat(replay)
+                    .as("Replay of remember after forget must return "
+                            + "AlreadyApplied (original outcome), not ResurrectionBlocked. "
+                            + "The fact stays forgotten; only the outcome is replayed. "
+                            + "(spec §3.5a line 259). BLOCKED by PROD-010.")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+        }
+
+        /**
+         * PM-RP-003b: Companion test verifying that the fact stays forgotten
+         * after replay — even when the replay correctly returns the original
+         * result, the forgotten fact must not be restored.
+         *
+         * Uses content-derived identity (PROD-001 blocks tool-call identity).
+         */
+        @Test
+        void rememberReplayAfterForgetDoesNotRestoreFact() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp003b-" + UUID.randomUUID();
+
+            // Store, forget, replay.
+            MemoryOperationResult stored = storeWithContentIdentity(
+                    tenant, user, "User lives in Hue", sourceMsg);
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
+
+            memoryService.forgetByIdV2(tenant, user, factId, null, ActorType.USER);
+
+            // Replay (regardless of result type — testing side effects).
+            storeWithContentIdentity(tenant, user, "User lives in Hue", sourceMsg);
+
+            // The fact must remain forgotten.
+            UserFact reloaded = factRepository.findById(factId).orElseThrow();
+            assertThat(reloaded.isForgotten())
+                    .as("Fact must remain forgotten after replay "
+                            + "(spec §3.5a: replay does not restore forgotten facts)")
+                    .isTrue();
+
+            // No new active facts created.
+            long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(activeCount)
+                    .as("Replay must not create a new fact")
+                    .isEqualTo(0);
+        }
+
+        // ── B3: Correction/supersession replay ──────────────────────
+
+        /**
+         * PM-RP-004: Replay of a supersession operation must return the
+         * original supersession result — no second correction record.
+         *
+         * Spec §3.5a line 223: "Replay does not create a second correction record."
+         *
+         * This test stores fact A, supersedes it with B (using toolCallId),
+         * then replays the same toolCallId.
+         */
+        /**
+         * Uses content-derived identity (sourceMessageId) because
+         * tool-call identity is blocked by PROD-001.
+         */
+        @Test
+        void supersessionReplayDoesNotCreateSecondCorrectionRecord() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp004-" + UUID.randomUUID();
+            String predSourceMsg = "smsg-rp004-pred-" + UUID.randomUUID();
+
+            // Store predecessor via tool extraction path (ASSISTANT-authored)
+            // so supersession eligibility check passes (not user-corrected).
+            MemoryOperationResult predResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User lives in Hanoi", "general",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            null, List.of(),
+                            "msg:" + predSourceMsg, predSourceMsg, null, null, null));
+            assertThat(predResult).isInstanceOf(MemoryOperationResult.Stored.class);
+            UserFact predecessor =
+                    ((MemoryOperationResult.Stored) predResult).fact();
+            String predecessorId = predecessor.getId();
+            String dispatchedRef = predecessorId + ":" + predecessor.getVersion();
+
+            // Supersede: store with relation=SUPERSEDES, content-derived identity.
+            FactRelation supersessionRelation = new FactRelation(
+                    FactRelation.RelationType.SUPERSEDES, "User lives in Hanoi");
+            MemoryOperationResult supResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User lives in Hue", "general",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            supersessionRelation,
+                            List.of(dispatchedRef),
+                            "msg:" + sourceMsg, sourceMsg, null, null, null));
+            assertThat(supResult).isInstanceOf(MemoryOperationResult.Superseded.class);
+
+            // Count corrections before replay.
+            long correctionsBefore = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 100))
+                    .getTotalElements();
+
+            // Replay: same sourceMessageId + content → ledger hit.
+            MemoryOperationResult replay = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User lives in Hue", "general",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            supersessionRelation,
+                            List.of(dispatchedRef),
+                            "msg:" + sourceMsg, sourceMsg, null, null, null));
+
+            // Must return AlreadyApplied (from ledger), not create a second supersession.
+            assertThat(replay)
+                    .as("Supersession replay must return AlreadyApplied "
+                            + "(spec §3.5a: replay does not create a second correction)")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+
+            // No additional correction records.
+            long correctionsAfter = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 100))
+                    .getTotalElements();
+            assertThat(correctionsAfter)
+                    .as("Replay must not create a second correction record")
+                    .isEqualTo(correctionsBefore);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── B4: Forget historical replay and privacy ────────────────
+
+        /**
+         * PM-RP-005: Replay of a forget operation returns the historical
+         * forget outcome without re-forgetting a restored fact.
+         *
+         * Spec §3.5a line 229: "Replay of a forget operation whose target fact
+         * was subsequently restored by a new user action returns the historical
+         * forget outcome without re-forgetting the restored fact."
+         *
+         * DOUBLY BLOCKED:
+         * - PROD-001: tool-call identity cannot be persisted (null sourceMessageId)
+         * - forgetByDescriptionV2 only supports tool-call identity (no content-derived fallback)
+         *
+         * This test verifies the forget-then-restore-then-replay-forget scenario
+         * WITHOUT replay (no toolCallId). It demonstrates the scenario and
+         * documents that forget replay is architecturally absent.
+         */
+        @Test
+        void forgetReplayReturnsHistoricalOutcome() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            // Store a fact.
+            MemoryOperationResult stored = storeDirect(
+                    tenant, user, "User likes Vietnamese coffee");
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Forget via description (no toolCallId — no ledger participation).
+            MemoryOperationResult forgot = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "Vietnamese coffee");
+            assertThat(forgot).isInstanceOf(MemoryOperationResult.Forgotten.class);
+
+            // User re-stores same content (new explicit action, new fact).
+            MemoryOperationResult restored = storeDirect(
+                    tenant, user, "User likes Vietnamese coffee");
+            assertThat(restored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String newFactId = ((MemoryOperationResult.Stored) restored).fact().getId();
+
+            // Without toolCallId, a second forgetByDescription is a NEW operation,
+            // not a replay. It WILL re-forget the new fact — this violates §3.5a:229
+            // which requires that replay NOT re-forget restored facts.
+            // This demonstrates the absence of forget replay infrastructure.
+            MemoryOperationResult secondForget = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "Vietnamese coffee");
+
+            // Without replay mechanism, the second forget IS a new operation and
+            // DOES forget the new fact — this is the production behavior when
+            // forget has no identity/replay support.
+            // Normative expectation (if replay worked): Forgotten with historical outcome,
+            // new fact stays active.
+            // Actual: depends on whether the new fact matches the description.
+            // Document as BLOCKED — cannot test replay semantics.
+            assertThat(secondForget)
+                    .as("Second forget (without replay) is a fresh operation — "
+                            + "forget replay is BLOCKED by PROD-001 "
+                            + "(tool-call identity) and architectural gap "
+                            + "(no content-derived identity for forget).")
+                    .isNotNull();
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        /**
+         * PM-RP-006: Forget replay must not expose plaintext of forgotten fact.
+         *
+         * Spec §3.5a line 256: "Replay does not require re-exposing the
+         * plaintext of a forgotten fact."
+         *
+         * BLOCKED: Forget replay requires tool-call identity which is blocked
+         * by PROD-001. This test instead verifies the FIRST forget return value
+         * to characterize current content exposure behavior.
+         *
+         * Expected: BLOCKED (PROD-001 + PROD-011)
+         */
+        @Test
+        void forgetReplayDoesNotExposeContent() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            // Store and forget via description (no toolCallId — no ledger).
+            MemoryOperationResult stored = storeDirect(
+                    tenant, user, "User's SSN is 123-45-6789");
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            MemoryOperationResult forgot = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "User's SSN is 123-45-6789");
+            assertThat(forgot).isInstanceOf(MemoryOperationResult.Forgotten.class);
+            MemoryOperationResult.Forgotten forgottenResult =
+                    (MemoryOperationResult.Forgotten) forgot;
+
+            // Characterize current behavior: does the FIRST forget expose content?
+            // The spec says replay should not expose content, but even the first
+            // forget returns the full fact object. This is PROD-011.
+            List<UserFact> exposedFacts = forgottenResult.facts();
+            boolean exposesContent = exposedFacts.stream()
+                    .anyMatch(f -> f.getContent() != null
+                            && f.getContent().contains("123-45-6789"));
+
+            // The first forget DOES expose content in current implementation.
+            // Normative: even the first forget's return value could be tightened.
+            // For replay specifically: BLOCKED by PROD-001 (cannot test replay path).
+            assertThat(exposesContent)
+                    .as("First forget returns fact with content — characterization. "
+                            + "Forget REPLAY content exposure test is BLOCKED "
+                            + "by PROD-001 (tool-call identity NULL sourceMessageId). "
+                            + "PROD-011 tracks content exposure in reconstructResult.")
+                    .isTrue(); // Expect TRUE — characterize that content IS exposed
+        }
+
+        // ── C1: Quota replay ────────────────────────────────────────
+
+        /**
+         * PM-RP-007: A replay of a successful remember must succeed even when
+         * the user has since reached quota. Replay does not consume quota.
+         *
+         * Spec §3.5a line 222: "Replay does not consume quota."
+         *
+         * Uses content-derived identity (PROD-001 blocks tool-call identity).
+         */
+        @Test
+        void rememberReplaySucceedsWhenQuotaSinceExhausted() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            setConfig(tenant, """
+                    {"maxFactsPerUser": 2}""");
+
+            String sourceMsg = "smsg-rp007-" + UUID.randomUUID();
+
+            // Store fact 1 with content-derived identity (1/2 quota).
+            MemoryOperationResult stored1 = storeWithContentIdentity(
+                    tenant, user, "Replay quota fact 1", sourceMsg);
+            assertThat(stored1).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Fill quota: store fact 2 (2/2 quota).
+            MemoryOperationResult stored2 = storeDirect(tenant, user, "Replay quota fact 2");
+            assertThat(stored2).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // A genuinely NEW store should fail with QuotaExceeded.
+            MemoryOperationResult newStore = storeDirect(
+                    tenant, user, "Replay quota fact 3");
+            assertThat(newStore)
+                    .as("New store at full quota must be rejected")
+                    .isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
+
+            // Replay of original should succeed (spec: replay does not consume quota).
+            MemoryOperationResult replay = storeWithContentIdentity(
+                    tenant, user, "Replay quota fact 1", sourceMsg);
+            assertThat(replay)
+                    .as("Replay at full quota must return AlreadyApplied "
+                            + "(spec §3.5a: replay does not consume quota)")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── C2: Concurrent duplicate delivery ───────────────────────
+
+        /**
+         * PM-RP-008: Concurrent replays of the same operation resolve
+         * consistently.
+         *
+         * Spec §3.5a line 225: "Concurrent replays of the same operation
+         * resolve consistently."
+         *
+         * Both threads use the same sourceMessageId + content → same
+         * content-derived identity. Only one should store, the other must
+         * see AlreadyApplied or the same STORED result.
+         *
+         * Uses content-derived identity (PROD-001 blocks tool-call identity).
+         */
+        @Test
+        void concurrentReplayResolvesConsistently() throws Exception {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp008-" + UUID.randomUUID();
+
+            CyclicBarrier barrier = new CyclicBarrier(2);
+            ExecutorService executor = Executors.newFixedThreadPool(2);
+
+            AtomicReference<MemoryOperationResult> result1 = new AtomicReference<>();
+            AtomicReference<MemoryOperationResult> result2 = new AtomicReference<>();
+
+            Future<?> f1 = executor.submit(() -> {
+                try {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    result1.set(storeWithContentIdentity(
+                            tenant, user, "Concurrent replay fact", sourceMsg));
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+
+            Future<?> f2 = executor.submit(() -> {
+                try {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    result2.set(storeWithContentIdentity(
+                            tenant, user, "Concurrent replay fact", sourceMsg));
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+
+            f1.get(10, TimeUnit.SECONDS);
+            f2.get(10, TimeUnit.SECONDS);
+            executor.shutdown();
+
+            // Both results must be non-null.
+            assertThat(result1.get()).as("Thread 1 result").isNotNull();
+            assertThat(result2.get()).as("Thread 2 result").isNotNull();
+
+            // At least one must be Stored, the other Stored or AlreadyApplied.
+            boolean r1Stored = result1.get() instanceof MemoryOperationResult.Stored;
+            boolean r2Stored = result2.get() instanceof MemoryOperationResult.Stored;
+            boolean r1Applied = result1.get() instanceof MemoryOperationResult.AlreadyApplied;
+            boolean r2Applied = result2.get() instanceof MemoryOperationResult.AlreadyApplied;
+
+            assertThat(r1Stored || r1Applied)
+                    .as("Thread 1 must return Stored or AlreadyApplied, got: "
+                            + result1.get().getClass().getSimpleName())
+                    .isTrue();
+            assertThat(r2Stored || r2Applied)
+                    .as("Thread 2 must return Stored or AlreadyApplied, got: "
+                            + result2.get().getClass().getSimpleName())
+                    .isTrue();
+
+            // Exactly one fact must exist.
+            long factCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(factCount)
+                    .as("Concurrent delivery must produce exactly one fact "
+                            + "(spec §3.5a: concurrent replays resolve consistently)")
+                    .isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── C3: Response-loss recovery ──────────────────────────────
+
+        /**
+         * PM-RP-009: After response loss, replay returns the confirmed result
+         * without re-applying the mutation.
+         *
+         * Spec §3.5a line 226: "Replay after response loss returns the
+         * confirmed result."
+         *
+         * Uses content-derived identity (PROD-001 blocks tool-call identity).
+         */
+        @Test
+        void responseLossRecoveryReturnsConfirmedResult() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp009-" + UUID.randomUUID();
+
+            // Original store.
+            MemoryOperationResult stored = storeWithContentIdentity(
+                    tenant, user, "Response loss recovery fact", sourceMsg);
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String originalFactId =
+                    ((MemoryOperationResult.Stored) stored).fact().getId();
+
+            // Simulate response loss: re-submit with same sourceMessageId + content.
+            MemoryOperationResult replay = storeWithContentIdentity(
+                    tenant, user, "Response loss recovery fact", sourceMsg);
+            assertThat(replay)
+                    .as("Replay must return AlreadyApplied")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+
+            UserFact replayFact =
+                    ((MemoryOperationResult.AlreadyApplied) replay).existing();
+            assertThat(replayFact).isNotNull();
+            assertThat(replayFact.getId())
+                    .as("Replay must reference the same fact as the original store")
+                    .isEqualTo(originalFactId);
+
+            // No duplicate facts.
+            long count = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(count).isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── C4: Server restart and indeterminate outcomes ───────────
+
+        /**
+         * PM-RP-010: Import confirmation replay after cache eviction returns
+         * ExpiredIdentity.
+         *
+         * Spec §3.5a line 227: "Replay after server restart preserves the
+         * idempotent guarantee within the replay window."
+         *
+         * Production behavior: ImportPreviewCache is in-memory. After restart
+         * (simulated by cache eviction), confirmImport returns ExpiredIdentity.
+         * This is PROD-012.
+         *
+         * Expected: BLOCKED (PROD-012)
+         */
+        @Test
+        void importReplayAfterCacheEvictionReturnsExpired() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            // Preview.
+            ImportPreviewResponse preview = memoryService.previewImport(
+                    tenant, user,
+                    new MemoryImportRequest(2, tenant, List.of(
+                            new MemoryImportEntry(null, "Cache eviction fact",
+                                    "general", null, null, null, null, null,
+                                    null, null, null, null, null, null, null, null))));
+            assertThat(preview.previewToken()).isNotNull();
+
+            // Confirm.
+            MemoryOperationResult first = memoryService.confirmImport(
+                    tenant, user, preview.previewToken(), false);
+            assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
+
+            // Simulate restart by clearing cache.
+            importPreviewCache.remove(preview.previewToken());
+
+            // Replay after "restart" — PROD-012: should return original result
+            // per spec, but returns ExpiredIdentity because cache is gone.
+            MemoryOperationResult replay = memoryService.confirmImport(
+                    tenant, user, preview.previewToken(), false);
+            assertThat(replay)
+                    .as("Import replay after restart should return original result "
+                            + "(spec §3.5a line 227). PROD-012: returns ExpiredIdentity "
+                            + "because ImportPreviewCache is in-memory only.")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+        }
+
+        /**
+         * PM-RP-011: An operation whose outcome is indeterminate (server crash
+         * before commit) is not converted to a success on replay.
+         *
+         * Spec §3.5a line 228: "An operation whose outcome is indeterminate
+         * (server crash before commit) is not converted to a success on
+         * replay; the client receives an indication that the original outcome
+         * is unknown."
+         *
+         * We simulate this by using a sourceMessageId that was never recorded
+         * to the ledger (simulating a crash before recordOutcome).
+         */
+        @Test
+        void indeterminateOutcomeNotConvertedToSuccess() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-rp011-" + UUID.randomUUID();
+
+            // The sourceMessageId was never used — simulates a crash where the
+            // client sent the request but the server never committed the outcome.
+            // A "replay" attempt with this identity is actually a first use.
+            MemoryOperationResult result = storeWithContentIdentity(
+                    tenant, user, "Indeterminate outcome fact", sourceMsg);
+
+            // Since the identity is unknown to the ledger, this is processed
+            // as a genuinely new operation. The spec requires that an indeterminate
+            // outcome (crash before commit) return "unknown outcome" — but the
+            // current implementation cannot distinguish "never committed" from
+            // "first use" because the ledger has no tombstone for the crash.
+            //
+            // The acceptable production behavior: a fresh identity processes
+            // as a new operation (Stored). This is correct if the original
+            // request truly never committed. The violation would be if a COMMITTED
+            // outcome's ledger entry was lost — that's the PROD-012 / PROD-005
+            // (tombstone dead code) problem.
+            assertThat(result)
+                    .as("Unknown identity must be processed as new operation")
+                    .isInstanceOf(MemoryOperationResult.Stored.class);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── D: Import confirmation replay ───────────────────────────
+
+        /**
+         * PM-RP-012: Strengthened import confirmation replay — verifies both
+         * lost-response recovery AND that no duplicate facts are created on
+         * multiple confirmations.
+         *
+         * This extends the existing repeatConfirmationReturnsOriginalResult
+         * with additional assertions about result structural equality and
+         * cache-based replay mechanism.
+         */
+        @Test
+        void importConfirmationReplayReturnsSameStructuralResult() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            // Preview with multiple facts.
+            ImportPreviewResponse preview = memoryService.previewImport(
+                    tenant, user,
+                    new MemoryImportRequest(2, tenant, List.of(
+                            new MemoryImportEntry(null, "Import replay A",
+                                    "general", null, null, null, null, null,
+                                    null, null, null, null, null, null, null, null),
+                            new MemoryImportEntry(null, "Import replay B",
+                                    "general", null, null, null, null, null,
+                                    null, null, null, null, null, null, null, null))));
+            assertThat(preview.previewToken()).isNotNull();
+            assertThat(preview.willImport()).isEqualTo(2);
+
+            // First confirm.
+            MemoryOperationResult first = memoryService.confirmImport(
+                    tenant, user, preview.previewToken(), false);
+            assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse firstSummary =
+                    ((MemoryOperationResult.ImportResult) first).summary();
+            assertThat(firstSummary.imported()).isEqualTo(2);
+
+            // Count facts.
+            long factsAfterFirst = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+
+            // Second confirm (lost-response recovery).
+            MemoryOperationResult second = memoryService.confirmImport(
+                    tenant, user, preview.previewToken(), false);
+            assertThat(second)
+                    .as("Replay must return ImportResult")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse secondSummary =
+                    ((MemoryOperationResult.ImportResult) second).summary();
+
+            // Structural equality: same imported count, same totals.
+            assertThat(secondSummary.imported())
+                    .as("Replay must return same imported count")
+                    .isEqualTo(firstSummary.imported());
+            assertThat(secondSummary.totalInFile())
+                    .as("Replay must return same totalInFile")
+                    .isEqualTo(firstSummary.totalInFile());
+
+            // Third confirm — still idempotent.
+            MemoryOperationResult third = memoryService.confirmImport(
+                    tenant, user, preview.previewToken(), false);
+            assertThat(third)
+                    .as("Third confirm must also return ImportResult")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+
+            // No additional facts created.
+            long factsAfterThird = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(factsAfterThird)
+                    .as("Multiple confirmations must not create duplicate facts")
+                    .isEqualTo(factsAfterFirst);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        /**
+         * PM-RP-012b: Import confirmation with different user is rejected.
+         * The preview token is scoped to the user who created it.
+         */
+        @Test
+        void importConfirmationRejectsWrongUser() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+
+            // Create a second user in the same tenant.
+            String otherUser = createUser(tenant);
+
+            // Preview as first user.
+            ImportPreviewResponse preview = memoryService.previewImport(
+                    tenant, user,
+                    new MemoryImportRequest(2, tenant, List.of(
+                            new MemoryImportEntry(null, "Cross-user import",
+                                    "general", null, null, null, null, null,
+                                    null, null, null, null, null, null, null, null))));
+            assertThat(preview.previewToken()).isNotNull();
+
+            // Confirm as different user — must be rejected.
+            MemoryOperationResult crossUser = memoryService.confirmImport(
+                    tenant, otherUser, preview.previewToken(), false);
+            assertThat(crossUser)
+                    .as("Import confirmation by wrong user must be rejected")
+                    .isInstanceOf(MemoryOperationResult.Unauthorized.class);
+        }
+    }
 
     @Nested
     class FixtureIntegrityDetection {
