@@ -50,6 +50,13 @@
 	const highlight: HighlightMatch | null = $derived(
 		highlightSearchMatch(model.displayName, highlightQuery)
 	);
+	const matchingBaseModelId = $derived(
+		!highlight &&
+			model.baseModelId &&
+			highlightSearchMatch(model.baseModelId, highlightQuery)
+			? model.baseModelId
+			: null
+	);
 	const isPinned = $derived(userPinned || model.pinned);
 
 	function handlePinClick(e: MouseEvent) {
@@ -91,6 +98,9 @@
 		<div class="item-meta">
 			{#if model.shortDescription}
 				<p class="item-desc">{model.shortDescription}</p>
+			{/if}
+			{#if matchingBaseModelId}
+				<p class="item-model-id">ID: {matchingBaseModelId}</p>
 			{/if}
 			{#if contextLabel || model.costTier}
 				<span class="item-meta-row">
@@ -410,6 +420,13 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.item-model-id {
+		margin: 0;
+		font-size: var(--font-size-xs);
+		color: var(--color-text-tertiary);
+		overflow-wrap: anywhere;
 	}
 
 	.active .item-desc {
