@@ -2161,6 +2161,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class SourceRevisionMismatch {
 
+        /**
+         * PM-DI-007: Source revision actuality — extraction from an edited
+         * source message returns SourceRevisionMismatch with correct expected
+         * and actual revision numbers, and no persisted state change.
+         */
         @Test
         void editedSourceMessageBlocksExtraction() {
             TestContext ctx = uniqueTenant();
@@ -2193,6 +2198,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             });
             assertMessageConsistency(messageId, tenant, threadId);
 
+            // Snapshot before rejected extraction.
+            List<FactSnapshot> factsBefore = snapshotAllFacts(tenant, user);
+            List<CorrectionSnapshot> corrsBefore = snapshotAllCorrections(tenant, user);
+
             // Try to store a fact referencing revision 1 of a message that is now at revision 2.
             MemoryOperationResult result = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
@@ -2205,15 +2214,35 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.SourceRevisionMismatch.class);
             MemoryOperationResult.SourceRevisionMismatch mismatch =
                     (MemoryOperationResult.SourceRevisionMismatch) result;
-            assertThat(mismatch.expected()).isEqualTo(1);
-            assertThat(mismatch.actual()).isEqualTo(2);
+            assertThat(mismatch.expected())
+                    .as("Expected revision sent by caller")
+                    .isEqualTo(1);
+            assertThat(mismatch.actual())
+                    .as("Actual revision of persisted message")
+                    .isEqualTo(2);
+
+            // Full persisted state unchanged — no fact created, no correction.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No facts created by rejected extraction")
+                    .isEqualTo(factsBefore);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("No corrections created by rejected extraction")
+                    .isEqualTo(corrsBefore);
         }
 
+        /**
+         * PM-DI-007: Source eligibility — extraction referencing a non-existent
+         * message returns GroundingFailed, with no persisted state change.
+         */
         @Test
         void missingSourceMessageBlocksExtraction() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+
+            // Snapshot before rejected extraction.
+            List<FactSnapshot> factsBefore = snapshotAllFacts(tenant, user);
+            List<CorrectionSnapshot> corrsBefore = snapshotAllCorrections(tenant, user);
 
             // Reference a non-existent message ID with a revision.
             MemoryOperationResult result = memoryService.storeFact(
@@ -2226,6 +2255,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Extraction referencing a non-existent source message "
                             + "must return GroundingFailed")
                     .isInstanceOf(MemoryOperationResult.GroundingFailed.class);
+
+            // Full persisted state unchanged.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No facts created by grounding-failed extraction")
+                    .isEqualTo(factsBefore);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("No corrections created by grounding-failed extraction")
+                    .isEqualTo(corrsBefore);
         }
     }
 
@@ -2236,8 +2273,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class SupersededContentExclusion {
 
+        /**
+         * PM-DI-008 (partial): Historical content after in-place edit and forget
+         * is treated as resurrection candidate during import.
+         *
+         * <p>Note: this scenario uses in-place edit (updateFactV2), not semantic
+         * supersession. The edit changes the content in-place; the fact is then
+         * forgotten. Import of the original pre-edit content triggers the
+         * correction-aware resurrection check.
+         *
+         * <p>Semantic supersession lifecycle is tested separately in
+         * SequentialDomainInvariants.supersessionLifecycleAndOriginInheritance.
+         */
         @Test
-        void supersededContentCannotBeImportedAfterCorrection() {
+        void historicalContentAfterEditAndForgetBlocksImportResurrection() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -2247,16 +2296,37 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(storeA).isInstanceOf(MemoryOperationResult.Stored.class);
             String factIdA = ((MemoryOperationResult.Stored) storeA).fact().getId();
 
-            // Correct A → B: "User lives in Berlin".
+            // In-place edit A → "User lives in Berlin" with persisted version.
+            long versionA = factRepository.findById(factIdA).orElseThrow().getVersion();
             MemoryOperationResult corrected = memoryService.updateFactV2(
                     tenant, user, factIdA, "User lives in Berlin",
-                    "location", null, ActorType.USER);
-            assertThat(corrected).isInstanceOf(MemoryOperationResult.Corrected.class);
+                    "location", versionA, ActorType.USER);
+            assertThat(corrected)
+                    .as("Edit must return Corrected")
+                    .isInstanceOf(MemoryOperationResult.Corrected.class);
 
-            // Forget B.
-            memoryService.forgetByIdV2(tenant, user, factIdA, null, ActorType.USER);
+            // Verify correction history preserved.
+            List<CorrectionSnapshot> corrsAfterEdit = snapshotAllCorrections(tenant, user);
+            assertThat(corrsAfterEdit)
+                    .as("One correction from the edit")
+                    .hasSize(1);
 
-            // Try to import the superseded content "User lives in Paris".
+            // Forget the edited fact with persisted version.
+            long versionAfterEdit = factRepository.findById(factIdA).orElseThrow().getVersion();
+            MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
+                    tenant, user, factIdA, versionAfterEdit, ActorType.USER);
+            assertThat(forgetResult)
+                    .as("Forget must return Forgotten")
+                    .isInstanceOf(MemoryOperationResult.Forgotten.class);
+
+            // Confirm forgotten state.
+            FactSnapshot afterForget = snapshotFact(factIdA);
+            assertThat(afterForget.forgotten()).isTrue();
+
+            // Snapshot before import attempt.
+            List<FactSnapshot> factsBeforeImport = snapshotAllFacts(tenant, user);
+
+            // Import the original pre-edit content "User lives in Paris".
             // This should be blocked by correction-aware resurrection check.
             MemoryImportResponse importResult = memoryService.importFacts(
                     tenant, user,
@@ -2267,10 +2337,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .summary();
 
             assertThat(importResult.skippedResurrection())
-                    .as("Superseded content must be blocked by correction-aware "
-                            + "resurrection check")
+                    .as("Historical pre-edit content must be blocked as resurrection")
                     .isEqualTo(1);
             assertThat(importResult.imported()).isEqualTo(0);
+
+            // Full persisted state unchanged after denied import.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No new facts created by denied resurrection import")
+                    .isEqualTo(factsBeforeImport);
 
             assertAllFactsConsistent(ctx);
         }
@@ -2283,8 +2357,17 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class ConcurrentRememberAndForget {
 
+        /**
+         * Diagnostic: concurrent store (new content) and forget (existing fact)
+         * of independent, unrelated assertions complete without corruption.
+         *
+         * <p>This is NOT a same-assertion concurrency test (PM-CC-002).
+         * It verifies that independent concurrent mutations on different facts
+         * do not interfere. Evidence level: CONCURRENT_INVOCATION of
+         * independent operations.
+         */
         @Test
-        void concurrentStoreAndForgetProducesConsistentOutcome() throws Exception {
+        void concurrentIndependentStoreAndForgetCompleteWithoutCorruption() throws Exception {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -2293,41 +2376,44 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult preStore = storeDirect(tenant, user, "User owns a bicycle");
             assertThat(preStore).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) preStore).fact().getId();
+            long factVersion = factRepository.findById(factId).orElseThrow().getVersion();
 
             int threadCount = 2;
             CyclicBarrier barrier = new CyclicBarrier(threadCount);
             AtomicReference<MemoryOperationResult> storeResult = new AtomicReference<>();
             AtomicReference<MemoryOperationResult> forgetResult = new AtomicReference<>();
 
-            try (ExecutorService exec = Executors.newFixedThreadPool(threadCount)) {
+            ExecutorService exec = Executors.newFixedThreadPool(threadCount);
+            try {
                 List<Future<?>> futures = new ArrayList<>();
 
-                // Thread 1: Store a new fact with same content.
+                // Thread 1: Store a new, unrelated fact.
                 futures.add(exec.submit(() -> {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
                         storeResult.set(storeDirect(tenant, user, "User owns a motorcycle"));
                     } catch (Exception e) {
-                        storeResult.set(new MemoryOperationResult.InvalidInput(
-                                "thread", e.getMessage()));
+                        throw new RuntimeException(e);
                     }
                 }));
 
-                // Thread 2: Forget the existing fact.
+                // Thread 2: Forget the existing fact with persisted version.
                 futures.add(exec.submit(() -> {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
                         forgetResult.set(memoryService.forgetByIdV2(
-                                tenant, user, factId, null, ActorType.USER));
+                                tenant, user, factId, factVersion, ActorType.USER));
                     } catch (Exception e) {
-                        forgetResult.set(new MemoryOperationResult.InvalidInput(
-                                "thread", e.getMessage()));
+                        throw new RuntimeException(e);
                     }
                 }));
 
                 for (Future<?> f : futures) {
                     f.get(30, TimeUnit.SECONDS);
                 }
+            } finally {
+                exec.shutdownNow();
+                exec.awaitTermination(5, TimeUnit.SECONDS);
             }
 
             // Both operations should complete without exceptions.
@@ -2344,9 +2430,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Concurrent forget of an existing fact must succeed")
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
 
-            // DB: 1 active (motorcycle), 1 forgotten (bicycle).
+            // DB: 1 active (motorcycle), 1 forgotten (bicycle), 2 total.
             long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(active).as("One active fact after concurrent ops").isEqualTo(1);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Two total facts (1 active + 1 forgotten)")
+                    .hasSize(2);
         }
     }
 
@@ -2382,26 +2471,54 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(active).as("No facts forgotten during disambiguation").isEqualTo(2);
         }
 
+        /**
+         * PM-DI-009 (partial): A single-word description that matches one
+         * fact by keyword containment but fails the high-confidence identity
+         * check must return NeedsClarification with that candidate.
+         *
+         * <p>Precondition: findMatchesByDescription uses keyword containment;
+         * isHighConfidenceMatch rejects a non-identical single-word description.
+         * Consequence: exactly one candidate found, low confidence → clarification.
+         */
         @Test
-        void lowConfidenceSingleMatchAlsoRequiresClarification() {
+        void lowConfidenceSingleMatchRequiresClarification() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Create one fact.
-            storeDirect(tenant, user, "User works at Google on search");
+            // Store one fact containing "search" in a longer sentence.
+            MemoryOperationResult storeResult = storeDirect(
+                    tenant, user, "User works at Google on search");
+            assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factId = ((MemoryOperationResult.Stored) storeResult).fact().getId();
+
+            // Snapshot before forget attempt.
+            List<FactSnapshot> factsBefore = snapshotAllFacts(tenant, user);
+            List<CorrectionSnapshot> corrsBefore = snapshotAllCorrections(tenant, user);
 
             // Forget with a very short, low-confidence description.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
                     tenant, user, null, "search");
             assertThat(result)
-                    .as("Single word descriptions below confidence threshold "
-                            + "must require clarification or return no matches")
-                    .satisfiesAnyOf(
-                            r -> assertThat(r).isInstanceOf(
-                                    MemoryOperationResult.NeedsClarification.class),
-                            r -> assertThat(r).isInstanceOf(
-                                    MemoryOperationResult.NoMatches.class));
+                    .as("Single-word description with one keyword match "
+                            + "must return NeedsClarification")
+                    .isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+            List<UserFact> candidates =
+                    ((MemoryOperationResult.NeedsClarification) result).candidates();
+            assertThat(candidates)
+                    .as("Exactly one candidate returned for clarification")
+                    .hasSize(1);
+            assertThat(candidates.getFirst().getId())
+                    .as("Candidate must be the matching fact")
+                    .isEqualTo(factId);
+
+            // No mutation — full persisted state unchanged.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No facts changed during clarification")
+                    .isEqualTo(factsBefore);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("No corrections during clarification")
+                    .isEqualTo(corrsBefore);
         }
     }
 
@@ -2412,6 +2529,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class ScopeIsolationAndCorrection {
 
+        /**
+         * PM-DI-006: Scope-local deduplication — global and project-scoped
+         * facts with identical content coexist; same-scope duplicate is blocked.
+         */
         @Test
         void globalAndProjectFactsWithSameContentCoexist() {
             TestContext ctx = uniqueTenant();
@@ -2433,14 +2554,52 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.Stored.class);
             String projectFactId = ((MemoryOperationResult.Stored) projectResult).fact().getId();
 
-            // Verify they are distinct facts.
+            // Two distinct IDs with same content.
             assertThat(globalFactId).isNotEqualTo(projectFactId);
 
-            // Both active.
+            // Verify content equality and scope distinction.
+            UserFact globalFact = factRepository.findById(globalFactId).orElseThrow();
+            UserFact projectFact = factRepository.findById(projectFactId).orElseThrow();
+            assertAll(
+                    () -> assertThat(globalFact.getContent())
+                            .isEqualTo(projectFact.getContent()),
+                    () -> assertThat(globalFact.getProjectId())
+                            .as("Global fact has null projectId")
+                            .isNull(),
+                    () -> assertThat(projectFact.getProjectId())
+                            .as("Project fact is scoped")
+                            .isEqualTo(project.getId()),
+                    () -> assertThat(globalFact.isForgotten()).isFalse(),
+                    () -> assertThat(projectFact.isForgotten()).isFalse()
+            );
+
+            // Both active — exactly two total facts.
             long active = factRepository.countByTenantIdAndUserIdAndForgottenFalse(tenant, user);
             assertThat(active).isEqualTo(2);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Exactly two total persisted facts")
+                    .hasSize(2);
+
+            // Same-scope dedup: repeat identical content in global scope.
+            MemoryOperationResult dupResult = storeDirect(
+                    tenant, user, "User prefers dark mode");
+            // Content-identical in same global scope must not create a third fact.
+            assertThat(dupResult)
+                    .as("Identical content in same scope must be deduplicated")
+                    .isNotInstanceOf(MemoryOperationResult.Stored.class);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No third fact created by same-scope duplicate")
+                    .hasSize(2);
         }
 
+        /**
+         * Component evidence: direct assistant edit (updateFactV2 with
+         * ActorType.ASSISTANT) is rejected for a user-corrected fact.
+         *
+         * <p>This verifies the local edit guard only. The normative
+         * tool supersession authority check is tested separately in
+         * SequentialDomainInvariants.userCorrectedFactRejectsToolSupersession.
+         */
         @Test
         void userCorrectionProtectsFactFromAssistantOverwrite() {
             TestContext ctx = uniqueTenant();
@@ -2456,25 +2615,34 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     tenant, user, null);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
+            long versionForEdit = factRepository.findById(factId).orElseThrow().getVersion();
 
-            // User corrects the fact.
+            // User corrects the fact with persisted version.
             MemoryOperationResult corrected = memoryService.updateFactV2(
                     tenant, user, factId, "User lives in Berlin",
-                    "location", null, ActorType.USER);
+                    "location", versionForEdit, ActorType.USER);
             assertThat(corrected).isInstanceOf(MemoryOperationResult.Corrected.class);
 
+            // Snapshot before rejected assistant edit.
+            FactSnapshot snapBefore = snapshotFact(factId);
+            List<CorrectionSnapshot> corrsBefore = snapshotAllCorrections(tenant, user);
+
             // Assistant tries to overwrite the user-corrected fact.
+            long currentVersion = factRepository.findById(factId).orElseThrow().getVersion();
             MemoryOperationResult assistantEdit = memoryService.updateFactV2(
                     tenant, user, factId, "User lives in Paris",
-                    "location", null, ActorType.ASSISTANT);
+                    "location", currentVersion, ActorType.ASSISTANT);
             assertThat(assistantEdit)
                     .as("Assistant must not overwrite a user-corrected fact")
                     .isInstanceOf(MemoryOperationResult.InvalidInput.class);
 
-            // Verify fact content is unchanged.
-            UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
-                    factId, tenant, user).orElseThrow();
-            assertThat(reloaded.getContent()).isEqualTo("User lives in Berlin");
+            // Full persisted state unchanged after rejected edit.
+            assertThat(snapshotFact(factId))
+                    .as("Fact unchanged after rejected assistant edit")
+                    .isEqualTo(snapBefore);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("No new correction from rejected assistant edit")
+                    .isEqualTo(corrsBefore);
 
             assertAllFactsConsistent(ctx);
         }
@@ -2487,15 +2655,21 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class StaleVectorIndexing {
 
+        /**
+         * Diagnostic: import via legacy importFacts path persists facts to the
+         * structured store. No embedding adapter is present in the test
+         * environment, so vector indexing cannot be verified here.
+         *
+         * <p>This test confirms structured-store persistence only. It does
+         * not prove or disprove vector indexing scheduling. The normative
+         * vector indexing contract is DEFERRED to Stage 09.
+         */
         @Test
-        void importDoesNotScheduleVectorIndexing() {
+        void legacyImportPersistsToStructuredStore() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Import facts — the legacy importFacts path should NOT schedule
-            // vector indexing (potential gap: imported facts are invisible
-            // to semantic retrieval until manually reindexed).
             MemoryImportResponse result = memoryService.importFacts(
                     tenant, user,
                     new MemoryImportRequest(2, tenant, List.of(
@@ -2505,11 +2679,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .summary();
             assertThat(result.imported()).isEqualTo(1);
 
-            // The fact was imported. Without vector indexing, semantic retrieval
-            // falls back to keyword matching. This is a known gap — imported facts
-            // may not appear in vector-based retrieval.
-            // We document this behavior without asserting vector presence
-            // (no embedding adapter in test env).
+            // Verify the fact is persisted in the structured store.
+            List<FactSnapshot> facts = snapshotAllFacts(tenant, user);
+            assertThat(facts).hasSize(1);
+            assertThat(facts.getFirst().content()).isEqualTo("User likes embeddings");
+            assertThat(facts.getFirst().forgotten()).isFalse();
 
             assertAllFactsConsistent(ctx);
         }
@@ -3760,35 +3934,50 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertAllFactsConsistent(ctx);
         }
 
+        /**
+         * Diagnostic: batchForgetV2 accepts List&lt;String&gt; (fact IDs only)
+         * and does not carry per-entry expectedVersion. This test confirms
+         * the current API shape, not normative version-conflict correctness.
+         *
+         * <p>Normative per-entry version-conflict contract is DEFERRED
+         * until the batch API accepts per-entry expected versions.
+         */
         @Test
-        void batchForgetVersionConflictDoesNotCorruptOtherEntries() {
+        void legacyBatchForgetDoesNotCarryExpectedVersion() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Store a fact and get its version.
+            // Store a fact and capture its initial persisted revision.
             MemoryOperationResult stored = storeDirect(tenant, user, "Versioned fact");
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact fact = ((MemoryOperationResult.Stored) stored).fact();
             String factId = fact.getId();
+            long initialVersion = factRepository.findById(factId).orElseThrow().getVersion();
 
-            // Edit the fact to increment version.
-            memoryService.updateFactV2(tenant, user, factId,
-                    "Versioned fact updated", "general", null, ActorType.USER);
+            // Edit the fact — version incremented.
+            MemoryOperationResult editResult = memoryService.updateFactV2(
+                    tenant, user, factId, "Versioned fact updated", "general",
+                    initialVersion, ActorType.USER);
+            assertThat(editResult).isInstanceOf(MemoryOperationResult.Corrected.class);
+            long versionAfterEdit = factRepository.findById(factId).orElseThrow().getVersion();
+            assertThat(versionAfterEdit)
+                    .as("Version must increase after edit")
+                    .isGreaterThan(initialVersion);
 
-            // Try to forget with the old (stale) version.
-            // Note: batchForgetV2 does NOT take expectedVersion per entry —
-            // this is a gap in the API. The test documents the current behavior.
+            // Batch forget: no version parameter available in the API.
             MemoryOperationResult batchResult = memoryService.batchForgetV2(
                     tenant, user, List.of(factId));
             assertThat(batchResult)
                     .isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
             var batch = (MemoryOperationResult.BatchForgetResult) batchResult;
-
-            // Current behavior: batch forget does not check versions —
-            // it forgets regardless. This is correct for user-initiated bulk delete
-            // from the UI which shows the latest version.
             assertThat(batch.outcomes()).containsEntry(factId, "FORGOTTEN");
+
+            // Persisted forgotten state.
+            UserFact forgotten = factRepository.findById(factId).orElseThrow();
+            assertThat(forgotten.isForgotten())
+                    .as("Fact must be forgotten after batch forget")
+                    .isTrue();
         }
     }
 
@@ -4697,6 +4886,434 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(snapshotAllFacts(tenant, otherUser))
                     .as("Other user has no facts after owner's confirm")
                     .isEmpty();
+
+            assertAllFactsConsistent(ctx);
+        }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Stage 00.5 — Sequential domain invariants
+    // ═══════════════════════════════════════════════════════════════════════
+
+    @Nested
+    class SequentialDomainInvariants {
+
+        /**
+         * PM-DI-001: In-place edit preserves identity and immutable provenance.
+         * PM-DI-002: No-op edit preserves versions and history.
+         * PM-DI-003: Stale expectedVersion prevents mutation.
+         *
+         * Sequential scenario: store → edit → no-op edit → stale edit →
+         * stale forget → stale scope change.
+         */
+        @Test
+        void editNoOpAndStaleVersionContracts() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            Project project = createProject(tenant, user);
+
+            // ── Create fact with known provenance ──
+            MemoryOperationResult storeResult = verifyIfStored(
+                    memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                            tenant, user, "User prefers PostgreSQL", "preference",
+                            null, null, null, OriginAuthor.USER, null, null,
+                            List.of(), null, null, null, null, null)),
+                    tenant, user, null);
+            assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
+            UserFact created = ((MemoryOperationResult.Stored) storeResult).fact();
+            String factId = created.getId();
+
+            FactSnapshot afterStore = snapshotFact(factId);
+            assertThat(afterStore.content()).isEqualTo("User prefers PostgreSQL");
+            assertThat(afterStore.forgotten()).isFalse();
+            int originalContentVersion = afterStore.contentVersion();
+            long originalVersion = afterStore.version();
+            String originalOriginAuthor = created.getOriginAuthor();
+            String originalExtractionMethod = created.getExtractionMethod();
+
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            List<CorrectionSnapshot> allCorrsBefore = snapshotAllCorrections(tenant, user);
+            long activeBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+
+            // ── A1: Edit with actual persisted expectedVersion ──
+            MemoryOperationResult editResult = memoryService.updateFactV2(
+                    tenant, user, factId, "User prefers MySQL", "preference",
+                    originalVersion, ActorType.USER);
+            assertThat(editResult)
+                    .as("Edit with correct version must return Corrected")
+                    .isInstanceOf(MemoryOperationResult.Corrected.class);
+
+            MemoryOperationResult.Corrected corrected =
+                    (MemoryOperationResult.Corrected) editResult;
+
+            assertAll(
+                    // Same fact ID preserved
+                    () -> assertThat(corrected.updated().getId())
+                            .as("Edit preserves fact identity")
+                            .isEqualTo(factId),
+                    // Content changed
+                    () -> assertThat(corrected.updated().getContent())
+                            .as("Content updated")
+                            .isEqualTo("User prefers MySQL"),
+                    // Immutable provenance preserved
+                    () -> assertThat(corrected.updated().getOriginAuthor())
+                            .as("originAuthor immutable after edit")
+                            .isEqualTo(originalOriginAuthor),
+                    () -> assertThat(corrected.updated().getExtractionMethod())
+                            .as("extractionMethod immutable after edit")
+                            .isEqualTo(originalExtractionMethod),
+                    // Tenant, user, project scope unchanged
+                    () -> assertThat(corrected.updated().getTenantId())
+                            .isEqualTo(tenant),
+                    () -> assertThat(corrected.updated().getUserId())
+                            .isEqualTo(user),
+                    () -> assertThat(corrected.updated().getProjectId())
+                            .as("Scope unchanged by edit")
+                            .isNull(),
+                    // lastModifiedBy = user
+                    () -> assertThat(corrected.updated().getLastModifiedBy())
+                            .as("lastModifiedBy reflects editor")
+                            .isEqualTo("user")
+            );
+
+            // Persisted state verification
+            FactSnapshot afterEdit = snapshotFact(factId);
+            assertThat(afterEdit.version())
+                    .as("JPA version must increment after edit")
+                    .isGreaterThan(originalVersion);
+            assertThat(afterEdit.contentVersion())
+                    .as("contentVersion must increment after content change")
+                    .isEqualTo(originalContentVersion + 1);
+
+            // Exactly one correction record
+            List<CorrectionSnapshot> corrsAfterEdit = snapshotAllCorrections(tenant, user);
+            assertThat(corrsAfterEdit)
+                    .as("Exactly one correction from the edit")
+                    .hasSize(allCorrsBefore.size() + 1);
+            CorrectionSnapshot editCorr = corrsAfterEdit.getLast();
+            assertThat(editCorr.originalFactId()).isEqualTo(factId);
+            assertThat(editCorr.originalContent()).isEqualTo("User prefers PostgreSQL");
+            assertThat(editCorr.newContent()).isEqualTo("User prefers MySQL");
+            assertThat(editCorr.correctedBy()).isEqualTo("user");
+
+            // Total and active counts unchanged (edit is count-neutral)
+            long activeAfterEdit = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(activeAfterEdit).isEqualTo(activeBefore);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Total fact count unchanged after edit")
+                    .hasSize(allFactsBefore.size());
+
+            // ── A2: No-op edit — same content and category ──
+            long versionBeforeNoOp = afterEdit.version();
+            FactSnapshot snapBeforeNoOp = snapshotFact(factId);
+            List<CorrectionSnapshot> corrsBeforeNoOp = snapshotAllCorrections(tenant, user);
+
+            MemoryOperationResult noOpResult = memoryService.updateFactV2(
+                    tenant, user, factId, "User prefers MySQL", "preference",
+                    versionBeforeNoOp, ActorType.USER);
+            // Current contract: no-op returns Stored (the existing fact unchanged)
+            assertThat(noOpResult)
+                    .as("No-op edit (content unchanged) returns without error")
+                    .isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Full snapshot must be unchanged
+            FactSnapshot snapAfterNoOp = snapshotFact(factId);
+            assertThat(snapAfterNoOp)
+                    .as("No-op edit must not change any persisted field")
+                    .isEqualTo(snapBeforeNoOp);
+
+            // No new correction created
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("No-op edit must not create a correction record")
+                    .isEqualTo(corrsBeforeNoOp);
+
+            // ── A3: Stale expectedVersion on edit ──
+            long staleVersion = originalVersion; // version before the edit
+            FactSnapshot snapBeforeStale = snapshotFact(factId);
+            List<CorrectionSnapshot> corrsBeforeStale = snapshotAllCorrections(tenant, user);
+            List<FactSnapshot> allFactsBeforeStale = snapshotAllFacts(tenant, user);
+
+            MemoryOperationResult staleEditResult = memoryService.updateFactV2(
+                    tenant, user, factId, "User prefers SQLite", "preference",
+                    staleVersion, ActorType.USER);
+            assertThat(staleEditResult)
+                    .as("Stale expectedVersion must return VersionConflict")
+                    .isInstanceOf(MemoryOperationResult.VersionConflict.class);
+
+            // Full persisted state unchanged
+            assertThat(snapshotFact(factId))
+                    .as("Fact unchanged after stale edit")
+                    .isEqualTo(snapBeforeStale);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("Corrections unchanged after stale edit")
+                    .isEqualTo(corrsBeforeStale);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("All facts unchanged after stale edit")
+                    .isEqualTo(allFactsBeforeStale);
+
+            // ── A3 continued: Stale expectedVersion on forget ──
+            MemoryOperationResult staleForgetResult = memoryService.forgetByIdV2(
+                    tenant, user, factId, staleVersion, ActorType.USER);
+            assertThat(staleForgetResult)
+                    .as("Stale expectedVersion on forget must return VersionConflict")
+                    .isInstanceOf(MemoryOperationResult.VersionConflict.class);
+
+            assertThat(snapshotFact(factId))
+                    .as("Fact unchanged after stale forget")
+                    .isEqualTo(snapBeforeStale);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("All facts unchanged after stale forget")
+                    .isEqualTo(allFactsBeforeStale);
+
+            // ── A3 continued: Stale expectedVersion on scope change ──
+            MemoryOperationResult staleScopeResult = memoryService.changeScopeV2(
+                    tenant, user, factId, project.getId(), staleVersion);
+            assertThat(staleScopeResult)
+                    .as("Stale expectedVersion on scope change must return VersionConflict")
+                    .isInstanceOf(MemoryOperationResult.VersionConflict.class);
+
+            assertThat(snapshotFact(factId))
+                    .as("Fact unchanged after stale scope change")
+                    .isEqualTo(snapBeforeStale);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("All facts unchanged after stale scope change")
+                    .isEqualTo(allFactsBeforeStale);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("Corrections unchanged after stale scope change")
+                    .isEqualTo(corrsBeforeStale);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        /**
+         * PM-DI-004: Supersession preserves lifecycle, authority and scope.
+         *
+         * Verifies the atomic supersession contract: predecessor forgotten,
+         * successor active, origin inheritance, correction record, and counts.
+         *
+         * Evidence level: SERVICE_COMPONENT — uses content-derived identity
+         * (legacy path) without authoritative dispatch record. The normative
+         * dispatch prerequisite belongs to Stage 12/13.
+         */
+        @Test
+        void supersessionLifecycleAndOriginInheritance() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String predSourceMsg = "smsg-sup-domain-pred-" + UUID.randomUUID();
+            String sourceMsg = "smsg-sup-domain-" + UUID.randomUUID();
+
+            // Store predecessor: ASSISTANT-authored (eligible for supersession).
+            MemoryOperationResult predResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User prefers dark mode", "preference",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            null, List.of(),
+                            "msg:" + predSourceMsg, predSourceMsg, null, null, null));
+            assertThat(predResult).isInstanceOf(MemoryOperationResult.Stored.class);
+            UserFact predecessor = ((MemoryOperationResult.Stored) predResult).fact();
+            String predecessorId = predecessor.getId();
+
+            // Capture predecessor state before supersession.
+            FactSnapshot predSnapBefore = snapshotFact(predecessorId);
+            assertThat(predSnapBefore.forgotten()).isFalse();
+            String predOriginAuthor = predecessor.getOriginAuthor();
+            long predVersionBefore = predSnapBefore.version();
+            String dispatchedRef = predecessorId + ":" + predVersionBefore;
+
+            long activeCountBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+
+            // Supersede with SUPERSEDES relation.
+            FactRelation supersessionRelation = new FactRelation(
+                    FactRelation.RelationType.SUPERSEDES, "User prefers dark mode");
+            MemoryOperationResult supResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User prefers light mode", "preference",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            supersessionRelation, List.of(dispatchedRef),
+                            "msg:" + sourceMsg, sourceMsg, null, null, null));
+            assertThat(supResult)
+                    .as("Valid supersession must return Superseded")
+                    .isInstanceOf(MemoryOperationResult.Superseded.class);
+
+            MemoryOperationResult.Superseded superseded =
+                    (MemoryOperationResult.Superseded) supResult;
+            String successorId = superseded.successor().getId();
+
+            assertAll(
+                    // Predecessor forgotten after supersession
+                    () -> {
+                        FactSnapshot predAfter = snapshotFact(predecessorId);
+                        assertThat(predAfter.forgotten())
+                                .as("Predecessor must be forgotten after supersession")
+                                .isTrue();
+                        assertThat(predAfter.forgottenAt())
+                                .as("Predecessor forgottenAt must be set")
+                                .isNotNull();
+                    },
+                    // Successor is new and active
+                    () -> assertThat(successorId)
+                            .as("Successor must have a new distinct ID")
+                            .isNotEqualTo(predecessorId),
+                    () -> {
+                        FactSnapshot succSnap = snapshotFact(successorId);
+                        assertThat(succSnap.forgotten())
+                                .as("Successor must be active")
+                                .isFalse();
+                        assertThat(succSnap.content())
+                                .isEqualTo("User prefers light mode");
+                        assertThat(succSnap.tenantId()).isEqualTo(tenant);
+                        assertThat(succSnap.userId()).isEqualTo(user);
+                        assertThat(succSnap.projectId())
+                                .as("Successor inherits predecessor scope (global)")
+                                .isNull();
+                    },
+                    // Normative: successor inherits predecessor's originAuthor.
+                    // Production code sets originAuthor from the caller parameter
+                    // instead of predecessor — this check verifies the normative
+                    // contract and may expose a production defect.
+                    () -> {
+                        UserFact succ = factRepository.findById(successorId).orElseThrow();
+                        assertThat(succ.getOriginAuthor())
+                                .as("Successor must inherit predecessor originAuthor per §3.8.2")
+                                .isEqualTo(predOriginAuthor);
+                    },
+                    // extractionMethod = correction per §3.8.2
+                    () -> {
+                        UserFact succ = factRepository.findById(successorId).orElseThrow();
+                        assertThat(succ.getExtractionMethod())
+                                .as("Successor extractionMethod must be 'correction'")
+                                .isEqualTo("correction");
+                    },
+                    // Semantic contentVersion starts at 1
+                    () -> {
+                        FactSnapshot succSnap = snapshotFact(successorId);
+                        assertThat(succSnap.contentVersion())
+                                .as("Successor starts at contentVersion 1")
+                                .isEqualTo(1);
+                    }
+            );
+
+            // Correction record verification
+            List<CorrectionSnapshot> corrections = snapshotAllCorrections(tenant, user);
+            List<CorrectionSnapshot> supersessionCorrs = corrections.stream()
+                    .filter(c -> c.originalFactId().equals(predecessorId)
+                            && c.newFactId() != null
+                            && c.newFactId().equals(successorId))
+                    .toList();
+            assertThat(supersessionCorrs)
+                    .as("Exactly one correction for this supersession")
+                    .hasSize(1);
+            CorrectionSnapshot corr = supersessionCorrs.getFirst();
+            assertAll(
+                    () -> assertThat(corr.originalContent())
+                            .isEqualTo("User prefers dark mode"),
+                    () -> assertThat(corr.newContent())
+                            .isEqualTo("User prefers light mode"),
+                    () -> assertThat(corr.correctedBy())
+                            .isEqualTo("assistant"),
+                    // Normative: correction should record predecessor version
+                    // at the time of correction (pre-forget version).
+                    // Production captures post-forget version — potential defect.
+                    () -> assertThat(corr.originalVersion())
+                            .as("Correction must record predecessor pre-supersession version")
+                            .isEqualTo((int) predVersionBefore)
+            );
+
+            // Active count unchanged (predecessor forgotten, successor created)
+            long activeCountAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(activeCountAfter)
+                    .as("Active count unchanged (quota-neutral supersession)")
+                    .isEqualTo(activeCountBefore);
+
+            // Total count increased by exactly 1
+            List<FactSnapshot> allFactsAfter = snapshotAllFacts(tenant, user);
+            assertThat(allFactsAfter)
+                    .as("Total count must increase by exactly 1 (new successor)")
+                    .hasSize(allFactsBefore.size() + 1);
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        /**
+         * PM-DI-005: User authority prevents assistant supersession via tool.
+         *
+         * Tests the ToolRemember SUPERSEDES path targeting a user-corrected fact.
+         * The deduplication service must reject with authority failure.
+         */
+        @Test
+        void userCorrectedFactRejectsToolSupersession() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String predSourceMsg = "smsg-auth-pred-" + UUID.randomUUID();
+            String supSourceMsg = "smsg-auth-sup-" + UUID.randomUUID();
+
+            // 1. Create eligible assistant-origin fact.
+            MemoryOperationResult storeResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User lives in London", "location",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            null, List.of(),
+                            "msg:" + predSourceMsg, predSourceMsg, null, null, null));
+            assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
+            UserFact original = ((MemoryOperationResult.Stored) storeResult).fact();
+            String factId = original.getId();
+
+            // 2. User corrects the fact via edit.
+            long versionForEdit = factRepository.findById(factId).orElseThrow().getVersion();
+            MemoryOperationResult editResult = memoryService.updateFactV2(
+                    tenant, user, factId, "User lives in Berlin", "location",
+                    versionForEdit, ActorType.USER);
+            assertThat(editResult).isInstanceOf(MemoryOperationResult.Corrected.class);
+
+            // 3. Verify lastModifiedBy=user and new revision.
+            UserFact afterEdit = factRepository.findById(factId).orElseThrow();
+            assertThat(afterEdit.getLastModifiedBy()).isEqualTo("user");
+            long versionAfterEdit = afterEdit.getVersion();
+            String dispatchedRef = factId + ":" + versionAfterEdit;
+
+            // Snapshot state before supersession attempt.
+            FactSnapshot snapBefore = snapshotFact(factId);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            List<CorrectionSnapshot> allCorrsBefore = snapshotAllCorrections(tenant, user);
+
+            // 4. Tool supersession targeting user-corrected fact.
+            FactRelation supersessionRelation = new FactRelation(
+                    FactRelation.RelationType.SUPERSEDES, "User lives in Berlin");
+            MemoryOperationResult supResult = memoryService.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            tenant, user, "User lives in Paris", "location",
+                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            supersessionRelation, List.of(dispatchedRef),
+                            "msg:" + supSourceMsg, supSourceMsg, null, null, null));
+
+            // 5. Verify rejection due to authority check.
+            assertThat(supResult)
+                    .as("Tool supersession of user-corrected fact must be rejected")
+                    .isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            MemoryOperationResult.InvalidInput rejection =
+                    (MemoryOperationResult.InvalidInput) supResult;
+            assertThat(rejection.reason())
+                    .as("Rejection reason must reference user correction authority")
+                    .containsIgnoringCase("user");
+
+            // 6. Full persisted state unchanged.
+            assertThat(snapshotFact(factId))
+                    .as("User-corrected fact unchanged after rejected supersession")
+                    .isEqualTo(snapBefore);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No new facts after rejected supersession")
+                    .isEqualTo(allFactsBefore);
+            assertThat(snapshotAllCorrections(tenant, user))
+                    .as("No new corrections after rejected supersession")
+                    .isEqualTo(allCorrsBefore);
 
             assertAllFactsConsistent(ctx);
         }
