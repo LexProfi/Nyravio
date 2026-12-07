@@ -199,6 +199,42 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 tenant, userId, projectId);
     }
 
+    private String createThread(String tenantId, String userId) {
+        ChatThread thread = new ChatThread(tenantId, userId, "test-thread", null, null, null);
+        thread.setMemoryExtractionEnabled(true);
+        threadRepository.save(thread);
+        return thread.getId();
+    }
+
+    private MemoryOperationResult store(
+            String tenant, String userId, String content,
+            String sourceMessageId, String conversationId) {
+        return storeWithToolCall(tenant, userId, content, sourceMessageId, null, conversationId);
+    }
+
+    private MemoryOperationResult storeWithToolCall(
+            String tenant, String userId, String content,
+            String sourceMessageId, String toolCallId, String conversationId) {
+        return verifyIfStored(
+                memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                        tenant, userId, content, "general", conversationId, null, null,
+                        OriginAuthor.USER, null, null, List.of(),
+                        sourceMessageId != null ? "msg:" + sourceMessageId : null,
+                        sourceMessageId, null, toolCallId, null)),
+                tenant, userId, null);
+    }
+
+    private MemoryOperationResult storeInProject(
+            String tenant, String userId, String content,
+            String projectId, String conversationId) {
+        return verifyIfStored(
+                memoryService.storeFact(new StoreFactCommand.ToolRemember(
+                        tenant, userId, content, "general", conversationId, projectId, null,
+                        OriginAuthor.USER, null, null, List.of(),
+                        null, null, null, null, null)),
+                tenant, userId, projectId);
+    }
+
     private void setConfig(String tenant, String json) {
         transactionTemplate.executeWithoutResult(status -> {
             AdminConfigEntry config = new AdminConfigEntry(tenant, "personal-memory");
@@ -496,10 +532,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes Rust";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) first).fact().getId();
 
@@ -524,7 +561,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(expired.getExpiresAt()).isBefore(Instant.now());
 
             // Replay the same operation — must return ExpiredIdentity.
-            MemoryOperationResult replay = store(tenant, user, content, msgId);
+            MemoryOperationResult replay = store(tenant, user, content, msgId, threadId);
             assertThat(replay)
                     .as("Replay of expired operation must return ExpiredIdentity")
                     .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
@@ -565,10 +602,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes Python";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
@@ -602,7 +640,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Phase 3: Replay during tombstone state — identity is expired,
             // tombstone is an implementation detail for GC. Replay must still
             // return ExpiredIdentity.
-            MemoryOperationResult replayDuringTombstone = store(tenant, user, content, msgId);
+            MemoryOperationResult replayDuringTombstone = store(tenant, user, content, msgId, threadId);
             assertThat(replayDuringTombstone)
                     .as("Replay of tombstoned (expired) identity must return ExpiredIdentity")
                     .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
@@ -632,10 +670,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes Python";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Capture original fact state for post-resubmission comparison.
@@ -679,7 +718,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEmpty();
 
             // Re-submit the same operation after purge.
-            MemoryOperationResult postPurge = store(tenant, user, content, msgId);
+            MemoryOperationResult postPurge = store(tenant, user, content, msgId, threadId);
 
             // Actual behavior: content dedup recognizes the existing fact and
             // returns AlreadyApplied. The operation is NOT rejected as expired
@@ -767,6 +806,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String toolCallId = "tc-" + UUID.randomUUID();
 
             long activeFactsBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
@@ -787,7 +827,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Attempt a tool-call store: should fail on the NOT NULL constraint.
             org.springframework.dao.DataIntegrityViolationException caught = null;
             try {
-                storeWithToolCall(tenant, user, "User speaks French", null, toolCallId);
+                storeWithToolCall(tenant, user, "User speaks French", null, toolCallId, threadId);
             } catch (org.springframework.dao.DataIntegrityViolationException e) {
                 caught = e;
             }
@@ -871,14 +911,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
-            MemoryOperationResult first = store(tenant, user, "User likes Rust", msgId);
+            MemoryOperationResult first = store(tenant, user, "User likes Rust", msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Different content with same sourceMessageId produces a different
             // identity hash — this is not a replay of the same identity.
-            MemoryOperationResult second = store(tenant, user, "User likes Java", msgId);
+            MemoryOperationResult second = store(tenant, user, "User likes Java", msgId, threadId);
             // Not a conflict because the identity is different.
             // Actual result depends on dedup, resurrection, etc. The point is
             // that the identity is distinct.
@@ -920,14 +961,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Create a second user in the same tenant.
             String userB = createUser(ctxA.tenantId());
             String tenant = ctxA.tenantId();
+            String threadA = createThread(tenant, ctxA.userId());
+            String threadB2 = createThread(tenant, userB);
             String msgId = "msg-" + UUID.randomUUID();
             String content = "Shared content";
 
             // Both users store with the same sourceMessageId and content.
-            MemoryOperationResult resultA = store(tenant, ctxA.userId(), content, msgId);
+            MemoryOperationResult resultA = store(tenant, ctxA.userId(), content, msgId, threadA);
             assertThat(resultA).isInstanceOf(MemoryOperationResult.Stored.class);
 
-            MemoryOperationResult resultB = store(tenant, userB, content, msgId);
+            MemoryOperationResult resultB = store(tenant, userB, content, msgId, threadB2);
             assertThat(resultB).isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Verify different identity hashes.
@@ -951,7 +994,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // User B's replay of user A's identity is impossible: the hash is different.
             // User B replaying the same operation returns AlreadyApplied (own entry).
-            MemoryOperationResult replayB = store(tenant, userB, content, msgId);
+            MemoryOperationResult replayB = store(tenant, userB, content, msgId, threadB2);
             assertThat(replayB)
                     .as("User B's replay returns own prior outcome, not user A's")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
@@ -1013,17 +1056,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String content = "User likes testing";
 
             String msgId1 = "msg-" + UUID.randomUUID();
             String msgId2 = "msg-" + UUID.randomUUID();
 
-            MemoryOperationResult first = store(tenant, user, content, msgId1);
+            MemoryOperationResult first = store(tenant, user, content, msgId1, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             // Second operation with different sourceMessageId. Content dedup
             // may apply — the second may return AlreadyApplied (content match).
-            MemoryOperationResult second = store(tenant, user, content, msgId2);
+            MemoryOperationResult second = store(tenant, user, content, msgId2, threadId);
 
             // Core assertion: identity hashes are different.
             MemoryOperationLedger.OperationIdentity id1 =
@@ -1062,10 +1106,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes expiry testing";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) first).fact().getId();
 
@@ -1078,7 +1123,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(ledgerRepository.findById(opId.hash())).isPresent();
 
             // Replay must be rejected.
-            MemoryOperationResult replay = store(tenant, user, content, msgId);
+            MemoryOperationResult replay = store(tenant, user, content, msgId, threadId);
             assertThat(replay)
                     .as("Expired identity replay must return ExpiredIdentity")
                     .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
@@ -1112,10 +1157,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes re-registration";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
@@ -1125,11 +1171,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             expireLedgerEntry(opId.hash());
 
             // First replay: ExpiredIdentity.
-            MemoryOperationResult replay1 = store(tenant, user, content, msgId);
+            MemoryOperationResult replay1 = store(tenant, user, content, msgId, threadId);
             assertThat(replay1).isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
 
             // Second replay: still ExpiredIdentity (not re-registered).
-            MemoryOperationResult replay2 = store(tenant, user, content, msgId);
+            MemoryOperationResult replay2 = store(tenant, user, content, msgId, threadId);
             assertThat(replay2)
                     .as("Expired identity must remain expired across multiple attempts")
                     .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
@@ -1158,11 +1204,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // First operation: store and expire.
             String msgId1 = "msg-" + UUID.randomUUID();
             String content = "User likes fresh starts";
-            MemoryOperationResult first = store(tenant, user, content, msgId1);
+            MemoryOperationResult first = store(tenant, user, content, msgId1, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId1 =
@@ -1173,7 +1220,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // New user action with a fresh sourceMessageId.
             String msgId2 = "msg-" + UUID.randomUUID();
             String content2 = "User enjoys fresh approaches";
-            MemoryOperationResult second = store(tenant, user, content2, msgId2);
+            MemoryOperationResult second = store(tenant, user, content2, msgId2, threadId);
             assertThat(second)
                     .as("Fresh identity must be processed normally")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
@@ -1201,10 +1248,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes replay protection";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
@@ -1225,7 +1273,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isFalse();
 
             // Replay still works for the active entry.
-            MemoryOperationResult replay = store(tenant, user, content, msgId);
+            MemoryOperationResult replay = store(tenant, user, content, msgId, threadId);
             assertThat(replay)
                     .as("Active identity replay must return AlreadyApplied")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
@@ -1248,10 +1296,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes invariant proofs";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
@@ -1294,11 +1343,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Initial config: 300s validity (default).
             String msgId = "msg-" + UUID.randomUUID();
             String content = "User likes config stability";
-            MemoryOperationResult first = store(tenant, user, content, msgId);
+            MemoryOperationResult first = store(tenant, user, content, msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
@@ -1321,7 +1371,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEqualTo(originalExpiry);
 
             // Replay still returns AlreadyApplied (original expiry still in future).
-            MemoryOperationResult replay = store(tenant, user, content, msgId);
+            MemoryOperationResult replay = store(tenant, user, content, msgId, threadId);
             assertThat(replay)
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         }
@@ -1344,6 +1394,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Bypass write-time validation — write directly to the database.
             setConfig(tenant, """
@@ -1353,7 +1404,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             String msgId = "msg-" + UUID.randomUUID();
             MemoryOperationResult result = store(tenant, user,
-                    "User likes config validation", msgId);
+                    "User likes config validation", msgId, threadId);
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
@@ -1469,6 +1520,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Pre-store a fact while ACTIVE so recall has data to find.
             MemoryOperationResult preStored = storeDirect(tenant, user, "User likes coffee");
@@ -1481,13 +1533,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     {"toolExposureEnabled": false, "autoInjectionEnabled": true}""");
 
             // Policy gates: auto-extraction and tool operations denied.
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                     .as("Tools OFF: auto-extraction denied").isFalse();
 
             // Policy gates: remaining management operations allowed.
             assertThat(operationPolicy.checkManualCreate(tenant).allowed())
                     .as("Tools OFF: manual create allowed").isTrue();
-            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoRecall(tenant, threadId).allowed())
                     .as("Tools OFF: recall allowed (auto-injection ON)").isTrue();
             assertThat(operationPolicy.checkManualEdit(tenant).allowed())
                     .as("Tools OFF: manual edit allowed").isTrue();
@@ -1527,7 +1579,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: recall returns the specific pre-stored fact.
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, user, null, "coffee", 10, null);
+                    tenant, user, null, "coffee", 10, threadId);
             assertThat(recalled)
                     .as("Recall must return specific fact when autoInjectionEnabled=true")
                     .isNotEmpty()
@@ -1656,6 +1708,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // 1. Create fact while ACTIVE.
             MemoryOperationResult pre = storeDirect(tenant, user, "User likes databases");
@@ -1670,7 +1723,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // 2. Positive controls: fact accessible before suspension.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
-                    tenant, user, null, "databases", 10, null);
+                    tenant, user, null, "databases", 10, threadId);
             assertThat(recallBefore)
                     .as("Fact must be recallable before suspension")
                     .anyMatch(f -> f.getId().equals(factId));
@@ -1732,7 +1785,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes databases");
+                    tenant, user, null, "User likes databases", null, null);
             assertThat(toolForget)
                     .as("Tool forget denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1891,7 +1944,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: auto-forget (tool) denied.
             MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes Haskell");
+                    tenant, user, null, "User likes Haskell", null, null);
             assertThat(toolForget)
                     .as("Module OFF: tool auto-forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1953,6 +2006,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Pre-store data while ACTIVE and confirm persisted.
             MemoryOperationResult preStored = storeDirect(tenant, user, "User likes Erlang");
@@ -1961,7 +2015,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Positive control: recall works while ACTIVE.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
-                    tenant, user, null, "Erlang", 10, null);
+                    tenant, user, null, "Erlang", 10, threadId);
             assertThat(recallBefore)
                     .as("Recall must work while ACTIVE")
                     .anyMatch(f -> f.getId().equals(preFactId));
@@ -1970,13 +2024,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             setConfig(tenant, """
                     {"autoInjectionEnabled": false, "toolExposureEnabled": true}""");
 
-            // Policy: recall denied.
-            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+            // Policy: recall denied (autoInjection OFF denies at step 2).
+            assertThat(operationPolicy.checkAutoRecall(tenant, threadId).allowed())
                     .as("Auto-injection OFF: recall policy must deny")
                     .isFalse();
 
             // Policy: extraction allowed.
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                     .as("Auto-injection OFF: extraction policy must allow")
                     .isTrue();
 
@@ -1994,9 +2048,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(operationPolicy.checkImport(tenant).allowed())
                     .as("Auto-injection OFF: import allowed").isTrue();
 
-            // Service: recall returns empty despite active fact.
+            // Service: recall returns empty despite active fact (autoInjection OFF).
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, user, null, "Erlang", 10, null);
+                    tenant, user, null, "Erlang", 10, threadId);
             assertThat(recalled)
                     .as("Auto-injection OFF: recall must be empty "
                             + "(active fact exists — proved by positive control)")
@@ -2004,7 +2058,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: tool extraction succeeds with persisted result.
             MemoryOperationResult toolStore = store(
-                    tenant, user, "User likes Clojure", null);
+                    tenant, user, "User likes Clojure", null, threadId);
             assertThat(toolStore)
                     .as("Auto-injection OFF: tool extraction must succeed")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
@@ -2093,6 +2147,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // 1. Valid config with maxFactsPerUser=1.
             setConfig(tenant, """
@@ -2114,7 +2169,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
 
             // 4. Auto-forget is allowed under ACTIVE + exhausted quota.
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadId).allowed())
                     .as("ACTIVE with exhausted quota: auto-extraction (auto-forget) allowed")
                     .isTrue();
 
@@ -2239,6 +2294,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Snapshot before rejected extraction.
             List<FactSnapshot> factsBefore = snapshotAllFacts(tenant, user);
@@ -2248,7 +2304,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult result = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User likes dogs", "preference",
-                            null, null, null, OriginAuthor.USER,
+                            threadId, null, null, OriginAuthor.USER,
                             null, null, List.of(), null,
                             "nonexistent-msg-id", null, null, 1));
             assertThat(result)
@@ -2449,6 +2505,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Create two overlapping facts.
             storeDirect(tenant, user, "User works at Google on search");
@@ -2456,7 +2513,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget-by-description with ambiguous query matching both.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User works at Google");
+                    tenant, user, null, "User works at Google", null, threadId);
             assertThat(result)
                     .as("Ambiguous description must yield NeedsClarification")
                     .isInstanceOf(MemoryOperationResult.NeedsClarification.class);
@@ -2483,6 +2540,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Store one fact containing "search" in a longer sentence.
             MemoryOperationResult storeResult = storeDirect(
@@ -2496,7 +2554,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget with a very short, low-confidence description.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "search");
+                    tenant, user, null, "search", null, threadId);
             assertThat(result)
                     .as("Single-word description with one keyword match "
                             + "must return NeedsClarification")
@@ -2603,12 +2661,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Store a fact via assistant extraction.
             MemoryOperationResult stored = verifyIfStored(
                     memoryService.storeFact(new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in London", "location",
-                            null, null, null, OriginAuthor.ASSISTANT,
+                            threadId, null, null, OriginAuthor.ASSISTANT,
                             null, null, List.of(), null, null, null, null, null)),
                     tenant, user, null);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -2699,6 +2758,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
 
             // Store facts — no embedding adapter configured in test env.
             storeDirect(tenant, user, "User prefers PostgreSQL for data storage");
@@ -2706,7 +2766,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Retrieve — should fall back to keyword matching.
             List<UserFact> results = memoryService.retrieveForContext(
-                    tenant, user, null, "PostgreSQL", 10, null);
+                    tenant, user, null, "PostgreSQL", 10, threadId);
             assertThat(results)
                     .as("Retrieval without embedding adapter must fall back to keywords")
                     .isNotEmpty()
@@ -2734,6 +2794,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String ownerId = ctx.userId();
             String memberId = createUser(tenant);
+            String memberThreadId = createThread(tenant, memberId);
             Project project = createProject(tenant, ownerId);
 
             // Add member via real ProjectService.
@@ -2763,7 +2824,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Recall project fact in project context using edited content query.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
                     tenant, memberId, project.getId(),
-                    "Member project preference", 10, null);
+                    "Member project preference", 10, memberThreadId);
             assertThat(recallBefore)
                     .as("Project fact must be recallable before revocation")
                     .anyMatch(f -> f.getId().equals(projFactId));
@@ -2833,7 +2894,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // A2: Recall with the same project context excludes project fact.
             List<UserFact> recallAfterProj = memoryService.retrieveForContext(
                     tenant, memberId, project.getId(),
-                    "Member project preference", 10, null);
+                    "Member project preference", 10, memberThreadId);
             assertThat(recallAfterProj)
                     .as("Recall in revoked project must not contain project fact ID")
                     .noneMatch(f -> f.getId().equals(projFactId));
@@ -2843,7 +2904,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // A2: Global recall remains accessible via null project context.
             List<UserFact> recallGlobal = memoryService.retrieveForContext(
-                    tenant, memberId, null, "Member global preference", 10, null);
+                    tenant, memberId, null, "Member global preference", 10, memberThreadId);
             assertThat(recallGlobal)
                     .as("Global fact must remain accessible after project revocation")
                     .anyMatch(f -> f.getId().equals(globalFactId));
@@ -2910,7 +2971,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Auto-forget in revoked project context denied.
             MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
                     tenant, memberId, project.getId(),
-                    "Member project preference v2", null, null);
+                    "Member project preference v2", null, memberThreadId);
             assertThat(autoForget)
                     .as("Auto-forget in revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -3422,11 +3483,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // User B: same tenant, no facts of their own initially.
             String userB = createUser(tenantA);
+            String threadB = createThread(tenantA, userB);
 
             // Owner C: different tenant.
             TestContext ctxC = uniqueTenant();
             String tenantC = ctxC.tenantId();
             String ownerC = ctxC.userId();
+            String threadC = createThread(tenantC, ownerC);
 
             // Owner A stores facts.
             MemoryOperationResult storedA = storeDirect(
@@ -3455,7 +3518,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEmpty();
 
             List<UserFact> recallB = memoryService.retrieveForContext(
-                    tenantA, userB, null, "secret preference", 10, null);
+                    tenantA, userB, null, "secret preference", 10, threadB);
             assertThat(recallB)
                     .as("User B must not recall Owner A's facts")
                     .isEmpty();
@@ -3488,7 +3551,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .noneMatch(f -> f.getId().equals(factIdA));
 
             List<UserFact> recallC = memoryService.retrieveForContext(
-                    tenantC, ownerC, null, "secret preference", 10, null);
+                    tenantC, ownerC, null, "secret preference", 10, threadC);
             assertThat(recallC)
                     .as("Owner C recall must not return Owner A's fact ID")
                     .noneMatch(f -> f.getId().equals(factIdA));
@@ -4034,13 +4097,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String sourceMsg = "smsg-edit-replay-" + UUID.randomUUID();
             String originalContent = "User prefers dark mode";
             String editedContent = "User prefers light mode";
 
             // Store with content-derived identity.
             MemoryOperationResult stored = store(
-                    tenant, user, originalContent, sourceMsg);
+                    tenant, user, originalContent, sourceMsg, threadId);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
             Long storedVersion =
@@ -4100,7 +4164,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Replay: same sourceMessageId + content → ledger hit.
             MemoryOperationResult replay = store(
-                    tenant, user, originalContent, sourceMsg);
+                    tenant, user, originalContent, sourceMsg, threadId);
 
             // Replay returns AlreadyApplied with the original fact ID.
             assertThat(replay)
@@ -4154,11 +4218,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String sourceMsg = "smsg-forget-replay-" + UUID.randomUUID();
 
             // Store with content-derived identity.
             MemoryOperationResult stored = store(
-                    tenant, user, "User lives in Hanoi", sourceMsg);
+                    tenant, user, "User lives in Hanoi", sourceMsg, threadId);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
 
@@ -4208,7 +4273,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Replay: ledger hit → reconstructResult.
             MemoryOperationResult replay = store(
-                    tenant, user, "User lives in Hanoi", sourceMsg);
+                    tenant, user, "User lives in Hanoi", sourceMsg, threadId);
 
             // Diagnostic: replay returns ResurrectionBlocked with the original
             // fact ID, instead of AlreadyApplied. This is the known defect.
@@ -4258,6 +4323,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             setConfig(tenant, """
                     {"maxFactsPerUser": 2}""");
 
@@ -4265,7 +4331,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Store fact 1 with content-derived identity (1/2 quota).
             MemoryOperationResult stored1 = store(
-                    tenant, user, "Replay quota fact 1", sourceMsg);
+                    tenant, user, "Replay quota fact 1", sourceMsg, threadId);
             assertThat(stored1).isInstanceOf(MemoryOperationResult.Stored.class);
             String fact1Id =
                     ((MemoryOperationResult.Stored) stored1).fact().getId();
@@ -4320,7 +4386,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Replay of original must succeed despite exhausted quota.
             MemoryOperationResult replay = store(
-                    tenant, user, "Replay quota fact 1", sourceMsg);
+                    tenant, user, "Replay quota fact 1", sourceMsg, threadId);
             assertThat(replay)
                     .as("Replay at full quota must return AlreadyApplied")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
@@ -4367,6 +4433,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String sourceMsg = "smsg-sup-replay-" + UUID.randomUUID();
             String predSourceMsg = "smsg-sup-pred-" + UUID.randomUUID();
 
@@ -4374,7 +4441,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult predResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in Hanoi", "general",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             null, List.of(),
                             "msg:" + predSourceMsg, predSourceMsg, null, null, null));
             assertThat(predResult).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -4396,7 +4463,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult supResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in Hue", "general",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation,
                             List.of(dispatchedRef),
                             "msg:" + sourceMsg, sourceMsg, null, null, null));
@@ -4453,7 +4520,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult replay = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in Hue", "general",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation,
                             List.of(dispatchedRef),
                             "msg:" + sourceMsg, sourceMsg, null, null, null));
@@ -4502,6 +4569,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String sourceMsg = "smsg-concurrent-" + UUID.randomUUID();
 
             // Pre-condition: no facts, no ledger entry for this operation.
@@ -4530,7 +4598,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     try {
                         barrier.await(5, TimeUnit.SECONDS);
                         result1.set(store(
-                                tenant, user, "Concurrent replay fact", sourceMsg));
+                                tenant, user, "Concurrent replay fact", sourceMsg, threadId));
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
@@ -4540,7 +4608,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     try {
                         barrier.await(5, TimeUnit.SECONDS);
                         result2.set(store(
-                                tenant, user, "Concurrent replay fact", sourceMsg));
+                                tenant, user, "Concurrent replay fact", sourceMsg, threadId));
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
@@ -4660,11 +4728,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String sourceMsg = "smsg-retry-" + UUID.randomUUID();
 
             // Original store.
             MemoryOperationResult stored = store(
-                    tenant, user, "Ledger retry fact", sourceMsg);
+                    tenant, user, "Ledger retry fact", sourceMsg, threadId);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String originalFactId =
                     ((MemoryOperationResult.Stored) stored).fact().getId();
@@ -4698,7 +4767,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Retry: same identity.
             MemoryOperationResult replay = store(
-                    tenant, user, "Ledger retry fact", sourceMsg);
+                    tenant, user, "Ledger retry fact", sourceMsg, threadId);
             assertThat(replay)
                     .as("Retry must return AlreadyApplied")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
@@ -4909,13 +4978,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             Project project = createProject(tenant, user);
 
             // ── Create fact with known provenance ──
             MemoryOperationResult storeResult = verifyIfStored(
                     memoryService.storeFact(new StoreFactCommand.ToolRemember(
                             tenant, user, "User prefers PostgreSQL", "preference",
-                            null, null, null, OriginAuthor.USER, null, null,
+                            threadId, null, null, OriginAuthor.USER, null, null,
                             List.of(), null, null, null, null, null)),
                     tenant, user, null);
             assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -5103,6 +5173,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String predSourceMsg = "smsg-sup-domain-pred-" + UUID.randomUUID();
             String sourceMsg = "smsg-sup-domain-" + UUID.randomUUID();
 
@@ -5110,7 +5181,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult predResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User prefers dark mode", "preference",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             null, List.of(),
                             "msg:" + predSourceMsg, predSourceMsg, null, null, null));
             assertThat(predResult).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -5134,7 +5205,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult supResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User prefers light mode", "preference",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation, List.of(dispatchedRef),
                             "msg:" + sourceMsg, sourceMsg, null, null, null));
             assertThat(supResult)
@@ -5252,6 +5323,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+            String threadId = createThread(tenant, user);
             String predSourceMsg = "smsg-auth-pred-" + UUID.randomUUID();
             String supSourceMsg = "smsg-auth-sup-" + UUID.randomUUID();
 
@@ -5259,7 +5331,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult storeResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in London", "location",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             null, List.of(),
                             "msg:" + predSourceMsg, predSourceMsg, null, null, null));
             assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -5290,7 +5362,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult supResult = memoryService.storeFact(
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in Paris", "location",
-                            null, null, null, OriginAuthor.ASSISTANT, null,
+                            threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation, List.of(dispatchedRef),
                             "msg:" + supSourceMsg, supSourceMsg, null, null, null));
 

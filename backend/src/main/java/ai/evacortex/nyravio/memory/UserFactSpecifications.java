@@ -52,7 +52,7 @@ final class UserFactSpecifications {
     static Specification<UserFact> contentSearch(String search) {
         String pattern = "%" + escapeLike(search.strip().toLowerCase(Locale.ROOT)) + "%";
         return (root, query, cb) -> cb.like(
-                cb.lower(root.get("content")), pattern);
+                cb.lower(root.get("content")), pattern, '\\');
     }
 
     static Specification<UserFact> category(String category) {

@@ -50,18 +50,19 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
             @Param("projectId") String projectId,
             @Param("contentLower") String contentLower);
 
-    // Fail-closed: linked facts must exist AND not belong to excluded projects.
-    // Previous version used only NOT EXISTS which failed open when the linked
-    // fact was physically absent (the NOT EXISTS subquery found nothing → true).
+    // Fail-closed: linked facts must exist with matching tenant/user ownership
+    // AND not belong to excluded projects.
     @Query("SELECT c FROM FactCorrection c "
             + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
             + "AND EXISTS (SELECT 1 FROM UserFact f "
-            + "WHERE f.id = c.originalFactId) "
+            + "WHERE f.id = c.originalFactId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId) "
             + "AND NOT EXISTS (SELECT 1 FROM UserFact f "
             + "WHERE f.id = c.originalFactId "
             + "AND f.projectId IN :excludedProjectIds) "
             + "AND (c.newFactId IS NULL "
-            + "OR (EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId) "
+            + "OR (EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId) "
             + "AND NOT EXISTS (SELECT 1 FROM UserFact f "
             + "WHERE f.id = c.newFactId "
             + "AND f.projectId IN :excludedProjectIds))) "
@@ -72,25 +73,28 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
             @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
             Pageable pageable);
 
-    // Fail-closed variant without project exclusion: ensures linked facts exist.
+    // Fail-closed: linked facts must exist with matching tenant/user ownership.
     @Query("SELECT c FROM FactCorrection c "
             + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
             + "AND EXISTS (SELECT 1 FROM UserFact f "
-            + "WHERE f.id = c.originalFactId) "
+            + "WHERE f.id = c.originalFactId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId) "
             + "AND (c.newFactId IS NULL "
-            + "OR EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId)) "
+            + "OR EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId)) "
             + "ORDER BY c.correctedAt DESC")
     Page<FactCorrection> findCorrectionsWithValidLinks(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
             Pageable pageable);
 
-    // Per-fact correction list with project exclusion and fail-closed on missing successor.
+    // Per-fact: fail-closed on missing/foreign successor, project exclusion, bounded.
     @Query("SELECT c FROM FactCorrection c "
             + "WHERE c.originalFactId = :factId "
             + "AND c.tenantId = :tenantId AND c.userId = :userId "
             + "AND (c.newFactId IS NULL "
-            + "OR (EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId) "
+            + "OR (EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId) "
             + "AND NOT EXISTS (SELECT 1 FROM UserFact f "
             + "WHERE f.id = c.newFactId "
             + "AND f.projectId IN :excludedProjectIds))) "
@@ -99,17 +103,20 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
             @Param("factId") String factId,
             @Param("tenantId") String tenantId,
             @Param("userId") String userId,
-            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds);
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
 
-    // Per-fact correction list with fail-closed on missing successor (no project exclusion).
+    // Per-fact: fail-closed on missing/foreign successor, bounded.
     @Query("SELECT c FROM FactCorrection c "
             + "WHERE c.originalFactId = :factId "
             + "AND c.tenantId = :tenantId AND c.userId = :userId "
             + "AND (c.newFactId IS NULL "
-            + "OR EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId)) "
+            + "OR EXISTS (SELECT 1 FROM UserFact f WHERE f.id = c.newFactId "
+            + "AND f.tenantId = :tenantId AND f.userId = :userId)) "
             + "ORDER BY c.correctedAt DESC")
     List<FactCorrection> findCorrectionsForFactWithValidLinks(
             @Param("factId") String factId,
             @Param("tenantId") String tenantId,
-            @Param("userId") String userId);
+            @Param("userId") String userId,
+            Pageable pageable);
 }

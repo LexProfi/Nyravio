@@ -272,7 +272,7 @@ public class MemoryModuleConfigResolver {
                     stringField(node, "memoryToolInstruction", DEFAULT_MEMORY_TOOL_INSTRUCTION),
                     stringField(node, "userProfileOpeningLine",
                             DEFAULT_USER_PROFILE_OPENING_LINE),
-                    stringField(node, "userProfileTrailingLine",
+                    stringFieldAllowBlank(node, "userProfileTrailingLine",
                             DEFAULT_USER_PROFILE_TRAILING_LINE));
         } catch (Exception e) {
             log.warn("Corrupt personal-memory config JSON, "
@@ -331,6 +331,17 @@ public class MemoryModuleConfigResolver {
         if (child != null && child.isString()) {
             String value = child.asString();
             return value.isBlank() ? defaultValue : value;
+        }
+        return defaultValue;
+    }
+
+    // Accepts blank values without substituting default. Used for fields
+    // where empty string is normatively valid (e.g. userProfileTrailingLine).
+    private static String stringFieldAllowBlank(JsonNode node, String field,
+                                                 String defaultValue) {
+        JsonNode child = node.get(field);
+        if (child != null && child.isString()) {
+            return child.asString();
         }
         return defaultValue;
     }

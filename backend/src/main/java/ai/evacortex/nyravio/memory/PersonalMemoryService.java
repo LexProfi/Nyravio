@@ -1720,12 +1720,13 @@ public class PersonalMemoryService {
         // Filter corrections where successor fact is missing or in inaccessible project.
         // Uses SQL-level filtering to avoid N+1 queries on successor facts.
         Set<String> inaccessible = resolveInaccessibleProjectIdsAll(tenantId, userId);
+        Pageable bounded = PageRequest.of(0, 200);
         if (inaccessible.isEmpty()) {
             return correctionRepository.findCorrectionsForFactWithValidLinks(
-                    factId, tenantId, userId);
+                    factId, tenantId, userId, bounded);
         }
         return correctionRepository.findAccessibleCorrectionsForFact(
-                factId, tenantId, userId, inaccessible);
+                factId, tenantId, userId, inaccessible, bounded);
     }
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE =

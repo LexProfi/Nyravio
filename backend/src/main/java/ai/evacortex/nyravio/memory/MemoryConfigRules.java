@@ -62,7 +62,55 @@ final class MemoryConfigRules {
     static final long TOMBSTONE_RETENTION_MIN = 0;
     static final long IDENTITY_VALIDITY_MIN = 0;
 
+    // ── String parameter bounds ─────────────────────────────────────────
+
+    static final int STRING_MAX_LENGTH = 4000;
+
     // ── Type + range validation (shared by resolver and validator) ─────
+
+    /**
+     * Validates a string field that must be non-blank when present.
+     * Absent fields are valid (use default). Rejects non-string types
+     * and blank values.
+     */
+    static Optional<String> checkNonBlankString(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        if (child == null) {
+            return Optional.empty();
+        }
+        if (!child.isTextual()) {
+            return Optional.of("Field '" + field + "' must be a string, got: "
+                    + child.getNodeType());
+        }
+        if (child.asString().isBlank()) {
+            return Optional.of("Field '" + field + "' must not be blank");
+        }
+        if (child.asString().length() > STRING_MAX_LENGTH) {
+            return Optional.of("Field '" + field + "' exceeds maximum length of "
+                    + STRING_MAX_LENGTH);
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Validates a string field that accepts blank values.
+     * Absent fields are valid. Rejects non-string types only.
+     */
+    static Optional<String> checkString(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        if (child == null) {
+            return Optional.empty();
+        }
+        if (!child.isTextual()) {
+            return Optional.of("Field '" + field + "' must be a string, got: "
+                    + child.getNodeType());
+        }
+        if (child.asString().length() > STRING_MAX_LENGTH) {
+            return Optional.of("Field '" + field + "' exceeds maximum length of "
+                    + STRING_MAX_LENGTH);
+        }
+        return Optional.empty();
+    }
 
     /**
      * Validates a boolean JSON field. Returns an error message if the field
@@ -91,10 +139,13 @@ final class MemoryConfigRules {
             return Optional.of("Field '" + field + "' must be an integer, got: "
                     + child.getNodeType());
         }
-        long val = child.longValue();
-        if (val < min || val > max) {
+        // Guard against narrowing overflow: reject values outside int range
+        // before comparing against [min, max].
+        java.math.BigInteger exact = child.bigIntegerValue();
+        if (exact.compareTo(java.math.BigInteger.valueOf(min)) < 0
+                || exact.compareTo(java.math.BigInteger.valueOf(max)) > 0) {
             return Optional.of("Field '" + field + "' must be between "
-                    + min + " and " + max + ", got: " + val);
+                    + min + " and " + max + ", got: " + exact);
         }
         return Optional.empty();
     }
@@ -136,10 +187,16 @@ final class MemoryConfigRules {
             return Optional.of("Field '" + field + "' must be an integer, got: "
                     + child.getNodeType());
         }
-        long val = child.longValue();
-        if (val < min) {
+        // Guard against narrowing overflow: use BigInteger for exact comparison.
+        java.math.BigInteger exact = child.bigIntegerValue();
+        if (exact.compareTo(java.math.BigInteger.valueOf(min)) < 0) {
             return Optional.of("Field '" + field + "' must be >= " + min
-                    + ", got: " + val);
+                    + ", got: " + exact);
+        }
+        // Reject values that exceed Long range — they cannot be represented.
+        if (exact.bitLength() > 63) {
+            return Optional.of("Field '" + field + "' exceeds representable range, got: "
+                    + exact);
         }
         return Optional.empty();
     }

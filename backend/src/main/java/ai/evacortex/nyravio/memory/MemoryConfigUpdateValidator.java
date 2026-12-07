@@ -90,6 +90,14 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
                 MemoryConfigRules.IDENTITY_VALIDITY_MIN);
         if (err.isPresent()) return err;
 
+        // String fields — type + non-blank for required, type-only for optional
+        err = MemoryConfigRules.checkNonBlankString(value, "memoryToolInstruction");
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkNonBlankString(value, "userProfileOpeningLine");
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkString(value, "userProfileTrailingLine");
+        if (err.isPresent()) return err;
+
         // Replay-protection invariant (cross-field)
         long replayWindow = longOrDefault(value, "replayRetentionWindowSeconds",
                 MemoryModuleConfigResolver.DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS);
