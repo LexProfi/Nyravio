@@ -243,6 +243,102 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     Page<UserFact> findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndSourceAndForgottenFalse(
             String tenantId, String userId, String source, Pageable pageable);
 
+    // ── Authorization-aware queries (exclude inaccessible projects) ────
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds)")
+    Page<UserFact> findAccessibleFacts(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.category = :category "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds)")
+    Page<UserFact> findAccessibleFactsByCategory(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("category") String category,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false "
+            + "AND LOWER(f.content) LIKE LOWER(CONCAT('%', :search, '%')) "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds)")
+    Page<UserFact> searchAccessibleByContent(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("search") String search,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.category = :category "
+            + "AND LOWER(f.content) LIKE LOWER(CONCAT('%', :search, '%')) "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds)")
+    Page<UserFact> searchAccessibleByContentAndCategory(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("search") String search,
+            @Param("category") String category,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.projectId IS NOT NULL "
+            + "AND f.projectId NOT IN :excludedProjectIds")
+    Page<UserFact> findAccessibleProjectFacts(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.projectId IS NOT NULL "
+            + "AND f.source = :source "
+            + "AND f.projectId NOT IN :excludedProjectIds")
+    Page<UserFact> findAccessibleProjectFactsBySource(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("source") String source,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND f.source = :source "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds)")
+    Page<UserFact> findAccessibleFactsBySource(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("source") String source,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
+
+    // ── Authorization-aware counts (for stats) ──────────────────────────
+
+    @Query("SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds) "
+            + "AND f.createdAt > :after")
+    long countAccessibleRecentlyAdded(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            @Param("after") Instant after);
+
+    @Query("SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false "
+            + "AND (f.projectId IS NULL OR f.projectId NOT IN :excludedProjectIds) "
+            + "AND f.lastAccessedAt > :after")
+    long countAccessibleRecentlyAccessed(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            @Param("after") Instant after);
+
     /**
      * Atomically increments access_count and updates last_accessed_at without
      * touching the JPA version column. Used by usage accounting to avoid

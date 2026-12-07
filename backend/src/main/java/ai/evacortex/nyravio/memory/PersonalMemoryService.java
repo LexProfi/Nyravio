@@ -783,31 +783,11 @@ public class PersonalMemoryService {
         pageable = capPageSize(pageable);
         boolean hasSearch = search != null && !search.isBlank();
         boolean hasCategory = category != null && !category.isBlank();
-
-        // Search/category queries may return project-scoped facts — post-filter
-        if (hasSearch && hasCategory) {
-            return filterInaccessibleFacts(
-                    repository.searchByContentAndCategory(
-                            tenantId, userId, search.strip(), category, pageable),
-                    tenantId, userId, pageable);
-        }
-        if (hasSearch) {
-            return filterInaccessibleFacts(
-                    repository.searchByContent(tenantId, userId, search.strip(), pageable),
-                    tenantId, userId, pageable);
-        }
-        if (hasCategory) {
-            return filterInaccessibleFacts(
-                    repository.findAllByTenantIdAndUserIdAndCategoryAndForgottenFalse(
-                            tenantId, userId, category, pageable),
-                    tenantId, userId, pageable);
-        }
-
         boolean hasSource = sourceType != null && !sourceType.isBlank();
         boolean isGlobal = "GLOBAL".equalsIgnoreCase(scope);
         boolean isProject = "PROJECT".equalsIgnoreCase(scope);
 
-        // Global-scope queries only return projectId IS NULL — no access filtering needed
+        // Global-scope queries return projectId IS NULL — no access filtering needed
         if (isGlobal && hasSource) {
             return repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
                     tenantId, userId, sourceType, pageable);
@@ -816,29 +796,57 @@ public class PersonalMemoryService {
             return repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
                     tenantId, userId, pageable);
         }
-        // PROJECT and unscoped queries may include inaccessible project facts
+
+        // All other queries may include project-scoped facts — apply authorization
+        // at query level to get correct pagination and total counts.
+        Set<String> inaccessible = resolveInaccessibleProjectIds(tenantId, userId);
+
+        if (hasSearch && hasCategory) {
+            return inaccessible.isEmpty()
+                    ? repository.searchByContentAndCategory(
+                            tenantId, userId, search.strip(), category, pageable)
+                    : repository.searchAccessibleByContentAndCategory(
+                            tenantId, userId, search.strip(), category, inaccessible, pageable);
+        }
+        if (hasSearch) {
+            return inaccessible.isEmpty()
+                    ? repository.searchByContent(tenantId, userId, search.strip(), pageable)
+                    : repository.searchAccessibleByContent(
+                            tenantId, userId, search.strip(), inaccessible, pageable);
+        }
+        if (hasCategory) {
+            return inaccessible.isEmpty()
+                    ? repository.findAllByTenantIdAndUserIdAndCategoryAndForgottenFalse(
+                            tenantId, userId, category, pageable)
+                    : repository.findAccessibleFactsByCategory(
+                            tenantId, userId, category, inaccessible, pageable);
+        }
         if (isProject && hasSource) {
-            return filterInaccessibleFacts(
-                    repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndSourceAndForgottenFalse(
-                            tenantId, userId, sourceType, pageable),
-                    tenantId, userId, pageable);
+            return inaccessible.isEmpty()
+                    ? repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndSourceAndForgottenFalse(
+                            tenantId, userId, sourceType, pageable)
+                    : repository.findAccessibleProjectFactsBySource(
+                            tenantId, userId, sourceType, inaccessible, pageable);
         }
         if (isProject) {
-            return filterInaccessibleFacts(
-                    repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
-                            tenantId, userId, pageable),
-                    tenantId, userId, pageable);
+            return inaccessible.isEmpty()
+                    ? repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
+                            tenantId, userId, pageable)
+                    : repository.findAccessibleProjectFacts(
+                            tenantId, userId, inaccessible, pageable);
         }
         if (hasSource) {
-            return filterInaccessibleFacts(
-                    repository.findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
-                            tenantId, userId, sourceType, pageable),
-                    tenantId, userId, pageable);
+            return inaccessible.isEmpty()
+                    ? repository.findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
+                            tenantId, userId, sourceType, pageable)
+                    : repository.findAccessibleFactsBySource(
+                            tenantId, userId, sourceType, inaccessible, pageable);
         }
-        return filterInaccessibleFacts(
-                repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                        tenantId, userId, pageable),
-                tenantId, userId, pageable);
+        return inaccessible.isEmpty()
+                ? repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                        tenantId, userId, pageable)
+                : repository.findAccessibleFacts(
+                        tenantId, userId, inaccessible, pageable);
     }
 
     @Transactional
@@ -1045,19 +1053,19 @@ public class PersonalMemoryService {
             return new MemoryExportResponse(2, tenantId, Instant.now(), 0, List.of());
         }
 
+        Set<String> inaccessible = resolveInaccessibleProjectIds(tenantId, userId);
         List<MemoryExportEntry> entries = new ArrayList<>();
         int page = 0;
         Page<UserFact> batch;
         do {
-            batch = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    tenantId, userId,
-                    PageRequest.of(page, QUERY_FETCH_LIMIT, EXPORT_ORDER));
+            batch = inaccessible.isEmpty()
+                    ? repository.findAllByTenantIdAndUserIdAndForgottenFalse(
+                            tenantId, userId,
+                            PageRequest.of(page, QUERY_FETCH_LIMIT, EXPORT_ORDER))
+                    : repository.findAccessibleFacts(
+                            tenantId, userId, inaccessible,
+                            PageRequest.of(page, QUERY_FETCH_LIMIT, EXPORT_ORDER));
             for (UserFact fact : batch.getContent()) {
-                if (fact.getProjectId() != null && !fact.getProjectId().isBlank()
-                        && !projectAccessPolicy.canAccess(
-                                tenantId, userId, fact.getProjectId())) {
-                    continue;
-                }
                 entries.add(MemoryExportEntry.from(fact));
             }
             page++;
@@ -1509,9 +1517,19 @@ public class PersonalMemoryService {
         }
 
         Instant sevenDaysAgo = Instant.now().minus(7, ChronoUnit.DAYS);
-        long recentlyAdded = repository.countByTenantIdAndUserIdAndForgottenFalseAndCreatedAtAfter(
-                tenantId, userId, sevenDaysAgo);
-        long recentlyAccessed = repository.countRecentlyAccessed(tenantId, userId, sevenDaysAgo);
+        long recentlyAdded;
+        long recentlyAccessed;
+        if (inaccessible.isEmpty()) {
+            recentlyAdded = repository.countByTenantIdAndUserIdAndForgottenFalseAndCreatedAtAfter(
+                    tenantId, userId, sevenDaysAgo);
+            recentlyAccessed = repository.countRecentlyAccessed(
+                    tenantId, userId, sevenDaysAgo);
+        } else {
+            recentlyAdded = repository.countAccessibleRecentlyAdded(
+                    tenantId, userId, inaccessible, sevenDaysAgo);
+            recentlyAccessed = repository.countAccessibleRecentlyAccessed(
+                    tenantId, userId, inaccessible, sevenDaysAgo);
+        }
 
         return new MemoryStatsResponse(
                 totalFacts, resolveMaxFacts(tenantId), categoryCounts,
@@ -1605,13 +1623,13 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
+        // Per §5a: the user retains the right to forget their own facts after
+        // project access revocation. Deletion does not disclose fact content
+        // (the Forgotten result returns only the count). No project access
+        // check is required for the user's own scope-level deletion.
         List<String> affectedIds;
         int count;
         if (projectId != null && !projectId.isBlank()) {
-            if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
-                return new MemoryOperationResult.Unauthorized(
-                        "No access to target project");
-            }
             affectedIds = repository.findActiveIdsByProjectIdAndUser(
                     projectId, tenantId, userId);
             count = repository.forgetByProjectIdAndUser(projectId, tenantId, userId);
@@ -1699,40 +1717,14 @@ public class PersonalMemoryService {
     public Page<FactCorrection> listCorrections(String tenantId, String userId,
                                                  Pageable pageable) {
         pageable = capPageSize(pageable);
-        Page<FactCorrection> page = correctionRepository
-                .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(tenantId, userId, pageable);
-
         Set<String> inaccessible = resolveInaccessibleProjectIds(tenantId, userId);
         if (inaccessible.isEmpty()) {
-            return page;
+            return correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenantId, userId, pageable);
         }
-        // Batch-load referenced facts to check project access
-        Set<String> factIds = new HashSet<>();
-        for (FactCorrection c : page.getContent()) {
-            factIds.add(c.getOriginalFactId());
-            if (c.getNewFactId() != null) {
-                factIds.add(c.getNewFactId());
-            }
-        }
-        Set<String> inaccessibleFactIds = new HashSet<>();
-        for (UserFact f : repository.findAllById(factIds)) {
-            if (f.getProjectId() != null && inaccessible.contains(f.getProjectId())) {
-                inaccessibleFactIds.add(f.getId());
-            }
-        }
-        if (inaccessibleFactIds.isEmpty()) {
-            return page;
-        }
-        List<FactCorrection> filtered = page.getContent().stream()
-                .filter(c -> !inaccessibleFactIds.contains(c.getOriginalFactId()))
-                .toList();
-        long inaccessibleCorrectionCount = correctionRepository
-                .countByTenantIdAndUserIdAndOriginalFactIdIn(
-                        tenantId, userId, inaccessibleFactIds);
-        long adjustedTotal = Math.max(0,
-                page.getTotalElements() - inaccessibleCorrectionCount);
-        return new org.springframework.data.domain.PageImpl<>(
-                filtered, pageable, adjustedTotal);
+        return correctionRepository.findAccessibleCorrections(
+                tenantId, userId, inaccessible, pageable);
     }
 
     @Transactional(readOnly = true)
@@ -1925,23 +1917,6 @@ public class PersonalMemoryService {
         return inaccessible;
     }
 
-    private Page<UserFact> filterInaccessibleFacts(
-            Page<UserFact> page, String tenantId, String userId, Pageable pageable) {
-        Set<String> inaccessible = resolveInaccessibleProjectIds(tenantId, userId);
-        if (inaccessible.isEmpty()) {
-            return page;
-        }
-        List<UserFact> filtered = page.getContent().stream()
-                .filter(f -> f.getProjectId() == null
-                        || !inaccessible.contains(f.getProjectId()))
-                .toList();
-        long inaccessibleCount = repository
-                .countByTenantIdAndUserIdAndProjectIdInAndForgottenFalse(
-                        tenantId, userId, inaccessible);
-        long adjustedTotal = Math.max(0, page.getTotalElements() - inaccessibleCount);
-        return new org.springframework.data.domain.PageImpl<>(
-                filtered, pageable, adjustedTotal);
-    }
 
     private void scheduleVectorIndexAfterCommit(UserFact fact) {
         long version = fact.getVersion();

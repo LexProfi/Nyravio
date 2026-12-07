@@ -130,6 +130,29 @@ public class MemoryModuleConfigResolver {
                         + "suspending memory module (fail-closed)");
                 return SAFETY_CLOSED;
             }
+            // Priority 2 (§5a): explicit module OFF takes precedence over all
+            // other configuration checks. A valid boolean false is an operator
+            // decision, not a failure — return EXPLICITLY_DISABLED regardless
+            // of other fields' validity.
+            JsonNode moduleNode = node.get("memoryModuleEnabled");
+            if (moduleNode != null && moduleNode.isBoolean() && !moduleNode.booleanValue()) {
+                return new MemoryModuleConfig(
+                        MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED,
+                        false, false, 0,
+                        DEFAULT_TOP_K, DEFAULT_MIN_RELEVANCE_SCORE,
+                        DEFAULT_FRINGE_RELEVANCE_MULTIPLIER,
+                        DEFAULT_DEDUP_SIMILARITY_THRESHOLD,
+                        DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS,
+                        DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS,
+                        DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS,
+                        DEFAULT_SYNC_EXPORT_THRESHOLD,
+                        DEFAULT_PER_CONVERSATION_DEFAULT,
+                        DEFAULT_MEMORY_TOOL_INSTRUCTION,
+                        DEFAULT_USER_PROFILE_OPENING_LINE,
+                        DEFAULT_USER_PROFILE_TRAILING_LINE);
+            }
+
+            // Priority 3 (§5a): safety-critical parameter readability.
             if (hasMistypedSafetyField(node)) {
                 log.warn("Safety-critical personal-memory config field has wrong type, "
                         + "suspending memory module (fail-closed)");

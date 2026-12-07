@@ -53,6 +53,7 @@ public class MemoryOperationPolicy {
     /**
      * Gate for tool-dispatched extraction (auto-remember, auto-forget).
      * Requires ACTIVE + toolExposureEnabled + per-conversation toggle.
+     * Extraction is blocked when the toggle is explicitly OFF or unreadable.
      */
     public PolicyResult checkAutoExtraction(String tenantId, String conversationId) {
         MemoryModuleConfig config = configResolver.resolve(tenantId);
@@ -64,14 +65,19 @@ public class MemoryOperationPolicy {
             return new PolicyResult(false, "Memory tools are currently disabled");
         }
 
-        return checkConversationToggle(conversationId, tenantId);
+        ConversationToggleState toggle = readConversationToggle(conversationId, tenantId);
+        if (toggle != ConversationToggleState.ENABLED) {
+            return new PolicyResult(false,
+                    "Memory extraction is disabled for this conversation");
+        }
+        return PolicyResult.OK;
     }
 
     /**
      * Gate for automatic recall (context injection).
-     * Requires ACTIVE + autoInjectionEnabled. When conversationId is provided,
-     * also checks the per-conversation toggle — a read error blocks BOTH
-     * extraction AND recall for that conversation.
+     * Requires ACTIVE + autoInjectionEnabled. Per §5a:
+     * - Extraction explicitly OFF does not block recall.
+     * - Unreadable conversation toggle blocks both extraction and recall.
      */
     public PolicyResult checkAutoRecall(String tenantId, String conversationId) {
         MemoryModuleConfig config = configResolver.resolve(tenantId);
@@ -83,7 +89,14 @@ public class MemoryOperationPolicy {
             return new PolicyResult(false, "Memory auto-injection is disabled");
         }
 
-        return checkConversationToggle(conversationId, tenantId);
+        ConversationToggleState toggle = readConversationToggle(conversationId, tenantId);
+        if (toggle == ConversationToggleState.UNREADABLE) {
+            return new PolicyResult(false,
+                    "Memory suspended for this conversation "
+                    + "(conversation toggle unreadable)");
+        }
+        // ENABLED or EXPLICITLY_DISABLED — recall is permitted in both cases
+        return PolicyResult.OK;
     }
 
     // ── Manual operations (management UI / API) ────────────────────────
@@ -202,25 +215,35 @@ public class MemoryOperationPolicy {
 
     // ── Internal ───────────────────────────────────────────────────────
 
-    private PolicyResult checkConversationToggle(String conversationId,
-                                                  String tenantId) {
+    enum ConversationToggleState {
+        ENABLED,
+        EXPLICITLY_DISABLED,
+        UNREADABLE
+    }
+
+    /**
+     * Reads the per-conversation extraction toggle, distinguishing three
+     * outcomes per §5a:
+     * - ENABLED: extraction is on for this conversation.
+     * - EXPLICITLY_DISABLED: user turned off extraction (recall still OK).
+     * - UNREADABLE: toggle cannot be read (both extraction and recall blocked).
+     */
+    ConversationToggleState readConversationToggle(String conversationId,
+                                                    String tenantId) {
         if (conversationId == null || conversationId.isBlank()) {
-            return PolicyResult.OK;
+            return ConversationToggleState.ENABLED;
         }
         try {
             return threadRepository.findByIdAndTenantId(conversationId, tenantId)
                     .map(thread -> thread.isMemoryExtractionEnabled()
-                            ? PolicyResult.OK
-                            : new PolicyResult(false,
-                                    "Memory extraction is disabled for this conversation"))
-                    .orElse(new PolicyResult(false,
-                            "Memory extraction is disabled for this conversation"));
+                            ? ConversationToggleState.ENABLED
+                            : ConversationToggleState.EXPLICITLY_DISABLED)
+                    .orElse(ConversationToggleState.UNREADABLE);
         } catch (Exception e) {
-            log.warn("Failed to check memory extraction toggle for thread={}, "
+            log.warn("Failed to read memory extraction toggle for thread={}, "
                     + "suspending extraction and recall (fail-closed): {}",
                     conversationId, e.getMessage());
-            return new PolicyResult(false,
-                    "Memory extraction is disabled for this conversation");
+            return ConversationToggleState.UNREADABLE;
         }
     }
 

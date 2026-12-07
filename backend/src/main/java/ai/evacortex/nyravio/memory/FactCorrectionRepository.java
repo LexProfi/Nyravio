@@ -49,4 +49,16 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
             @Param("userId") String userId,
             @Param("projectId") String projectId,
             @Param("contentLower") String contentLower);
+
+    @Query("SELECT c FROM FactCorrection c "
+            + "WHERE c.tenantId = :tenantId AND c.userId = :userId "
+            + "AND NOT EXISTS (SELECT 1 FROM UserFact f "
+            + "WHERE f.id = c.originalFactId "
+            + "AND f.projectId IN :excludedProjectIds) "
+            + "ORDER BY c.correctedAt DESC")
+    Page<FactCorrection> findAccessibleCorrections(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("excludedProjectIds") java.util.Collection<String> excludedProjectIds,
+            Pageable pageable);
 }
