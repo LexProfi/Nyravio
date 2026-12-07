@@ -59,6 +59,7 @@ import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertAll;
 
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
@@ -1350,7 +1351,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
          * configuration update where all fields are present in the incoming
          * payload. Partial configuration updates (where absent fields
          * default during validation but are merged from existing config)
-         * are not covered here — see PROD-008.
+         * are not covered here — partial merge validation is a separate concern.
          */
         @Test
         void invalidConfigurationUpdateIsRejectedByWriteValidator() {
@@ -1423,8 +1424,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class PolicyMatrix {
 
         /**
-         * PM-PA-002 (Tools OFF): toolExposureEnabled=false denies auto-extraction
-         * but allows manual create and recall (auto-injection still enabled).
+         * Tools OFF (toolExposureEnabled=false): auto-extraction and tool
+         * forget denied; manual create, recall, and management allowed.
          * Level: POLICY_COMPONENT + SERVICE_INTEGRATION.
          */
         @Test
@@ -1436,70 +1437,80 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Pre-store a fact while ACTIVE so recall has data to find.
             MemoryOperationResult preStored = storeDirect(tenant, user, "User likes coffee");
             assertThat(preStored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String preFactId = ((MemoryOperationResult.Stored) preStored).fact().getId();
             List<FactSnapshot> beforeConfig = snapshotAllFacts(tenant, user);
 
             // Tools OFF, auto-injection ON.
             setConfig(tenant, """
                     {"toolExposureEnabled": false, "autoInjectionEnabled": true}""");
 
-            // Policy gate: auto-extraction denied.
-            MemoryOperationPolicy.PolicyResult extractionPolicy =
-                    operationPolicy.checkAutoExtraction(tenant, null);
-            assertThat(extractionPolicy.allowed())
-                    .as("Tools OFF: auto-extraction policy must deny")
-                    .isFalse();
+            // Policy gates: auto-extraction and tool operations denied.
+            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+                    .as("Tools OFF: auto-extraction denied").isFalse();
+
+            // Policy gates: remaining management operations allowed.
+            assertThat(operationPolicy.checkManualCreate(tenant).allowed())
+                    .as("Tools OFF: manual create allowed").isTrue();
+            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+                    .as("Tools OFF: recall allowed (auto-injection ON)").isTrue();
+            assertThat(operationPolicy.checkManualEdit(tenant).allowed())
+                    .as("Tools OFF: manual edit allowed").isTrue();
+            assertThat(operationPolicy.checkManualForget(tenant).allowed())
+                    .as("Tools OFF: manual forget allowed").isTrue();
+            assertThat(operationPolicy.checkListView(tenant).allowed())
+                    .as("Tools OFF: list/view allowed").isTrue();
+            assertThat(operationPolicy.checkExport(tenant).allowed())
+                    .as("Tools OFF: export allowed").isTrue();
+            assertThat(operationPolicy.checkImport(tenant).allowed())
+                    .as("Tools OFF: import allowed").isTrue();
 
             // Service: tool remember denied.
             MemoryOperationResult extractResult = store(tenant, user, "User likes tea", null);
             assertThat(extractResult)
-                    .as("Tool extraction must be denied when toolExposureEnabled=false")
+                    .as("Tool remember must be denied when toolExposureEnabled=false")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // Policy gate: manual create allowed.
-            MemoryOperationPolicy.PolicyResult createPolicy =
-                    operationPolicy.checkManualCreate(tenant);
-            assertThat(createPolicy.allowed())
-                    .as("Tools OFF: manual create policy must allow")
-                    .isTrue();
+            // Service: tool auto-forget denied.
+            MemoryOperationResult autoForgetResult = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "User likes coffee",
+                    null, null);
+            assertThat(autoForgetResult)
+                    .as("Tool auto-forget must be denied when toolExposureEnabled=false")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+
+            // Full snapshot unchanged after denied remember + forget.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No mutations from denied tool operations")
+                    .isEqualTo(beforeConfig);
 
             // Service: manual create succeeds.
             MemoryOperationResult directResult = storeDirect(tenant, user, "User likes tea direct");
             assertThat(directResult)
-                    .as("Manual user-direct creation must succeed when tool exposure is off")
+                    .as("Manual create must succeed when tool exposure is off")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
 
-            // Policy gate: recall allowed.
-            MemoryOperationPolicy.PolicyResult recallPolicy =
-                    operationPolicy.checkAutoRecall(tenant, null);
-            assertThat(recallPolicy.allowed())
-                    .as("Tools OFF: auto-recall policy must allow (auto-injection ON)")
-                    .isTrue();
-
-            // Service: recall returns the previously stored fact.
+            // Service: recall returns the specific pre-stored fact.
             List<UserFact> recalled = memoryService.retrieveForContext(
                     tenant, user, null, "coffee", 10);
             assertThat(recalled)
-                    .as("Auto-recall must return specific fact when autoInjectionEnabled=true")
+                    .as("Recall must return specific fact when autoInjectionEnabled=true")
                     .isNotEmpty()
-                    .anyMatch(f -> f.getContent().equals("User likes coffee"));
+                    .anyMatch(f -> f.getId().equals(preFactId)
+                            && f.getContent().equals("User likes coffee"));
 
-            // Denied extraction did not change pre-existing fact (2 facts: pre-stored + direct).
+            // Original fact unchanged; second fact from manual create exists.
             List<FactSnapshot> afterAll = snapshotAllFacts(tenant, user);
             assertThat(afterAll).hasSize(2);
-            // Original fact unchanged by denied extraction.
             FactSnapshot originalAfter = afterAll.stream()
-                    .filter(s -> s.id().equals(beforeConfig.get(0).id()))
+                    .filter(s -> s.id().equals(preFactId))
                     .findFirst().orElseThrow();
             assertThat(originalAfter).isEqualTo(beforeConfig.get(0));
         }
 
         /**
-         * PM-PA-003 (Conversation extraction OFF): explicit per-conversation
-         * toggle OFF denies extraction but normatively allows recall.
-         *
-         * Production gap: checkAutoRecall calls checkConversationToggle which
-         * denies when extraction is OFF. Normatively recall should be allowed.
-         * This test asserts normative behavior — expected RED at policy level.
+         * Explicit per-conversation extraction OFF: extraction denied for
+         * that conversation; recall normatively allowed. Production
+         * incorrectly denies recall — expected RED.
          * Level: POLICY_COMPONENT.
          */
         @Test
@@ -1507,6 +1518,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+
+            // Pre-store a fact and confirm persisted state.
+            MemoryOperationResult preStored = storeDirect(tenant, user, "User likes Java");
+            assertThat(preStored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String preFactId = ((MemoryOperationResult.Stored) preStored).fact().getId();
+            List<FactSnapshot> beforeTest = snapshotAllFacts(tenant, user);
 
             // Create threads: one with extraction ON, one with extraction OFF.
             String threadOn = transactionTemplate.execute(status -> {
@@ -1533,14 +1550,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             ChatThread persistedOff = threadRepository.findById(threadOff).orElseThrow();
             assertThat(persistedOff.isMemoryExtractionEnabled()).isFalse();
 
-            // Pre-store a fact via direct create (not conversation-bound).
-            storeDirect(tenant, user, "User likes Java");
-            List<FactSnapshot> beforeTest = snapshotAllFacts(tenant, user);
-
             // Extraction with OFF thread: denied.
-            MemoryOperationPolicy.PolicyResult extractOffPolicy =
-                    operationPolicy.checkAutoExtraction(tenant, threadOff);
-            assertThat(extractOffPolicy.allowed())
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadOff).allowed())
                     .as("Extraction must be denied when conversation toggle is OFF")
                     .isFalse();
 
@@ -1553,30 +1564,51 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Extraction must be denied for OFF conversation")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // Extraction with ON thread: allowed.
-            MemoryOperationPolicy.PolicyResult extractOnPolicy =
-                    operationPolicy.checkAutoExtraction(tenant, threadOn);
-            assertThat(extractOnPolicy.allowed())
+            // Auto-forget with OFF thread: denied.
+            MemoryOperationResult forgetOff = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "User likes Java",
+                    null, threadOff);
+            assertThat(forgetOff)
+                    .as("Auto-forget must be denied for OFF conversation")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+
+            // Persisted state unchanged after denied operations.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Denied operations must not mutate persisted state")
+                    .isEqualTo(beforeTest);
+
+            // ON thread: extraction allowed.
+            assertThat(operationPolicy.checkAutoExtraction(tenant, threadOn).allowed())
                     .as("Extraction must be allowed when conversation toggle is ON")
                     .isTrue();
+            assertThat(operationPolicy.checkAutoRecall(tenant, threadOn).allowed())
+                    .as("Recall must be allowed when conversation toggle is ON")
+                    .isTrue();
 
-            // Recall with OFF conversation: normatively ALLOWED (spec says recall=Y
-            // when conversation extraction OFF). Production incorrectly denies.
+            // Management operations remain allowed (not conversation-dependent).
+            assertThat(operationPolicy.checkManualCreate(tenant).allowed())
+                    .as("Manual create must remain allowed").isTrue();
+            assertThat(operationPolicy.checkManualEdit(tenant).allowed())
+                    .as("Manual edit must remain allowed").isTrue();
+            assertThat(operationPolicy.checkManualForget(tenant).allowed())
+                    .as("Manual forget must remain allowed").isTrue();
+            assertThat(operationPolicy.checkExport(tenant).allowed())
+                    .as("Export must remain allowed").isTrue();
+
+            // Normative RED: recall with OFF conversation must be ALLOWED
+            // (spec: extraction OFF row, recall=Y). Production incorrectly denies.
             MemoryOperationPolicy.PolicyResult recallOffPolicy =
                     operationPolicy.checkAutoRecall(tenant, threadOff);
             assertThat(recallOffPolicy.allowed())
                     .as("Recall must be ALLOWED when conversation extraction is OFF "
                             + "(spec: extraction OFF row, recall=Y)")
                     .isTrue();
-
-            // Denied extraction did not mutate persisted state.
-            assertThat(snapshotAllFacts(tenant, user)).isEqualTo(beforeTest);
         }
 
         /**
-         * PM-PA-006/007 (Safety-critical malformed): SUSPENDED state allows
-         * management (edit, forget, list, export) but blocks new data creation,
-         * recall, and import.
+         * Safety-critical malformed config triggers SUSPENDED: management
+         * (edit, forget, list, export) allowed on existing data; new data
+         * creation, recall, tool operations, and import denied.
          * Level: POLICY_COMPONENT + SERVICE_INTEGRATION.
          */
         @Test
@@ -1585,20 +1617,47 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Store facts while config is active.
+            // 1. Create fact while ACTIVE.
             MemoryOperationResult pre = storeDirect(tenant, user, "User likes databases");
             assertThat(pre).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact storedFact = ((MemoryOperationResult.Stored) pre).fact();
             String factId = storedFact.getId();
-            long storedVersion = storedFact.getVersion();
 
-            List<FactSnapshot> beforeSuspend = snapshotAllFacts(tenant, user);
+            // Confirm persisted active state.
+            FactSnapshot activeSnapshot = snapshotFact(factId);
+            assertThat(activeSnapshot.content()).isEqualTo("User likes databases");
+            assertThat(activeSnapshot.forgotten()).isFalse();
 
-            // Set malformed safety config → triggers SUSPENDED state.
+            // 2. Positive controls: fact accessible before suspension.
+            List<UserFact> recallBefore = memoryService.retrieveForContext(
+                    tenant, user, null, "databases", 10);
+            assertThat(recallBefore)
+                    .as("Fact must be recallable before suspension")
+                    .anyMatch(f -> f.getId().equals(factId));
+
+            Page<UserFact> listBefore = memoryService.listFacts(
+                    tenant, user, null, null, PageRequest.of(0, 20));
+            assertThat(listBefore.getContent())
+                    .as("Fact must be listed before suspension")
+                    .anyMatch(f -> f.getId().equals(factId));
+
+            var exportBefore = memoryService.exportFacts(tenant, user);
+            assertThat(exportBefore.facts())
+                    .as("Fact must be exported before suspension")
+                    .anyMatch(e -> e.content().equals("User likes databases"));
+
+            // Prepare import preview while ACTIVE for later SUSPENDED denial.
+            ImportPreviewResponse importPreview = memoryService.previewImport(
+                    tenant, user,
+                    new MemoryImportRequest(2, tenant, List.of(
+                            new MemoryImportEntry(null, "SUSPENDED import candidate",
+                                    "general", null, null, null, null, null,
+                                    null, null, null, null, null, null, null, null))));
+            assertThat(importPreview.previewToken()).isNotNull();
+
+            // 3. Set malformed safety config → SUSPENDED.
             setConfig(tenant, """
                     {"maxFactsPerUser": "not-a-number"}""");
-
-            // Confirm SUSPENDED state.
             MemoryModuleConfig config = configResolver.resolve(tenant);
             assertThat(config.configState())
                     .as("Malformed safety config must trigger SUSPENDED")
@@ -1624,49 +1683,97 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(operationPolicy.checkExport(tenant).allowed())
                     .as("SUSPENDED: export allowed").isTrue();
 
-            // Service: manual create denied.
-            MemoryOperationResult createResult = storeDirect(tenant, user, "User likes SQL");
-            assertThat(createResult)
-                    .as("Manual create must be denied when SUSPENDED")
+            // 4. Denied mutations with full snapshot verification.
+            List<FactSnapshot> snapshotBeforeDenied = snapshotAllFacts(tenant, user);
+
+            MemoryOperationResult toolRemember = store(tenant, user, "SUSPENDED tool remember", null);
+            assertThat(toolRemember)
+                    .as("Tool remember denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // Service: edit with version-aware expectedVersion — allowed.
-            MemoryOperationResult editResult = memoryService.updateFactV2(
-                    tenant, user, factId, "User likes PostgreSQL",
-                    "general", storedVersion, ActorType.USER);
-            assertThat(editResult)
-                    .as("Edit must be allowed when SUSPENDED — user manages own data")
-                    .isInstanceOf(MemoryOperationResult.Corrected.class);
-            long editedVersion =
-                    ((MemoryOperationResult.Corrected) editResult).updated().getVersion();
+            MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "User likes databases");
+            assertThat(toolForget)
+                    .as("Tool forget denied when SUSPENDED")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // Service: forget with version-aware expectedVersion — allowed.
-            MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, user, factId, editedVersion, ActorType.USER);
-            assertThat(forgetResult)
-                    .as("Forget must be allowed when SUSPENDED — user manages own data")
-                    .isInstanceOf(MemoryOperationResult.Forgotten.class);
+            MemoryOperationResult manualCreate = storeDirect(tenant, user, "SUSPENDED create");
+            assertThat(manualCreate)
+                    .as("Manual create denied when SUSPENDED")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // Service: recall denied (returns empty).
-            List<UserFact> recalled = memoryService.retrieveForContext(
+            MemoryOperationResult importConfirm = memoryService.confirmImport(
+                    tenant, user, importPreview.previewToken(), false);
+            assertThat(importConfirm)
+                    .as("Import confirm denied when SUSPENDED")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("No persisted mutations from denied operations")
+                    .isEqualTo(snapshotBeforeDenied);
+
+            // 5. Recall returns empty despite active fact.
+            List<UserFact> recallAfter = memoryService.retrieveForContext(
                     tenant, user, null, "databases", 10);
-            assertThat(recalled)
-                    .as("Recall must return empty when SUSPENDED")
+            assertThat(recallAfter)
+                    .as("Recall must return empty when SUSPENDED (fact exists)")
                     .isEmpty();
 
-            // Service: list still works.
+            // 6. Listing returns the specific owned fact.
             Page<UserFact> listed = memoryService.listFacts(
                     tenant, user, null, null, PageRequest.of(0, 20));
-            assertThat(listed).isNotNull();
+            assertThat(listed.getContent())
+                    .as("Listing must return owned fact under SUSPENDED")
+                    .hasSize(1)
+                    .anyMatch(f -> f.getId().equals(factId));
 
-            // Service: export still works.
-            var export = memoryService.exportFacts(tenant, user);
-            assertThat(export).isNotNull();
+            // Export contains the specific fact content.
+            var exportAfter = memoryService.exportFacts(tenant, user);
+            assertThat(exportAfter.facts())
+                    .as("Export must contain owned fact content under SUSPENDED")
+                    .hasSize(1)
+                    .anyMatch(e -> e.content().equals("User likes databases"));
+
+            // 7. Manual edit with persisted version.
+            long currentVersion = factRepository.findById(factId).orElseThrow().getVersion();
+            MemoryOperationResult editResult = memoryService.updateFactV2(
+                    tenant, user, factId, "User likes PostgreSQL",
+                    "general", currentVersion, ActorType.USER);
+            assertThat(editResult)
+                    .as("Edit must be allowed when SUSPENDED")
+                    .isInstanceOf(MemoryOperationResult.Corrected.class);
+
+            // Verify persisted edit: content changed, contentVersion incremented.
+            FactSnapshot afterEdit = snapshotFact(factId);
+            assertThat(afterEdit.content()).isEqualTo("User likes PostgreSQL");
+            assertThat(afterEdit.contentVersion()).isEqualTo(activeSnapshot.contentVersion() + 1);
+
+            // Correction record created.
+            List<FactCorrection> corrections = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 10)).getContent();
+            assertThat(corrections).hasSize(1);
+            assertThat(corrections.get(0).getOriginalContent()).isEqualTo("User likes databases");
+            assertThat(corrections.get(0).getNewContent()).isEqualTo("User likes PostgreSQL");
+
+            // 8. Manual forget with re-read persisted version.
+            long versionAfterEdit = factRepository.findById(factId).orElseThrow().getVersion();
+            MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
+                    tenant, user, factId, versionAfterEdit, ActorType.USER);
+            assertThat(forgetResult)
+                    .as("Forget must be allowed when SUSPENDED")
+                    .isInstanceOf(MemoryOperationResult.Forgotten.class);
+            assertThat(((MemoryOperationResult.Forgotten) forgetResult).count()).isEqualTo(1);
+
+            // Verify persisted forgotten state.
+            FactSnapshot afterForget = snapshotFact(factId);
+            assertThat(afterForget.forgotten()).isTrue();
+            assertThat(afterForget.forgottenAt()).isNotNull();
         }
 
         /**
-         * PM-PA-001 (non-safety fallback): malformed non-safety config field
-         * does not trigger suspension.
+         * Non-safety fallback: malformed non-safety config field does not
+         * trigger suspension. Active default policy allows all operations.
          * Level: POLICY_COMPONENT + SERVICE_INTEGRATION.
          */
         @Test
@@ -1692,8 +1799,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-PA-005 (Module OFF): memoryModuleEnabled=false denies all nine
-         * operation categories.
+         * Module OFF (memoryModuleEnabled=false): all nine operation
+         * categories denied. Pre-existing data not mutated or disclosed.
          * Level: POLICY_COMPONENT + SERVICE_INTEGRATION.
          */
         @Test
@@ -1718,7 +1825,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("memoryModuleEnabled=false must yield EXPLICITLY_DISABLED")
                     .isEqualTo(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED);
 
-            // All policy gates denied.
+            // All eight policy gates denied.
             assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
                     .as("Module OFF: auto-extraction denied").isFalse();
             assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
@@ -1736,10 +1843,23 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(operationPolicy.checkImport(tenant).allowed())
                     .as("Module OFF: import denied").isFalse();
 
+            // Service: auto-remember (tool) denied.
+            MemoryOperationResult toolRemember = store(tenant, user, "Module OFF tool", null);
+            assertThat(toolRemember)
+                    .as("Module OFF: tool remember denied")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+
+            // Service: auto-forget (tool) denied.
+            MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "User likes Haskell");
+            assertThat(toolForget)
+                    .as("Module OFF: tool auto-forget denied")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+
             // Service: manual create denied.
             MemoryOperationResult createResult = storeDirect(tenant, user, "Module off fact");
             assertThat(createResult)
-                    .as("Module OFF: manual create must be denied")
+                    .as("Module OFF: manual create denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // Service: edit denied.
@@ -1747,21 +1867,34 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     tenant, user, factId, "Edited under OFF",
                     "general", factVersion, ActorType.USER);
             assertThat(editResult)
-                    .as("Module OFF: edit must be denied")
+                    .as("Module OFF: edit denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // Service: forget denied.
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
                     tenant, user, factId, factVersion, ActorType.USER);
             assertThat(forgetResult)
-                    .as("Module OFF: forget must be denied")
+                    .as("Module OFF: forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // Service: recall returns empty.
+            // Service: recall returns empty (data existed before OFF).
             List<UserFact> recalled = memoryService.retrieveForContext(
                     tenant, user, null, "Haskell", 10);
             assertThat(recalled)
                     .as("Module OFF: recall must be empty (data existed before OFF)")
+                    .isEmpty();
+
+            // Service: list returns no personal memory content.
+            Page<UserFact> listed = memoryService.listFacts(
+                    tenant, user, null, null, PageRequest.of(0, 20));
+            assertThat(listed.getContent())
+                    .as("Module OFF: list must not return personal memory content")
+                    .isEmpty();
+
+            // Service: export returns no personal memory content.
+            var export = memoryService.exportFacts(tenant, user);
+            assertThat(export.facts())
+                    .as("Module OFF: export must not return personal memory content")
                     .isEmpty();
 
             // Persisted state unchanged by denied operations.
@@ -1771,8 +1904,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-PA-004 (Auto-injection OFF): autoInjectionEnabled=false denies
-         * recall but allows extraction and management.
+         * Auto-injection OFF (autoInjectionEnabled=false): recall denied;
+         * extraction and all management operations allowed.
          * Level: POLICY_COMPONENT + SERVICE_INTEGRATION.
          */
         @Test
@@ -1781,9 +1914,17 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Pre-store data while ACTIVE.
-            storeDirect(tenant, user, "User likes Erlang");
-            List<FactSnapshot> beforeConfig = snapshotAllFacts(tenant, user);
+            // Pre-store data while ACTIVE and confirm persisted.
+            MemoryOperationResult preStored = storeDirect(tenant, user, "User likes Erlang");
+            assertThat(preStored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String preFactId = ((MemoryOperationResult.Stored) preStored).fact().getId();
+
+            // Positive control: recall works while ACTIVE.
+            List<UserFact> recallBefore = memoryService.retrieveForContext(
+                    tenant, user, null, "Erlang", 10);
+            assertThat(recallBefore)
+                    .as("Recall must work while ACTIVE")
+                    .anyMatch(f -> f.getId().equals(preFactId));
 
             // Auto-injection OFF, tools ON.
             setConfig(tenant, """
@@ -1801,39 +1942,45 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Policy: manual operations allowed.
             assertThat(operationPolicy.checkManualCreate(tenant).allowed())
-                    .as("Auto-injection OFF: manual create must allow").isTrue();
+                    .as("Auto-injection OFF: manual create allowed").isTrue();
             assertThat(operationPolicy.checkManualEdit(tenant).allowed())
-                    .as("Auto-injection OFF: manual edit must allow").isTrue();
+                    .as("Auto-injection OFF: manual edit allowed").isTrue();
             assertThat(operationPolicy.checkManualForget(tenant).allowed())
-                    .as("Auto-injection OFF: manual forget must allow").isTrue();
+                    .as("Auto-injection OFF: manual forget allowed").isTrue();
+            assertThat(operationPolicy.checkListView(tenant).allowed())
+                    .as("Auto-injection OFF: list/view allowed").isTrue();
             assertThat(operationPolicy.checkExport(tenant).allowed())
-                    .as("Auto-injection OFF: export must allow").isTrue();
+                    .as("Auto-injection OFF: export allowed").isTrue();
             assertThat(operationPolicy.checkImport(tenant).allowed())
-                    .as("Auto-injection OFF: import must allow").isTrue();
+                    .as("Auto-injection OFF: import allowed").isTrue();
 
-            // Service: recall returns empty despite existing data.
+            // Service: recall returns empty despite active fact.
             List<UserFact> recalled = memoryService.retrieveForContext(
                     tenant, user, null, "Erlang", 10);
             assertThat(recalled)
                     .as("Auto-injection OFF: recall must be empty "
-                            + "(data existed before config change)")
+                            + "(active fact exists — proved by positive control)")
                     .isEmpty();
 
-            // Service: tool extraction succeeds.
+            // Service: tool extraction succeeds with persisted result.
             MemoryOperationResult toolStore = store(
                     tenant, user, "User likes Clojure", null);
             assertThat(toolStore)
                     .as("Auto-injection OFF: tool extraction must succeed")
                     .isInstanceOf(MemoryOperationResult.Stored.class);
+            String toolFactId = ((MemoryOperationResult.Stored) toolStore).fact().getId();
+            FactSnapshot toolSnapshot = snapshotFact(toolFactId);
+            assertThat(toolSnapshot.content()).isEqualTo("User likes Clojure");
+            assertThat(toolSnapshot.forgotten()).isFalse();
         }
 
         /**
-         * PM-PA-015 #1 (Composition): Module OFF + malformed safety field.
+         * Composition: Module OFF + malformed safety field.
          * Normatively Module OFF must deny all operations (highest priority
          * after authentication). Production gap: config resolver runs
          * hasMistypedSafetyField() BEFORE evaluating memoryModuleEnabled,
          * so SUSPENDED overrides Module OFF.
-         * Level: POLICY_COMPONENT — expected RED.
+         * Level: POLICY_COMPONENT + SERVICE_INTEGRATION — expected RED.
          */
         @Test
         void moduleOffPrecedenceOverMalformedSafetyConfig() {
@@ -1841,23 +1988,64 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
+            // Create owned fact before applying restrictive config.
+            MemoryOperationResult stored = storeDirect(
+                    tenant, user, "Fact for precedence test");
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
+            long factVersion = ((MemoryOperationResult.Stored) stored).fact().getVersion();
+
+            List<FactSnapshot> snapshotBefore = snapshotAllFacts(tenant, user);
+
             // Module OFF + malformed safety field.
             setConfig(tenant, """
                     {"memoryModuleEnabled": false, "maxFactsPerUser": "not-a-number"}""");
 
-            // Normative: Module OFF → EXPLICITLY_DISABLED → all denied.
-            // Production gap: safety check runs first → SUSPENDED (edit/forget/list/export allowed).
             MemoryModuleConfig config = configResolver.resolve(tenant);
-            assertThat(config.configState())
-                    .as("Module OFF must take precedence over malformed safety config — "
-                            + "expected EXPLICITLY_DISABLED, not SUSPENDED")
-                    .isEqualTo(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED);
+
+            // Normative: Module OFF → EXPLICITLY_DISABLED → all denied.
+            // Production gap: safety check runs first → SUSPENDED.
+            // Manual edit attempt — should be denied under Module OFF.
+            MemoryOperationResult editResult = memoryService.updateFactV2(
+                    tenant, user, factId, "Edited under Module OFF",
+                    "general", factVersion, ActorType.USER);
+
+            assertAll(
+                    () -> assertThat(config.configState())
+                            .as("Module OFF must take precedence — "
+                                    + "expected EXPLICITLY_DISABLED, not SUSPENDED")
+                            .isEqualTo(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED),
+                    () -> assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+                            .as("Module OFF: auto-extraction denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+                            .as("Module OFF: auto-recall denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkManualCreate(tenant).allowed())
+                            .as("Module OFF: manual create denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkManualEdit(tenant).allowed())
+                            .as("Module OFF: manual edit denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkManualForget(tenant).allowed())
+                            .as("Module OFF: manual forget denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkListView(tenant).allowed())
+                            .as("Module OFF: list/view denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkExport(tenant).allowed())
+                            .as("Module OFF: export denied").isFalse(),
+                    () -> assertThat(operationPolicy.checkImport(tenant).allowed())
+                            .as("Module OFF: import denied").isFalse(),
+                    () -> assertThat(editResult)
+                            .as("Manual edit must be denied under Module OFF")
+                            .isInstanceOf(MemoryOperationResult.PolicyDenied.class),
+                    () -> assertThat(snapshotAllFacts(tenant, user))
+                            .as("Persisted state must be unchanged")
+                            .isEqualTo(snapshotBefore)
+            );
         }
 
         /**
-         * PM-PA-015 #2 (Composition): SUSPENDED + exhausted quota.
-         * Auto-forget denied under SUSPENDED regardless of quota row
-         * allowing auto-forget.
+         * Composition: SUSPENDED + exhausted quota.
+         * When quota is exhausted and config is simultaneously malformed,
+         * SUSPENDED prevails over quota row for auto operations.
+         * Auto-forget is allowed under exhausted quota alone (ACTIVE),
+         * but denied under SUSPENDED regardless.
          * Level: POLICY_COMPONENT + SERVICE_INTEGRATION.
          */
         @Test
@@ -1866,29 +2054,63 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Store fact while ACTIVE, then suspend with malformed config.
-            storeDirect(tenant, user, "User likes composition");
+            // 1. Valid config with maxFactsPerUser=1.
             setConfig(tenant, """
-                    {"maxFactsPerUser": "not-a-number"}""");
+                    {"maxFactsPerUser": 1}""");
+            MemoryModuleConfig activeConfig = configResolver.resolve(tenant);
+            assertThat(activeConfig.configState())
+                    .as("Config must be ACTIVE with valid maxFactsPerUser=1")
+                    .isEqualTo(MemoryModuleConfig.ConfigState.ACTIVE);
 
-            MemoryModuleConfig config = configResolver.resolve(tenant);
-            assertThat(config.configState())
+            // 2. Create exactly one active fact — fills the quota.
+            MemoryOperationResult stored = storeDirect(tenant, user, "User likes composition");
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // 3. Prove quota exhaustion: a new creation returns QuotaExceeded.
+            MemoryOperationResult quotaCheck = storeDirect(
+                    tenant, user, "Second fact beyond quota");
+            assertThat(quotaCheck)
+                    .as("Quota must be exhausted — new creation returns QuotaExceeded")
+                    .isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
+
+            // 4. Auto-forget is allowed under ACTIVE + exhausted quota.
+            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+                    .as("ACTIVE with exhausted quota: auto-extraction (auto-forget) allowed")
+                    .isTrue();
+
+            List<FactSnapshot> beforeSuspension = snapshotAllFacts(tenant, user);
+
+            // 5. Keep maxFactsPerUser=1 and malform toolExposureEnabled.
+            setConfig(tenant, """
+                    {"maxFactsPerUser": 1, "toolExposureEnabled": "not-a-boolean"}""");
+
+            // 6. Confirm SUSPENDED.
+            MemoryModuleConfig suspendedConfig = configResolver.resolve(tenant);
+            assertThat(suspendedConfig.configState())
+                    .as("Malformed toolExposureEnabled must trigger SUSPENDED")
                     .isEqualTo(MemoryModuleConfig.ConfigState.SUSPENDED);
 
-            // Auto-extraction denied under SUSPENDED (regardless of quota row
-            // which says auto-forget=Y).
-            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
-                    .as("SUSPENDED prevails: auto-extraction denied")
-                    .isFalse();
-            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
-                    .as("SUSPENDED prevails: auto-recall denied")
-                    .isFalse();
+            // 7. Real auto-forget operation → PolicyDenied.
+            MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
+                    tenant, user, null, "User likes composition", null, null);
+            assertThat(autoForget)
+                    .as("SUSPENDED prevails over quota row: auto-forget denied")
+                    .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
-            // But manual management still allowed.
+            // Policy gates: auto ops denied, manual management allowed.
+            assertThat(operationPolicy.checkAutoExtraction(tenant, null).allowed())
+                    .as("SUSPENDED prevails: auto-extraction denied").isFalse();
+            assertThat(operationPolicy.checkAutoRecall(tenant, null).allowed())
+                    .as("SUSPENDED prevails: auto-recall denied").isFalse();
             assertThat(operationPolicy.checkManualEdit(tenant).allowed())
                     .as("SUSPENDED: manual edit still allowed").isTrue();
             assertThat(operationPolicy.checkManualForget(tenant).allowed())
                     .as("SUSPENDED: manual forget still allowed").isTrue();
+
+            // 8. Full persisted state unchanged.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Persisted state must be unchanged after denied auto-forget")
+                    .isEqualTo(beforeSuspension);
         }
     }
 
@@ -2288,8 +2510,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class RevokedProjectAccess {
 
         /**
-         * PM-PA-013 (Project access revocation): real membership lifecycle
-         * via ProjectService.addMember/removeMember. After revocation,
+         * Project access revocation: real membership lifecycle via
+         * ProjectService.addMember/removeMember. After revocation,
          * project-scoped fact is restricted for read and mutation while
          * global fact remains accessible.
          * Level: SERVICE_INTEGRATION.
@@ -2298,7 +2520,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         void realMembershipRevocationRestrictsProjectFactAccess() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
-            // Owner creates project and adds member.
             String ownerId = ctx.userId();
             String memberId = createUser(tenant);
             Project project = createProject(tenant, ownerId);
@@ -2306,15 +2527,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Add member via real ProjectService.
             projectService.addMember(
                     project.getId(), tenant, ownerId, memberId);
-
-            // Confirm membership and access.
             assertThat(memberRepository.existsByProjectIdAndUserId(
                     project.getId(), memberId))
-                    .as("Member must be persisted after addMember")
-                    .isTrue();
+                    .as("Member must be persisted after addMember").isTrue();
             assertThat(projectAccessPolicy.canAccess(tenant, memberId, project.getId()))
-                    .as("Member must have access before revocation")
-                    .isTrue();
+                    .as("Member must have access before revocation").isTrue();
 
             // Member stores a project-scoped fact and a global fact.
             MemoryOperationResult projStored = storeDirectInProject(
@@ -2322,8 +2539,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(projStored).isInstanceOf(MemoryOperationResult.Stored.class);
             String projFactId =
                     ((MemoryOperationResult.Stored) projStored).fact().getId();
-            long projFactVersion =
-                    ((MemoryOperationResult.Stored) projStored).fact().getVersion();
 
             MemoryOperationResult globalStored = storeDirect(
                     tenant, memberId, "Member global preference");
@@ -2331,29 +2546,78 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String globalFactId =
                     ((MemoryOperationResult.Stored) globalStored).fact().getId();
 
-            // Confirm project fact accessible before revocation.
+            // ── Pre-revocation positive controls ──
+
+            // Recall project fact in project context.
+            List<UserFact> recallBefore = memoryService.retrieveForContext(
+                    tenant, memberId, project.getId(), "project preference", 10);
+            assertThat(recallBefore)
+                    .as("Project fact must be recallable before revocation")
+                    .anyMatch(f -> f.getId().equals(projFactId));
+
+            // Both facts visible in listing.
             Page<UserFact> listBefore = memoryService.listFacts(
                     tenant, memberId, null, null, PageRequest.of(0, 20));
             assertThat(listBefore.getContent())
-                    .as("Both facts visible before revocation")
-                    .hasSize(2);
+                    .as("Both facts visible before revocation").hasSize(2);
 
+            // Edit project fact to create a correction record.
+            long projVersion1 = factRepository.findById(projFactId)
+                    .orElseThrow().getVersion();
+            MemoryOperationResult projEdit = memoryService.updateFactV2(
+                    tenant, memberId, projFactId, "Member project preference v2",
+                    "general", projVersion1, ActorType.USER);
+            assertThat(projEdit).isInstanceOf(MemoryOperationResult.Corrected.class);
+            FactCorrection projCorrection =
+                    ((MemoryOperationResult.Corrected) projEdit).correction();
+            assertThat(projCorrection).isNotNull();
+
+            // Correction history accessible before revocation.
+            List<FactCorrection> correctionsBefore =
+                    memoryService.listCorrectionsForFact(tenant, memberId, projFactId);
+            assertThat(correctionsBefore)
+                    .as("Correction history accessible before revocation")
+                    .isNotEmpty()
+                    .anyMatch(c -> c.getId().equals(projCorrection.getId()));
+
+            // Obtain import preview while member still has access.
+            ImportPreviewResponse importPreview = memoryService.previewImport(
+                    tenant, memberId,
+                    new MemoryImportRequest(2, tenant, List.of(
+                            new MemoryImportEntry(null, "Import into project",
+                                    "general", null, null, null, null, null,
+                                    null, null, null, null, null, null,
+                                    null, null))));
+            String previewToken = importPreview.previewToken();
+            assertThat(previewToken).isNotNull();
+
+            // Snapshot after edits, before revocation.
+            long projVersion2 = factRepository.findById(projFactId)
+                    .orElseThrow().getVersion();
             List<FactSnapshot> snapshotBefore = snapshotAllFacts(tenant, memberId);
 
-            // Revoke membership via real ProjectService.
+            // ── Revoke membership ──
             projectService.removeMember(
                     project.getId(), tenant, ownerId, memberId);
-
-            // Confirm revocation.
             assertThat(memberRepository.existsByProjectIdAndUserId(
                     project.getId(), memberId))
-                    .as("Member must be removed after removeMember")
-                    .isFalse();
+                    .as("Member must be removed after removeMember").isFalse();
             assertThat(projectAccessPolicy.canAccess(tenant, memberId, project.getId()))
-                    .as("Member must NOT have access after revocation")
-                    .isFalse();
+                    .as("Member must NOT have access after revocation").isFalse();
 
-            // After revocation: project fact excluded from list.
+            // ── Post-revocation: read restrictions ──
+
+            // Recall excludes project fact, includes global.
+            List<UserFact> recallAfter = memoryService.retrieveForContext(
+                    tenant, memberId, null, "preference", 10);
+            assertThat(recallAfter)
+                    .as("Recall must exclude revoked project fact")
+                    .noneMatch(f -> f.getId().equals(projFactId));
+            assertThat(recallAfter)
+                    .as("Recall must still include global fact")
+                    .anyMatch(f -> f.getId().equals(globalFactId));
+
+            // Listing excludes project fact.
             Page<UserFact> listAfter = memoryService.listFacts(
                     tenant, memberId, null, null, PageRequest.of(0, 20));
             assertThat(listAfter.getContent())
@@ -2361,81 +2625,149 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .hasSize(1)
                     .allMatch(f -> f.getId().equals(globalFactId));
 
-            // After revocation: project fact excluded from export.
+            // Export excludes project fact.
             var export = memoryService.exportFacts(tenant, memberId);
             assertThat(export.facts())
                     .as("Export must exclude revoked project facts")
                     .hasSize(1)
-                    .allMatch(e -> e.content().equals("Member global preference"));
+                    .allMatch(e -> e.content().contains("global"));
 
-            // After revocation: edit project fact denied.
+            // Stats exclude project fact.
+            MemoryStatsResponse stats = memoryService.getStats(tenant, memberId);
+            assertThat(stats.totalFacts())
+                    .as("Stats must exclude revoked project facts").isEqualTo(1);
+
+            // Correction history excludes project fact corrections.
+            List<FactCorrection> correctionsAfter =
+                    memoryService.listCorrectionsForFact(tenant, memberId, projFactId);
+            assertThat(correctionsAfter)
+                    .as("Correction history for revoked project fact must be empty")
+                    .isEmpty();
+
+            // ── Post-revocation: mutation restrictions ──
+
+            // Edit project fact denied.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, memberId, projFactId, "Edited after revocation",
-                    "general", projFactVersion, ActorType.USER);
+                    "general", projVersion2, ActorType.USER);
             assertThat(editResult)
                     .as("Edit of project fact must be denied after revocation")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
-            // After revocation: scope change to revoked project denied.
-            MemoryOperationResult scopeResult = memoryService.changeScopeV2(
+            // Scope change global → revoked project denied.
+            MemoryOperationResult scopeToProject = memoryService.changeScopeV2(
                     tenant, memberId, globalFactId, project.getId(), null);
-            assertThat(scopeResult)
+            assertThat(scopeToProject)
                     .as("Scope change to revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
-            // After revocation: stats exclude project fact.
-            MemoryStatsResponse stats = memoryService.getStats(tenant, memberId);
-            assertThat(stats.totalFacts())
-                    .as("Stats must exclude revoked project facts")
-                    .isEqualTo(1);
+            // Scope change revoked project → global denied.
+            MemoryOperationResult scopeToGlobal = memoryService.changeScopeV2(
+                    tenant, memberId, projFactId, null, projVersion2);
+            assertThat(scopeToGlobal)
+                    .as("Scope change from revoked project to global must be denied")
+                    .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
-            // Global fact still accessible (positive control).
-            MemoryOperationResult globalEdit = memoryService.updateFactV2(
-                    tenant, memberId, globalFactId, "Global updated after revocation",
-                    "general", null, ActorType.USER);
-            assertThat(globalEdit)
-                    .as("Global fact must remain editable after project revocation")
-                    .isInstanceOf(MemoryOperationResult.Corrected.class);
+            // Auto-forget in revoked project context denied.
+            MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
+                    tenant, memberId, project.getId(),
+                    "Member project preference v2", null, null);
+            assertThat(autoForget)
+                    .as("Auto-forget in revoked project must be denied")
+                    .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
-            // Persisted state: project fact not mutated by denied operations.
+            // Import confirmation after revocation — should not create project facts.
+            MemoryOperationResult importResult = memoryService.confirmImport(
+                    tenant, memberId, previewToken, false);
+            // Import may succeed but no project-scoped facts should be created.
+            // The preview was for global import, so we verify no project-scoped
+            // facts were added to the revoked project.
+            List<FactSnapshot> snapshotAfterImport = snapshotAllFacts(tenant, memberId);
+            assertThat(snapshotAfterImport.stream()
+                    .filter(s -> project.getId().equals(s.projectId()) && !s.forgotten())
+                    .count())
+                    .as("No new project-scoped facts after revoked import")
+                    .isEqualTo(1L); // only the pre-existing edited project fact
+
+            // ── Persisted state: project fact immutable after denied ops ──
             FactSnapshot projAfter = snapshotFact(projFactId);
             FactSnapshot projBefore = snapshotBefore.stream()
                     .filter(s -> s.id().equals(projFactId)).findFirst().orElseThrow();
-            assertThat(projAfter).as("Project fact immutable after denied edit")
+            assertThat(projAfter).as("Project fact immutable after denied operations")
                     .isEqualTo(projBefore);
+
+            // ── Positive control: global fact edit succeeds ──
+            long globalVersion = factRepository.findById(globalFactId)
+                    .orElseThrow().getVersion();
+            MemoryOperationResult globalEdit = memoryService.updateFactV2(
+                    tenant, memberId, globalFactId, "Global updated after revocation",
+                    "general", globalVersion, ActorType.USER);
+            assertThat(globalEdit)
+                    .as("Global fact must remain editable after project revocation")
+                    .isInstanceOf(MemoryOperationResult.Corrected.class);
+            assertThat(((MemoryOperationResult.Corrected) globalEdit).updated().getContent())
+                    .isEqualTo("Global updated after revocation");
         }
 
         /**
-         * PM-PA-014 (Owned-data deletion after project revocation):
-         * forgetByScope after membership revocation. Spec says user retains
-         * right to delete owned facts by scope after revocation.
-         * Production gap: forgetByScope checks ProjectAccessPolicy.canAccess()
-         * and returns Unauthorized.
+         * Owned-data deletion after project revocation: forgetByScope must
+         * delete member's own project-scoped facts without requiring current
+         * membership. Production gap: forgetByScope checks canAccess() and
+         * returns Unauthorized.
          * Level: SERVICE_INTEGRATION — expected RED.
          */
         @Test
-        void forgetByScopeAfterRevocationDenied() {
+        void forgetByScopeAfterRevocationDeletesOwnedFactsOnly() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String ownerId = ctx.userId();
             String memberId = createUser(tenant);
             Project project = createProject(tenant, ownerId);
 
-            // Add member, store project fact, revoke.
+            // Add member.
             projectService.addMember(
                     project.getId(), tenant, ownerId, memberId);
-            MemoryOperationResult projStored = storeDirectInProject(
-                    tenant, memberId, "Member project fact to delete", project.getId());
-            assertThat(projStored).isInstanceOf(MemoryOperationResult.Stored.class);
 
-            // Also store a global fact (must not be affected).
-            storeDirect(tenant, memberId, "Member global fact");
+            // Member stores two project-scoped facts.
+            MemoryOperationResult proj1 = storeDirectInProject(
+                    tenant, memberId, "Member project fact 1", project.getId());
+            assertThat(proj1).isInstanceOf(MemoryOperationResult.Stored.class);
+            String projFactId1 = ((MemoryOperationResult.Stored) proj1).fact().getId();
 
-            List<FactSnapshot> beforeRevocation = snapshotAllFacts(tenant, memberId);
-            assertThat(beforeRevocation).hasSize(2);
+            MemoryOperationResult proj2 = storeDirectInProject(
+                    tenant, memberId, "Member project fact 2", project.getId());
+            assertThat(proj2).isInstanceOf(MemoryOperationResult.Stored.class);
+            String projFactId2 = ((MemoryOperationResult.Stored) proj2).fact().getId();
 
+            // Member stores one global fact.
+            MemoryOperationResult globalStored = storeDirect(
+                    tenant, memberId, "Member global fact");
+            assertThat(globalStored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String globalFactId =
+                    ((MemoryOperationResult.Stored) globalStored).fact().getId();
+
+            // Other owner stores a project-scoped fact (must not be affected).
+            MemoryOperationResult otherStored = storeDirectInProject(
+                    tenant, ownerId, "Owner project fact", project.getId());
+            assertThat(otherStored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String ownerProjFactId =
+                    ((MemoryOperationResult.Stored) otherStored).fact().getId();
+
+            // Confirm membership and access.
+            assertThat(memberRepository.existsByProjectIdAndUserId(
+                    project.getId(), memberId)).isTrue();
+            assertThat(projectAccessPolicy.canAccess(tenant, memberId, project.getId()))
+                    .isTrue();
+
+            List<FactSnapshot> memberBefore = snapshotAllFacts(tenant, memberId);
+            assertThat(memberBefore).hasSize(3);
+            List<FactSnapshot> ownerBefore = snapshotAllFacts(tenant, ownerId);
+
+            // Revoke membership.
             projectService.removeMember(
                     project.getId(), tenant, ownerId, memberId);
+            assertThat(memberRepository.existsByProjectIdAndUserId(
+                    project.getId(), memberId)).isFalse();
             assertThat(projectAccessPolicy.canAccess(tenant, memberId, project.getId()))
                     .isFalse();
 
@@ -2443,14 +2775,33 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Production: returns Unauthorized because canAccess=false.
             MemoryOperationResult forgetResult = memoryService.forgetByScope(
                     tenant, memberId, project.getId());
-            assertThat(forgetResult)
-                    .as("forgetByScope after revocation must succeed — user owns the facts "
-                            + "(spec: §3.9 owned-data deletion does not require membership)")
-                    .isInstanceOf(MemoryOperationResult.Forgotten.class);
+
+            // Use assertAll so persisted state checks execute even if RED.
+            assertAll(
+                    () -> assertThat(forgetResult)
+                            .as("forgetByScope after revocation must succeed — "
+                                    + "user owns the facts (spec §3.9)")
+                            .isInstanceOf(MemoryOperationResult.Forgotten.class),
+                    () -> {
+                        // Verify persisted state regardless of result type.
+                        FactSnapshot globalAfter = snapshotFact(globalFactId);
+                        FactSnapshot globalBefore = memberBefore.stream()
+                                .filter(s -> s.id().equals(globalFactId))
+                                .findFirst().orElseThrow();
+                        assertThat(globalAfter)
+                                .as("Global fact must be unchanged").isEqualTo(globalBefore);
+                    },
+                    () -> assertThat(snapshotAllFacts(tenant, ownerId))
+                            .as("Other owner's facts must be unchanged")
+                            .isEqualTo(ownerBefore),
+                    () -> assertThat(memberRepository.existsByProjectIdAndUserId(
+                            project.getId(), memberId))
+                            .as("Membership must remain revoked").isFalse()
+            );
         }
 
         /**
-         * PM-PA-014 supplement: forgetById after revocation succeeds because
+         * Supplement: forgetById after revocation succeeds because
          * forgetByIdV2 does not check ProjectAccessPolicy.canAccess().
          * This accidentally matches spec behavior for per-fact deletion.
          * Level: SERVICE_INTEGRATION.
@@ -2469,6 +2820,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     tenant, memberId, "Fact to forget by id", project.getId());
             assertThat(projStored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) projStored).fact().getId();
+            long factVersion = ((MemoryOperationResult.Stored) projStored)
+                    .fact().getVersion();
 
             projectService.removeMember(
                     project.getId(), tenant, ownerId, memberId);
@@ -2477,14 +2830,22 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // forgetByIdV2 does not check project access — succeeds.
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, memberId, factId, null, ActorType.USER);
+                    tenant, memberId, factId, factVersion, ActorType.USER);
             assertThat(forgetResult)
                     .as("forgetById must succeed after revocation — no project access check")
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
 
-            // Fact is now forgotten.
-            UserFact forgotten = factRepository.findById(factId).orElseThrow();
-            assertThat(forgotten.isForgotten()).isTrue();
+            MemoryOperationResult.Forgotten forgotten =
+                    (MemoryOperationResult.Forgotten) forgetResult;
+            assertThat(forgotten.count())
+                    .as("Exactly one fact forgotten").isEqualTo(1);
+
+            // Fact is persisted as forgotten.
+            UserFact persistedFact = factRepository.findById(factId).orElseThrow();
+            assertThat(persistedFact.isForgotten())
+                    .as("Fact must be persisted as forgotten").isTrue();
+            assertThat(persistedFact.getId())
+                    .as("Forgotten fact ID must match original").isEqualTo(factId);
         }
 
         @Test
@@ -2672,9 +3033,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class OwnershipIsolation {
 
         /**
-         * PM-PA-012 (Cross-user and cross-tenant isolation): Owner A's facts
-         * are invisible to User B (same tenant) and Owner C (different tenant).
-         * Targeted mutations with another user's factId are rejected.
+         * Cross-user and cross-tenant isolation: Owner A's facts are
+         * invisible to User B (same tenant) and Owner C (different tenant).
+         * Targeted mutations with another user's factId return NotFound.
          * Level: SERVICE_INTEGRATION.
          */
         @Test
@@ -2703,6 +3064,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult storedC = storeDirect(
                     tenantC, ownerC, "Owner C secret preference");
             assertThat(storedC).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factIdC = ((MemoryOperationResult.Stored) storedC).fact().getId();
+            long factVersionC = ((MemoryOperationResult.Stored) storedC).fact().getVersion();
 
             List<FactSnapshot> ownerABefore = snapshotAllFacts(tenantA, ownerA);
             List<FactSnapshot> ownerCBefore = snapshotAllFacts(tenantC, ownerC);
@@ -2727,20 +3090,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("User B stats must show 0 facts")
                     .isEqualTo(0);
 
-            // ── User B cannot edit Owner A's fact ──
+            // ── User B cannot edit Owner A's fact → NotFound ──
             MemoryOperationResult editB = memoryService.updateFactV2(
                     tenantA, userB, factIdA, "Edited by B",
                     "general", factVersionA, ActorType.USER);
             assertThat(editB)
-                    .as("User B must not edit Owner A's fact")
-                    .isNotInstanceOf(MemoryOperationResult.Corrected.class);
+                    .as("User B edit of Owner A's fact must return NotFound")
+                    .isInstanceOf(MemoryOperationResult.NotFound.class);
 
-            // ── User B cannot forget Owner A's fact ──
+            // ── User B cannot forget Owner A's fact → NotFound ──
             MemoryOperationResult forgetB = memoryService.forgetByIdV2(
                     tenantA, userB, factIdA, factVersionA, ActorType.USER);
             assertThat(forgetB)
-                    .as("User B must not forget Owner A's fact")
-                    .isNotInstanceOf(MemoryOperationResult.Forgotten.class);
+                    .as("User B forget of Owner A's fact must return NotFound")
+                    .isInstanceOf(MemoryOperationResult.NotFound.class);
 
             // ── Owner C (different tenant) cannot see Owner A's facts ──
             Page<UserFact> listC = memoryService.listFacts(
@@ -2749,15 +3112,28 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Owner C list must not contain Owner A's facts")
                     .noneMatch(f -> f.getId().equals(factIdA));
 
-            // ── Positive control: Owner A's operations succeed ──
-            Page<UserFact> listA = memoryService.listFacts(
-                    tenantA, ownerA, null, null, PageRequest.of(0, 20));
-            assertThat(listA.getContent())
-                    .as("Owner A must see their own facts")
-                    .hasSize(1)
-                    .anyMatch(f -> f.getId().equals(factIdA));
+            List<UserFact> recallC = memoryService.retrieveForContext(
+                    tenantC, ownerC, null, "secret preference", 10);
+            assertThat(recallC)
+                    .as("Owner C recall must not return Owner A's fact content")
+                    .noneMatch(f -> f.getId().equals(factIdA));
 
-            // ── Persisted state unchanged ──
+            // ── Owner C cannot edit Owner A's fact → NotFound ──
+            MemoryOperationResult editC = memoryService.updateFactV2(
+                    tenantC, ownerC, factIdA, "Edited by C",
+                    "general", factVersionA, ActorType.USER);
+            assertThat(editC)
+                    .as("Owner C edit of Owner A's fact must return NotFound")
+                    .isInstanceOf(MemoryOperationResult.NotFound.class);
+
+            // ── Owner C cannot forget Owner A's fact → NotFound ──
+            MemoryOperationResult forgetC = memoryService.forgetByIdV2(
+                    tenantC, ownerC, factIdA, factVersionA, ActorType.USER);
+            assertThat(forgetC)
+                    .as("Owner C forget of Owner A's fact must return NotFound")
+                    .isInstanceOf(MemoryOperationResult.NotFound.class);
+
+            // ── Persisted state unchanged after all unauthorized attempts ──
             assertThat(snapshotAllFacts(tenantA, ownerA))
                     .as("Owner A facts immutable after unauthorized access attempts")
                     .isEqualTo(ownerABefore);
@@ -2767,6 +3143,26 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(snapshotAllFacts(tenantA, userB))
                     .as("User B still has no facts")
                     .isEmpty();
+
+            // ── Positive control: Owner A edit succeeds ──
+            long currentVersionA = factRepository.findById(factIdA)
+                    .orElseThrow().getVersion();
+            MemoryOperationResult editA = memoryService.updateFactV2(
+                    tenantA, ownerA, factIdA, "Owner A updated preference",
+                    "general", currentVersionA, ActorType.USER);
+            assertThat(editA)
+                    .as("Owner A must be able to edit their own fact")
+                    .isInstanceOf(MemoryOperationResult.Corrected.class);
+            assertThat(((MemoryOperationResult.Corrected) editA).updated().getContent())
+                    .isEqualTo("Owner A updated preference");
+
+            // ── Positive control: Owner A list shows their fact ──
+            Page<UserFact> listA = memoryService.listFacts(
+                    tenantA, ownerA, null, null, PageRequest.of(0, 20));
+            assertThat(listA.getContent())
+                    .as("Owner A must see their own facts")
+                    .hasSize(1)
+                    .anyMatch(f -> f.getId().equals(factIdA));
         }
     }
 
@@ -2951,9 +3347,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-PA-016 (Policy re-evaluation before irreversible action):
-         * Policy changes between preview and confirm must be enforced at
-         * confirmation time. Preview is not an authorization grant.
+         * Policy re-evaluation before irreversible action: policy changes
+         * between preview and confirm must be enforced at confirmation time.
+         * Preview is not an authorization grant.
          * Level: SERVICE_INTEGRATION.
          */
         @Test
