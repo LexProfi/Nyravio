@@ -171,48 +171,6 @@ public class MemoryOperationPolicy {
         return PolicyResult.OK;
     }
 
-    // ── Legacy compatibility ───────────────────────────────────────────
-
-    /**
-     * @deprecated Use specific check methods instead.
-     */
-    @Deprecated
-    public PolicyResult checkRecallPermission(String tenantId) {
-        return checkAutoRecall(tenantId, null);
-    }
-
-    /**
-     * @deprecated Use specific check methods instead.
-     */
-    @Deprecated
-    public PolicyResult checkToolOperation(String tenantId, String conversationId) {
-        return checkAutoExtraction(tenantId, conversationId);
-    }
-
-    /**
-     * @deprecated Use {@link #checkManualEdit}, {@link #checkManualForget}, etc.
-     */
-    @Deprecated
-    public PolicyResult checkManualOperation(String tenantId) {
-        return checkManualEdit(tenantId);
-    }
-
-    /**
-     * @deprecated Use {@link #checkImport}.
-     */
-    @Deprecated
-    public PolicyResult checkImportPermission(String tenantId) {
-        return checkImport(tenantId);
-    }
-
-    /**
-     * @deprecated Use {@link #checkExport}.
-     */
-    @Deprecated
-    public PolicyResult checkExportPermission(String tenantId) {
-        return checkExport(tenantId);
-    }
-
     // ── Internal ───────────────────────────────────────────────────────
 
     enum ConversationToggleState {

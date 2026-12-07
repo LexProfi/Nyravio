@@ -158,57 +158,76 @@ public class MemoryModuleConfigResolver {
                         + "suspending memory module (fail-closed)");
                 return SAFETY_CLOSED;
             }
+            // Safety-critical: maxFactsPerUser — fail-closed on invalid
             int maxFacts = intField(node, "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER);
-            if (maxFacts < 0) {
-                log.warn("Safety-critical field maxFactsPerUser has invalid value, "
-                        + "suspending memory module (fail-closed)");
-                return SAFETY_CLOSED;
+            if (MemoryConfigRules.checkInt(node, "maxFactsPerUser",
+                    MemoryConfigRules.MAX_FACTS_MIN, MemoryConfigRules.MAX_FACTS_MAX)
+                    .isPresent()) {
+                if (node.get("maxFactsPerUser") != null) {
+                    log.warn("Safety-critical field maxFactsPerUser has invalid value, "
+                            + "suspending memory module (fail-closed)");
+                    return SAFETY_CLOSED;
+                }
             }
 
+            // Non-safety: topKRetrieval — fallback on invalid
             int topK = intField(node, "topKRetrieval", DEFAULT_TOP_K);
-            if (topK < 0) {
+            if (MemoryConfigRules.checkInt(node, "topKRetrieval",
+                    MemoryConfigRules.TOP_K_MIN, MemoryConfigRules.TOP_K_MAX)
+                    .isPresent()) {
                 log.warn("Non-safety field topKRetrieval has invalid value, "
                         + "using code default");
                 topK = DEFAULT_TOP_K;
             }
 
+            // Non-safety: minRelevanceScore — fallback on invalid
             double minRelevance = doubleField(node, "minRelevanceScore",
                     DEFAULT_MIN_RELEVANCE_SCORE);
-            if (!Double.isFinite(minRelevance) || minRelevance < 0.0 || minRelevance > 1.0) {
+            if (MemoryConfigRules.checkDouble(node, "minRelevanceScore",
+                    MemoryConfigRules.MIN_RELEVANCE_MIN, MemoryConfigRules.MIN_RELEVANCE_MAX)
+                    .isPresent()) {
                 log.warn("Non-safety field minRelevanceScore has invalid value, "
                         + "using code default");
                 minRelevance = DEFAULT_MIN_RELEVANCE_SCORE;
             }
 
+            // Non-safety: fringeRelevanceMultiplier — fallback on invalid
             double fringeMultiplier = doubleField(node, "fringeRelevanceMultiplier",
                     DEFAULT_FRINGE_RELEVANCE_MULTIPLIER);
-            if (!Double.isFinite(fringeMultiplier)
-                    || fringeMultiplier < 1.0 || fringeMultiplier > 5.0) {
+            if (MemoryConfigRules.checkDouble(node, "fringeRelevanceMultiplier",
+                    MemoryConfigRules.FRINGE_MULTIPLIER_MIN,
+                    MemoryConfigRules.FRINGE_MULTIPLIER_MAX).isPresent()) {
                 fringeMultiplier = DEFAULT_FRINGE_RELEVANCE_MULTIPLIER;
             }
 
+            // Non-safety: dedupSimilarityThreshold — fallback on invalid
             double dedupThreshold = doubleField(node, "dedupSimilarityThreshold",
                     DEFAULT_DEDUP_SIMILARITY_THRESHOLD);
-            if (!Double.isFinite(dedupThreshold)
-                    || dedupThreshold < 0.0 || dedupThreshold > 1.0) {
+            if (MemoryConfigRules.checkDouble(node, "dedupSimilarityThreshold",
+                    MemoryConfigRules.DEDUP_THRESHOLD_MIN,
+                    MemoryConfigRules.DEDUP_THRESHOLD_MAX).isPresent()) {
                 dedupThreshold = DEFAULT_DEDUP_SIMILARITY_THRESHOLD;
             }
 
+            // Non-safety: temporal fields — fallback on invalid
             long replayWindow = longField(node, "replayRetentionWindowSeconds",
                     DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS);
-            if (replayWindow < 60) {
+            if (MemoryConfigRules.checkLong(node, "replayRetentionWindowSeconds",
+                    MemoryConfigRules.REPLAY_WINDOW_MIN).isPresent()) {
                 replayWindow = DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS;
             }
 
             long tombstoneRetention = longField(node, "tombstoneRetentionPeriodSeconds",
                     DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS);
-            if (tombstoneRetention < 0) {
+            if (MemoryConfigRules.checkLong(node, "tombstoneRetentionPeriodSeconds",
+                    MemoryConfigRules.TOMBSTONE_RETENTION_MIN).isPresent()) {
                 tombstoneRetention = DEFAULT_TOMBSTONE_RETENTION_PERIOD_SECONDS;
             }
 
             long identityValidity = longField(node, "identityValidityPeriodSeconds",
                     DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS);
-            if (identityValidity < 0) {
+            if (MemoryConfigRules.checkLong(node, "identityValidityPeriodSeconds",
+                    MemoryConfigRules.IDENTITY_VALIDITY_MIN).isPresent()) {
                 identityValidity = DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS;
             }
 
@@ -221,9 +240,12 @@ public class MemoryModuleConfigResolver {
                 identityValidity = DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS;
             }
 
+            // Non-safety: syncExportThreshold — fallback on invalid
             int syncExportThreshold = intField(node, "syncExportThreshold",
                     DEFAULT_SYNC_EXPORT_THRESHOLD);
-            if (syncExportThreshold < 0) {
+            if (MemoryConfigRules.checkInt(node, "syncExportThreshold",
+                    MemoryConfigRules.SYNC_EXPORT_MIN, MemoryConfigRules.SYNC_EXPORT_MAX)
+                    .isPresent()) {
                 syncExportThreshold = DEFAULT_SYNC_EXPORT_THRESHOLD;
             }
 

@@ -22,13 +22,9 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 /**
- * Validates personal-memory config updates before persistence. Rejects
- * configurations that would violate safety invariants:
- * <ul>
- *   <li>Safety-critical boolean fields with wrong types</li>
- *   <li>Negative numeric bounds</li>
- *   <li>Replay-protection invariant: replayWindow + tombstoneRetention &ge; identityValidity</li>
- * </ul>
+ * Validates personal-memory config updates before persistence. Uses the
+ * same validity rules as {@link MemoryModuleConfigResolver} via shared
+ * {@link MemoryConfigRules}. Write-time strategy: reject any invalid value.
  */
 @Component
 public class MemoryConfigUpdateValidator implements AdminConfigValidator {
@@ -50,37 +46,51 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
             return Optional.of("personal-memory config must be a JSON object");
         }
 
-        // Boolean fields must be boolean or absent (write-time strictness)
-        Optional<String> boolError = checkBooleanField(value, "memoryModuleEnabled");
-        if (boolError.isPresent()) return boolError;
-        boolError = checkBooleanField(value, "autoInjectionEnabled");
-        if (boolError.isPresent()) return boolError;
-        boolError = checkBooleanField(value, "toolExposureEnabled");
-        if (boolError.isPresent()) return boolError;
-        boolError = checkBooleanField(value, "perConversationMemoryExtractionDefault");
-        if (boolError.isPresent()) return boolError;
+        // Boolean fields — type only (all boolean params use the same rule)
+        Optional<String> err;
+        err = MemoryConfigRules.checkBoolean(value, "memoryModuleEnabled");
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkBoolean(value, "autoInjectionEnabled");
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkBoolean(value, "toolExposureEnabled");
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkBoolean(value, "perConversationMemoryExtractionDefault");
+        if (err.isPresent()) return err;
 
-        // Integer fields must be integral or absent
-        Optional<String> intError = checkIntField(value, "maxFactsPerUser");
-        if (intError.isPresent()) return intError;
-        intError = checkIntField(value, "topKRetrieval");
-        if (intError.isPresent()) return intError;
+        // Integer fields — type + range (same ranges as resolver)
+        err = MemoryConfigRules.checkInt(value, "maxFactsPerUser",
+                MemoryConfigRules.MAX_FACTS_MIN, MemoryConfigRules.MAX_FACTS_MAX);
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkInt(value, "topKRetrieval",
+                MemoryConfigRules.TOP_K_MIN, MemoryConfigRules.TOP_K_MAX);
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkInt(value, "syncExportThreshold",
+                MemoryConfigRules.SYNC_EXPORT_MIN, MemoryConfigRules.SYNC_EXPORT_MAX);
+        if (err.isPresent()) return err;
 
-        // Range checks per spec §5
-        Optional<String> rangeError = checkIntRange(value, "maxFactsPerUser", 1, 10000);
-        if (rangeError.isPresent()) return rangeError;
-        rangeError = checkIntRange(value, "topKRetrieval", 1, 100);
-        if (rangeError.isPresent()) return rangeError;
-        rangeError = checkDoubleRange(value, "minRelevanceScore", 0.0, 1.0);
-        if (rangeError.isPresent()) return rangeError;
-        rangeError = checkDoubleRange(value, "fringeRelevanceMultiplier", 1.0, 5.0);
-        if (rangeError.isPresent()) return rangeError;
-        rangeError = checkDoubleRange(value, "dedupSimilarityThreshold", 0.5, 1.0);
-        if (rangeError.isPresent()) return rangeError;
-        rangeError = checkIntRange(value, "syncExportThreshold", 1, 10000);
-        if (rangeError.isPresent()) return rangeError;
+        // Double fields — type + finiteness + range
+        err = MemoryConfigRules.checkDouble(value, "minRelevanceScore",
+                MemoryConfigRules.MIN_RELEVANCE_MIN, MemoryConfigRules.MIN_RELEVANCE_MAX);
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkDouble(value, "fringeRelevanceMultiplier",
+                MemoryConfigRules.FRINGE_MULTIPLIER_MIN, MemoryConfigRules.FRINGE_MULTIPLIER_MAX);
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkDouble(value, "dedupSimilarityThreshold",
+                MemoryConfigRules.DEDUP_THRESHOLD_MIN, MemoryConfigRules.DEDUP_THRESHOLD_MAX);
+        if (err.isPresent()) return err;
 
-        // Replay-protection invariant
+        // Long fields — type + minimum
+        err = MemoryConfigRules.checkLong(value, "replayRetentionWindowSeconds",
+                MemoryConfigRules.REPLAY_WINDOW_MIN);
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkLong(value, "tombstoneRetentionPeriodSeconds",
+                MemoryConfigRules.TOMBSTONE_RETENTION_MIN);
+        if (err.isPresent()) return err;
+        err = MemoryConfigRules.checkLong(value, "identityValidityPeriodSeconds",
+                MemoryConfigRules.IDENTITY_VALIDITY_MIN);
+        if (err.isPresent()) return err;
+
+        // Replay-protection invariant (cross-field)
         long replayWindow = longOrDefault(value, "replayRetentionWindowSeconds",
                 MemoryModuleConfigResolver.DEFAULT_REPLAY_RETENTION_WINDOW_SECONDS);
         long tombstoneRetention = longOrDefault(value, "tombstoneRetentionPeriodSeconds",
@@ -97,53 +107,6 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
                     + identityValidity + ")");
         }
 
-        return Optional.empty();
-    }
-
-    private static Optional<String> checkBooleanField(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child != null && !child.isBoolean()) {
-            return Optional.of("Field '" + field + "' must be a boolean, got: "
-                    + child.getNodeType());
-        }
-        return Optional.empty();
-    }
-
-    private static Optional<String> checkIntField(JsonNode node, String field) {
-        JsonNode child = node.get(field);
-        if (child != null && !child.isIntegralNumber()) {
-            return Optional.of("Field '" + field + "' must be an integer, got: "
-                    + child.getNodeType());
-        }
-        if (child != null && child.isIntegralNumber() && child.longValue() < 0) {
-            return Optional.of("Field '" + field + "' must not be negative");
-        }
-        return Optional.empty();
-    }
-
-    private static Optional<String> checkIntRange(JsonNode node, String field,
-                                                    int min, int max) {
-        JsonNode child = node.get(field);
-        if (child != null && child.isIntegralNumber()) {
-            long val = child.longValue();
-            if (val < min || val > max) {
-                return Optional.of("Field '" + field + "' must be between "
-                        + min + " and " + max + ", got: " + val);
-            }
-        }
-        return Optional.empty();
-    }
-
-    private static Optional<String> checkDoubleRange(JsonNode node, String field,
-                                                      double min, double max) {
-        JsonNode child = node.get(field);
-        if (child != null && child.isNumber()) {
-            double val = child.doubleValue();
-            if (!Double.isFinite(val) || val < min || val > max) {
-                return Optional.of("Field '" + field + "' must be between "
-                        + min + " and " + max + ", got: " + val);
-            }
-        }
         return Optional.empty();
     }
 

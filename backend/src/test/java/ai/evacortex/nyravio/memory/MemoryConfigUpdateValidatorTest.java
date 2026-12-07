@@ -95,16 +95,16 @@ class MemoryConfigUpdateValidatorTest {
         Optional<String> error = validator.validate(KEY, node);
         assertThat(error).isPresent()
                 .hasValueSatisfying(msg -> assertThat(msg).contains("maxFactsPerUser")
-                        .contains("negative"));
+                        .contains("between"));
     }
 
     @Test
     void rejectsViolatedReplayProtectionInvariant() {
-        // replayWindow(10) + tombstoneRetention(10) = 20 < identityValidity(100)
+        // replayWindow(60) + tombstoneRetention(60) = 120 < identityValidity(200)
         JsonNode node = mapper.valueToTree(java.util.Map.of(
-                "replayRetentionWindowSeconds", 10,
-                "tombstoneRetentionPeriodSeconds", 10,
-                "identityValidityPeriodSeconds", 100));
+                "replayRetentionWindowSeconds", 60,
+                "tombstoneRetentionPeriodSeconds", 60,
+                "identityValidityPeriodSeconds", 200));
         Optional<String> error = validator.validate(KEY, node);
         assertThat(error).isPresent()
                 .hasValueSatisfying(msg -> assertThat(msg).containsIgnoringCase("replay")

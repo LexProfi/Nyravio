@@ -53,7 +53,7 @@ class MemoryOperationPolicyTest {
     @Test
     void allowsWhenAllEnabled() {
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "conv-1");
+                policy.checkAutoExtraction(TENANT, "conv-1");
 
         assertThat(result.allowed()).isTrue();
         assertThat(result.reason()).isNull();
@@ -65,7 +65,7 @@ class MemoryOperationPolicyTest {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "conv-1");
+                policy.checkAutoExtraction(TENANT, "conv-1");
 
         assertThat(result.allowed()).isFalse();
         assertThat(result.reason()).contains("disabled");
@@ -78,7 +78,7 @@ class MemoryOperationPolicyTest {
                 "instruction", "opening", ""));
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "conv-1");
+                policy.checkAutoExtraction(TENANT, "conv-1");
 
         assertThat(result.allowed()).isFalse();
         assertThat(result.reason()).contains("disabled");
@@ -92,7 +92,7 @@ class MemoryOperationPolicyTest {
                 .thenReturn(Optional.of(thread));
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "chat-1");
+                policy.checkAutoExtraction(TENANT, "chat-1");
 
         assertThat(result.allowed()).isFalse();
         assertThat(result.reason()).contains("disabled");
@@ -106,7 +106,7 @@ class MemoryOperationPolicyTest {
                 .thenReturn(Optional.of(thread));
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "chat-1");
+                policy.checkAutoExtraction(TENANT, "chat-1");
 
         assertThat(result.allowed()).isTrue();
     }
@@ -117,7 +117,7 @@ class MemoryOperationPolicyTest {
                 .thenReturn(Optional.empty());
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "unknown");
+                policy.checkAutoExtraction(TENANT, "unknown");
 
         assertThat(result.allowed()).isFalse();
         assertThat(result.reason()).contains("disabled");
@@ -129,7 +129,7 @@ class MemoryOperationPolicyTest {
                 .thenThrow(new RuntimeException("DB error"));
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "chat-err");
+                policy.checkAutoExtraction(TENANT, "chat-err");
 
         assertThat(result.allowed()).isFalse();
         assertThat(result.reason()).contains("disabled");
@@ -138,7 +138,7 @@ class MemoryOperationPolicyTest {
     @Test
     void deniesWhenConversationIdNull_failClosed() {
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, null);
+                policy.checkAutoExtraction(TENANT, null);
 
         assertThat(result.allowed()).isFalse();
         verify(threadRepository, never()).findByIdAndTenantId(any(), any());
@@ -147,74 +147,74 @@ class MemoryOperationPolicyTest {
     @Test
     void deniesWhenConversationIdBlank_failClosed() {
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkToolOperation(TENANT, "  ");
+                policy.checkAutoExtraction(TENANT, "  ");
 
         assertThat(result.allowed()).isFalse();
         verify(threadRepository, never()).findByIdAndTenantId(any(), any());
     }
 
     @Test
-    void checkManualOperation_allowsWhenEnabled() {
+    void checkManualEdit_allowsWhenEnabled() {
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkManualOperation(TENANT);
+                policy.checkManualEdit(TENANT);
 
         assertThat(result.allowed()).isTrue();
     }
 
     @Test
-    void checkManualOperation_deniesWhenDisabled() {
+    void checkManualEdit_deniesWhenDisabled() {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkManualOperation(TENANT);
+                policy.checkManualEdit(TENANT);
 
         assertThat(result.allowed()).isFalse();
     }
 
     @Test
-    void checkManualOperation_allowsWhenToolExposureDisabled() {
+    void checkManualEdit_allowsWhenToolExposureDisabled() {
         when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
                 MemoryModuleConfig.ConfigState.ACTIVE, true, false, 500, 10, 0.2, 1.5, 0.92, 120, 300, 300, 500, true,
                 "instruction", "opening", ""));
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkManualOperation(TENANT);
+                policy.checkManualEdit(TENANT);
 
         assertThat(result.allowed()).isTrue();
     }
 
     @Test
-    void checkImportPermission_allowsWhenEnabled() {
+    void checkImport_allowsWhenEnabled() {
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkImportPermission(TENANT);
+                policy.checkImport(TENANT);
 
         assertThat(result.allowed()).isTrue();
     }
 
     @Test
-    void checkImportPermission_deniesWhenDisabled() {
+    void checkImport_deniesWhenDisabled() {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkImportPermission(TENANT);
+                policy.checkImport(TENANT);
 
         assertThat(result.allowed()).isFalse();
     }
 
     @Test
-    void checkExportPermission_alwaysAllowed() {
+    void checkExport_alwaysAllowed() {
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkExportPermission(TENANT);
+                policy.checkExport(TENANT);
 
         assertThat(result.allowed()).isTrue();
     }
 
     @Test
-    void checkExportPermission_deniedWhenDisabled() {
+    void checkExport_deniedWhenDisabled() {
         when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
 
         MemoryOperationPolicy.PolicyResult result =
-                policy.checkExportPermission(TENANT);
+                policy.checkExport(TENANT);
 
         assertThat(result.allowed()).isFalse();
         assertThat(result.reason()).contains("disabled");

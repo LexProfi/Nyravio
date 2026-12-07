@@ -417,21 +417,6 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult forgetByDescriptionV2(
             String tenantId, String userId,
-            String projectId, String description) {
-        return forgetByDescriptionV2(tenantId, userId, projectId, description, null, null);
-    }
-
-    @Transactional
-    public MemoryOperationResult forgetByDescriptionV2(
-            String tenantId, String userId,
-            String projectId, String description,
-            String toolCallId) {
-        return forgetByDescriptionV2(tenantId, userId, projectId, description, toolCallId, null);
-    }
-
-    @Transactional
-    public MemoryOperationResult forgetByDescriptionV2(
-            String tenantId, String userId,
             String projectId, String description,
             String toolCallId, String conversationId) {
         Objects.requireNonNull(tenantId, "tenantId");
@@ -1694,14 +1679,19 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<FactCorrection> listCorrections(String tenantId, String userId,
                                                  Pageable pageable) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkListView(tenantId);
+        if (!policyResult.allowed()) {
+            return Page.empty();
+        }
+
         pageable = capPageSize(pageable);
         // Use resolveInaccessibleProjectIdsAll to include forgotten facts —
         // corrections may reference forgotten predecessors in inaccessible projects.
         Set<String> inaccessible = resolveInaccessibleProjectIdsAll(tenantId, userId);
         if (inaccessible.isEmpty()) {
-            return correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenantId, userId, pageable);
+            return correctionRepository.findCorrectionsWithValidLinks(
+                    tenantId, userId, pageable);
         }
         return correctionRepository.findAccessibleCorrections(
                 tenantId, userId, inaccessible, pageable);
@@ -1710,6 +1700,12 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public List<FactCorrection> listCorrectionsForFact(String tenantId, String userId,
                                                         String factId) {
+        MemoryOperationPolicy.PolicyResult policyResult =
+                operationPolicy.checkListView(tenantId);
+        if (!policyResult.allowed()) {
+            return List.of();
+        }
+
         // Check project access for the target fact (active or forgotten)
         Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
@@ -1721,28 +1717,15 @@ public class PersonalMemoryService {
                         tenantId, userId, fact.get().getProjectId())) {
             return List.of();
         }
-        // Filter corrections where the successor fact's project is inaccessible
-        List<FactCorrection> corrections = correctionRepository
-                .findAllByOriginalFactIdAndTenantIdAndUserId(
-                        factId, tenantId, userId, PageRequest.of(0, 200));
+        // Filter corrections where successor fact is missing or in inaccessible project.
+        // Uses SQL-level filtering to avoid N+1 queries on successor facts.
         Set<String> inaccessible = resolveInaccessibleProjectIdsAll(tenantId, userId);
         if (inaccessible.isEmpty()) {
-            return corrections;
+            return correctionRepository.findCorrectionsForFactWithValidLinks(
+                    factId, tenantId, userId);
         }
-        return corrections.stream()
-                .filter(c -> {
-                    if (c.getNewFactId() == null) {
-                        return true; // in-place edit, no successor to check
-                    }
-                    Optional<UserFact> successor = repository.findByIdAndTenantIdAndUserId(
-                            c.getNewFactId(), tenantId, userId);
-                    if (successor.isEmpty()) {
-                        return false; // absent linked fact — fail-closed
-                    }
-                    return successor.get().getProjectId() == null
-                            || !inaccessible.contains(successor.get().getProjectId());
-                })
-                .toList();
+        return correctionRepository.findAccessibleCorrectionsForFact(
+                factId, tenantId, userId, inaccessible);
     }
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE =
@@ -1864,7 +1847,8 @@ public class PersonalMemoryService {
                     Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
                             prior.resultFactId(), tenantId, userId);
                     if (fact.isPresent()) {
-                        if (isProjectInaccessible(fact.get(), tenantId, userId)) {
+                        if (fact.get().isForgotten()
+                                || isProjectInaccessible(fact.get(), tenantId, userId)) {
                             yield new MemoryOperationResult.AlreadyApplied(null);
                         }
                         yield new MemoryOperationResult.AlreadyApplied(fact.get());
@@ -1874,18 +1858,10 @@ public class PersonalMemoryService {
             }
             case "REJECTED" ->
                     new MemoryOperationResult.InvalidInput("relation", "previously rejected");
-            case "FORGOTTEN" -> {
-                if (prior.resultFactId() != null) {
-                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
-                            prior.resultFactId(), tenantId, userId);
-                    if (fact.isPresent()
-                            && !isProjectInaccessible(fact.get(), tenantId, userId)) {
-                        yield new MemoryOperationResult.Forgotten(List.of(fact.get()), 1);
-                    }
-                }
-                // Operation happened but content cannot be disclosed
-                yield new MemoryOperationResult.Forgotten(List.of(), 1);
-            }
+            case "FORGOTTEN" ->
+                    // Replay of a forget operation: confirm the count but never
+                    // disclose the content of a forgotten fact.
+                    new MemoryOperationResult.Forgotten(List.of(), 1);
             default ->
                     new MemoryOperationResult.AlreadyApplied(null);
         };

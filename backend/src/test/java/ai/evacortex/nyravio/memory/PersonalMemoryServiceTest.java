@@ -263,7 +263,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(match, noMatch));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming");
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -284,7 +284,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(a, b));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "Java");
+                TENANT, USER, null, "Java", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
         var nc = (MemoryOperationResult.NeedsClarification) result;
@@ -302,7 +302,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python");
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         assertThat(fact.isForgotten()).isFalse();
@@ -310,9 +310,9 @@ class PersonalMemoryServiceTest {
 
     @Test
     void forgetByDescriptionV2ReturnsNoMatchesOnBlankDescription() {
-        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, ""))
+        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, "", null, null))
                 .isInstanceOf(MemoryOperationResult.NoMatches.class);
-        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, null))
+        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, null, null, null))
                 .isInstanceOf(MemoryOperationResult.NoMatches.class);
     }
 
@@ -325,7 +325,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "likes python");
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "likes python", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(fact.isForgotten()).isTrue();
@@ -521,7 +521,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(partial, full));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming");
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -733,7 +733,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Likes Python");
+            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Likes Python", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(globalFact.isForgotten()).isTrue();
@@ -748,7 +748,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python");
+            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
             verify(repository, never())
@@ -769,7 +769,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(projectFact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, PROJECT_A, "Python");
+                    TENANT, USER, PROJECT_A, "Python", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
             var nc = (MemoryOperationResult.NeedsClarification) result;
@@ -789,7 +789,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            service.forgetByDescriptionV2(TENANT, USER, PROJECT_A, "Python");
+            service.forgetByDescriptionV2(TENANT, USER, PROJECT_A, "Python", null, null);
 
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
@@ -863,7 +863,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of());
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "nonexistent");
+                TENANT, USER, null, "nonexistent", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
     }
@@ -877,7 +877,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(match));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "my email");
+                TENANT, USER, null, "my email", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(match.isForgotten()).isTrue();
@@ -895,7 +895,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(fact1, fact2));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "email");
+                TENANT, USER, null, "email", null, null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
         var nc = (MemoryOperationResult.NeedsClarification) result;
@@ -1415,7 +1415,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "email");
+                    TENANT, USER, null, "email", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
             assertThat(fact.isForgotten()).isFalse();
@@ -1430,7 +1430,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "my email");
+                    TENANT, USER, null, "my email", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(fact.isForgotten()).isTrue();
@@ -1448,7 +1448,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "long fact");
+                    TENANT, USER, null, "long fact", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
         }
@@ -1462,7 +1462,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "X");
+                    TENANT, USER, null, "X", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
@@ -1475,7 +1475,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(fact));
 
-            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "email");
+            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "email", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
             assertThat(fact.isForgotten()).isFalse();
@@ -2143,7 +2143,7 @@ class PersonalMemoryServiceTest {
         @Test
         void forgetByDescriptionV2RejectsNullTenantId() {
             assertThatThrownBy(() -> service.forgetByDescriptionV2(
-                    null, USER, null, "some desc"))
+                    null, USER, null, "some desc", null, null))
                     .isInstanceOf(NullPointerException.class)
                     .hasMessageContaining("tenantId");
         }
@@ -2151,7 +2151,7 @@ class PersonalMemoryServiceTest {
         @Test
         void forgetByDescriptionV2RejectsNullUserId() {
             assertThatThrownBy(() -> service.forgetByDescriptionV2(
-                    TENANT, null, null, "some desc"))
+                    TENANT, null, null, "some desc", null, null))
                     .isInstanceOf(NullPointerException.class)
                     .hasMessageContaining("userId");
         }
@@ -2319,7 +2319,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(false);
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, "secret-proj", "some fact");
+                    TENANT, USER, "secret-proj", "some fact", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
             var u = (MemoryOperationResult.Unauthorized) result;
@@ -2333,7 +2333,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of());
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "query");
+                    TENANT, USER, null, "query", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         }
@@ -2350,7 +2350,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of());
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, PROJECT_A, "query");
+                    TENANT, USER, PROJECT_A, "query", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         }
@@ -2632,7 +2632,7 @@ class PersonalMemoryServiceTest {
                             "Memory module is suspended due to configuration issue"));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "some description");
+                    TENANT, USER, null, "some description", null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             verify(repository, never()).save(any());
@@ -2891,7 +2891,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(Optional.empty());
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "likes Java", "call-forget-1");
+                    TENANT, USER, null, "likes Java", "call-forget-1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             verify(operationLedger).recordOutcome(opId, "FORGOTTEN", fact.getId());
@@ -2917,7 +2917,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(Optional.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "likes Java", "call-forget-1");
+                    TENANT, USER, null, "likes Java", "call-forget-1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             verify(repository, never()).save(any());
