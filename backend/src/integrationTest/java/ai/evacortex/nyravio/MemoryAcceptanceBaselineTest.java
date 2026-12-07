@@ -2162,9 +2162,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class SourceRevisionMismatch {
 
         /**
-         * PM-DI-007: Source revision actuality — extraction from an edited
-         * source message returns SourceRevisionMismatch with correct expected
-         * and actual revision numbers, and no persisted state change.
+         * Source revision actuality — extraction from an edited source message
+         * returns SourceRevisionMismatch with correct expected and actual
+         * revision numbers, and no persisted state change.
          */
         @Test
         void editedSourceMessageBlocksExtraction() {
@@ -2231,8 +2231,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-DI-007: Source eligibility — extraction referencing a non-existent
-         * message returns GroundingFailed, with no persisted state change.
+         * Source eligibility — extraction referencing a non-existent message
+         * returns GroundingFailed, with no persisted state change.
          */
         @Test
         void missingSourceMessageBlocksExtraction() {
@@ -2274,8 +2274,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class SupersededContentExclusion {
 
         /**
-         * PM-DI-008 (partial): Historical content after in-place edit and forget
-         * is treated as resurrection candidate during import.
+         * Historical content after in-place edit and forget is treated as
+         * resurrection candidate during import.
          *
          * <p>Note: this scenario uses in-place edit (updateFactV2), not semantic
          * supersession. The edit changes the content in-place; the fact is then
@@ -2361,10 +2361,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
          * Diagnostic: concurrent store (new content) and forget (existing fact)
          * of independent, unrelated assertions complete without corruption.
          *
-         * <p>This is NOT a same-assertion concurrency test (PM-CC-002).
-         * It verifies that independent concurrent mutations on different facts
-         * do not interfere. Evidence level: CONCURRENT_INVOCATION of
-         * independent operations.
+         * <p>This is NOT a same-assertion concurrency test. It verifies that
+         * independent concurrent mutations on different facts do not interfere.
          */
         @Test
         void concurrentIndependentStoreAndForgetCompleteWithoutCorruption() throws Exception {
@@ -2472,9 +2470,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-DI-009 (partial): A single-word description that matches one
-         * fact by keyword containment but fails the high-confidence identity
-         * check must return NeedsClarification with that candidate.
+         * A single-word description that matches one fact by keyword
+         * containment but fails the high-confidence identity check must
+         * return NeedsClarification with that candidate.
          *
          * <p>Precondition: findMatchesByDescription uses keyword containment;
          * isHighConfidenceMatch rejects a non-identical single-word description.
@@ -2530,8 +2528,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class ScopeIsolationAndCorrection {
 
         /**
-         * PM-DI-006: Scope-local deduplication — global and project-scoped
-         * facts with identical content coexist; same-scope duplicate is blocked.
+         * Scope-local deduplication — global and project-scoped facts with
+         * identical content coexist; same-scope duplicate is blocked.
          */
         @Test
         void globalAndProjectFactsWithSameContentCoexist() {
@@ -4899,11 +4897,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     class SequentialDomainInvariants {
 
         /**
-         * PM-DI-001: In-place edit preserves identity and immutable provenance.
-         * PM-DI-002: No-op edit preserves versions and history.
-         * PM-DI-003: Stale expectedVersion prevents mutation.
+         * In-place edit preserves identity and immutable provenance.
+         * No-op edit preserves versions and history.
+         * Stale expectedVersion prevents mutation.
          *
-         * Sequential scenario: store → edit → no-op edit → stale edit →
+         * <p>Sequential scenario: store → edit → no-op edit → stale edit →
          * stale forget → stale scope change.
          */
         @Test
@@ -5089,14 +5087,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-DI-004: Supersession preserves lifecycle, authority and scope.
+         * Supersession preserves lifecycle, authority and scope.
          *
-         * Verifies the atomic supersession contract: predecessor forgotten,
+         * <p>Verifies the atomic supersession contract: predecessor forgotten,
          * successor active, origin inheritance, correction record, and counts.
          *
-         * Evidence level: SERVICE_COMPONENT — uses content-derived identity
-         * (legacy path) without authoritative dispatch record. The normative
-         * dispatch prerequisite belongs to Stage 12/13.
+         * <p>Inheritance coverage: PARTIAL — both predecessor and superseding
+         * command use OriginAuthor.ASSISTANT, so the assertion passes whether
+         * production inherits from predecessor or uses caller parameter.
+         * Independent inheritance verification (differing originAuthor values)
+         * is DEFERRED.
          */
         @Test
         void supersessionLifecycleAndOriginInheritance() {
@@ -5242,10 +5242,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-DI-005: User authority prevents assistant supersession via tool.
+         * User authority prevents assistant supersession via tool.
          *
-         * Tests the ToolRemember SUPERSEDES path targeting a user-corrected fact.
-         * The deduplication service must reject with authority failure.
+         * <p>Tests the ToolRemember SUPERSEDES path targeting a user-corrected
+         * fact. The deduplication service must reject with authority failure.
          */
         @Test
         void userCorrectedFactRejectsToolSupersession() {
