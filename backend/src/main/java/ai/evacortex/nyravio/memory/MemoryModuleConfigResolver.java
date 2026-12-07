@@ -167,13 +167,17 @@ public class MemoryModuleConfigResolver {
 
             int topK = intField(node, "topKRetrieval", DEFAULT_TOP_K);
             if (topK < 0) {
-                return SAFETY_CLOSED;
+                log.warn("Non-safety field topKRetrieval has invalid value, "
+                        + "using code default");
+                topK = DEFAULT_TOP_K;
             }
 
             double minRelevance = doubleField(node, "minRelevanceScore",
                     DEFAULT_MIN_RELEVANCE_SCORE);
             if (!Double.isFinite(minRelevance) || minRelevance < 0.0 || minRelevance > 1.0) {
-                return SAFETY_CLOSED;
+                log.warn("Non-safety field minRelevanceScore has invalid value, "
+                        + "using code default");
+                minRelevance = DEFAULT_MIN_RELEVANCE_SCORE;
             }
 
             double fringeMultiplier = doubleField(node, "fringeRelevanceMultiplier",
@@ -309,16 +313,13 @@ public class MemoryModuleConfigResolver {
         return defaultValue;
     }
 
-    // Safety-critical fields must be absent or correctly typed.
-    // A string "false" for a boolean or "0" for an int is a misconfiguration
-    // that would silently fall through to permissive defaults.
+    // Safety-critical fields (§5a) must be absent or correctly typed.
+    // Only memoryModuleEnabled, toolExposureEnabled and maxFactsPerUser are
+    // safety-critical. Other parameters use code-defined fallback when malformed.
     private static boolean hasMistypedSafetyField(JsonNode node) {
         return isMistypedBoolean(node, "memoryModuleEnabled")
-                || isMistypedBoolean(node, "autoInjectionEnabled")
                 || isMistypedBoolean(node, "toolExposureEnabled")
-                || isMistypedBoolean(node, "perConversationMemoryExtractionDefault")
-                || isMistypedInt(node, "maxFactsPerUser")
-                || isMistypedInt(node, "topKRetrieval");
+                || isMistypedInt(node, "maxFactsPerUser");
     }
 
     private static boolean isMistypedBoolean(JsonNode node, String field) {

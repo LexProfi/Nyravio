@@ -50,7 +50,7 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
             return Optional.of("personal-memory config must be a JSON object");
         }
 
-        // Safety-critical boolean fields must be boolean or absent
+        // Boolean fields must be boolean or absent (write-time strictness)
         Optional<String> boolError = checkBooleanField(value, "memoryModuleEnabled");
         if (boolError.isPresent()) return boolError;
         boolError = checkBooleanField(value, "autoInjectionEnabled");
@@ -60,11 +60,25 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
         boolError = checkBooleanField(value, "perConversationMemoryExtractionDefault");
         if (boolError.isPresent()) return boolError;
 
-        // Safety-critical integer fields must be integral or absent
+        // Integer fields must be integral or absent
         Optional<String> intError = checkIntField(value, "maxFactsPerUser");
         if (intError.isPresent()) return intError;
         intError = checkIntField(value, "topKRetrieval");
         if (intError.isPresent()) return intError;
+
+        // Range checks per spec §5
+        Optional<String> rangeError = checkIntRange(value, "maxFactsPerUser", 1, 10000);
+        if (rangeError.isPresent()) return rangeError;
+        rangeError = checkIntRange(value, "topKRetrieval", 1, 100);
+        if (rangeError.isPresent()) return rangeError;
+        rangeError = checkDoubleRange(value, "minRelevanceScore", 0.0, 1.0);
+        if (rangeError.isPresent()) return rangeError;
+        rangeError = checkDoubleRange(value, "fringeRelevanceMultiplier", 1.0, 5.0);
+        if (rangeError.isPresent()) return rangeError;
+        rangeError = checkDoubleRange(value, "dedupSimilarityThreshold", 0.5, 1.0);
+        if (rangeError.isPresent()) return rangeError;
+        rangeError = checkIntRange(value, "syncExportThreshold", 1, 10000);
+        if (rangeError.isPresent()) return rangeError;
 
         // Replay-protection invariant
         long replayWindow = longOrDefault(value, "replayRetentionWindowSeconds",
@@ -103,6 +117,32 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
         }
         if (child != null && child.isIntegralNumber() && child.longValue() < 0) {
             return Optional.of("Field '" + field + "' must not be negative");
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<String> checkIntRange(JsonNode node, String field,
+                                                    int min, int max) {
+        JsonNode child = node.get(field);
+        if (child != null && child.isIntegralNumber()) {
+            long val = child.longValue();
+            if (val < min || val > max) {
+                return Optional.of("Field '" + field + "' must be between "
+                        + min + " and " + max + ", got: " + val);
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<String> checkDoubleRange(JsonNode node, String field,
+                                                      double min, double max) {
+        JsonNode child = node.get(field);
+        if (child != null && child.isNumber()) {
+            double val = child.doubleValue();
+            if (!Double.isFinite(val) || val < min || val > max) {
+                return Optional.of("Field '" + field + "' must be between "
+                        + min + " and " + max + ", got: " + val);
+            }
         }
         return Optional.empty();
     }

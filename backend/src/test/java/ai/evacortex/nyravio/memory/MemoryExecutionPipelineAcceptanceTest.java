@@ -90,7 +90,7 @@ class MemoryExecutionPipelineAcceptanceTest {
             assertThat(result.included()).isFalse();
             assertThat(result.messages()).isEmpty();
             assertThat(result.degradationReason()).isEqualTo("no context budget");
-            verify(memoryService, never()).retrieveForContext(any(), any(), any(), any(), anyInt());
+            verify(memoryService, never()).retrieveForContext(any(), any(), any(), any(), anyInt(), any());
             verify(configResolver, never()).resolve(any());
         }
     }

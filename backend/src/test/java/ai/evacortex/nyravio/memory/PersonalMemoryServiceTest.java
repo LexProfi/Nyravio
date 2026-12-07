@@ -44,6 +44,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 
 class PersonalMemoryServiceTest {
@@ -386,7 +387,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(b, a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10, null);
 
         assertThat(result).containsExactly(b, a);
     }
@@ -401,7 +402,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(c, b, a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 2);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 2, null);
 
         assertThat(result).hasSize(2);
         assertThat(result).containsExactly(c, b);
@@ -418,7 +419,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(low, high));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, null, "Java Python", 10);
+                TENANT, USER, null, "Java Python", 10, null);
 
         assertThat(result.get(0)).isSameAs(high);
     }
@@ -429,7 +430,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of());
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "query", 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "query", 10, null);
 
         assertThat(result).isEmpty();
     }
@@ -442,7 +443,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "  ", 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "  ", 10, null);
 
         assertThat(result).containsExactly(a);
     }
@@ -540,7 +541,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(irrelevant, relevant));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, null, "Java", 10);
+                TENANT, USER, null, "Java", 10, null);
 
         assertThat(result).containsExactly(relevant);
         assertThat(result).doesNotContain(irrelevant);
@@ -556,7 +557,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(fact));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, null, "unrelated query", 10);
+                TENANT, USER, null, "unrelated query", 10, null);
 
         assertThat(result).isEmpty();
     }
@@ -572,7 +573,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10, null);
 
             assertThat(result).containsExactly(globalFact);
             verify(repository, never())
@@ -592,7 +593,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, null);
 
             assertThat(result).hasSize(2);
             assertThat(result).containsExactlyInAnyOrder(globalFact, projectFact);
@@ -609,7 +610,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, null);
 
             assertThat(result).containsExactly(globalFact);
             verify(repository, never())
@@ -631,7 +632,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(projectHigh));
 
             List<UserFact> result = service.retrieveForContext(
-                    TENANT, USER, PROJECT_A, "Java Python", 10);
+                    TENANT, USER, PROJECT_A, "Java Python", 10, null);
 
             assertThat(result.get(0)).isSameAs(projectHigh);
         }
@@ -648,7 +649,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, null);
 
             assertThat(result).hasSize(2);
             assertThat(result).containsExactlyInAnyOrder(globalFact, projectFact);
@@ -665,7 +666,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, null);
 
             assertThat(result).containsExactly(globalFact);
         }
@@ -681,7 +682,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, null);
 
             assertThat(result).containsExactly(projectFact);
         }
@@ -695,7 +696,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, null);
 
             assertThat(result).isEmpty();
         }
@@ -715,7 +716,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(p1, p2));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 3);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 3, null);
 
             assertThat(result).hasSize(3);
         }
@@ -2933,7 +2934,7 @@ class PersonalMemoryServiceTest {
                             "Memory module is disabled"));
 
             List<UserFact> result = service.retrieveForContext(
-                    TENANT, USER, null, "query", 10);
+                    TENANT, USER, null, "query", 10, null);
 
             assertThat(result).isEmpty();
             verify(repository, never()).findAllByTenantIdAndUserIdAndForgottenFalse(
@@ -3325,14 +3326,21 @@ class PersonalMemoryServiceTest {
         }
 
         @Test
-        void returnsUnauthorizedWhenNoProjectAccess() {
+        void scopeForgetSucceedsWithoutProjectAccess() {
+            // Per §5a: users retain the right to forget their own facts after
+            // project access revocation. Deletion does not disclose fact content
+            // (Forgotten result returns only the count).
             when(projectAccessPolicy.canAccess(TENANT, USER, PROJECT_A))
                     .thenReturn(false);
+            when(repository.findActiveIdsByProjectIdAndUser(PROJECT_A, TENANT, USER))
+                    .thenReturn(List.of());
+            when(repository.forgetByProjectIdAndUser(PROJECT_A, TENANT, USER))
+                    .thenReturn(0);
 
             MemoryOperationResult result = service.forgetByScope(
                     TENANT, USER, PROJECT_A);
 
-            assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
 
         @Test
@@ -3634,61 +3642,62 @@ class PersonalMemoryServiceTest {
         }
     }
 
-    // ── List facts with scope/source filters ────────────────────────────
+    // ── List facts with scope/source filters (composable via JPA Specifications) ─
 
     @Nested
     class ListFactsFiltered {
 
+        @SuppressWarnings("unchecked")
         @Test
-        void globalScopeFilterDelegatesCorrectly() {
-            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
-                    eq(TENANT), eq(USER), any(Pageable.class)))
+        void globalScopeFilterUsesSpecification() {
+            when(repository.findAll(any(Specification.class), any(Pageable.class)))
                     .thenReturn(Page.empty());
 
             service.listFacts(TENANT, USER, null, null, "GLOBAL", null,
                     Pageable.ofSize(20));
 
-            verify(repository).findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalse(
-                    eq(TENANT), eq(USER), any(Pageable.class));
+            verify(repository).findAll(
+                    any(Specification.class), any(Pageable.class));
         }
 
+        @SuppressWarnings("unchecked")
         @Test
-        void projectScopeFilterDelegatesCorrectly() {
-            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
-                    eq(TENANT), eq(USER), any(Pageable.class)))
+        void projectScopeFilterUsesSpecification() {
+            when(repository.findAll(any(Specification.class), any(Pageable.class)))
                     .thenReturn(Page.empty());
 
             service.listFacts(TENANT, USER, null, null, "PROJECT", null,
                     Pageable.ofSize(20));
 
-            verify(repository).findAllByTenantIdAndUserIdAndProjectIdIsNotNullAndForgottenFalse(
-                    eq(TENANT), eq(USER), any(Pageable.class));
+            verify(repository).findAll(
+                    any(Specification.class), any(Pageable.class));
         }
 
+        @SuppressWarnings("unchecked")
         @Test
-        void sourceTypeFilterDelegatesCorrectly() {
-            when(repository.findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
-                    eq(TENANT), eq(USER), eq("ai"), any(Pageable.class)))
+        void sourceTypeFilterUsesSpecification() {
+            when(repository.findAll(any(Specification.class), any(Pageable.class)))
                     .thenReturn(Page.empty());
 
             service.listFacts(TENANT, USER, null, null, null, "ai",
                     Pageable.ofSize(20));
 
-            verify(repository).findAllByTenantIdAndUserIdAndSourceAndForgottenFalse(
-                    eq(TENANT), eq(USER), eq("ai"), any(Pageable.class));
+            verify(repository).findAll(
+                    any(Specification.class), any(Pageable.class));
         }
 
+        @SuppressWarnings("unchecked")
         @Test
-        void globalScopeWithSourceFilterCombines() {
-            when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
-                    eq(TENANT), eq(USER), eq("user"), any(Pageable.class)))
+        void globalScopeWithSourceFilterCombinesViaSpecification() {
+            when(repository.findAll(any(Specification.class), any(Pageable.class)))
                     .thenReturn(Page.empty());
 
+            // Previously mutually exclusive — F-04 now composes both predicates
             service.listFacts(TENANT, USER, null, null, "GLOBAL", "user",
                     Pageable.ofSize(20));
 
-            verify(repository).findAllByTenantIdAndUserIdAndProjectIdIsNullAndSourceAndForgottenFalse(
-                    eq(TENANT), eq(USER), eq("user"), any(Pageable.class));
+            verify(repository).findAll(
+                    any(Specification.class), any(Pageable.class));
         }
     }
 

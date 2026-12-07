@@ -20,11 +20,13 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface UserFactRepository extends JpaRepository<UserFact, String> {
+public interface UserFactRepository extends JpaRepository<UserFact, String>,
+        JpaSpecificationExecutor<UserFact> {
 
     long countByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 
@@ -220,6 +222,13 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
             + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
             + "AND f.forgotten = false AND f.projectId IS NOT NULL")
     List<String> findDistinctProjectIds(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    @Query("SELECT DISTINCT f.projectId FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.projectId IS NOT NULL")
+    List<String> findDistinctProjectIdsAll(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId);
 

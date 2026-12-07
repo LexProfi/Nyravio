@@ -81,7 +81,7 @@ class MemoryModuleConfigResolverTest {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {
-                    "memoryModuleEnabled": false,
+                    "memoryModuleEnabled": true,
                     "autoInjectionEnabled": false,
                     "toolExposureEnabled": false,
                     "maxFactsPerUser": 200,
@@ -99,7 +99,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.enabled()).isFalse();
+        assertThat(config.enabled()).isTrue();
         assertThat(config.autoInjectionEnabled()).isFalse();
         assertThat(config.toolExposureEnabled()).isFalse();
         assertThat(config.maxFactsPerUser()).isEqualTo(200);
@@ -109,6 +109,30 @@ class MemoryModuleConfigResolverTest {
         assertThat(config.memoryToolInstruction()).isEqualTo("Custom instruction");
         assertThat(config.userProfileOpeningLine()).isEqualTo("User profile:");
         assertThat(config.userProfileTrailingLine()).isEqualTo("End.");
+    }
+
+    @Test
+    void resolveExplicitDisable_shortCircuitsToDefaults() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {
+                    "memoryModuleEnabled": false,
+                    "maxFactsPerUser": 200,
+                    "topKRetrieval": 5
+                }
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        // Explicit disable short-circuits: safety params locked down, rest default
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.autoInjectionEnabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+        assertThat(config.topK()).isEqualTo(MemoryModuleConfigResolver.DEFAULT_TOP_K);
     }
 
     @Test
@@ -191,7 +215,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveRelevanceScoreOutOfRange_returnsSafetyClosed() {
+    void resolveRelevanceScoreOutOfRange_fallsBackToDefault() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"minRelevanceScore": 1.5}
@@ -202,11 +226,14 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
+        // minRelevanceScore is non-safety — out-of-range uses code default
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.minRelevanceScore())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_MIN_RELEVANCE_SCORE);
     }
 
     @Test
-    void resolveNegativeTopK_returnsSafetyClosed() {
+    void resolveNegativeTopK_fallsBackToDefault() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"topKRetrieval": -5}
@@ -217,7 +244,10 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
+        // topKRetrieval is non-safety — negative value uses code default
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.topK())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_TOP_K);
     }
 
     @Test
@@ -312,7 +342,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolve_stringAutoInjectionField_returnsSafetyClosed() {
+    void resolve_stringAutoInjectionField_fallsBackToDefault() {
         AdminConfigEntry entry = mock(AdminConfigEntry.class);
         when(entry.getConfigValue()).thenReturn("""
                 {"autoInjectionEnabled": "false"}
@@ -323,9 +353,10 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.enabled()).isFalse();
-        assertThat(config.autoInjectionEnabled()).isFalse();
-        assertThat(config.maxFactsPerUser()).isEqualTo(0);
+        // autoInjectionEnabled is non-safety — malformed value uses code default
+        assertThat(config.enabled()).isTrue();
+        assertThat(config.autoInjectionEnabled())
+                .isEqualTo(MemoryModuleConfigResolver.DEFAULT_AUTO_INJECTION_ENABLED);
     }
 
     @Test
@@ -381,12 +412,27 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveMalformedNumericSettings_returnsSafetyClosed() {
+    void resolveMalformedSafetyFields_returnsSafetyClosed() {
         for (String value : java.util.List.of(
                 "{\"maxFactsPerUser\": 1.5}",
                 "{\"maxFactsPerUser\": -0.5}",
                 "{\"maxFactsPerUser\": 18446744073709551616}",
-                "{\"maxFactsPerUser\": null}",
+                "{\"maxFactsPerUser\": null}")) {
+            AdminConfigEntry entry = mock(AdminConfigEntry.class);
+            when(entry.getConfigValue()).thenReturn(value);
+            when(adminConfigRepository.findByTenantIdAndConfigKey(
+                    TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                    .thenReturn(Optional.of(entry));
+
+            assertThat(resolver.resolve(TENANT))
+                    .as("Safety-critical malformed configuration: %s", value)
+                    .isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
+        }
+    }
+
+    @Test
+    void resolveMalformedNonSafetyFields_fallsBackToDefaults() {
+        for (String value : java.util.List.of(
                 "{\"topKRetrieval\": 3.2}",
                 "{\"minRelevanceScore\": null}",
                 "{\"perConversationMemoryExtractionDefault\": null}")) {
@@ -396,9 +442,19 @@ class MemoryModuleConfigResolverTest {
                     TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
                     .thenReturn(Optional.of(entry));
 
-            assertThat(resolver.resolve(TENANT))
-                    .as("Malformed configuration: %s", value)
-                    .isEqualTo(MemoryModuleConfigResolver.SAFETY_CLOSED);
+            MemoryModuleConfig config = resolver.resolve(TENANT);
+            assertThat(config.enabled())
+                    .as("Non-safety malformed field should not suspend: %s", value)
+                    .isTrue();
+            assertThat(config.topK())
+                    .as("topK should be code default for: %s", value)
+                    .isEqualTo(MemoryModuleConfigResolver.DEFAULT_TOP_K);
+            assertThat(config.minRelevanceScore())
+                    .as("minRelevanceScore should be code default for: %s", value)
+                    .isEqualTo(MemoryModuleConfigResolver.DEFAULT_MIN_RELEVANCE_SCORE);
+            assertThat(config.perConversationDefault())
+                    .as("perConversationDefault should be code default for: %s", value)
+                    .isEqualTo(MemoryModuleConfigResolver.DEFAULT_PER_CONVERSATION_DEFAULT);
         }
     }
 

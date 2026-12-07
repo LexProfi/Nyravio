@@ -1527,7 +1527,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: recall returns the specific pre-stored fact.
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, user, null, "coffee", 10);
+                    tenant, user, null, "coffee", 10, null);
             assertThat(recalled)
                     .as("Recall must return specific fact when autoInjectionEnabled=true")
                     .isNotEmpty()
@@ -1670,7 +1670,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // 2. Positive controls: fact accessible before suspension.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
-                    tenant, user, null, "databases", 10);
+                    tenant, user, null, "databases", 10, null);
             assertThat(recallBefore)
                     .as("Fact must be recallable before suspension")
                     .anyMatch(f -> f.getId().equals(factId));
@@ -1754,7 +1754,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // 5. Recall returns empty despite active fact.
             List<UserFact> recallAfter = memoryService.retrieveForContext(
-                    tenant, user, null, "databases", 10);
+                    tenant, user, null, "databases", 10, null);
             assertThat(recallAfter)
                     .as("Recall must return empty when SUSPENDED (fact exists)")
                     .isEmpty();
@@ -1919,7 +1919,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: recall returns empty (data existed before OFF).
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, user, null, "Haskell", 10);
+                    tenant, user, null, "Haskell", 10, null);
             assertThat(recalled)
                     .as("Module OFF: recall must be empty (data existed before OFF)")
                     .isEmpty();
@@ -1961,7 +1961,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Positive control: recall works while ACTIVE.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
-                    tenant, user, null, "Erlang", 10);
+                    tenant, user, null, "Erlang", 10, null);
             assertThat(recallBefore)
                     .as("Recall must work while ACTIVE")
                     .anyMatch(f -> f.getId().equals(preFactId));
@@ -1996,7 +1996,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: recall returns empty despite active fact.
             List<UserFact> recalled = memoryService.retrieveForContext(
-                    tenant, user, null, "Erlang", 10);
+                    tenant, user, null, "Erlang", 10, null);
             assertThat(recalled)
                     .as("Auto-injection OFF: recall must be empty "
                             + "(active fact exists — proved by positive control)")
@@ -2706,7 +2706,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Retrieve — should fall back to keyword matching.
             List<UserFact> results = memoryService.retrieveForContext(
-                    tenant, user, null, "PostgreSQL", 10);
+                    tenant, user, null, "PostgreSQL", 10, null);
             assertThat(results)
                     .as("Retrieval without embedding adapter must fall back to keywords")
                     .isNotEmpty()
@@ -2763,7 +2763,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Recall project fact in project context using edited content query.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
                     tenant, memberId, project.getId(),
-                    "Member project preference", 10);
+                    "Member project preference", 10, null);
             assertThat(recallBefore)
                     .as("Project fact must be recallable before revocation")
                     .anyMatch(f -> f.getId().equals(projFactId));
@@ -2833,7 +2833,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // A2: Recall with the same project context excludes project fact.
             List<UserFact> recallAfterProj = memoryService.retrieveForContext(
                     tenant, memberId, project.getId(),
-                    "Member project preference", 10);
+                    "Member project preference", 10, null);
             assertThat(recallAfterProj)
                     .as("Recall in revoked project must not contain project fact ID")
                     .noneMatch(f -> f.getId().equals(projFactId));
@@ -2843,7 +2843,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // A2: Global recall remains accessible via null project context.
             List<UserFact> recallGlobal = memoryService.retrieveForContext(
-                    tenant, memberId, null, "Member global preference", 10);
+                    tenant, memberId, null, "Member global preference", 10, null);
             assertThat(recallGlobal)
                     .as("Global fact must remain accessible after project revocation")
                     .anyMatch(f -> f.getId().equals(globalFactId));
@@ -3455,7 +3455,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEmpty();
 
             List<UserFact> recallB = memoryService.retrieveForContext(
-                    tenantA, userB, null, "secret preference", 10);
+                    tenantA, userB, null, "secret preference", 10, null);
             assertThat(recallB)
                     .as("User B must not recall Owner A's facts")
                     .isEmpty();
@@ -3488,7 +3488,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .noneMatch(f -> f.getId().equals(factIdA));
 
             List<UserFact> recallC = memoryService.retrieveForContext(
-                    tenantC, ownerC, null, "secret preference", 10);
+                    tenantC, ownerC, null, "secret preference", 10, null);
             assertThat(recallC)
                     .as("Owner C recall must not return Owner A's fact ID")
                     .noneMatch(f -> f.getId().equals(factIdA));

@@ -227,11 +227,14 @@ public class MemoryOperationPolicy {
      * - ENABLED: extraction is on for this conversation.
      * - EXPLICITLY_DISABLED: user turned off extraction (recall still OK).
      * - UNREADABLE: toggle cannot be read (both extraction and recall blocked).
+     *
+     * <p>Null or blank conversationId is treated as UNREADABLE (fail-closed):
+     * automatic operations require a verifiable conversation context.
      */
     ConversationToggleState readConversationToggle(String conversationId,
                                                     String tenantId) {
         if (conversationId == null || conversationId.isBlank()) {
-            return ConversationToggleState.ENABLED;
+            return ConversationToggleState.UNREADABLE;
         }
         try {
             return threadRepository.findByIdAndTenantId(conversationId, tenantId)

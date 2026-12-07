@@ -136,20 +136,20 @@ class MemoryOperationPolicyTest {
     }
 
     @Test
-    void allowsWhenConversationIdNull() {
+    void deniesWhenConversationIdNull_failClosed() {
         MemoryOperationPolicy.PolicyResult result =
                 policy.checkToolOperation(TENANT, null);
 
-        assertThat(result.allowed()).isTrue();
+        assertThat(result.allowed()).isFalse();
         verify(threadRepository, never()).findByIdAndTenantId(any(), any());
     }
 
     @Test
-    void allowsWhenConversationIdBlank() {
+    void deniesWhenConversationIdBlank_failClosed() {
         MemoryOperationPolicy.PolicyResult result =
                 policy.checkToolOperation(TENANT, "  ");
 
-        assertThat(result.allowed()).isTrue();
+        assertThat(result.allowed()).isFalse();
         verify(threadRepository, never()).findByIdAndTenantId(any(), any());
     }
 
@@ -363,7 +363,7 @@ class MemoryOperationPolicyTest {
                 policy.checkAutoRecall(TENANT, "chat-err");
 
         assertThat(result.allowed()).isFalse();
-        assertThat(result.reason()).contains("disabled");
+        assertThat(result.reason()).contains("unreadable");
     }
 
     @Test
@@ -375,7 +375,7 @@ class MemoryOperationPolicyTest {
                 policy.checkAutoRecall(TENANT, "unknown");
 
         assertThat(result.allowed()).isFalse();
-        assertThat(result.reason()).contains("disabled");
+        assertThat(result.reason()).contains("unreadable");
     }
 
     // ── New method tests (non-deprecated) ───────────────────────────────

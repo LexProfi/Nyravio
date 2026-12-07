@@ -71,7 +71,7 @@ public class DurableUserFactsProvider implements ContentProvider {
 
         List<UserFact> facts = memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),
-                context.currentQuery(), config.topK());
+                context.currentQuery(), config.topK(), context.chatId());
 
         if (facts.isEmpty()) {
             return emptyBlock("no facts stored");
