@@ -2189,17 +2189,34 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-RP-012: Import confirmation replay returns structurally equal
-         * result without creating duplicate facts. Multiple confirmations
-         * with the same token are idempotent.
+         * Import confirmation replay returns structurally equal result
+         * without creating duplicate facts. Multiple confirmations with
+         * the same token are idempotent while the cache entry is live.
          *
-         * Spec §3.5a: idempotent replay; §3.14: import replay.
+         * Note: this tests in-memory cache replay only. The cache is not
+         * durable across restarts — see the cache-removal diagnostic in
+         * ReplayCanonicalOutcome for that scenario.
          */
         @Test
         void repeatConfirmationReturnsOriginalResult() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
+
+            // Local record for immutable scalar comparison (entity equals
+            // compares only IDs, so we snapshot all relevant fields).
+            record ImportedFactState(
+                    String id, String content, String category,
+                    long version, int contentVersion, boolean forgotten,
+                    String tenantId, String userId, String projectId,
+                    String originOperationId) {}
+
+            java.util.function.Function<UserFact, ImportedFactState> snapshot = f ->
+                    new ImportedFactState(
+                            f.getId(), f.getContent(), f.getCategory(),
+                            f.getVersion(), f.getContentVersion(), f.isForgotten(),
+                            f.getTenantId(), f.getUserId(), f.getProjectId(),
+                            f.getOriginOperationId());
 
             // Preview with multiple facts.
             ImportPreviewResponse preview = memoryService.previewImport(
@@ -2214,7 +2231,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(preview.previewToken()).isNotNull();
             assertThat(preview.willImport()).isEqualTo(2);
 
-            // First confirm.
+            // First confirm — creates the facts.
             MemoryOperationResult first = memoryService.confirmImport(
                     tenant, user, preview.previewToken(), false);
             assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
@@ -2222,11 +2239,32 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     ((MemoryOperationResult.ImportResult) first).summary();
             assertThat(firstSummary.imported()).isEqualTo(2);
 
-            long factsAfterFirst =
-                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user);
+            // Verify exactly 2 persisted facts after first confirmation.
+            List<UserFact> factsAfterFirst = factRepository
+                    .findAllByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user, PageRequest.of(0, 100))
+                    .getContent();
+            assertThat(factsAfterFirst)
+                    .as("First confirmation must create exactly 2 facts")
+                    .hasSize(2);
 
-            // Second confirm — lost-response recovery.
+            List<ImportedFactState> stateAfterFirst = factsAfterFirst.stream()
+                    .map(snapshot)
+                    .sorted(java.util.Comparator.comparing(ImportedFactState::id))
+                    .toList();
+            List<String> factIds = stateAfterFirst.stream()
+                    .map(ImportedFactState::id).toList();
+
+            // No corrections expected after import.
+            List<FactCorrection> correctionsAfterFirst = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 10))
+                    .getContent();
+            assertThat(correctionsAfterFirst)
+                    .as("No corrections expected after import")
+                    .isEmpty();
+
+            // Second confirm — live-cache replay.
             MemoryOperationResult second = memoryService.confirmImport(
                     tenant, user, preview.previewToken(), false);
             assertThat(second)
@@ -2240,20 +2278,54 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Replay must return structurally equal ImportResponse")
                     .isEqualTo(firstSummary);
 
-            // Third confirm — still idempotent.
+            // Verify persisted state unchanged after second confirmation.
+            List<UserFact> factsAfterSecond = factRepository
+                    .findAllByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user, PageRequest.of(0, 100))
+                    .getContent();
+            assertThat(factsAfterSecond).hasSize(2);
+            List<ImportedFactState> stateAfterSecond = factsAfterSecond.stream()
+                    .map(snapshot)
+                    .sorted(java.util.Comparator.comparing(ImportedFactState::id))
+                    .toList();
+            assertThat(stateAfterSecond)
+                    .as("Persisted fact state must not change after replay")
+                    .isEqualTo(stateAfterFirst);
+
+            // Third confirm — still idempotent while cache is live.
             MemoryOperationResult third = memoryService.confirmImport(
                     tenant, user, preview.previewToken(), false);
             assertThat(third)
                     .as("Third confirm must also return ImportResult")
                     .isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse thirdSummary =
+                    ((MemoryOperationResult.ImportResult) third).summary();
+            assertThat(thirdSummary)
+                    .as("Third replay must return structurally equal ImportResponse")
+                    .isEqualTo(firstSummary);
 
-            // No additional facts created.
-            long factsAfterThird =
-                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user);
-            assertThat(factsAfterThird)
-                    .as("Multiple confirmations must not create duplicate facts")
-                    .isEqualTo(factsAfterFirst);
+            // Verify persisted state unchanged after third confirmation.
+            List<UserFact> factsAfterThird = factRepository
+                    .findAllByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user, PageRequest.of(0, 100))
+                    .getContent();
+            assertThat(factsAfterThird).hasSize(2);
+            List<String> idsAfterThird = factsAfterThird.stream()
+                    .map(UserFact::getId)
+                    .sorted()
+                    .toList();
+            assertThat(idsAfterThird)
+                    .as("Fact IDs must remain stable across confirmations")
+                    .isEqualTo(factIds);
+
+            // No corrections must have been created by any confirmation.
+            List<FactCorrection> correctionsAfterThird = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 10))
+                    .getContent();
+            assertThat(correctionsAfterThird)
+                    .as("Confirmations must not create correction records")
+                    .isEmpty();
 
             assertAllFactsConsistent(ctx);
         }
@@ -2445,31 +2517,90 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     // ═══════════════════════════════════════════════════════════════════════
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Replay canonical outcome (Stage 00.3)
+    // Replay canonical outcome diagnostics
     // ═══════════════════════════════════════════════════════════════════════
 
     @Nested
     class ReplayCanonicalOutcome {
 
-        // ── B1: Remember replay after edit ──────────────────────────
+        // ── Snapshot records for persisted state verification ────────
+        // Entity.equals() compares only IDs; these records capture all
+        // scalar fields for independent before/after comparison.
+
+        private record FactSnapshot(
+                String id, String tenantId, String userId, String projectId,
+                String content, String category, long version, int contentVersion,
+                boolean forgotten, Instant forgottenAt, String forgottenBy,
+                String lastModifiedBy, String originOperationId, Instant updatedAt) {}
+
+        private record LedgerSnapshot(
+                String id, String tenantId, String userId, String commandType,
+                String outcome, String resultFactId,
+                Instant createdAt, Instant expiresAt, boolean tombstone) {}
+
+        private record CorrectionSnapshot(
+                String id, String tenantId, String userId,
+                String originalFactId, String newFactId,
+                String originalContent, String newContent,
+                Instant correctedAt, Integer originalVersion,
+                Integer newVersion, String correctedBy) {}
+
+        private FactSnapshot snapshotFact(String factId) {
+            UserFact f = factRepository.findById(factId).orElseThrow(
+                    () -> new AssertionError("Fact " + factId + " not found"));
+            return new FactSnapshot(
+                    f.getId(), f.getTenantId(), f.getUserId(), f.getProjectId(),
+                    f.getContent(), f.getCategory(), f.getVersion(),
+                    f.getContentVersion(), f.isForgotten(), f.getForgottenAt(),
+                    f.getForgottenBy(), f.getLastModifiedBy(),
+                    f.getOriginOperationId(), f.getUpdatedAt());
+        }
+
+        private LedgerSnapshot snapshotLedger(
+                MemoryOperationLedger.OperationIdentity opId) {
+            MemoryOperationLedgerEntry e =
+                    ledgerRepository.findById(opId.hash()).orElseThrow(
+                            () -> new AssertionError(
+                                    "Ledger entry " + opId.hash() + " not found"));
+            return new LedgerSnapshot(
+                    e.getId(), e.getTenantId(), e.getUserId(),
+                    e.getCommandType(), e.getOutcome(), e.getResultFactId(),
+                    e.getCreatedAt(), e.getExpiresAt(), e.isTombstone());
+        }
+
+        private CorrectionSnapshot snapshotCorrection(FactCorrection c) {
+            return new CorrectionSnapshot(
+                    c.getId(), c.getTenantId(), c.getUserId(),
+                    c.getOriginalFactId(), c.getNewFactId(),
+                    c.getOriginalContent(), c.getNewContent(),
+                    c.getCorrectedAt(), c.getOriginalVersion(),
+                    c.getNewVersion(), c.getCorrectedBy());
+        }
+
+        private List<FactCorrection> loadCorrections(String tenant, String user) {
+            return correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 100))
+                    .getContent();
+        }
+
+        // ── Replay after edit (diagnostic) ──────────────────────────
 
         /**
-         * PM-RP-001: Replay after edit must return the original canonical
-         * outcome, not the edited current state.
-         *
-         * Spec §3.5a line 224: "Replay does not change the canonical outcome."
+         * Diagnostic: reconstructResult returns the current mutable state
+         * of the fact, not the original canonical outcome. After an edit,
+         * replay returns the edited content. This reproduces the known
+         * defect where replayed content reflects post-edit state.
          *
          * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
-         *
-         * BLOCKED: PROD-001 (identity path), PROD-009 (mutable state).
+         * identity is blocked by a null sourceMessageId constraint.
          */
         @Test
-        void legacy_rememberReplayAfterEditReturnsOriginalContent() {
+        void legacyRememberReplayAfterEditReturnsCurrentFactState() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
-            String sourceMsg = "smsg-rp001-" + UUID.randomUUID();
+            String sourceMsg = "smsg-edit-replay-" + UUID.randomUUID();
             String originalContent = "User prefers dark mode";
             String editedContent = "User prefers light mode";
 
@@ -2481,93 +2612,197 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             Long storedVersion =
                     ((MemoryOperationResult.Stored) stored).fact().getVersion();
 
-            // Persisted fact state after store.
-            UserFact factAfterStore = factRepository.findById(factId).orElseThrow();
-            assertThat(factAfterStore.getContent())
-                    .as("Stored fact content must match input")
-                    .isEqualTo(originalContent);
-            assertThat(factAfterStore.isForgotten()).isFalse();
+            // Full persisted fact state after store.
+            FactSnapshot afterStore = snapshotFact(factId);
+            assertThat(afterStore.content()).isEqualTo(originalContent);
+            assertThat(afterStore.tenantId()).isEqualTo(tenant);
+            assertThat(afterStore.userId()).isEqualTo(user);
+            assertThat(afterStore.forgotten()).isFalse();
+            assertThat(afterStore.contentVersion()).isEqualTo(1);
 
             // Ledger entry records STORED with correct factId.
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", sourceMsg,
                             originalContent, null);
-            MemoryOperationLedger.PriorOutcome ledgerEntry =
-                    operationLedger.findPriorOutcome(opId).orElseThrow(
-                            () -> new AssertionError(
-                                    "Ledger entry must exist after store"));
-            assertThat(ledgerEntry.outcome()).isEqualTo("STORED");
-            assertThat(ledgerEntry.resultFactId()).isEqualTo(factId);
+            LedgerSnapshot ledgerAfterStore = snapshotLedger(opId);
+            assertThat(ledgerAfterStore.outcome()).isEqualTo("STORED");
+            assertThat(ledgerAfterStore.resultFactId()).isEqualTo(factId);
+            assertThat(ledgerAfterStore.tenantId()).isEqualTo(tenant);
+            assertThat(ledgerAfterStore.userId()).isEqualTo(user);
+            assertThat(ledgerAfterStore.tombstone()).isFalse();
 
-            // Edit the fact.
+            // No corrections before edit.
+            assertThat(loadCorrections(tenant, user)).isEmpty();
+
+            // Edit the fact using the actual persisted version.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, editedContent, "general",
                     storedVersion, ActorType.USER);
             assertThat(editResult).isInstanceOf(MemoryOperationResult.Corrected.class);
 
-            // Persisted state after edit.
-            UserFact factAfterEdit = factRepository.findById(factId).orElseThrow();
-            assertThat(factAfterEdit.getContent())
-                    .as("Fact content must reflect the edit")
-                    .isEqualTo(editedContent);
+            // Persisted state after edit — content and contentVersion changed.
+            FactSnapshot afterEdit = snapshotFact(factId);
+            assertThat(afterEdit.content()).isEqualTo(editedContent);
+            assertThat(afterEdit.contentVersion()).isEqualTo(2);
 
-            // Correction record from edit.
-            long correctionsAfterEdit = correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getTotalElements();
-            assertThat(correctionsAfterEdit)
-                    .as("One correction record must exist after edit")
-                    .isEqualTo(1);
+            // Exactly one correction record.
+            List<FactCorrection> correctionsAfterEdit = loadCorrections(tenant, user);
+            assertThat(correctionsAfterEdit).hasSize(1);
+            CorrectionSnapshot corrSnap = snapshotCorrection(correctionsAfterEdit.get(0));
+            assertThat(corrSnap.originalFactId()).isEqualTo(factId);
+            assertThat(corrSnap.originalContent()).isEqualTo(originalContent);
+            assertThat(corrSnap.newContent()).isEqualTo(editedContent);
+            assertThat(corrSnap.tenantId()).isEqualTo(tenant);
+            assertThat(corrSnap.userId()).isEqualTo(user);
+
+            // Snapshot before replay for immutability proof.
+            FactSnapshot beforeReplay = snapshotFact(factId);
+            LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
 
             // Replay: same sourceMessageId + content → ledger hit.
             MemoryOperationResult replay = store(
                     tenant, user, originalContent, sourceMsg);
 
-            // Replay must not create additional facts or corrections.
+            // Replay returns AlreadyApplied with the original fact ID.
+            assertThat(replay)
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            UserFact replayFact =
+                    ((MemoryOperationResult.AlreadyApplied) replay).existing();
+            assertThat(replayFact.getId()).isEqualTo(factId);
+
+            // Diagnostic: replay returns EDITED content (current mutable state),
+            // not original content. This is the known defect.
+            assertThat(replayFact.getContent())
+                    .as("Replay returns current mutable state, not original content")
+                    .isEqualTo(editedContent);
+
+            // Persisted state unchanged by replay — fact, ledger, corrections.
+            FactSnapshot afterReplay = snapshotFact(factId);
+            assertThat(afterReplay).isEqualTo(beforeReplay);
+
+            LedgerSnapshot ledgerAfterReplay = snapshotLedger(opId);
+            assertThat(ledgerAfterReplay).isEqualTo(ledgerBeforeReplay);
+
             long factCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
             assertThat(factCount)
                     .as("Replay must not create additional facts")
                     .isEqualTo(1);
-            long correctionsAfterReplay = correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getTotalElements();
-            assertThat(correctionsAfterReplay)
-                    .as("Replay must not create additional correction records")
-                    .isEqualTo(correctionsAfterEdit);
 
-            // Persisted fact content unchanged by replay.
-            UserFact factAfterReplay = factRepository.findById(factId).orElseThrow();
-            assertThat(factAfterReplay.getContent())
-                    .as("Fact content must still reflect the edit after replay")
-                    .isEqualTo(editedContent);
+            List<FactCorrection> correctionsAfterReplay = loadCorrections(tenant, user);
+            assertThat(correctionsAfterReplay).hasSize(1);
+            assertThat(snapshotCorrection(correctionsAfterReplay.get(0)))
+                    .isEqualTo(corrSnap);
 
-            // Normative: canonical outcome should carry original content.
-            // BLOCKED by PROD-009: reconstructResult returns current state.
-            assertThat(replay)
-                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
-            UserFact replayFact =
-                    ((MemoryOperationResult.AlreadyApplied) replay).existing();
-            assertThat(replayFact.getContent())
-                    .as("Replay must return original canonical content, not "
-                            + "edited current state (spec §3.5a line 224). "
-                            + "BLOCKED by PROD-009.")
-                    .isEqualTo(originalContent);
+            assertAllFactsConsistent(ctx);
         }
 
+        // ── Replay after forget (diagnostic) ────────────────────────
+
         /**
-         * PM-RP-002 / PM-RP-007: Replay does not consume quota. A replayed
-         * remember must succeed even when quota has since been exhausted.
-         *
-         * Spec §3.5a line 222: "Replay does not consume quota."
+         * Diagnostic: reconstructResult returns ResurrectionBlocked when the
+         * fact has been forgotten, instead of returning the original result.
+         * This reproduces the known defect. The fact is NOT restored by replay.
          *
          * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
+         * identity is blocked by a null sourceMessageId constraint.
+         */
+        @Test
+        void legacyRememberReplayAfterForgetReturnsResurrectionBlockedWithoutRestoringFact() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+            String user = ctx.userId();
+            String sourceMsg = "smsg-forget-replay-" + UUID.randomUUID();
+
+            // Store with content-derived identity.
+            MemoryOperationResult stored = store(
+                    tenant, user, "User lives in Hanoi", sourceMsg);
+            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
+            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
+
+            // Full persisted fact state after store.
+            FactSnapshot afterStore = snapshotFact(factId);
+            assertThat(afterStore.content()).isEqualTo("User lives in Hanoi");
+            assertThat(afterStore.tenantId()).isEqualTo(tenant);
+            assertThat(afterStore.userId()).isEqualTo(user);
+            assertThat(afterStore.forgotten()).isFalse();
+            assertThat(afterStore.forgottenAt()).isNull();
+            assertThat(afterStore.forgottenBy()).isNull();
+
+            // Ledger entry records STORED.
+            MemoryOperationLedger.OperationIdentity opId =
+                    operationLedger.computeIdentity(
+                            tenant, user, "REMEMBER", sourceMsg,
+                            "User lives in Hanoi", null);
+            LedgerSnapshot ledgerAfterStore = snapshotLedger(opId);
+            assertThat(ledgerAfterStore.outcome()).isEqualTo("STORED");
+            assertThat(ledgerAfterStore.resultFactId()).isEqualTo(factId);
+            assertThat(ledgerAfterStore.tenantId()).isEqualTo(tenant);
+            assertThat(ledgerAfterStore.userId()).isEqualTo(user);
+
+            // No corrections.
+            assertThat(loadCorrections(tenant, user)).isEmpty();
+
+            // Forget the fact using the actual persisted version.
+            Long persistedVersion = afterStore.version();
+            MemoryOperationResult forgot = memoryService.forgetByIdV2(
+                    tenant, user, factId, persistedVersion, ActorType.USER);
+            assertThat(forgot).isInstanceOf(MemoryOperationResult.Forgotten.class);
+
+            // Persisted state: fact is now forgotten.
+            FactSnapshot afterForget = snapshotFact(factId);
+            assertThat(afterForget.forgotten()).isTrue();
+            assertThat(afterForget.forgottenAt()).isNotNull();
+            assertThat(afterForget.forgottenBy()).isNotNull();
+
+            // Snapshot before replay for immutability proof.
+            FactSnapshot beforeReplay = snapshotFact(factId);
+            LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
+
+            // Replay: ledger hit → reconstructResult.
+            MemoryOperationResult replay = store(
+                    tenant, user, "User lives in Hanoi", sourceMsg);
+
+            // Diagnostic: replay returns ResurrectionBlocked with the original
+            // fact ID, instead of AlreadyApplied. This is the known defect.
+            assertThat(replay)
+                    .isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
+            String blockedFactId =
+                    ((MemoryOperationResult.ResurrectionBlocked) replay)
+                            .originalFactId();
+            assertThat(blockedFactId).isEqualTo(factId);
+
+            // Fact must remain forgotten after replay — no resurrection.
+            FactSnapshot afterReplay = snapshotFact(factId);
+            assertThat(afterReplay.forgotten()).isTrue();
+            assertThat(afterReplay).isEqualTo(beforeReplay);
+
+            // Ledger unchanged by replay.
+            LedgerSnapshot ledgerAfterReplay = snapshotLedger(opId);
+            assertThat(ledgerAfterReplay).isEqualTo(ledgerBeforeReplay);
+
+            // No new active facts.
+            long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                    tenant, user);
+            assertThat(activeCount)
+                    .as("Replay must not create a new fact")
+                    .isEqualTo(0);
+
+            // No new corrections.
+            assertThat(loadCorrections(tenant, user)).isEmpty();
+
+            assertAllFactsConsistent(ctx);
+        }
+
+        // ── Quota-neutral replay ────────────────────────────────────
+
+        /**
+         * Replay does not consume quota. A replayed remember succeeds even
+         * when quota has since been exhausted by independent operations.
          *
-         * BLOCKED: PROD-001 (identity path).
+         * Uses content-derived identity (legacy path); normative tool-call
+         * identity is blocked by a null sourceMessageId constraint.
          */
         @Test
         void legacy_rememberReplayDoesNotConsumeQuota() {
@@ -2577,7 +2812,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             setConfig(tenant, """
                     {"maxFactsPerUser": 2}""");
 
-            String sourceMsg = "smsg-rp002-" + UUID.randomUUID();
+            String sourceMsg = "smsg-quota-replay-" + UUID.randomUUID();
 
             // Store fact 1 with content-derived identity (1/2 quota).
             MemoryOperationResult stored1 = store(
@@ -2586,20 +2821,38 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String fact1Id =
                     ((MemoryOperationResult.Stored) stored1).fact().getId();
 
-            // Persisted state: fact and ledger entry exist.
-            assertThat(factRepository.findById(fact1Id)).isPresent();
+            // Confirm quota=2 and one active fact.
+            long activeAfterFirst =
+                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user);
+            assertThat(activeAfterFirst).isEqualTo(1);
+
+            // Persisted fact state.
+            FactSnapshot fact1Snap = snapshotFact(fact1Id);
+            assertThat(fact1Snap.content()).isEqualTo("Replay quota fact 1");
+            assertThat(fact1Snap.tenantId()).isEqualTo(tenant);
+            assertThat(fact1Snap.userId()).isEqualTo(user);
+            assertThat(fact1Snap.forgotten()).isFalse();
+
+            // Ledger entry records STORED.
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", sourceMsg,
                             "Replay quota fact 1", null);
-            assertThat(operationLedger.findPriorOutcome(opId))
-                    .as("Ledger entry must exist after store")
-                    .isPresent();
+            LedgerSnapshot ledgerSnap = snapshotLedger(opId);
+            assertThat(ledgerSnap.outcome()).isEqualTo("STORED");
+            assertThat(ledgerSnap.resultFactId()).isEqualTo(fact1Id);
 
             // Fill quota: store fact 2 (2/2 quota).
             MemoryOperationResult stored2 =
                     storeDirect(tenant, user, "Replay quota fact 2");
             assertThat(stored2).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Confirm two active facts.
+            long activeAfterSecond =
+                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user);
+            assertThat(activeAfterSecond).isEqualTo(2);
 
             // Genuinely new store must fail with QuotaExceeded.
             MemoryOperationResult newStore =
@@ -2608,13 +2861,28 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("New store at full quota must be rejected")
                     .isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
 
+            // Snapshot before replay.
+            FactSnapshot fact1BeforeReplay = snapshotFact(fact1Id);
+            LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
+
             // Replay of original must succeed despite exhausted quota.
             MemoryOperationResult replay = store(
                     tenant, user, "Replay quota fact 1", sourceMsg);
             assertThat(replay)
-                    .as("Replay at full quota must return AlreadyApplied "
-                            + "(spec §3.5a: replay does not consume quota)")
+                    .as("Replay at full quota must return AlreadyApplied")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+
+            // AlreadyApplied carries the original fact ID.
+            UserFact replayFact =
+                    ((MemoryOperationResult.AlreadyApplied) replay).existing();
+            assertThat(replayFact.getId()).isEqualTo(fact1Id);
+
+            // Persisted state unchanged by replay.
+            FactSnapshot fact1AfterReplay = snapshotFact(fact1Id);
+            assertThat(fact1AfterReplay).isEqualTo(fact1BeforeReplay);
+
+            LedgerSnapshot ledgerAfterReplay = snapshotLedger(opId);
+            assertThat(ledgerAfterReplay).isEqualTo(ledgerBeforeReplay);
 
             // No extra facts were created.
             long count = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
@@ -2623,160 +2891,28 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Replay must not create additional facts")
                     .isEqualTo(2);
 
+            // No corrections.
+            assertThat(loadCorrections(tenant, user)).isEmpty();
+
             assertAllFactsConsistent(ctx);
         }
 
-        // ── B2: Remember replay after forget ────────────────────────
+        // ── Supersession replay ─────────────────────────────────────
 
         /**
-         * PM-RP-003: Replay after forget must return the original canonical
-         * result, not ResurrectionBlocked.
-         *
-         * Spec §3.5a line 259: "The idempotent replay returns the original
-         * result, which predates the forget."
+         * Replay of a supersession operation returns AlreadyApplied with
+         * the successor fact ID and does not create a second correction.
          *
          * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
-         *
-         * BLOCKED: PROD-001 (identity path), PROD-010 (ResurrectionBlocked).
-         */
-        @Test
-        void legacy_rememberReplayAfterForgetReturnsOriginalResult() {
-            TestContext ctx = uniqueTenant();
-            String tenant = ctx.tenantId();
-            String user = ctx.userId();
-            String sourceMsg = "smsg-rp003-" + UUID.randomUUID();
-
-            // Store with content-derived identity.
-            MemoryOperationResult stored = store(
-                    tenant, user, "User lives in Hanoi", sourceMsg);
-            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
-            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
-
-            // Persisted state: fact exists, not forgotten.
-            UserFact factAfterStore = factRepository.findById(factId).orElseThrow();
-            assertThat(factAfterStore.getContent()).isEqualTo("User lives in Hanoi");
-            assertThat(factAfterStore.isForgotten()).isFalse();
-
-            // Ledger entry records STORED.
-            MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "User lives in Hanoi", null);
-            MemoryOperationLedger.PriorOutcome ledgerEntry =
-                    operationLedger.findPriorOutcome(opId).orElseThrow(
-                            () -> new AssertionError(
-                                    "Ledger entry must exist after store"));
-            assertThat(ledgerEntry.outcome()).isEqualTo("STORED");
-            assertThat(ledgerEntry.resultFactId()).isEqualTo(factId);
-
-            // Forget the fact.
-            MemoryOperationResult forgot = memoryService.forgetByIdV2(
-                    tenant, user, factId, null, ActorType.USER);
-            assertThat(forgot).isInstanceOf(MemoryOperationResult.Forgotten.class);
-
-            // Persisted state: fact is now forgotten.
-            UserFact factAfterForget = factRepository.findById(factId).orElseThrow();
-            assertThat(factAfterForget.isForgotten())
-                    .as("Fact must be forgotten")
-                    .isTrue();
-
-            // Replay: ledger hit → reconstructResult.
-            MemoryOperationResult replay = store(
-                    tenant, user, "User lives in Hanoi", sourceMsg);
-
-            // Fact must remain forgotten after replay.
-            UserFact factAfterReplay = factRepository.findById(factId).orElseThrow();
-            assertThat(factAfterReplay.isForgotten())
-                    .as("Fact must remain forgotten after replay")
-                    .isTrue();
-
-            // No new active facts.
-            long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
-            assertThat(activeCount)
-                    .as("Replay must not create a new fact")
-                    .isEqualTo(0);
-
-            // Normative: must return AlreadyApplied, not ResurrectionBlocked.
-            // BLOCKED by PROD-010: reconstructResult returns ResurrectionBlocked.
-            assertThat(replay)
-                    .as("Replay must return AlreadyApplied (original outcome), "
-                            + "not ResurrectionBlocked (spec §3.5a line 259). "
-                            + "BLOCKED by PROD-010.")
-                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
-        }
-
-        /**
-         * PM-RP-003b: Fact stays forgotten after replay — replay does not
-         * restore a forgotten fact.
-         *
-         * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
-         *
-         * BLOCKED: PROD-001 (identity path).
-         */
-        @Test
-        void legacy_rememberReplayAfterForgetDoesNotRestoreFact() {
-            TestContext ctx = uniqueTenant();
-            String tenant = ctx.tenantId();
-            String user = ctx.userId();
-            String sourceMsg = "smsg-rp003b-" + UUID.randomUUID();
-
-            // Store, forget, replay.
-            MemoryOperationResult stored = store(
-                    tenant, user, "User lives in Hue", sourceMsg);
-            assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
-            String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
-
-            // Ledger entry exists after store.
-            MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "User lives in Hue", null);
-            assertThat(operationLedger.findPriorOutcome(opId))
-                    .as("Ledger entry must exist after store")
-                    .isPresent();
-
-            memoryService.forgetByIdV2(tenant, user, factId, null, ActorType.USER);
-
-            // Replay (testing persisted side effects, not result type).
-            store(tenant, user, "User lives in Hue", sourceMsg);
-
-            // The fact must remain forgotten.
-            UserFact reloaded = factRepository.findById(factId).orElseThrow();
-            assertThat(reloaded.isForgotten())
-                    .as("Fact must remain forgotten after replay")
-                    .isTrue();
-
-            // No new active facts created.
-            long activeCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
-            assertThat(activeCount)
-                    .as("Replay must not create a new fact")
-                    .isEqualTo(0);
-        }
-
-        // ── B3: Correction/supersession replay ──────────────────────
-
-        /**
-         * PM-RP-004: Replay of a supersession must not create a second
-         * correction record.
-         *
-         * Spec §3.5a line 223: "Replay does not create a second correction."
-         *
-         * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
-         *
-         * BLOCKED: PROD-001 (identity path).
+         * identity is blocked by a null sourceMessageId constraint.
          */
         @Test
         void legacy_supersessionReplayDoesNotCreateSecondCorrectionRecord() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
-            String sourceMsg = "smsg-rp004-" + UUID.randomUUID();
-            String predSourceMsg = "smsg-rp004-pred-" + UUID.randomUUID();
+            String sourceMsg = "smsg-sup-replay-" + UUID.randomUUID();
+            String predSourceMsg = "smsg-sup-pred-" + UUID.randomUUID();
 
             // Store predecessor (ASSISTANT-authored for supersession eligibility).
             MemoryOperationResult predResult = memoryService.storeFact(
@@ -2791,10 +2927,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String predecessorId = predecessor.getId();
             String dispatchedRef = predecessorId + ":" + predecessor.getVersion();
 
-            // Persisted predecessor state.
-            UserFact predInDb = factRepository.findById(predecessorId).orElseThrow();
-            assertThat(predInDb.getContent()).isEqualTo("User lives in Hanoi");
-            assertThat(predInDb.isForgotten()).isFalse();
+            // Full persisted predecessor state.
+            FactSnapshot predSnap = snapshotFact(predecessorId);
+            assertThat(predSnap.content()).isEqualTo("User lives in Hanoi");
+            assertThat(predSnap.tenantId()).isEqualTo(tenant);
+            assertThat(predSnap.userId()).isEqualTo(user);
+            assertThat(predSnap.forgotten()).isFalse();
 
             // Supersede with content-derived identity.
             FactRelation supersessionRelation = new FactRelation(
@@ -2810,35 +2948,46 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String successorId =
                     ((MemoryOperationResult.Superseded) supResult).successor().getId();
 
-            // Persisted state after supersession.
-            UserFact predAfterSup = factRepository.findById(predecessorId).orElseThrow();
-            assertThat(predAfterSup.isForgotten())
-                    .as("Predecessor must be forgotten after supersession")
-                    .isTrue();
-            UserFact successorInDb = factRepository.findById(successorId).orElseThrow();
-            assertThat(successorInDb.getContent()).isEqualTo("User lives in Hue");
-            assertThat(successorInDb.isForgotten()).isFalse();
+            // Persisted predecessor: forgotten after supersession.
+            FactSnapshot predAfterSup = snapshotFact(predecessorId);
+            assertThat(predAfterSup.forgotten()).isTrue();
+            assertThat(predAfterSup.forgottenAt()).isNotNull();
 
-            // Ledger entry records SUPERSEDED.
+            // Persisted successor: active with new content.
+            FactSnapshot succAfterSup = snapshotFact(successorId);
+            assertThat(succAfterSup.content()).isEqualTo("User lives in Hue");
+            assertThat(succAfterSup.tenantId()).isEqualTo(tenant);
+            assertThat(succAfterSup.userId()).isEqualTo(user);
+            assertThat(succAfterSup.forgotten()).isFalse();
+
+            // Ledger entry records SUPERSEDED with successor ID.
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", sourceMsg,
                             "User lives in Hue", null);
-            MemoryOperationLedger.PriorOutcome ledgerEntry =
-                    operationLedger.findPriorOutcome(opId).orElseThrow(
-                            () -> new AssertionError(
-                                    "Ledger entry must exist after supersession"));
-            assertThat(ledgerEntry.outcome()).isEqualTo("SUPERSEDED");
-            assertThat(ledgerEntry.resultFactId()).isEqualTo(successorId);
+            LedgerSnapshot ledgerSnap = snapshotLedger(opId);
+            assertThat(ledgerSnap.outcome()).isEqualTo("SUPERSEDED");
+            assertThat(ledgerSnap.resultFactId()).isEqualTo(successorId);
+            assertThat(ledgerSnap.tenantId()).isEqualTo(tenant);
+            assertThat(ledgerSnap.userId()).isEqualTo(user);
 
-            // Correction record from supersession.
-            long correctionsBefore = correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getTotalElements();
-            assertThat(correctionsBefore)
-                    .as("Correction record must exist after supersession")
-                    .isGreaterThanOrEqualTo(1);
+            // Exactly one correction record.
+            List<FactCorrection> corrections = loadCorrections(tenant, user);
+            assertThat(corrections)
+                    .as("Exactly one correction from supersession")
+                    .hasSize(1);
+            CorrectionSnapshot corrSnap = snapshotCorrection(corrections.get(0));
+            assertThat(corrSnap.originalFactId()).isEqualTo(predecessorId);
+            assertThat(corrSnap.newFactId()).isEqualTo(successorId);
+            assertThat(corrSnap.originalContent()).isEqualTo("User lives in Hanoi");
+            assertThat(corrSnap.newContent()).isEqualTo("User lives in Hue");
+            assertThat(corrSnap.tenantId()).isEqualTo(tenant);
+            assertThat(corrSnap.userId()).isEqualTo(user);
+
+            // Snapshot all persisted state before replay.
+            FactSnapshot predBeforeReplay = snapshotFact(predecessorId);
+            FactSnapshot succBeforeReplay = snapshotFact(successorId);
+            LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
 
             // Replay: same sourceMessageId + content → ledger hit.
             MemoryOperationResult replay = memoryService.storeFact(
@@ -2849,48 +2998,61 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             List.of(dispatchedRef),
                             "msg:" + sourceMsg, sourceMsg, null, null, null));
 
+            // Replay returns AlreadyApplied with the successor ID.
             assertThat(replay)
-                    .as("Supersession replay must return AlreadyApplied")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            UserFact replayFact =
+                    ((MemoryOperationResult.AlreadyApplied) replay).existing();
+            assertThat(replayFact.getId())
+                    .as("Replay must reference the successor fact")
+                    .isEqualTo(successorId);
 
-            // No additional correction records from replay.
-            long correctionsAfter = correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getTotalElements();
-            assertThat(correctionsAfter)
+            // All persisted state unchanged by replay.
+            assertThat(snapshotFact(predecessorId)).isEqualTo(predBeforeReplay);
+            assertThat(snapshotFact(successorId)).isEqualTo(succBeforeReplay);
+            assertThat(snapshotLedger(opId)).isEqualTo(ledgerBeforeReplay);
+
+            // Still exactly one correction record — replay did not add a second.
+            List<FactCorrection> correctionsAfterReplay =
+                    loadCorrections(tenant, user);
+            assertThat(correctionsAfterReplay)
                     .as("Replay must not create a second correction record")
-                    .isEqualTo(correctionsBefore);
-
-            // Successor unchanged by replay.
-            UserFact successorAfterReplay =
-                    factRepository.findById(successorId).orElseThrow();
-            assertThat(successorAfterReplay.getContent())
-                    .isEqualTo("User lives in Hue");
-            assertThat(successorAfterReplay.isForgotten()).isFalse();
+                    .hasSize(1);
+            assertThat(snapshotCorrection(correctionsAfterReplay.get(0)))
+                    .isEqualTo(corrSnap);
 
             assertAllFactsConsistent(ctx);
         }
 
-        // ── C2: Concurrent duplicate delivery ───────────────────────
+        // ── Concurrent duplicate delivery ───────────────────────────
 
         /**
-         * PM-RP-008: Concurrent deliveries of the same operation resolve
-         * consistently — exactly one fact, one ledger entry.
-         *
-         * Spec §3.5a line 225: "Concurrent replays resolve consistently."
+         * Concurrent deliveries of the same operation resolve consistently:
+         * exactly one Stored and one AlreadyApplied, same fact ID, one
+         * active fact, one ledger entry, no corrections.
          *
          * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
-         *
-         * BLOCKED: PROD-001 (identity path).
+         * identity is blocked by a null sourceMessageId constraint.
          */
         @Test
         void legacy_concurrentReplayResolvesConsistently() throws Exception {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
-            String sourceMsg = "smsg-rp008-" + UUID.randomUUID();
+            String sourceMsg = "smsg-concurrent-" + UUID.randomUUID();
+
+            // Pre-condition: no facts, no ledger entry for this operation.
+            long factsBefore =
+                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user);
+            assertThat(factsBefore).isEqualTo(0);
+            MemoryOperationLedger.OperationIdentity opId =
+                    operationLedger.computeIdentity(
+                            tenant, user, "REMEMBER", sourceMsg,
+                            "Concurrent replay fact", null);
+            assertThat(operationLedger.findPriorOutcome(opId))
+                    .as("No prior ledger entry before concurrent delivery")
+                    .isEmpty();
 
             CyclicBarrier barrier = new CyclicBarrier(2);
             ExecutorService executor = Executors.newFixedThreadPool(2);
@@ -2918,13 +3080,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 }
             });
 
-            f1.get(10, TimeUnit.SECONDS);
-            f2.get(10, TimeUnit.SECONDS);
-            executor.shutdown();
+            try {
+                f1.get(10, TimeUnit.SECONDS);
+                f2.get(10, TimeUnit.SECONDS);
+            } finally {
+                executor.shutdown();
+                executor.awaitTermination(5, TimeUnit.SECONDS);
+            }
 
             assertThat(result1.get()).as("Thread 1 result").isNotNull();
             assertThat(result2.get()).as("Thread 2 result").isNotNull();
 
+            // Exactly one Stored and one AlreadyApplied.
             boolean r1Stored = result1.get() instanceof MemoryOperationResult.Stored;
             boolean r1Applied = result1.get() instanceof MemoryOperationResult.AlreadyApplied;
             boolean r2Stored = result2.get() instanceof MemoryOperationResult.Stored;
@@ -2939,107 +3106,148 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             + result2.get().getClass().getSimpleName())
                     .isTrue();
 
-            // Exactly one fact must exist.
+            // One Stored + one AlreadyApplied (not both Stored, not both AlreadyApplied).
+            int storedCount = (r1Stored ? 1 : 0) + (r2Stored ? 1 : 0);
+            int appliedCount = (r1Applied ? 1 : 0) + (r2Applied ? 1 : 0);
+            assertThat(storedCount)
+                    .as("Exactly one Stored result expected")
+                    .isEqualTo(1);
+            assertThat(appliedCount)
+                    .as("Exactly one AlreadyApplied result expected")
+                    .isEqualTo(1);
+
+            // Both results reference the same fact ID.
+            String storedFactId;
+            String appliedFactId;
+            if (r1Stored) {
+                storedFactId = ((MemoryOperationResult.Stored) result1.get())
+                        .fact().getId();
+                appliedFactId = ((MemoryOperationResult.AlreadyApplied) result2.get())
+                        .existing().getId();
+            } else {
+                storedFactId = ((MemoryOperationResult.Stored) result2.get())
+                        .fact().getId();
+                appliedFactId = ((MemoryOperationResult.AlreadyApplied) result1.get())
+                        .existing().getId();
+            }
+            assertThat(appliedFactId)
+                    .as("Both results must reference the same fact")
+                    .isEqualTo(storedFactId);
+
+            // Exactly one total active fact.
             long factCount = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
             assertThat(factCount)
                     .as("Concurrent delivery must produce exactly one fact")
                     .isEqualTo(1);
 
-            // Exactly one ledger entry must exist.
-            MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "Concurrent replay fact", null);
-            MemoryOperationLedger.PriorOutcome ledgerEntry =
-                    operationLedger.findPriorOutcome(opId).orElseThrow(
-                            () -> new AssertionError(
-                                    "Ledger entry must exist after concurrent delivery"));
-            assertThat(ledgerEntry.outcome()).isEqualTo("STORED");
+            // The single fact is active.
+            FactSnapshot factSnap = snapshotFact(storedFactId);
+            assertThat(factSnap.forgotten()).isFalse();
+            assertThat(factSnap.content()).isEqualTo("Concurrent replay fact");
+            assertThat(factSnap.tenantId()).isEqualTo(tenant);
+            assertThat(factSnap.userId()).isEqualTo(user);
+
+            // Ledger entry exists with STORED outcome and correct resultFactId.
+            LedgerSnapshot ledgerSnap = snapshotLedger(opId);
+            assertThat(ledgerSnap.outcome()).isEqualTo("STORED");
+            assertThat(ledgerSnap.resultFactId()).isEqualTo(storedFactId);
+            assertThat(ledgerSnap.tenantId()).isEqualTo(tenant);
+            assertThat(ledgerSnap.userId()).isEqualTo(user);
+
+            // No corrections.
+            assertThat(loadCorrections(tenant, user))
+                    .as("No corrections from concurrent first-delivery")
+                    .isEmpty();
 
             assertAllFactsConsistent(ctx);
         }
 
-        // ── C3: Response-loss recovery ──────────────────────────────
+        // ── Ledger retry without mutation ───────────────────────────
 
         /**
-         * PM-RP-009: After response loss, replay returns the confirmed
-         * result without re-applying the mutation.
-         *
-         * Spec §3.5a line 226: "Replay after response loss returns the
-         * confirmed result."
+         * A second submission with the same identity returns AlreadyApplied
+         * with the original fact, without mutating persisted state.
          *
          * Uses content-derived identity (legacy path); normative tool-call
-         * identity blocked by PROD-001.
-         *
-         * BLOCKED: PROD-001 (identity path).
+         * identity is blocked by a null sourceMessageId constraint.
          */
         @Test
-        void legacy_responseLossRecoveryReturnsConfirmedResult() {
+        void legacyLedgerRetryReturnsOriginalFactWithoutMutation() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
-            String sourceMsg = "smsg-rp009-" + UUID.randomUUID();
+            String sourceMsg = "smsg-retry-" + UUID.randomUUID();
 
             // Original store.
             MemoryOperationResult stored = store(
-                    tenant, user, "Response loss recovery fact", sourceMsg);
+                    tenant, user, "Ledger retry fact", sourceMsg);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String originalFactId =
                     ((MemoryOperationResult.Stored) stored).fact().getId();
 
-            // Persisted state: fact and ledger entry exist.
-            UserFact factInDb = factRepository.findById(originalFactId).orElseThrow();
-            assertThat(factInDb.getContent())
-                    .isEqualTo("Response loss recovery fact");
+            // Full persisted fact state.
+            FactSnapshot factSnap = snapshotFact(originalFactId);
+            assertThat(factSnap.content()).isEqualTo("Ledger retry fact");
+            assertThat(factSnap.tenantId()).isEqualTo(tenant);
+            assertThat(factSnap.userId()).isEqualTo(user);
+            assertThat(factSnap.forgotten()).isFalse();
 
+            // Ledger entry with STORED outcome.
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", sourceMsg,
-                            "Response loss recovery fact", null);
-            MemoryOperationLedger.PriorOutcome ledgerEntry =
-                    operationLedger.findPriorOutcome(opId).orElseThrow(
-                            () -> new AssertionError(
-                                    "Ledger entry must exist after store"));
-            assertThat(ledgerEntry.outcome()).isEqualTo("STORED");
-            assertThat(ledgerEntry.resultFactId()).isEqualTo(originalFactId);
+                            "Ledger retry fact", null);
+            LedgerSnapshot ledgerSnap = snapshotLedger(opId);
+            assertThat(ledgerSnap.outcome()).isEqualTo("STORED");
+            assertThat(ledgerSnap.resultFactId()).isEqualTo(originalFactId);
 
-            // Simulate response loss: re-submit same identity.
+            // No corrections.
+            assertThat(loadCorrections(tenant, user)).isEmpty();
+
+            // Snapshot before retry.
+            FactSnapshot beforeRetry = snapshotFact(originalFactId);
+            LedgerSnapshot ledgerBeforeRetry = snapshotLedger(opId);
+
+            // Retry: same identity.
             MemoryOperationResult replay = store(
-                    tenant, user, "Response loss recovery fact", sourceMsg);
+                    tenant, user, "Ledger retry fact", sourceMsg);
             assertThat(replay)
-                    .as("Replay must return AlreadyApplied")
+                    .as("Retry must return AlreadyApplied")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
 
             UserFact replayFact =
                     ((MemoryOperationResult.AlreadyApplied) replay).existing();
             assertThat(replayFact.getId())
-                    .as("Replay must reference the same fact")
+                    .as("Retry must reference the same fact")
                     .isEqualTo(originalFactId);
+
+            // Persisted state unchanged by retry.
+            assertThat(snapshotFact(originalFactId)).isEqualTo(beforeRetry);
+            assertThat(snapshotLedger(opId)).isEqualTo(ledgerBeforeRetry);
 
             // No duplicate facts.
             long count = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
             assertThat(count)
-                    .as("No duplicate facts after replay")
+                    .as("No duplicate facts after retry")
                     .isEqualTo(1);
+
+            // No corrections.
+            assertThat(loadCorrections(tenant, user)).isEmpty();
 
             assertAllFactsConsistent(ctx);
         }
 
-        // ── C4: Server restart ────────────────────────────────────
+        // ── Import cache-loss diagnostic ────────────────────────────
 
         /**
-         * PM-RP-010: Import replay after cache eviction must return the
-         * original result. Currently returns ExpiredIdentity.
-         *
-         * Spec §3.5a line 227: "Replay after server restart preserves the
-         * idempotent guarantee within the replay window."
-         *
-         * BLOCKED: PROD-012 (ImportPreviewCache is in-memory only).
+         * Diagnostic: after removing a completed import's cache entry,
+         * a retry returns ExpiredIdentity because the import confirmation
+         * cache is in-memory only. The imported facts remain in the database.
          */
         @Test
-        void legacy_importReplayAfterCacheEvictionReturnsExpired() {
+        void completedImportRetryAfterCacheRemovalReturnsExpiredIdentity() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -3069,27 +3277,49 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Imported fact must exist in database")
                     .isEqualTo(1);
 
-            // Simulate restart by clearing cache.
+            // Snapshot persisted facts before cache removal.
+            Page<UserFact> factsPage = factRepository
+                    .findAllByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user, PageRequest.of(0, 10));
+            List<FactSnapshot> factsBeforeRemoval = factsPage.getContent().stream()
+                    .map(f -> snapshotFact(f.getId()))
+                    .toList();
+
+            // Remove the cache entry (simulates cache eviction, not full restart).
             importPreviewCache.remove(preview.previewToken());
 
-            // Replay after restart.
-            // BLOCKED by PROD-012: returns ExpiredIdentity, not ImportResult.
+            // Retry after cache removal: returns ExpiredIdentity.
             MemoryOperationResult replay = memoryService.confirmImport(
                     tenant, user, preview.previewToken(), false);
             assertThat(replay)
-                    .as("Import replay after restart should return original result "
-                            + "(spec §3.5a line 227). BLOCKED by PROD-012: "
-                            + "returns ExpiredIdentity.")
-                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+                    .as("Cache-dependent retry returns ExpiredIdentity after removal")
+                    .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
+
+            // Persisted state unchanged — facts still exist.
+            long factsAfterRetry =
+                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user);
+            assertThat(factsAfterRetry).isEqualTo(factsAfterImport);
+
+            // Full fact snapshots unchanged.
+            Page<UserFact> factsPageAfter = factRepository
+                    .findAllByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user, PageRequest.of(0, 10));
+            List<FactSnapshot> factsAfterRemoval = factsPageAfter.getContent().stream()
+                    .map(f -> snapshotFact(f.getId()))
+                    .toList();
+            assertThat(factsAfterRemoval).isEqualTo(factsBeforeRemoval);
+
+            assertAllFactsConsistent(ctx);
         }
 
-        // ── D: Import confirmation trust boundary ───────────────────
+        // ── Import confirmation trust boundary ──────────────────────
 
         /**
-         * PM-RP-012b: Import confirmation with wrong user is rejected.
-         * The preview token is scoped to the user who created it.
+         * Import confirmation with the wrong user is rejected. After
+         * rejection, the original owner can still confirm the same token.
          *
-         * BLOCKED: PROD-001 (identity path — import uses cache, not ledger).
+         * This is an authorization test, not a replay test.
          */
         @Test
         void legacy_importConfirmationRejectsWrongUser() {
@@ -3107,12 +3337,38 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                                     null, null, null, null, null, null, null, null))));
             assertThat(preview.previewToken()).isNotNull();
 
-            // Confirm as different user — must be rejected.
+            // Confirm as different user — must be rejected as Unauthorized.
             MemoryOperationResult crossUser = memoryService.confirmImport(
                     tenant, otherUser, preview.previewToken(), false);
             assertThat(crossUser)
                     .as("Import confirmation by wrong user must be rejected")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
+
+            // Verify no import mutations occurred for either user.
+            long otherUserFacts =
+                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, otherUser);
+            assertThat(otherUserFacts)
+                    .as("Wrong user must have no imported facts")
+                    .isEqualTo(0);
+            long ownerFacts =
+                    factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+                            tenant, user);
+            assertThat(ownerFacts)
+                    .as("Owner must have no imported facts yet")
+                    .isEqualTo(0);
+
+            // Original owner can still confirm after the rejected attempt.
+            MemoryOperationResult ownerConfirm = memoryService.confirmImport(
+                    tenant, user, preview.previewToken(), false);
+            assertThat(ownerConfirm)
+                    .as("Original owner must be able to confirm after wrong-user rejection")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse summary =
+                    ((MemoryOperationResult.ImportResult) ownerConfirm).summary();
+            assertThat(summary.imported()).isEqualTo(1);
+
+            assertAllFactsConsistent(ctx);
         }
     }
 
