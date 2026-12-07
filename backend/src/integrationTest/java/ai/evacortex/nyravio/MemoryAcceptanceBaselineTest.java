@@ -376,6 +376,42 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 f.getOriginOperationId(), f.getUpdatedAt());
     }
 
+    private record CorrectionSnapshot(
+            String id, String tenantId, String userId,
+            String originalFactId, String newFactId,
+            String originalContent, String newContent,
+            Instant correctedAt, Integer originalVersion,
+            Integer newVersion, String correctedBy) {}
+
+    private CorrectionSnapshot snapshotCorrection(FactCorrection c) {
+        return new CorrectionSnapshot(
+                c.getId(), c.getTenantId(), c.getUserId(),
+                c.getOriginalFactId(), c.getNewFactId(),
+                c.getOriginalContent(), c.getNewContent(),
+                c.getCorrectedAt(), c.getOriginalVersion(),
+                c.getNewVersion(), c.getCorrectedBy());
+    }
+
+    /**
+     * Loads all persisted FactCorrection entities for the given owner and
+     * returns them as immutable scalar snapshots sorted deterministically
+     * by ID. No pagination — full set without truncation.
+     */
+    private List<CorrectionSnapshot> snapshotAllCorrections(
+            String tenantId, String userId) {
+        return entityManager
+                .createQuery("SELECT c FROM FactCorrection c"
+                        + " WHERE c.tenantId = :tenant AND c.userId = :user"
+                        + " ORDER BY c.id",
+                        FactCorrection.class)
+                .setParameter("tenant", tenantId)
+                .setParameter("user", userId)
+                .getResultList()
+                .stream()
+                .map(this::snapshotCorrection)
+                .toList();
+    }
+
     /**
      * Loads all persisted UserFact entities for the given owner, including
      * forgotten records, and returns them as immutable scalar snapshots
@@ -1594,6 +1630,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Manual forget must remain allowed").isTrue();
             assertThat(operationPolicy.checkExport(tenant).allowed())
                     .as("Export must remain allowed").isTrue();
+            assertThat(operationPolicy.checkListView(tenant).allowed())
+                    .as("List view must remain allowed").isTrue();
+            assertThat(operationPolicy.checkImport(tenant).allowed())
+                    .as("Import must remain allowed").isTrue();
 
             // Normative RED: recall with OFF conversation must be ALLOWED
             // (spec: extraction OFF row, recall=Y). Production incorrectly denies.
@@ -2548,9 +2588,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // ── Pre-revocation positive controls ──
 
-            // Recall project fact in project context.
+            // Recall project fact in project context using edited content query.
             List<UserFact> recallBefore = memoryService.retrieveForContext(
-                    tenant, memberId, project.getId(), "project preference", 10);
+                    tenant, memberId, project.getId(),
+                    "Member project preference", 10);
             assertThat(recallBefore)
                     .as("Project fact must be recallable before revocation")
                     .anyMatch(f -> f.getId().equals(projFactId));
@@ -2580,21 +2621,31 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isNotEmpty()
                     .anyMatch(c -> c.getId().equals(projCorrection.getId()));
 
-            // Obtain import preview while member still has access.
+            // A1: Project-scoped import preview while member has access.
+            MemoryImportEntry projImportEntry = new MemoryImportEntry(
+                    null, "Import into project", "general", null,
+                    project.getId(), null, null, null,
+                    null, null, null, null, null, null, null, null);
+            assertThat(projImportEntry.projectId())
+                    .as("Import entry must reference the real projectId")
+                    .isEqualTo(project.getId());
             ImportPreviewResponse importPreview = memoryService.previewImport(
                     tenant, memberId,
-                    new MemoryImportRequest(2, tenant, List.of(
-                            new MemoryImportEntry(null, "Import into project",
-                                    "general", null, null, null, null, null,
-                                    null, null, null, null, null, null,
-                                    null, null))));
+                    new MemoryImportRequest(2, tenant, List.of(projImportEntry)));
             String previewToken = importPreview.previewToken();
-            assertThat(previewToken).isNotNull();
+            assertThat(previewToken).as("Preview token must be issued").isNotNull();
+            assertThat(importPreview.willImport())
+                    .as("Project import must be allowed before revocation")
+                    .isEqualTo(1);
 
-            // Snapshot after edits, before revocation.
+            // A3: Snapshot all facts and corrections before revocation.
             long projVersion2 = factRepository.findById(projFactId)
                     .orElseThrow().getVersion();
-            List<FactSnapshot> snapshotBefore = snapshotAllFacts(tenant, memberId);
+            long globalVersionBefore = factRepository.findById(globalFactId)
+                    .orElseThrow().getVersion();
+            List<FactSnapshot> factsBefore = snapshotAllFacts(tenant, memberId);
+            List<CorrectionSnapshot> corrsBefore =
+                    snapshotAllCorrections(tenant, memberId);
 
             // ── Revoke membership ──
             projectService.removeMember(
@@ -2607,14 +2658,22 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // ── Post-revocation: read restrictions ──
 
-            // Recall excludes project fact, includes global.
-            List<UserFact> recallAfter = memoryService.retrieveForContext(
-                    tenant, memberId, null, "preference", 10);
-            assertThat(recallAfter)
-                    .as("Recall must exclude revoked project fact")
+            // A2: Recall with the same project context excludes project fact.
+            List<UserFact> recallAfterProj = memoryService.retrieveForContext(
+                    tenant, memberId, project.getId(),
+                    "Member project preference", 10);
+            assertThat(recallAfterProj)
+                    .as("Recall in revoked project must not contain project fact ID")
                     .noneMatch(f -> f.getId().equals(projFactId));
-            assertThat(recallAfter)
-                    .as("Recall must still include global fact")
+            assertThat(recallAfterProj)
+                    .as("Recall in revoked project must not leak project fact content")
+                    .noneMatch(f -> f.getContent().contains("project preference"));
+
+            // A2: Global recall remains accessible via null project context.
+            List<UserFact> recallGlobal = memoryService.retrieveForContext(
+                    tenant, memberId, null, "Member global preference", 10);
+            assertThat(recallGlobal)
+                    .as("Global fact must remain accessible after project revocation")
                     .anyMatch(f -> f.getId().equals(globalFactId));
 
             // Listing excludes project fact.
@@ -2637,12 +2696,19 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(stats.totalFacts())
                     .as("Stats must exclude revoked project facts").isEqualTo(1);
 
-            // Correction history excludes project fact corrections.
-            List<FactCorrection> correctionsAfter =
+            // Correction history for project fact excluded.
+            List<FactCorrection> correctionsForProjFact =
                     memoryService.listCorrectionsForFact(tenant, memberId, projFactId);
-            assertThat(correctionsAfter)
+            assertThat(correctionsForProjFact)
                     .as("Correction history for revoked project fact must be empty")
                     .isEmpty();
+
+            // General corrections list must not contain project correction.
+            Page<FactCorrection> allCorrections = memoryService.listCorrections(
+                    tenant, memberId, PageRequest.of(0, 100));
+            assertThat(allCorrections.getContent())
+                    .as("General corrections must exclude revoked project corrections")
+                    .noneMatch(c -> c.getOriginalFactId().equals(projFactId));
 
             // ── Post-revocation: mutation restrictions ──
 
@@ -2654,9 +2720,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Edit of project fact must be denied after revocation")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
-            // Scope change global → revoked project denied.
+            // Scope change global → revoked project denied (actual persisted version).
             MemoryOperationResult scopeToProject = memoryService.changeScopeV2(
-                    tenant, memberId, globalFactId, project.getId(), null);
+                    tenant, memberId, globalFactId, project.getId(),
+                    globalVersionBefore);
             assertThat(scopeToProject)
                     .as("Scope change to revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -2676,25 +2743,39 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Auto-forget in revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
-            // Import confirmation after revocation — should not create project facts.
+            // A1: Import confirmation after revocation — project denied.
             MemoryOperationResult importResult = memoryService.confirmImport(
                     tenant, memberId, previewToken, false);
-            // Import may succeed but no project-scoped facts should be created.
-            // The preview was for global import, so we verify no project-scoped
-            // facts were added to the revoked project.
-            List<FactSnapshot> snapshotAfterImport = snapshotAllFacts(tenant, memberId);
-            assertThat(snapshotAfterImport.stream()
-                    .filter(s -> project.getId().equals(s.projectId()) && !s.forgotten())
-                    .count())
-                    .as("No new project-scoped facts after revoked import")
-                    .isEqualTo(1L); // only the pre-existing edited project fact
+            assertThat(importResult)
+                    .as("Import confirmation must return ImportResult")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
+            MemoryImportResponse importSummary =
+                    ((MemoryOperationResult.ImportResult) importResult).summary();
+            assertThat(importSummary.totalInFile())
+                    .as("Import total must be 1").isEqualTo(1);
+            assertThat(importSummary.imported())
+                    .as("No facts imported after revocation").isEqualTo(0);
+            assertThat(importSummary.skipped())
+                    .as("One fact skipped").isEqualTo(1);
+            assertThat(importSummary.skippedProjectDenied())
+                    .as("Skipped due to project access denial").isEqualTo(1);
+            assertThat(importSummary.skippedDuplicate())
+                    .as("No duplicate skips").isEqualTo(0);
+            assertThat(importSummary.skippedResurrection())
+                    .as("No resurrection skips").isEqualTo(0);
+            assertThat(importSummary.skippedQuotaExceeded())
+                    .as("No quota skips").isEqualTo(0);
+            assertThat(importSummary.skippedValidation())
+                    .as("No validation skips").isEqualTo(0);
 
-            // ── Persisted state: project fact immutable after denied ops ──
-            FactSnapshot projAfter = snapshotFact(projFactId);
-            FactSnapshot projBefore = snapshotBefore.stream()
-                    .filter(s -> s.id().equals(projFactId)).findFirst().orElseThrow();
-            assertThat(projAfter).as("Project fact immutable after denied operations")
-                    .isEqualTo(projBefore);
+            // A3: Full persisted state unchanged after all denied operations.
+            assertThat(snapshotAllFacts(tenant, memberId))
+                    .as("All facts (including forgotten) must be unchanged "
+                            + "after denied operations")
+                    .isEqualTo(factsBefore);
+            assertThat(snapshotAllCorrections(tenant, memberId))
+                    .as("All corrections must be unchanged after denied operations")
+                    .isEqualTo(corrsBefore);
 
             // ── Positive control: global fact edit succeeds ──
             long globalVersion = factRepository.findById(globalFactId)
@@ -2707,6 +2788,39 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
             assertThat(((MemoryOperationResult.Corrected) globalEdit).updated().getContent())
                     .isEqualTo("Global updated after revocation");
+
+            // A3: Verify persisted state after allowed global edit.
+            UserFact globalPersisted = factRepository.findById(globalFactId)
+                    .orElseThrow();
+            assertThat(globalPersisted.getContent())
+                    .as("Global fact content must reflect edit")
+                    .isEqualTo("Global updated after revocation");
+            assertThat(globalPersisted.getContentVersion())
+                    .as("Global fact contentVersion must increment")
+                    .isEqualTo(factsBefore.stream()
+                            .filter(s -> s.id().equals(globalFactId))
+                            .findFirst().orElseThrow().contentVersion() + 1);
+
+            // Project fact must remain unchanged after global edit.
+            UserFact projPersisted = factRepository.findById(projFactId).orElseThrow();
+            FactSnapshot projBeforeSnap = factsBefore.stream()
+                    .filter(s -> s.id().equals(projFactId))
+                    .findFirst().orElseThrow();
+            assertThat(snapshotFact(projFactId))
+                    .as("Project fact must be unchanged after global edit")
+                    .isEqualTo(projBeforeSnap);
+
+            // Only one new correction (from global edit), no unrelated corrections.
+            List<CorrectionSnapshot> corrsAfterEdit =
+                    snapshotAllCorrections(tenant, memberId);
+            assertThat(corrsAfterEdit).hasSize(corrsBefore.size() + 1);
+            assertThat(corrsAfterEdit).containsAll(corrsBefore);
+            CorrectionSnapshot newCorr = corrsAfterEdit.stream()
+                    .filter(c -> !corrsBefore.contains(c))
+                    .findFirst().orElseThrow();
+            assertThat(newCorr.originalFactId())
+                    .as("New correction must be for global fact")
+                    .isEqualTo(globalFactId);
         }
 
         /**
@@ -2753,15 +2867,32 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String ownerProjFactId =
                     ((MemoryOperationResult.Stored) otherStored).fact().getId();
 
+            // Preconditions: both target facts are distinct, active, owned by member,
+            // in the correct project scope.
+            assertThat(projFactId1).isNotEqualTo(projFactId2);
+            UserFact target1 = factRepository.findById(projFactId1).orElseThrow();
+            assertThat(target1.getUserId()).isEqualTo(memberId);
+            assertThat(target1.getProjectId()).isEqualTo(project.getId());
+            assertThat(target1.isForgotten()).isFalse();
+            UserFact target2 = factRepository.findById(projFactId2).orElseThrow();
+            assertThat(target2.getUserId()).isEqualTo(memberId);
+            assertThat(target2.getProjectId()).isEqualTo(project.getId());
+            assertThat(target2.isForgotten()).isFalse();
+
             // Confirm membership and access.
             assertThat(memberRepository.existsByProjectIdAndUserId(
                     project.getId(), memberId)).isTrue();
             assertThat(projectAccessPolicy.canAccess(tenant, memberId, project.getId()))
                     .isTrue();
 
+            // Full persisted snapshots before operation.
             List<FactSnapshot> memberBefore = snapshotAllFacts(tenant, memberId);
             assertThat(memberBefore).hasSize(3);
             List<FactSnapshot> ownerBefore = snapshotAllFacts(tenant, ownerId);
+            List<CorrectionSnapshot> memberCorrsBefore =
+                    snapshotAllCorrections(tenant, memberId);
+            List<CorrectionSnapshot> ownerCorrsBefore =
+                    snapshotAllCorrections(tenant, ownerId);
 
             // Revoke membership.
             projectService.removeMember(
@@ -2776,27 +2907,99 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult forgetResult = memoryService.forgetByScope(
                     tenant, memberId, project.getId());
 
-            // Use assertAll so persisted state checks execute even if RED.
+            // B1+B2: assertAll ensures all checks execute even when RED.
             assertAll(
+                    // B1: Operation result contract.
                     () -> assertThat(forgetResult)
                             .as("forgetByScope after revocation must succeed — "
                                     + "user owns the facts (spec §3.9)")
                             .isInstanceOf(MemoryOperationResult.Forgotten.class),
                     () -> {
-                        // Verify persisted state regardless of result type.
+                        if (forgetResult instanceof MemoryOperationResult.Forgotten f) {
+                            assertThat(f.count())
+                                    .as("Forgotten count must equal targeted facts")
+                                    .isEqualTo(2);
+                            assertThat(f.facts())
+                                    .as("Scope deletion must not disclose content")
+                                    .isEmpty();
+                        }
+                    },
+
+                    // B2: Persisted state — both targets must exist and be forgotten.
+                    () -> {
+                        UserFact p1 = factRepository.findById(projFactId1).orElseThrow(
+                                () -> new AssertionError(
+                                        "Target fact 1 must still exist"));
+                        assertThat(p1.isForgotten())
+                                .as("Target fact 1 must be forgotten").isTrue();
+                        assertThat(p1.getForgottenAt())
+                                .as("Target fact 1 forgottenAt must be set").isNotNull();
+                        assertThat(p1.getUserId())
+                                .as("Target fact 1 ownership preserved").isEqualTo(memberId);
+                        assertThat(p1.getProjectId())
+                                .as("Target fact 1 project scope preserved")
+                                .isEqualTo(project.getId());
+                    },
+                    () -> {
+                        UserFact p2 = factRepository.findById(projFactId2).orElseThrow(
+                                () -> new AssertionError(
+                                        "Target fact 2 must still exist"));
+                        assertThat(p2.isForgotten())
+                                .as("Target fact 2 must be forgotten").isTrue();
+                        assertThat(p2.getForgottenAt())
+                                .as("Target fact 2 forgottenAt must be set").isNotNull();
+                        assertThat(p2.getUserId())
+                                .as("Target fact 2 ownership preserved").isEqualTo(memberId);
+                        assertThat(p2.getProjectId())
+                                .as("Target fact 2 project scope preserved")
+                                .isEqualTo(project.getId());
+                    },
+
+                    // B2: Member fact IDs unchanged, total count still 3.
+                    () -> {
+                        List<FactSnapshot> memberAfter =
+                                snapshotAllFacts(tenant, memberId);
+                        assertThat(memberAfter)
+                                .as("Member total fact count must remain 3")
+                                .hasSize(3);
+                        assertThat(memberAfter.stream().map(FactSnapshot::id).toList())
+                                .as("Member fact IDs must be unchanged")
+                                .containsExactlyElementsOf(
+                                        memberBefore.stream()
+                                                .map(FactSnapshot::id).toList());
+                    },
+
+                    // B2: Global fact fully unchanged.
+                    () -> {
                         FactSnapshot globalAfter = snapshotFact(globalFactId);
-                        FactSnapshot globalBefore = memberBefore.stream()
+                        FactSnapshot globalExpected = memberBefore.stream()
                                 .filter(s -> s.id().equals(globalFactId))
                                 .findFirst().orElseThrow();
                         assertThat(globalAfter)
-                                .as("Global fact must be unchanged").isEqualTo(globalBefore);
+                                .as("Global fact must be fully unchanged")
+                                .isEqualTo(globalExpected);
                     },
+
+                    // B2: Other owner's facts fully unchanged.
                     () -> assertThat(snapshotAllFacts(tenant, ownerId))
                             .as("Other owner's facts must be unchanged")
                             .isEqualTo(ownerBefore),
+
+                    // B2: Correction snapshots unchanged for both owners.
+                    () -> assertThat(snapshotAllCorrections(tenant, memberId))
+                            .as("Member corrections must be unchanged")
+                            .isEqualTo(memberCorrsBefore),
+                    () -> assertThat(snapshotAllCorrections(tenant, ownerId))
+                            .as("Other owner corrections must be unchanged")
+                            .isEqualTo(ownerCorrsBefore),
+
+                    // B2: Membership remains revoked.
                     () -> assertThat(memberRepository.existsByProjectIdAndUserId(
                             project.getId(), memberId))
-                            .as("Membership must remain revoked").isFalse()
+                            .as("Membership must remain revoked").isFalse(),
+                    () -> assertThat(projectAccessPolicy.canAccess(
+                            tenant, memberId, project.getId()))
+                            .as("Access must remain denied").isFalse()
             );
         }
 
@@ -3115,8 +3318,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             List<UserFact> recallC = memoryService.retrieveForContext(
                     tenantC, ownerC, null, "secret preference", 10);
             assertThat(recallC)
-                    .as("Owner C recall must not return Owner A's fact content")
+                    .as("Owner C recall must not return Owner A's fact ID")
                     .noneMatch(f -> f.getId().equals(factIdA));
+            assertThat(recallC)
+                    .as("Owner C recall must not leak Owner A's fact content")
+                    .noneMatch(f -> f.getContent().contains("Owner A"));
+            // Positive control: Owner C sees their own fact.
+            assertThat(recallC)
+                    .as("Owner C recall must include their own fact")
+                    .anyMatch(f -> f.getId().equals(factIdC));
 
             // ── Owner C cannot edit Owner A's fact → NotFound ──
             MemoryOperationResult editC = memoryService.updateFactV2(
@@ -3145,6 +3355,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isEmpty();
 
             // ── Positive control: Owner A edit succeeds ──
+            int contentVersionBefore = ownerABefore.get(0).contentVersion();
             long currentVersionA = factRepository.findById(factIdA)
                     .orElseThrow().getVersion();
             MemoryOperationResult editA = memoryService.updateFactV2(
@@ -3155,6 +3366,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
             assertThat(((MemoryOperationResult.Corrected) editA).updated().getContent())
                     .isEqualTo("Owner A updated preference");
+
+            // Independent persisted fact verification after edit.
+            UserFact editedFactA = factRepository.findById(factIdA).orElseThrow();
+            assertThat(editedFactA.getContent())
+                    .as("Persisted content must reflect edit")
+                    .isEqualTo("Owner A updated preference");
+            assertThat(editedFactA.getVersion())
+                    .as("JPA version must increment after edit")
+                    .isGreaterThan(currentVersionA);
+            assertThat(editedFactA.getContentVersion())
+                    .as("contentVersion must increment after edit")
+                    .isEqualTo(contentVersionBefore + 1);
 
             // ── Positive control: Owner A list shows their fact ──
             Page<UserFact> listA = memoryService.listFacts(
@@ -3580,21 +3803,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class ReplayCanonicalOutcome {
 
-        // ── Ledger and correction snapshot records ──────────────────
-        // FactSnapshot and snapshotFact/snapshotAllFacts are defined at
-        // outer class level for cross-class reuse.
+        // ── Ledger snapshot record ─────────────────────────────────
+        // FactSnapshot, snapshotFact/snapshotAllFacts, CorrectionSnapshot,
+        // snapshotCorrection and snapshotAllCorrections are at outer class level.
 
         private record LedgerSnapshot(
                 String id, String tenantId, String userId, String commandType,
                 String outcome, String resultFactId,
                 Instant createdAt, Instant expiresAt, boolean tombstone) {}
-
-        private record CorrectionSnapshot(
-                String id, String tenantId, String userId,
-                String originalFactId, String newFactId,
-                String originalContent, String newContent,
-                Instant correctedAt, Integer originalVersion,
-                Integer newVersion, String correctedBy) {}
 
         private LedgerSnapshot snapshotLedger(
                 MemoryOperationLedger.OperationIdentity opId) {
@@ -3606,15 +3822,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     e.getId(), e.getTenantId(), e.getUserId(),
                     e.getCommandType(), e.getOutcome(), e.getResultFactId(),
                     e.getCreatedAt(), e.getExpiresAt(), e.isTombstone());
-        }
-
-        private CorrectionSnapshot snapshotCorrection(FactCorrection c) {
-            return new CorrectionSnapshot(
-                    c.getId(), c.getTenantId(), c.getUserId(),
-                    c.getOriginalFactId(), c.getNewFactId(),
-                    c.getOriginalContent(), c.getNewContent(),
-                    c.getCorrectedAt(), c.getOriginalVersion(),
-                    c.getNewVersion(), c.getCorrectedBy());
         }
 
         private List<FactCorrection> loadCorrections(String tenant, String user) {

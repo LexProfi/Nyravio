@@ -32,6 +32,8 @@ import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantRepository;
+import jakarta.persistence.EntityManager;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -59,6 +61,7 @@ class MemorySecurityIntegrationTest extends PostgresIntegrationTestBase {
     @Autowired private TenantRepository tenantRepository;
     @Autowired private PersonalMemoryService memoryService;
     @Autowired private UserFactRepository factRepository;
+    @Autowired private EntityManager entityManager;
     @Autowired private TransactionTemplate transactionTemplate;
 
     private MockMvc mockMvc;
@@ -75,6 +78,25 @@ class MemorySecurityIntegrationTest extends PostgresIntegrationTestBase {
                 .build();
     }
 
+    /**
+     * Immutable scalar projection of a persisted UserFact for before/after
+     * comparison. Avoids JPA entity equals() which only compares IDs.
+     */
+    private record FactState(
+            String id, String tenantId, String userId, String projectId,
+            String content, String category, long version, int contentVersion,
+            boolean forgotten, Instant forgottenAt, String forgottenBy,
+            String lastModifiedBy, String originOperationId, Instant updatedAt) {}
+
+    private FactState captureState(UserFact f) {
+        return new FactState(
+                f.getId(), f.getTenantId(), f.getUserId(), f.getProjectId(),
+                f.getContent(), f.getCategory(), f.getVersion(),
+                f.getContentVersion(), f.isForgotten(), f.getForgottenAt(),
+                f.getForgottenBy(), f.getLastModifiedBy(),
+                f.getOriginOperationId(), f.getUpdatedAt());
+    }
+
     @Test
     void memoryEndpointsEnforceAuthentication() throws Exception {
         // Single-tenant mode: login resolves to "test-tenant" regardless
@@ -87,8 +109,9 @@ class MemorySecurityIntegrationTest extends PostgresIntegrationTestBase {
             }
         });
 
-        String email = "sectest-" + UUID.randomUUID().toString().substring(0, 6)
-                + "@example.com";
+        String uniqueId = UUID.randomUUID().toString();
+        String email = "sectest-" + uniqueId + "@example.com";
+        String markerContent = "Security marker " + uniqueId;
         User user = transactionTemplate.execute(status -> {
             User u = new User(tenantId, email, "SecurityTest",
                     passwordService.hash(PASSWORD), Role.USER);
@@ -100,10 +123,21 @@ class MemorySecurityIntegrationTest extends PostgresIntegrationTestBase {
         // Store a fact via service (bypassing controller).
         MemoryOperationResult stored = memoryService.storeFact(
                 new StoreFactCommand.UserDirect(
-                        tenantId, userId, "Security test preference", "general", null));
+                        tenantId, userId, markerContent, "general", null));
         assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
         String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
         long factVersion = ((MemoryOperationResult.Stored) stored).fact().getVersion();
+
+        // Capture immutable scalar state before rejected requests.
+        UserFact factBeforeRejections = factRepository.findById(factId).orElseThrow();
+        FactState stateBefore = captureState(factBeforeRejections);
+        long totalFactsBefore = entityManager
+                .createQuery("SELECT COUNT(f) FROM UserFact f"
+                        + " WHERE f.tenantId = :tenant AND f.userId = :user",
+                        Long.class)
+                .setParameter("tenant", tenantId)
+                .setParameter("user", userId)
+                .getSingleResult();
 
         // 1. Authenticated GET /api/memory/facts returns owned fact.
         String accessToken = loginAndGetAccessToken(email);
@@ -112,11 +146,21 @@ class MemorySecurityIntegrationTest extends PostgresIntegrationTestBase {
                 .andExpect(status().isOk())
                 .andReturn();
         String authBody = authResult.getResponse().getContentAsString();
-        assertThat(authBody).contains(factId);
+        assertThat(authBody)
+                .as("Authenticated response must contain fact ID")
+                .contains(factId);
+        assertThat(authBody)
+                .as("Authenticated response must contain marker content")
+                .contains(markerContent);
 
-        // 2. GET /api/memory/facts without token → 401.
-        mockMvc.perform(get("/api/memory/facts"))
-                .andExpect(status().isUnauthorized());
+        // 2. GET /api/memory/facts without token → 401 + no content disclosure.
+        MvcResult unauthResult = mockMvc.perform(get("/api/memory/facts"))
+                .andExpect(status().isUnauthorized())
+                .andReturn();
+        String unauthBody = unauthResult.getResponse().getContentAsString();
+        assertThat(unauthBody)
+                .as("Unauthenticated response must not disclose marker content")
+                .doesNotContain(markerContent);
 
         // 3. DELETE /api/memory/facts/{factId} with invalid token → 401.
         MvcResult deleteResult = mockMvc.perform(
@@ -130,15 +174,27 @@ class MemorySecurityIntegrationTest extends PostgresIntegrationTestBase {
         // 4. Response must not disclose personal memory content.
         String deleteBody = deleteResult.getResponse().getContentAsString();
         assertThat(deleteBody)
-                .as("Rejected response must not contain fact content")
-                .doesNotContain("Security test preference");
+                .as("Rejected DELETE must not contain marker content")
+                .doesNotContain(markerContent);
 
-        // 5. Persisted fact state unchanged after rejected requests.
-        UserFact persistedFact = factRepository.findById(factId).orElseThrow();
-        assertThat(persistedFact.isForgotten())
-                .as("Fact must not be forgotten after rejected delete").isFalse();
-        assertThat(persistedFact.getContent())
-                .as("Fact content must be unchanged").isEqualTo("Security test preference");
+        // 5. Full persisted fact state unchanged after rejected requests.
+        UserFact factAfterRejections = factRepository.findById(factId).orElseThrow();
+        FactState stateAfter = captureState(factAfterRejections);
+        assertThat(stateAfter)
+                .as("Full scalar state must be unchanged after rejected requests")
+                .isEqualTo(stateBefore);
+
+        // 6. Total fact count unchanged (no new or deleted facts).
+        long totalFactsAfter = entityManager
+                .createQuery("SELECT COUNT(f) FROM UserFact f"
+                        + " WHERE f.tenantId = :tenant AND f.userId = :user",
+                        Long.class)
+                .setParameter("tenant", tenantId)
+                .setParameter("user", userId)
+                .getSingleResult();
+        assertThat(totalFactsAfter)
+                .as("Total facts (including forgotten) must be unchanged")
+                .isEqualTo(totalFactsBefore);
     }
 
     private String loginAndGetAccessToken(String email) throws Exception {
