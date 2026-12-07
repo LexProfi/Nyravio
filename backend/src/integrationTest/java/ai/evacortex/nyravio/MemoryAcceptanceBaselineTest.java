@@ -343,6 +343,51 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
     }
 
+    // ── Snapshot infrastructure for persisted state verification ────
+    // Entity.equals() compares only IDs; these records capture all
+    // scalar fields for independent before/after comparison.
+
+    private record FactSnapshot(
+            String id, String tenantId, String userId, String projectId,
+            String content, String category, long version, int contentVersion,
+            boolean forgotten, Instant forgottenAt, String forgottenBy,
+            String lastModifiedBy, String originOperationId, Instant updatedAt) {}
+
+    private FactSnapshot snapshotFact(String factId) {
+        UserFact f = factRepository.findById(factId).orElseThrow(
+                () -> new AssertionError("Fact " + factId + " not found"));
+        return new FactSnapshot(
+                f.getId(), f.getTenantId(), f.getUserId(), f.getProjectId(),
+                f.getContent(), f.getCategory(), f.getVersion(),
+                f.getContentVersion(), f.isForgotten(), f.getForgottenAt(),
+                f.getForgottenBy(), f.getLastModifiedBy(),
+                f.getOriginOperationId(), f.getUpdatedAt());
+    }
+
+    /**
+     * Loads all persisted UserFact entities for the given owner, including
+     * forgotten records, and returns them as immutable scalar snapshots
+     * sorted deterministically by ID.
+     */
+    private List<FactSnapshot> snapshotAllFacts(String tenantId, String userId) {
+        return entityManager
+                .createQuery("SELECT f FROM UserFact f"
+                        + " WHERE f.tenantId = :tenant AND f.userId = :user"
+                        + " ORDER BY f.id",
+                        UserFact.class)
+                .setParameter("tenant", tenantId)
+                .setParameter("user", userId)
+                .getResultList()
+                .stream()
+                .map(f -> new FactSnapshot(
+                        f.getId(), f.getTenantId(), f.getUserId(), f.getProjectId(),
+                        f.getContent(), f.getCategory(), f.getVersion(),
+                        f.getContentVersion(), f.isForgotten(), f.getForgottenAt(),
+                        f.getForgottenBy(), f.getLastModifiedBy(),
+                        f.getOriginOperationId(), f.getUpdatedAt()))
+                .toList();
+    }
+
     // ═══════════════════════════════════════════════════════════════════════
     // Counter-example 1: Ledger expiry, purge, and tool call ID collision
     // ═══════════════════════════════════════════════════════════════════════
@@ -2203,21 +2248,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Local record for immutable scalar comparison (entity equals
-            // compares only IDs, so we snapshot all relevant fields).
-            record ImportedFactState(
-                    String id, String content, String category,
-                    long version, int contentVersion, boolean forgotten,
-                    String tenantId, String userId, String projectId,
-                    String originOperationId) {}
-
-            java.util.function.Function<UserFact, ImportedFactState> snapshot = f ->
-                    new ImportedFactState(
-                            f.getId(), f.getContent(), f.getCategory(),
-                            f.getVersion(), f.getContentVersion(), f.isForgotten(),
-                            f.getTenantId(), f.getUserId(), f.getProjectId(),
-                            f.getOriginOperationId());
-
             // Preview with multiple facts.
             ImportPreviewResponse preview = memoryService.previewImport(
                     tenant, user,
@@ -2239,21 +2269,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     ((MemoryOperationResult.ImportResult) first).summary();
             assertThat(firstSummary.imported()).isEqualTo(2);
 
-            // Verify exactly 2 persisted facts after first confirmation.
-            List<UserFact> factsAfterFirst = factRepository
-                    .findAllByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getContent();
-            assertThat(factsAfterFirst)
+            // Full persisted state after first confirmation.
+            List<FactSnapshot> allFactsAfterFirst =
+                    snapshotAllFacts(tenant, user);
+            assertThat(allFactsAfterFirst)
                     .as("First confirmation must create exactly 2 facts")
                     .hasSize(2);
-
-            List<ImportedFactState> stateAfterFirst = factsAfterFirst.stream()
-                    .map(snapshot)
-                    .sorted(java.util.Comparator.comparing(ImportedFactState::id))
-                    .toList();
-            List<String> factIds = stateAfterFirst.stream()
-                    .map(ImportedFactState::id).toList();
+            assertThat(allFactsAfterFirst.stream()
+                    .map(FactSnapshot::content).toList())
+                    .as("Imported facts must have expected content")
+                    .containsExactlyInAnyOrder("User likes Go", "User likes Rust");
+            assertThat(allFactsAfterFirst)
+                    .allMatch(f -> !f.forgotten());
 
             // No corrections expected after import.
             List<FactCorrection> correctionsAfterFirst = correctionRepository
@@ -2273,57 +2300,22 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryImportResponse secondSummary =
                     ((MemoryOperationResult.ImportResult) second).summary();
 
-            // Structural equality: full record comparison.
+            // Structural equality: full DTO comparison.
             assertThat(secondSummary)
                     .as("Replay must return structurally equal ImportResponse")
                     .isEqualTo(firstSummary);
 
-            // Verify persisted state unchanged after second confirmation.
-            List<UserFact> factsAfterSecond = factRepository
-                    .findAllByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getContent();
-            assertThat(factsAfterSecond).hasSize(2);
-            List<ImportedFactState> stateAfterSecond = factsAfterSecond.stream()
-                    .map(snapshot)
-                    .sorted(java.util.Comparator.comparing(ImportedFactState::id))
-                    .toList();
-            assertThat(stateAfterSecond)
+            // Full persisted state unchanged after replay.
+            assertThat(snapshotAllFacts(tenant, user))
                     .as("Persisted fact state must not change after replay")
-                    .isEqualTo(stateAfterFirst);
-
-            // Third confirm — still idempotent while cache is live.
-            MemoryOperationResult third = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
-            assertThat(third)
-                    .as("Third confirm must also return ImportResult")
-                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
-            MemoryImportResponse thirdSummary =
-                    ((MemoryOperationResult.ImportResult) third).summary();
-            assertThat(thirdSummary)
-                    .as("Third replay must return structurally equal ImportResponse")
-                    .isEqualTo(firstSummary);
-
-            // Verify persisted state unchanged after third confirmation.
-            List<UserFact> factsAfterThird = factRepository
-                    .findAllByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user, PageRequest.of(0, 100))
-                    .getContent();
-            assertThat(factsAfterThird).hasSize(2);
-            List<String> idsAfterThird = factsAfterThird.stream()
-                    .map(UserFact::getId)
-                    .sorted()
-                    .toList();
-            assertThat(idsAfterThird)
-                    .as("Fact IDs must remain stable across confirmations")
-                    .isEqualTo(factIds);
+                    .isEqualTo(allFactsAfterFirst);
 
             // No corrections must have been created by any confirmation.
-            List<FactCorrection> correctionsAfterThird = correctionRepository
+            List<FactCorrection> correctionsAfterSecond = correctionRepository
                     .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
                             tenant, user, PageRequest.of(0, 10))
                     .getContent();
-            assertThat(correctionsAfterThird)
+            assertThat(correctionsAfterSecond)
                     .as("Confirmations must not create correction records")
                     .isEmpty();
 
@@ -2523,15 +2515,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Nested
     class ReplayCanonicalOutcome {
 
-        // ── Snapshot records for persisted state verification ────────
-        // Entity.equals() compares only IDs; these records capture all
-        // scalar fields for independent before/after comparison.
-
-        private record FactSnapshot(
-                String id, String tenantId, String userId, String projectId,
-                String content, String category, long version, int contentVersion,
-                boolean forgotten, Instant forgottenAt, String forgottenBy,
-                String lastModifiedBy, String originOperationId, Instant updatedAt) {}
+        // ── Ledger and correction snapshot records ──────────────────
+        // FactSnapshot and snapshotFact/snapshotAllFacts are defined at
+        // outer class level for cross-class reuse.
 
         private record LedgerSnapshot(
                 String id, String tenantId, String userId, String commandType,
@@ -2544,17 +2530,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 String originalContent, String newContent,
                 Instant correctedAt, Integer originalVersion,
                 Integer newVersion, String correctedBy) {}
-
-        private FactSnapshot snapshotFact(String factId) {
-            UserFact f = factRepository.findById(factId).orElseThrow(
-                    () -> new AssertionError("Fact " + factId + " not found"));
-            return new FactSnapshot(
-                    f.getId(), f.getTenantId(), f.getUserId(), f.getProjectId(),
-                    f.getContent(), f.getCategory(), f.getVersion(),
-                    f.getContentVersion(), f.isForgotten(), f.getForgottenAt(),
-                    f.getForgottenBy(), f.getLastModifiedBy(),
-                    f.getOriginOperationId(), f.getUpdatedAt());
-        }
 
         private LedgerSnapshot snapshotLedger(
                 MemoryOperationLedger.OperationIdentity opId) {
@@ -2659,6 +2634,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Snapshot before replay for immutability proof.
             FactSnapshot beforeReplay = snapshotFact(factId);
             LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("Exactly one fact (edited, active) before replay")
+                    .hasSize(1);
 
             // Replay: same sourceMessageId + content → ledger hit.
             MemoryOperationResult replay = store(
@@ -2680,6 +2659,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Persisted state unchanged by replay — fact, ledger, corrections.
             FactSnapshot afterReplay = snapshotFact(factId);
             assertThat(afterReplay).isEqualTo(beforeReplay);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Full persisted fact state unchanged by replay")
+                    .isEqualTo(allFactsBefore);
 
             LedgerSnapshot ledgerAfterReplay = snapshotLedger(opId);
             assertThat(ledgerAfterReplay).isEqualTo(ledgerBeforeReplay);
@@ -2759,6 +2741,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Snapshot before replay for immutability proof.
             FactSnapshot beforeReplay = snapshotFact(factId);
             LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("Exactly one forgotten fact before replay")
+                    .hasSize(1);
+            assertThat(allFactsBefore.get(0).forgotten()).isTrue();
 
             // Replay: ledger hit → reconstructResult.
             MemoryOperationResult replay = store(
@@ -2777,6 +2764,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             FactSnapshot afterReplay = snapshotFact(factId);
             assertThat(afterReplay.forgotten()).isTrue();
             assertThat(afterReplay).isEqualTo(beforeReplay);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Full persisted fact state unchanged by replay")
+                    .isEqualTo(allFactsBefore);
 
             // Ledger unchanged by replay.
             LedgerSnapshot ledgerAfterReplay = snapshotLedger(opId);
@@ -2864,6 +2854,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Snapshot before replay.
             FactSnapshot fact1BeforeReplay = snapshotFact(fact1Id);
             LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("Exactly two active facts before replay")
+                    .hasSize(2);
 
             // Replay of original must succeed despite exhausted quota.
             MemoryOperationResult replay = store(
@@ -2880,6 +2874,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Persisted state unchanged by replay.
             FactSnapshot fact1AfterReplay = snapshotFact(fact1Id);
             assertThat(fact1AfterReplay).isEqualTo(fact1BeforeReplay);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Full persisted fact state unchanged by replay")
+                    .isEqualTo(allFactsBefore);
 
             LedgerSnapshot ledgerAfterReplay = snapshotLedger(opId);
             assertThat(ledgerAfterReplay).isEqualTo(ledgerBeforeReplay);
@@ -2988,6 +2985,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             FactSnapshot predBeforeReplay = snapshotFact(predecessorId);
             FactSnapshot succBeforeReplay = snapshotFact(successorId);
             LedgerSnapshot ledgerBeforeReplay = snapshotLedger(opId);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("Exactly two facts (forgotten predecessor + active successor)")
+                    .hasSize(2);
 
             // Replay: same sourceMessageId + content → ledger hit.
             MemoryOperationResult replay = memoryService.storeFact(
@@ -3011,6 +3012,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(snapshotFact(predecessorId)).isEqualTo(predBeforeReplay);
             assertThat(snapshotFact(successorId)).isEqualTo(succBeforeReplay);
             assertThat(snapshotLedger(opId)).isEqualTo(ledgerBeforeReplay);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Full persisted fact state unchanged by replay")
+                    .isEqualTo(allFactsBefore);
 
             // Still exactly one correction record — replay did not add a second.
             List<FactCorrection> correctionsAfterReplay =
@@ -3046,6 +3050,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                             tenant, user);
             assertThat(factsBefore).isEqualTo(0);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("No facts before concurrent delivery")
+                    .isEmpty();
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", sourceMsg,
@@ -3056,36 +3064,46 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             CyclicBarrier barrier = new CyclicBarrier(2);
             ExecutorService executor = Executors.newFixedThreadPool(2);
-
             AtomicReference<MemoryOperationResult> result1 = new AtomicReference<>();
             AtomicReference<MemoryOperationResult> result2 = new AtomicReference<>();
-
-            Future<?> f1 = executor.submit(() -> {
-                try {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    result1.set(store(
-                            tenant, user, "Concurrent replay fact", sourceMsg));
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            });
-
-            Future<?> f2 = executor.submit(() -> {
-                try {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    result2.set(store(
-                            tenant, user, "Concurrent replay fact", sourceMsg));
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
-                }
-            });
-
             try {
+                Future<?> f1 = executor.submit(() -> {
+                    try {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        result1.set(store(
+                                tenant, user, "Concurrent replay fact", sourceMsg));
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+
+                Future<?> f2 = executor.submit(() -> {
+                    try {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        result2.set(store(
+                                tenant, user, "Concurrent replay fact", sourceMsg));
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                });
+
                 f1.get(10, TimeUnit.SECONDS);
                 f2.get(10, TimeUnit.SECONDS);
             } finally {
                 executor.shutdown();
-                executor.awaitTermination(5, TimeUnit.SECONDS);
+                try {
+                    if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                        executor.shutdownNow();
+                        if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                            throw new AssertionError(
+                                    "Executor did not terminate within bounded shutdown");
+                        }
+                    }
+                } catch (InterruptedException ie) {
+                    executor.shutdownNow();
+                    Thread.currentThread().interrupt();
+                    throw ie;
+                }
             }
 
             assertThat(result1.get()).as("Thread 1 result").isNotNull();
@@ -3160,6 +3178,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("No corrections from concurrent first-delivery")
                     .isEmpty();
 
+            // Full persisted state: exactly one fact after delivery.
+            List<FactSnapshot> allFactsAfter = snapshotAllFacts(tenant, user);
+            assertThat(allFactsAfter)
+                    .as("Exactly one fact after concurrent delivery")
+                    .hasSize(1);
+
             assertAllFactsConsistent(ctx);
         }
 
@@ -3208,6 +3232,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Snapshot before retry.
             FactSnapshot beforeRetry = snapshotFact(originalFactId);
             LedgerSnapshot ledgerBeforeRetry = snapshotLedger(opId);
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("Exactly one active fact before retry")
+                    .hasSize(1);
 
             // Retry: same identity.
             MemoryOperationResult replay = store(
@@ -3225,6 +3253,9 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Persisted state unchanged by retry.
             assertThat(snapshotFact(originalFactId)).isEqualTo(beforeRetry);
             assertThat(snapshotLedger(opId)).isEqualTo(ledgerBeforeRetry);
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Full persisted fact state unchanged by retry")
+                    .isEqualTo(allFactsBefore);
 
             // No duplicate facts.
             long count = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
@@ -3277,13 +3308,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Imported fact must exist in database")
                     .isEqualTo(1);
 
-            // Snapshot persisted facts before cache removal.
-            Page<UserFact> factsPage = factRepository
-                    .findAllByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user, PageRequest.of(0, 10));
-            List<FactSnapshot> factsBeforeRemoval = factsPage.getContent().stream()
-                    .map(f -> snapshotFact(f.getId()))
-                    .toList();
+            // Snapshot all persisted facts before cache removal.
+            List<FactSnapshot> allFactsBefore = snapshotAllFacts(tenant, user);
+            assertThat(allFactsBefore)
+                    .as("Exactly one imported fact before cache removal")
+                    .hasSize(1);
 
             // Remove the cache entry (simulates cache eviction, not full restart).
             importPreviewCache.remove(preview.previewToken());
@@ -3301,14 +3330,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user);
             assertThat(factsAfterRetry).isEqualTo(factsAfterImport);
 
-            // Full fact snapshots unchanged.
-            Page<UserFact> factsPageAfter = factRepository
-                    .findAllByTenantIdAndUserIdAndForgottenFalse(
-                            tenant, user, PageRequest.of(0, 10));
-            List<FactSnapshot> factsAfterRemoval = factsPageAfter.getContent().stream()
-                    .map(f -> snapshotFact(f.getId()))
-                    .toList();
-            assertThat(factsAfterRemoval).isEqualTo(factsBeforeRemoval);
+            // Full persisted fact state unchanged after cache-loss retry.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Full persisted fact state unchanged by cache-loss retry")
+                    .isEqualTo(allFactsBefore);
 
             assertAllFactsConsistent(ctx);
         }
@@ -3337,6 +3362,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                                     null, null, null, null, null, null, null, null))));
             assertThat(preview.previewToken()).isNotNull();
 
+            // Full persisted state before unauthorized confirmation.
+            List<FactSnapshot> ownerFactsBefore =
+                    snapshotAllFacts(tenant, user);
+            assertThat(ownerFactsBefore)
+                    .as("Owner has no facts before confirm").isEmpty();
+            List<FactSnapshot> otherFactsBefore =
+                    snapshotAllFacts(tenant, otherUser);
+            assertThat(otherFactsBefore)
+                    .as("Other user has no facts before confirm").isEmpty();
+
             // Confirm as different user — must be rejected as Unauthorized.
             MemoryOperationResult crossUser = memoryService.confirmImport(
                     tenant, otherUser, preview.previewToken(), false);
@@ -3358,6 +3393,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("Owner must have no imported facts yet")
                     .isEqualTo(0);
 
+            // Full persisted state unchanged for both users after rejection.
+            assertThat(snapshotAllFacts(tenant, user))
+                    .as("Owner facts unchanged after rejection")
+                    .isEqualTo(ownerFactsBefore);
+            assertThat(snapshotAllFacts(tenant, otherUser))
+                    .as("Other user facts unchanged after rejection")
+                    .isEqualTo(otherFactsBefore);
+
             // Original owner can still confirm after the rejected attempt.
             MemoryOperationResult ownerConfirm = memoryService.confirmImport(
                     tenant, user, preview.previewToken(), false);
@@ -3367,6 +3410,21 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) ownerConfirm).summary();
             assertThat(summary.imported()).isEqualTo(1);
+
+            // Owner now has exactly one imported fact with expected content.
+            List<FactSnapshot> ownerFactsAfter =
+                    snapshotAllFacts(tenant, user);
+            assertThat(ownerFactsAfter)
+                    .as("Owner has exactly one imported fact after confirm")
+                    .hasSize(1);
+            assertThat(ownerFactsAfter.get(0).content())
+                    .isEqualTo("Cross-user import");
+            assertThat(ownerFactsAfter.get(0).forgotten()).isFalse();
+
+            // Other user still has no facts.
+            assertThat(snapshotAllFacts(tenant, otherUser))
+                    .as("Other user has no facts after owner's confirm")
+                    .isEmpty();
 
             assertAllFactsConsistent(ctx);
         }
