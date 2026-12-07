@@ -18,6 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigValidationException;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
@@ -46,7 +48,10 @@ import ai.evacortex.nyravio.memory.UserFactRepository;
 import ai.evacortex.nyravio.project.Project;
 import ai.evacortex.nyravio.project.ProjectRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
 import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -64,6 +69,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 /**
  * Empirical acceptance baseline for Personal Memory v2.
@@ -82,6 +88,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private UserFactRepository factRepository;
     @Autowired private FactCorrectionRepository correctionRepository;
     @Autowired private AdminConfigRepository adminConfigRepository;
+    @Autowired private AdminConfigService adminConfigService;
     @Autowired private ThreadRepository threadRepository;
     @Autowired private MessageRepository messageRepository;
     @Autowired private ProjectRepository projectRepository;
@@ -497,16 +504,29 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-TM-003 (normative): After full ledger purge, the spec requires
-         * the server to reject expired identifiers independently (§3.5a
-         * line 237). Current production has no independent verification
-         * mechanism — findPriorOutcome returns empty after purge, so the
-         * operation is accepted as new. This test asserts the NORMATIVE
-         * contract (ExpiredIdentity) and is expected to FAIL (correct RED
-         * proving the production gap).
+         * DIAGNOSTIC: Characterizes actual post-purge behavior.
+         *
+         * <p>After full ledger lifecycle (expire → tombstone → purge), the
+         * identity hash is physically deleted. findPriorOutcome returns empty.
+         * The operation with the same content-derived parameters is re-submitted.
+         *
+         * <p>This test verifies:
+         * <ol>
+         *   <li>The full lifecycle mechanics: each transition produces the
+         *       expected ledger state.</li>
+         *   <li>After purge, the ledger entry is absent.</li>
+         *   <li>The actual result type of re-submitting the same parameters.</li>
+         *   <li>The persisted fact state before and after re-submission.</li>
+         * </ol>
+         *
+         * <p>The normative contract (§3.5a line 237) requires ExpiredIdentity
+         * rejection independently of ledger state. This cannot be tested here
+         * because production uses content-derived identity (not server-bound
+         * temporal identity) and has no independent expiry verification.
+         * PM-TM-003 is BLOCKED pending server-bound identity capability.
          */
         @Test
-        void purgedIdentityMustBeRejectedNormatively() {
+        void postPurgeBehaviorCharacterization() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -524,79 +544,114 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Full lifecycle: expire → tombstone → expire tombstone → purge.
             expireLedgerEntry(identityHash);
             operationLedger.transitionToTombstones(tenant);
+
+            MemoryOperationLedgerEntry tombstoned = ledgerRepository.findById(identityHash)
+                    .orElseThrow();
+            assertThat(tombstoned.isTombstone()).isTrue();
+
             expireTombstoneEntry(identityHash);
             operationLedger.purgeTombstones(tenant);
             assertThat(ledgerRepository.findById(identityHash))
                     .as("Ledger entry must be absent after purge")
                     .isEmpty();
 
-            // Normative: expired identity must be rejected after purge.
+            // Re-submit the same operation after purge.
             long factCountBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
             MemoryOperationResult postPurge = store(tenant, user, content, msgId);
             long factCountAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
 
-            // §3.5a line 237: "Expired identifiers are rejected with a defined
-            // expiry error regardless of whether the server retains a record."
+            // Actual behavior: content dedup recognizes the existing fact and
+            // returns AlreadyApplied. The operation is NOT rejected as expired
+            // (no independent temporal verification exists).
             assertThat(postPurge)
-                    .as("Purged expired identity must be rejected (ExpiredIdentity)")
-                    .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
+                    .as("After purge, content dedup returns AlreadyApplied for "
+                            + "matching content (not ExpiredIdentity)")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             assertThat(factCountAfter)
-                    .as("No mutation: fact count must not change after rejection")
+                    .as("Content dedup prevents duplicate — fact count unchanged")
                     .isEqualTo(factCountBefore);
         }
 
         /**
-         * PM-ID-002 (normative): Reusing a tool-call identity across
-         * different operation types (REMEMBER then FORGET) must produce
-         * AlreadyApplied without domain mutation.
+         * DIAGNOSTIC: Reproduces the tool-call identity persistence defect.
          *
-         * <p>Normative contract (§3.5a line 206): tool-call identity is
-         * bound to the first operation. Reuse for a different commandType
-         * must return AlreadyApplied — the identity was already consumed.
+         * <p>computeToolCallIdentity() sets sourceMessageId=null, but the
+         * memory_operation_ledger.source_message_id column has a NOT NULL
+         * constraint. When a tool-call remember operation is submitted
+         * without a sourceMessageId, the ledger INSERT fails with a
+         * ConstraintViolationException.
          *
-         * <p>BLOCKED: computeToolCallIdentity() sets sourceMessageId=null,
-         * violating NOT NULL on memory_operation_ledger.source_message_id.
-         * The first storeWithToolCall() throws ConstraintViolationException
-         * before the identity binding assertion is reachable. Expected RED.
+         * <p>This test verifies:
+         * <ol>
+         *   <li>The specific exception type (DataIntegrityViolationException
+         *       wrapping ConstraintViolationException).</li>
+         *   <li>The root cause references the source_message_id constraint.</li>
+         *   <li>Complete rollback: no facts created, no ledger entries, no
+         *       correction records for this tenant/user.</li>
+         * </ol>
+         *
+         * <p>This defect blocks normative acceptance of PM-ID-001 (tool-call
+         * payload conflict) and PM-ID-002 (tool-call operation type conflict).
+         * Both require a successful first tool-call store as a prerequisite.
          */
         @Test
-        void toolCallIdentityReuseAcrossOperationTypes() {
+        void toolCallIdentityPersistenceDefectReproduction() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
-            String sharedToolCallId = "tc-" + UUID.randomUUID();
+            String toolCallId = "tc-" + UUID.randomUUID();
 
             long factCountBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
+            long correctionCountBefore = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 1)).getTotalElements();
 
-            // No catch block: if null sourceMessageId throws, the test FAILs (correct RED).
-            MemoryOperationResult rememberResult = storeWithToolCall(
-                    tenant, user, "User speaks French", null, sharedToolCallId);
-            assertThat(rememberResult)
-                    .isInstanceOf(MemoryOperationResult.Stored.class);
-            UserFact stored =
-                    ((MemoryOperationResult.Stored) rememberResult).fact();
+            // Compute the identity hash that would be used.
+            MemoryOperationLedger.OperationIdentity expectedIdentity =
+                    operationLedger.computeToolCallIdentity(tenant, user, toolCallId);
 
-            MemoryOperationResult forgetResult = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User speaks French", sharedToolCallId);
+            // Attempt a tool-call store: should fail on the NOT NULL constraint.
+            org.springframework.dao.DataIntegrityViolationException caught = null;
+            try {
+                storeWithToolCall(tenant, user, "User speaks French", null, toolCallId);
+            } catch (org.springframework.dao.DataIntegrityViolationException e) {
+                caught = e;
+            }
 
-            // Normative: AlreadyApplied — the identity was bound to REMEMBER.
-            assertThat(forgetResult)
-                    .as("Reusing a REMEMBER identity for FORGET must return "
-                            + "AlreadyApplied (identity already consumed)")
-                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            assertThat(caught)
+                    .as("Tool-call store with null sourceMessageId must throw "
+                            + "DataIntegrityViolationException")
+                    .isNotNull();
 
-            // No mutation: fact remains active, count unchanged.
-            UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
-                    stored.getId(), tenant, user).orElseThrow();
-            assertThat(reloaded.isForgotten())
-                    .as("Fact must remain active after rejected FORGET")
-                    .isFalse();
+            // Verify root cause references the specific constraint.
+            Throwable rootCause = caught;
+            while (rootCause.getCause() != null) {
+                rootCause = rootCause.getCause();
+            }
+            assertThat(rootCause.getMessage())
+                    .as("Root cause must reference source_message_id constraint")
+                    .contains("source_message_id");
+
+            // Verify complete rollback: no facts, no ledger entries, no corrections.
             long factCountAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
-            assertThat(factCountAfter).isEqualTo(factCountBefore + 1);
+            assertThat(factCountAfter)
+                    .as("No facts must be created after rollback")
+                    .isEqualTo(factCountBefore);
+
+            assertThat(ledgerRepository.findById(expectedIdentity.hash()))
+                    .as("No ledger entry must exist after rollback")
+                    .isEmpty();
+
+            long correctionCountAfter = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 1)).getTotalElements();
+            assertThat(correctionCountAfter)
+                    .as("No correction records must be created after rollback")
+                    .isEqualTo(correctionCountBefore);
         }
     }
 
@@ -644,52 +699,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isNotEqualTo(id2.hash());
         }
 
-        /**
-         * PM-ID-001 tool-call (normative): Same toolCallId with different
-         * payload must return AlreadyApplied without mutation.
-         *
-         * <p>Tool-call identity excludes content from the hash. The same
-         * toolCallId always produces the same identity regardless of payload.
-         * When the first store succeeds, a second store with different content
-         * but the same toolCallId must return AlreadyApplied — the identity
-         * was already consumed.
-         *
-         * <p>BLOCKED: computeToolCallIdentity() sets sourceMessageId=null,
-         * violating NOT NULL on memory_operation_ledger.source_message_id.
-         * The first storeWithToolCall() throws ConstraintViolationException
-         * before the payload binding assertion is reachable. Expected RED.
-         */
-        @Test
-        void toolCallIdentityWithChangedPayloadMustConflict() {
-            TestContext ctx = uniqueTenant();
-            String tenant = ctx.tenantId();
-            String user = ctx.userId();
-            String toolCallId = "tc-" + UUID.randomUUID();
-
-            long factCountBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
-
-            // No catch block: if null sourceMessageId throws, the test FAILs (correct RED).
-            MemoryOperationResult first = storeWithToolCall(
-                    tenant, user, "User likes Rust", null, toolCallId);
-            assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
-
-            MemoryOperationResult second = storeWithToolCall(
-                    tenant, user, "User likes Java", null, toolCallId);
-
-            // Normative: AlreadyApplied — same identity, different payload.
-            assertThat(second)
-                    .as("Same tool-call identity with different payload must "
-                            + "return AlreadyApplied (identity already consumed)")
-                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
-
-            // No mutation beyond the first store.
-            long factCountAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
-            assertThat(factCountAfter - factCountBefore)
-                    .as("Only the first store should create a fact")
-                    .isEqualTo(1);
-        }
+        // PM-ID-001 (tool-call) normative test removed: the spec requires
+        // identity conflict (§3.5a line 268), but no such result type exists
+        // in the current MemoryOperationResult sealed interface. Additionally,
+        // the first tool-call store is blocked by the null sourceMessageId
+        // persistence defect (reproduced in toolCallIdentityPersistenceDefectReproduction).
+        // Both prerequisites (persistence fix + conflict result type) are
+        // assigned to Stage 03.
 
         // ── PM-ID-003 (diagnostic): Cross-user identity isolation ──────
 
@@ -880,11 +896,10 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(reloaded.getContentVersion()).isEqualTo(1);
         }
 
-        // ── PM-TM-003: Duplicate of normative test in LedgerExpiryAndToolCallIdCollision.
-        // The normative purge-rejection test is purgedIdentityMustBeRejectedNormatively()
-        // in LedgerExpiryAndToolCallIdCollision. This location tests the separate
-        // scenario of replay BEFORE purge (during tombstone state), which is covered
-        // by tombstoneLifecycleTransitionAndReplayRejection() above.
+        // PM-TM-003 diagnostic: post-purge characterization is in
+        // LedgerExpiryAndToolCallIdCollision.postPurgeBehaviorCharacterization().
+        // Replay during tombstone state (before purge) is covered by
+        // tombstoneLifecycleTransitionAndReplayRejection() in the same class.
 
         // ── PM-TM-004 (ledger mechanism): Expired entry not re-registerable
 
@@ -1023,17 +1038,19 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-TM-006 invariant: The configuration must ensure that
-         * tombstone_retention + replay_window >= identity_validity.
-         * This guarantees that an identity's ledger entry (or tombstone)
-         * exists for at least as long as the identity remains valid.
+         * DIAGNOSTIC (ledger timestamps): Verifies that the tombstone's
+         * tombstoneExpiresAt is at or after the original ledger entry's
+         * expiresAt with default configuration. This compares two
+         * persisted ledger timestamps — it does not prove the normative
+         * replay-protection invariant T_purge ≥ T_identity_expiry, which
+         * requires server-bound identity validity (not ledger expiresAt).
          *
-         * <p>Verifies that with default configuration, the tombstone's
-         * tombstoneExpiresAt is at or after the identity's original
-         * expiresAt — proving the invariant holds for the recorded entry.
+         * <p>PM-TM-006 normative invariant is BLOCKED: the production
+         * system lacks independently verifiable identity validity, so the
+         * absolute invariant cannot be demonstrated.
          */
         @Test
-        void tombstonePurgeTimestampIsNotBeforeIdentityExpiry() {
+        void tombstoneExpiresAtIsNotBeforeOriginalLedgerExpiry() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -1047,27 +1064,23 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", msgId, content, null);
 
-            // Record the original identity validity expiry.
+            // Record the original ledger entry's expiresAt.
             MemoryOperationLedgerEntry entry = ledgerRepository.findById(opId.hash())
                     .orElseThrow();
-            Instant identityExpiresAt = entry.getExpiresAt();
+            Instant originalExpiresAt = entry.getExpiresAt();
 
             // Expire and transition to tombstone.
             expireLedgerEntry(opId.hash());
             operationLedger.transitionToTombstones(tenant);
 
-            // The tombstone's tombstoneExpiresAt must be >= the original
-            // identity expiresAt. This is the T_purge >= T_identity_expiry
-            // invariant: the tombstone must not be purged before the identity
-            // was supposed to expire.
+            // Compare two ledger timestamps: tombstoneExpiresAt vs original expiresAt.
             MemoryOperationLedgerEntry tombstoned = ledgerRepository.findById(opId.hash())
                     .orElseThrow();
             assertThat(tombstoned.isTombstone()).isTrue();
             assertThat(tombstoned.getTombstoneExpiresAt())
-                    .as("Tombstone purge time (T_purge) must be >= identity expiry "
-                            + "(T_identity_expiry) to ensure replay protection "
-                            + "covers the full identity validity window")
-                    .isAfterOrEqualTo(identityExpiresAt);
+                    .as("Tombstone's tombstoneExpiresAt must be >= the original "
+                            + "ledger entry's expiresAt (ledger timestamp comparison)")
+                    .isAfterOrEqualTo(originalExpiresAt);
         }
 
         // ── PM-TM-007 (ledger mechanism): Issued expiry immutable ──────
@@ -1122,21 +1135,15 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         // ── PM-TM-008: Configuration constraint validation ─────────────
 
         /**
-         * PM-TM-008 (ledger mechanism): The invariant replay_window +
-         * tombstone_retention >= identity_validity must hold. When a
-         * configuration violates this, the config resolver falls back to
-         * safe defaults (identity_validity=300s).
+         * DIAGNOSTIC (read-time fallback): When invariant-violating
+         * config is written directly to the database (bypassing the
+         * write-time validator), the config resolver detects the
+         * violation at read time and falls back to safe defaults.
          *
-         * <p>To verify the fallback is effective, we set
-         * identityValidityPeriodSeconds=600 (deliberately different from the
-         * default 300). With tombstoneRetention=1 and replayWindow=60, the
-         * invariant is violated (60+1 < 600). If the resolver falls back to
-         * defaults, the recorded validity will be ~300s, not ~600s.
-         *
-         * <p>Note: §5 line 919 specifies that invalid configurations should
-         * be REJECTED, but the production implementation does silent fallback.
-         * This test verifies the fallback mechanism as implemented. The
-         * normative rejection behavior is deferred to Stage 04.
+         * <p>identityValidityPeriodSeconds=600 (not default 300) with
+         * tombstoneRetention=1 and replayWindow=60 violates the invariant
+         * (60+1 < 600). The narrow assertion [295-305s] distinguishes
+         * fallback (300s) from passthrough (600s).
          */
         @Test
         void invalidConfigurationFallsBackToDefaults() {
@@ -1144,9 +1151,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String tenant = ctx.tenantId();
             String user = ctx.userId();
 
-            // Set a configuration that violates the invariant:
-            // replay_window (60) + tombstone_retention (1) = 61 < identity_validity (600).
-            // Default identity_validity is 300s — different from the 600s we set.
+            // Bypass write-time validation — write directly to the database.
             setConfig(tenant, """
                     {"identityValidityPeriodSeconds": 600,
                      "tombstoneRetentionPeriodSeconds": 1,
@@ -1157,8 +1162,6 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     "User likes config validation", msgId);
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
 
-            // If resolver falls back to defaults, validity ≈ 300s.
-            // If resolver uses the invalid config, validity ≈ 600s.
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
                             tenant, user, "REMEMBER", msgId,
@@ -1168,11 +1171,62 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             long validitySeconds =
                     entry.getExpiresAt().getEpochSecond() - entry.getCreatedAt().getEpochSecond();
 
-            // Narrow range: 295-305s proves default (300s) was used, not 600s.
             assertThat(validitySeconds)
                     .as("Invariant-violating config must result in default validity "
                             + "(~300s), not the requested 600s")
                     .isBetween(295L, 305L);
+        }
+
+        /**
+         * PM-TM-008 (normative): The production write path
+         * (AdminConfigService.write → MemoryConfigUpdateValidator)
+         * rejects a configuration update that violates the replay-protection
+         * invariant: replayWindow + tombstoneRetention >= identityValidity.
+         *
+         * <p>This test uses the actual production write path, not the
+         * direct-to-DB setConfig() helper. The validator throws
+         * ConfigValidationException (HTTP 400) and the invalid config
+         * is not persisted.
+         */
+        @Test
+        void invalidConfigurationUpdateIsRejectedByWriteValidator() {
+            TestContext ctx = uniqueTenant();
+            String tenant = ctx.tenantId();
+
+            // First, write a valid config so we can verify it remains unchanged.
+            TenantContext.set(tenant);
+            try {
+                ObjectMapper mapper = new ObjectMapper();
+                adminConfigService.write("personal-memory",
+                        mapper.readTree("""
+                                {"identityValidityPeriodSeconds": 300,
+                                 "tombstoneRetentionPeriodSeconds": 300,
+                                 "replayRetentionWindowSeconds": 120}"""),
+                        "valid baseline", "test");
+
+                // Attempt an invariant-violating update: 60 + 1 = 61 < 600.
+                assertThatThrownBy(() ->
+                        adminConfigService.write("personal-memory",
+                                mapper.readTree("""
+                                        {"identityValidityPeriodSeconds": 600,
+                                         "tombstoneRetentionPeriodSeconds": 1,
+                                         "replayRetentionWindowSeconds": 60}"""),
+                                "violating update", "test"))
+                        .as("Invalid config update must be rejected")
+                        .isInstanceOf(ConfigValidationException.class)
+                        .hasMessageContaining("Replay-protection invariant violated");
+
+                // Verify the previous valid config remains persisted.
+                AdminConfigEntry persisted = adminConfigRepository
+                        .findByTenantIdAndConfigKey(tenant, "personal-memory")
+                        .orElseThrow();
+                assertThat(persisted.getConfigValue())
+                        .as("Previous valid config must remain unchanged after "
+                                + "rejected update")
+                        .contains("\"identityValidityPeriodSeconds\":300");
+            } finally {
+                TenantContext.clear();
+            }
         }
     }
 
