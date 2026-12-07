@@ -69,6 +69,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -445,11 +446,19 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * PM-TM-002 (normative): Tombstone lifecycle mechanics.
+         * PM-TM-002 (ledger mechanism): Tombstone lifecycle mechanics.
          *
          * <p>Verifies the transition from active → expired → tombstone and
-         * confirms that replay during the tombstone state still returns
-         * ExpiredIdentity (the identity is expired regardless of tombstone flag).
+         * confirms that replay during the tombstone state returns
+         * ExpiredIdentity via the ledger lookup path (findPriorOutcome
+         * finds the existing expired entry in tombstone state).
+         *
+         * <p>This test proves rejection when an expired ledger entry exists
+         * in tombstone state. It does NOT prove the normative scenario of
+         * replay rejection for a still-valid logical identity — that
+         * requires server-bound identity validity independent of ledger
+         * lookup (§3.5a line 237). PM-TM-002 is PARTIAL/BLOCKED pending
+         * server-bound identity capability.
          *
          * <p>Tombstone transition and purge are dead code in production
          * (no scheduler invokes them). This test exercises the methods
@@ -510,20 +519,17 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
          * identity hash is physically deleted. findPriorOutcome returns empty.
          * The operation with the same content-derived parameters is re-submitted.
          *
-         * <p>This test verifies:
-         * <ol>
-         *   <li>The full lifecycle mechanics: each transition produces the
-         *       expected ledger state.</li>
-         *   <li>After purge, the ledger entry is absent.</li>
-         *   <li>The actual result type of re-submitting the same parameters.</li>
-         *   <li>The persisted fact state before and after re-submission.</li>
-         * </ol>
+         * <p>This test captures the original fact state, drives the full ledger
+         * lifecycle, and then verifies the actual result of re-submission against
+         * the persisted state — proving what content deduplication actually does
+         * when the ledger record no longer exists.
          *
          * <p>The normative contract (§3.5a line 237) requires ExpiredIdentity
          * rejection independently of ledger state. This cannot be tested here
          * because production uses content-derived identity (not server-bound
          * temporal identity) and has no independent expiry verification.
          * PM-TM-003 is BLOCKED pending server-bound identity capability.
+         * Content deduplication is NOT normative expiry protection.
          */
         @Test
         void postPurgeBehaviorCharacterization() {
@@ -535,6 +541,25 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String content = "User likes Python";
             MemoryOperationResult first = store(tenant, user, content, msgId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
+
+            // Capture original fact state for post-resubmission comparison.
+            UserFact originalFact = ((MemoryOperationResult.Stored) first).fact();
+            String originalFactId = originalFact.getId();
+            String originalContent = originalFact.getContent();
+            int originalContentVersion = originalFact.getContentVersion();
+            boolean originalForgotten = originalFact.isForgotten();
+            String originalTenantId = originalFact.getTenantId();
+            String originalUserId = originalFact.getUserId();
+            String originalProjectId = originalFact.getProjectId();
+
+            long totalFactsAfterStore = entityManager.createQuery(
+                    "SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :t AND f.userId = :u",
+                    Long.class)
+                    .setParameter("t", tenant).setParameter("u", user)
+                    .getSingleResult();
+            long correctionsAfterStore = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 1)).getTotalElements();
 
             MemoryOperationLedger.OperationIdentity opId =
                     operationLedger.computeIdentity(
@@ -551,16 +576,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             expireTombstoneEntry(identityHash);
             operationLedger.purgeTombstones(tenant);
+
+            // Prove the specific ledger entry is absent after production purge.
             assertThat(ledgerRepository.findById(identityHash))
                     .as("Ledger entry must be absent after purge")
                     .isEmpty();
 
             // Re-submit the same operation after purge.
-            long factCountBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
             MemoryOperationResult postPurge = store(tenant, user, content, msgId);
-            long factCountAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
 
             // Actual behavior: content dedup recognizes the existing fact and
             // returns AlreadyApplied. The operation is NOT rejected as expired
@@ -569,9 +592,55 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("After purge, content dedup returns AlreadyApplied for "
                             + "matching content (not ExpiredIdentity)")
                     .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
-            assertThat(factCountAfter)
-                    .as("Content dedup prevents duplicate — fact count unchanged")
-                    .isEqualTo(factCountBefore);
+
+            // Verify the returned existing fact matches the original.
+            UserFact returnedExisting =
+                    ((MemoryOperationResult.AlreadyApplied) postPurge).existing();
+            assertThat(returnedExisting)
+                    .as("AlreadyApplied must return a non-null existing fact")
+                    .isNotNull();
+            assertThat(returnedExisting.getId())
+                    .as("Returned fact must be the original stored fact")
+                    .isEqualTo(originalFactId);
+
+            // Reload the original fact from the database and compare all
+            // captured fields to prove no mutation occurred.
+            UserFact reloaded = factRepository.findByIdAndTenantIdAndUserId(
+                    originalFactId, tenant, user).orElseThrow();
+            assertThat(reloaded.getContent()).isEqualTo(originalContent);
+            assertThat(reloaded.getContentVersion()).isEqualTo(originalContentVersion);
+            assertThat(reloaded.isForgotten()).isEqualTo(originalForgotten);
+            assertThat(reloaded.getTenantId()).isEqualTo(originalTenantId);
+            assertThat(reloaded.getUserId()).isEqualTo(originalUserId);
+            assertThat(reloaded.getProjectId()).isEqualTo(originalProjectId);
+
+            // Verify no new facts were created (active or forgotten).
+            long totalFactsAfterResubmit = entityManager.createQuery(
+                    "SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :t AND f.userId = :u",
+                    Long.class)
+                    .setParameter("t", tenant).setParameter("u", user)
+                    .getSingleResult();
+            assertThat(totalFactsAfterResubmit)
+                    .as("No new facts (including forgotten) must be created")
+                    .isEqualTo(totalFactsAfterStore);
+
+            // Verify no new correction records.
+            long correctionsAfterResubmit = correctionRepository
+                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
+                            tenant, user, PageRequest.of(0, 1)).getTotalElements();
+            assertThat(correctionsAfterResubmit)
+                    .as("No new correction records must be created")
+                    .isEqualTo(correctionsAfterStore);
+
+            // Experimentally determine the ledger state after re-submission.
+            // Content dedup intercepts before ledger recording (the NoOpDedup
+            // path in PersonalMemoryService yields AlreadyApplied without
+            // calling operationLedger.recordOutcome). The ledger entry
+            // should remain absent.
+            assertThat(ledgerRepository.findById(identityHash))
+                    .as("Ledger entry must remain absent after content-dedup "
+                            + "intercept — no new recording occurs")
+                    .isEmpty();
         }
 
         /**
@@ -581,15 +650,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
          * memory_operation_ledger.source_message_id column has a NOT NULL
          * constraint. When a tool-call remember operation is submitted
          * without a sourceMessageId, the ledger INSERT fails with a
-         * ConstraintViolationException.
+         * ConstraintViolationException (PostgreSQL SQLState 23502).
          *
          * <p>This test verifies:
          * <ol>
          *   <li>The specific exception type (DataIntegrityViolationException
-         *       wrapping ConstraintViolationException).</li>
-         *   <li>The root cause references the source_message_id constraint.</li>
-         *   <li>Complete rollback: no facts created, no ledger entries, no
-         *       correction records for this tenant/user.</li>
+         *       wrapping a typed SQLException).</li>
+         *   <li>SQLState 23502 (not_null_violation) on the
+         *       memory_operation_ledger.source_message_id column.</li>
+         *   <li>Complete rollback: no facts created (active or forgotten),
+         *       no ledger entries, no correction records.</li>
          * </ol>
          *
          * <p>This defect blocks normative acceptance of PM-ID-001 (tool-call
@@ -603,9 +673,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String user = ctx.userId();
             String toolCallId = "tc-" + UUID.randomUUID();
 
-            long factCountBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+            long activeFactsBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
-            long correctionCountBefore = correctionRepository
+            long totalFactsBefore = entityManager.createQuery(
+                    "SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :t AND f.userId = :u",
+                    Long.class)
+                    .setParameter("t", tenant).setParameter("u", user)
+                    .getSingleResult();
+            long correctionsBefore = correctionRepository
                     .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
                             tenant, user, PageRequest.of(0, 1)).getTotalElements();
 
@@ -626,32 +701,55 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             + "DataIntegrityViolationException")
                     .isNotNull();
 
-            // Verify root cause references the specific constraint.
-            Throwable rootCause = caught;
-            while (rootCause.getCause() != null) {
-                rootCause = rootCause.getCause();
+            // Walk the cause chain to find the typed SQLException and verify
+            // the specific NOT NULL violation (SQLState 23502).
+            java.sql.SQLException sqlException = null;
+            Throwable walk = caught;
+            while (walk != null) {
+                if (walk instanceof java.sql.SQLException sql) {
+                    sqlException = sql;
+                    break;
+                }
+                walk = walk.getCause();
             }
-            assertThat(rootCause.getMessage())
-                    .as("Root cause must reference source_message_id constraint")
-                    .contains("source_message_id");
+            assertThat(sqlException != null)
+                    .as("Cause chain must contain a typed SQLException")
+                    .isTrue();
+            assertThat(sqlException.getSQLState())
+                    .as("SQLState must be 23502 (not_null_violation)")
+                    .isEqualTo("23502");
+            assertThat(sqlException.getMessage())
+                    .as("SQLException must reference source_message_id column "
+                            + "in memory_operation_ledger table")
+                    .contains("source_message_id")
+                    .contains("memory_operation_ledger");
 
-            // Verify complete rollback: no facts, no ledger entries, no corrections.
-            long factCountAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
+            // Verify complete rollback by independent reads of persisted state.
+            long activeFactsAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenant, user);
-            assertThat(factCountAfter)
-                    .as("No facts must be created after rollback")
-                    .isEqualTo(factCountBefore);
+            assertThat(activeFactsAfter)
+                    .as("No active facts must be created after rollback")
+                    .isEqualTo(activeFactsBefore);
+
+            long totalFactsAfter = entityManager.createQuery(
+                    "SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :t AND f.userId = :u",
+                    Long.class)
+                    .setParameter("t", tenant).setParameter("u", user)
+                    .getSingleResult();
+            assertThat(totalFactsAfter)
+                    .as("No facts (including forgotten) must exist after rollback")
+                    .isEqualTo(totalFactsBefore);
 
             assertThat(ledgerRepository.findById(expectedIdentity.hash()))
                     .as("No ledger entry must exist after rollback")
                     .isEmpty();
 
-            long correctionCountAfter = correctionRepository
+            long correctionsAfter = correctionRepository
                     .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
                             tenant, user, PageRequest.of(0, 1)).getTotalElements();
-            assertThat(correctionCountAfter)
+            assertThat(correctionsAfter)
                     .as("No correction records must be created after rollback")
-                    .isEqualTo(correctionCountBefore);
+                    .isEqualTo(correctionsBefore);
         }
     }
 
@@ -1180,23 +1278,31 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         /**
          * PM-TM-008 (normative): The production write path
          * (AdminConfigService.write → MemoryConfigUpdateValidator)
-         * rejects a configuration update that violates the replay-protection
-         * invariant: replayWindow + tombstoneRetention >= identityValidity.
+         * rejects a full configuration update that violates the
+         * replay-protection invariant:
+         * replayWindow + tombstoneRetention >= identityValidity.
          *
          * <p>This test uses the actual production write path, not the
          * direct-to-DB setConfig() helper. The validator throws
-         * ConfigValidationException (HTTP 400) and the invalid config
-         * is not persisted.
+         * ConfigValidationException and the previously persisted
+         * configuration (full JSON and metadata) remains unchanged.
+         *
+         * <p>Coverage limitation: this test verifies rejection of a full
+         * configuration update where all fields are present in the incoming
+         * payload. Partial configuration updates (where absent fields
+         * default during validation but are merged from existing config)
+         * are not covered here — see PROD-008.
          */
         @Test
         void invalidConfigurationUpdateIsRejectedByWriteValidator() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
 
-            // First, write a valid config so we can verify it remains unchanged.
             TenantContext.set(tenant);
             try {
                 ObjectMapper mapper = new ObjectMapper();
+
+                // Step 1: Write a valid configuration via the production path.
                 adminConfigService.write("personal-memory",
                         mapper.readTree("""
                                 {"identityValidityPeriodSeconds": 300,
@@ -1204,26 +1310,46 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                                  "replayRetentionWindowSeconds": 120}"""),
                         "valid baseline", "test");
 
-                // Attempt an invariant-violating update: 60 + 1 = 61 < 600.
+                // Step 2: Reload and capture the full persisted state.
+                AdminConfigEntry beforeRejection = adminConfigRepository
+                        .findByTenantIdAndConfigKey(tenant, "personal-memory")
+                        .orElseThrow();
+                JsonNode jsonBefore = mapper.readTree(beforeRejection.getConfigValue());
+                String descriptionBefore = beforeRejection.getDescription();
+                String updatedByBefore = beforeRejection.getUpdatedBy();
+                Instant updatedAtBefore = beforeRejection.getUpdatedAt();
+
+                // Step 3: Attempt an invariant-violating update: 60 + 1 = 61 < 600.
                 assertThatThrownBy(() ->
                         adminConfigService.write("personal-memory",
                                 mapper.readTree("""
                                         {"identityValidityPeriodSeconds": 600,
                                          "tombstoneRetentionPeriodSeconds": 1,
                                          "replayRetentionWindowSeconds": 60}"""),
-                                "violating update", "test"))
+                                "violating update", "attacker"))
                         .as("Invalid config update must be rejected")
                         .isInstanceOf(ConfigValidationException.class)
                         .hasMessageContaining("Replay-protection invariant violated");
 
-                // Verify the previous valid config remains persisted.
-                AdminConfigEntry persisted = adminConfigRepository
+                // Step 4: Reload and compare full persisted state.
+                AdminConfigEntry afterRejection = adminConfigRepository
                         .findByTenantIdAndConfigKey(tenant, "personal-memory")
                         .orElseThrow();
-                assertThat(persisted.getConfigValue())
-                        .as("Previous valid config must remain unchanged after "
-                                + "rejected update")
-                        .contains("\"identityValidityPeriodSeconds\":300");
+                JsonNode jsonAfter = mapper.readTree(afterRejection.getConfigValue());
+
+                assertThat(jsonAfter)
+                        .as("Full JSON configuration must be structurally equal "
+                                + "after rejected update")
+                        .isEqualTo(jsonBefore);
+                assertThat(afterRejection.getDescription())
+                        .as("Description must remain unchanged after rejected update")
+                        .isEqualTo(descriptionBefore);
+                assertThat(afterRejection.getUpdatedBy())
+                        .as("UpdatedBy must remain unchanged after rejected update")
+                        .isEqualTo(updatedByBefore);
+                assertThat(afterRejection.getUpdatedAt())
+                        .as("UpdatedAt must remain unchanged after rejected update")
+                        .isEqualTo(updatedAtBefore);
             } finally {
                 TenantContext.clear();
             }
