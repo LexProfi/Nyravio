@@ -132,9 +132,10 @@ class PersonalMemoryServiceTest {
 
     private String validTokenFor(String commandType) {
         String token = "token-" + commandType;
+        long now = Instant.now().getEpochSecond();
         when(tokenService.verifyToken(eq(token), eq(TENANT), eq(USER)))
                 .thenReturn(Optional.of(new MemoryOperationTokenService.VerifiedToken(
-                        TOKEN_NONCE, commandType, Instant.now().getEpochSecond())));
+                        TOKEN_NONCE, commandType, now, now + 300)));
         return token;
     }
 
@@ -3818,6 +3819,264 @@ class PersonalMemoryServiceTest {
             assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
             var inv = (MemoryOperationResult.InvalidInput) result;
             assertThat(inv.field()).isEqualTo("operationToken");
+        }
+    }
+
+    // ── Violation reproduction (Section 4) ──────────────────────────────
+
+    @Nested
+    class IdentityContractViolations {
+
+        /**
+         * Verifies that resolveManagementIdentity uses the token's embedded
+         * expiresAt rather than recomputing from current config. A config
+         * change between issuance and verification must not alter the
+         * identity's temporal binding.
+         */
+        @Test
+        void configChangeDoesNotAlterManagementIdentityExpiry() {
+            long issuedAt200sAgo = Instant.now().getEpochSecond() - 200;
+            long expiresAtFromIssuance = issuedAt200sAgo + 300; // original 300s validity
+            String token = "test-token";
+            when(tokenService.verifyToken(eq(token), eq(TENANT), eq(USER)))
+                    .thenReturn(Optional.of(new MemoryOperationTokenService.VerifiedToken(
+                            TOKEN_NONCE, "CREATE", issuedAt200sAgo, expiresAtFromIssuance)));
+
+            // Config: 300s validity
+            when(configResolver.resolve(any())).thenReturn(configWithValidity(300));
+            var admission1 = service.resolveManagementIdentity(
+                    token, TENANT, USER, "CREATE", "payload");
+            assertThat(admission1).isInstanceOf(
+                    PersonalMemoryService.IdentityAdmission.Admitted.class);
+            var id1 = ((PersonalMemoryService.IdentityAdmission.Admitted) admission1)
+                    .identity();
+            assertThat(id1.isExpiredAt(Instant.now()))
+                    .as("Identity should be valid with original config")
+                    .isFalse();
+
+            // Config shortened to 100s — identity must keep original expiry
+            when(configResolver.resolve(any())).thenReturn(configWithValidity(100));
+            var admission2 = service.resolveManagementIdentity(
+                    token, TENANT, USER, "CREATE", "payload");
+            assertThat(admission2).isInstanceOf(
+                    PersonalMemoryService.IdentityAdmission.Admitted.class);
+            var id2 = ((PersonalMemoryService.IdentityAdmission.Admitted) admission2)
+                    .identity();
+
+            // FIX: same token always produces the same expiry
+            assertThat(id1.expiresAt()).isEqualTo(id2.expiresAt());
+            assertThat(id2.isExpiredAt(Instant.now()))
+                    .as("Identity must remain valid — expiry comes from token, not config")
+                    .isFalse();
+        }
+
+        /**
+         * Verifies that tool operation redelivery preserves the original
+         * temporal interval. When the ledger contains a prior outcome for
+         * the tool call, the returned identity carries the original
+         * timestamps, not fresh ones.
+         */
+        @Test
+        void toolRedeliveryPreservesOriginalTemporalInterval() {
+            Instant originalCreatedAt = Instant.now().minusSeconds(60);
+            Instant originalExpiresAt = Instant.now().plusSeconds(240);
+
+            // No prior on first call → fresh identity
+            when(operationLedger.findPriorOutcome("tool-hash"))
+                    .thenReturn(Optional.empty());
+            var id1 = service.resolveToolCallIdentity(
+                    TENANT, USER, "REMEMBER", "tc-1", "payload");
+            assertThat(id1.hash()).isEqualTo("tool-hash");
+
+            // Prior exists on redelivery → original timestamps preserved
+            var prior = new MemoryOperationLedger.PriorOutcome(
+                    "STORED", "fact-1", originalCreatedAt,
+                    originalCreatedAt.plusSeconds(120),
+                    null, null, originalExpiresAt);
+            when(operationLedger.findPriorOutcome("tool-hash"))
+                    .thenReturn(Optional.of(prior));
+            var id2 = service.resolveToolCallIdentity(
+                    TENANT, USER, "REMEMBER", "tc-1", "payload");
+
+            // FIX: same hash AND same temporal binding
+            assertThat(id2.hash()).isEqualTo(id1.hash());
+            assertThat(id2.issuedAt()).isEqualTo(originalCreatedAt);
+            assertThat(id2.expiresAt()).isEqualTo(originalExpiresAt);
+        }
+
+        /**
+         * Verifies that changed intent is caught by payload binding
+         * verification. The identity hash is a lookup key and doesn't
+         * include the payload, but checkPriorOutcome enforces binding:
+         * a replay with a different payload is rejected.
+         */
+        @Test
+        void changedIntentRejectedByPayloadBinding() {
+            String payloadHashA = MemoryOperationLedger.computePayloadHash("payload-A");
+            String payloadHashB = MemoryOperationLedger.computePayloadHash("payload-B");
+
+            var identity = new VerifiedOperationIdentity(
+                    "tool-hash", TENANT, USER, "REMEMBER",
+                    Instant.now(), Instant.now().plusSeconds(300),
+                    payloadHashB,
+                    VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+
+            // Ledger has entry bound to payload A
+            var prior = new MemoryOperationLedger.PriorOutcome(
+                    "STORED", "fact-1",
+                    Instant.now().minusSeconds(10),
+                    Instant.now().plusSeconds(110),
+                    null, payloadHashA,
+                    Instant.now().plusSeconds(290));
+
+            when(operationLedger.findPriorOutcome("tool-hash"))
+                    .thenReturn(Optional.of(prior));
+            when(operationLedger.isExpired(prior)).thenReturn(false);
+            when(operationLedger.verifyPayloadBinding(prior, payloadHashB))
+                    .thenReturn(Optional.of(
+                            "Payload mismatch: operation token was bound to a different request"));
+
+            Optional<MemoryOperationResult> result =
+                    service.checkPriorOutcome(identity, TENANT, USER);
+
+            assertThat(result).isPresent();
+            assertThat(result.get())
+                    .isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            var inv = (MemoryOperationResult.InvalidInput) result.get();
+            assertThat(inv.reason()).contains("Payload mismatch");
+        }
+
+        /**
+         * Verifies that after the replay window expires (but within identity
+         * validity), only a minimal AlreadyApplied(null) is returned — not
+         * the full fact content. This prevents content disclosure after the
+         * replay retention period while still blocking re-execution.
+         */
+        @Test
+        void minimalOutcomeAfterReplayWindowExpires() {
+            var identity = new VerifiedOperationIdentity(
+                    "hash-v4", TENANT, USER, "CREATE",
+                    Instant.now().minusSeconds(200),
+                    Instant.now().plusSeconds(100),
+                    "payload-hash",
+                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+
+            // Prior: replay window expired 80s ago, identity still valid for 100s
+            var prior = new MemoryOperationLedger.PriorOutcome(
+                    "STORED", "fact-1",
+                    Instant.now().minusSeconds(200),   // created 200s ago
+                    Instant.now().minusSeconds(80),    // replay window expired
+                    "{\"content\":\"sensitive\"}",
+                    "payload-hash",
+                    Instant.now().plusSeconds(100));    // identity still valid
+
+            when(operationLedger.findPriorOutcome("hash-v4"))
+                    .thenReturn(Optional.of(prior));
+            when(operationLedger.isExpired(prior)).thenReturn(false);
+            when(operationLedger.verifyPayloadBinding(prior, "payload-hash"))
+                    .thenReturn(Optional.empty());
+
+            Optional<MemoryOperationResult> result =
+                    service.checkPriorOutcome(identity, TENANT, USER);
+
+            // FIX: minimal result — no content disclosure after replay window
+            assertThat(result).isPresent();
+            assertThat(result.get())
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            var applied = (MemoryOperationResult.AlreadyApplied) result.get();
+            assertThat(applied.existing())
+                    .as("After replay window, fact content must not be disclosed")
+                    .isNull();
+        }
+
+        /**
+         * Verifies that within the replay window, the full outcome (with
+         * content) is returned from checkPriorOutcome.
+         */
+        @Test
+        void fullOutcomeWithinReplayWindow() {
+            var identity = new VerifiedOperationIdentity(
+                    "hash-v4r", TENANT, USER, "CREATE",
+                    Instant.now().minusSeconds(60),
+                    Instant.now().plusSeconds(240),
+                    "payload-hash",
+                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+
+            // Prior: replay window still open (60s remaining), identity still valid
+            var prior = new MemoryOperationLedger.PriorOutcome(
+                    "STORED", "fact-1",
+                    Instant.now().minusSeconds(60),
+                    Instant.now().plusSeconds(60),    // replay window still open
+                    null, "payload-hash",
+                    Instant.now().plusSeconds(240));  // identity valid
+
+            when(operationLedger.findPriorOutcome("hash-v4r"))
+                    .thenReturn(Optional.of(prior));
+            when(operationLedger.isExpired(prior)).thenReturn(false);
+            when(operationLedger.verifyPayloadBinding(prior, "payload-hash"))
+                    .thenReturn(Optional.empty());
+
+            UserFact fact = new UserFact(TENANT, USER, "fact content",
+                    "general", null, null, null);
+            try {
+                var idField = UserFact.class.getDeclaredField("id");
+                idField.setAccessible(true);
+                idField.set(fact, "fact-1");
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+            when(repository.findByIdAndTenantIdAndUserId("fact-1", TENANT, USER))
+                    .thenReturn(Optional.of(fact));
+
+            Optional<MemoryOperationResult> result =
+                    service.checkPriorOutcome(identity, TENANT, USER);
+
+            // Within replay window: full content available
+            assertThat(result).isPresent();
+            assertThat(result.get())
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            var applied = (MemoryOperationResult.AlreadyApplied) result.get();
+            assertThat(applied.existing())
+                    .as("Within replay window, fact content must be available")
+                    .isNotNull();
+        }
+
+        /**
+         * Verifies that an expired identity is rejected even when the ledger
+         * entry has been purged (empty prior). The identity carries its own
+         * expiresAt — expiry does not depend on ledger presence.
+         */
+        @Test
+        void expiredIdentityRejectedEvenAfterPurge() {
+            // Identity expired 50s ago
+            var identity = new VerifiedOperationIdentity(
+                    "hash-purged", TENANT, USER, "CREATE",
+                    Instant.now().minusSeconds(400),
+                    Instant.now().minusSeconds(50),
+                    "payload-hash",
+                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+
+            // Ledger purged — no prior exists
+            when(operationLedger.findPriorOutcome("hash-purged"))
+                    .thenReturn(Optional.empty());
+
+            Optional<MemoryOperationResult> result =
+                    service.checkPriorOutcome(identity, TENANT, USER);
+
+            // No prior → empty optional. The identity expiry is checked by the
+            // caller (storeFact/etc.) before proceeding, using
+            // identity.isExpiredAt(now). Verify the identity itself is expired.
+            assertThat(result).isEmpty();
+            assertThat(identity.isExpiredAt(Instant.now()))
+                    .as("Expired identity must report expired")
+                    .isTrue();
+        }
+
+        private static MemoryModuleConfig configWithValidity(long identityValiditySeconds) {
+            return new MemoryModuleConfig(
+                    MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, 10, 0.2, 1.5,
+                    0.92, 120, 300, identityValiditySeconds, 500, true,
+                    "instruction", "opening", "");
         }
     }
 

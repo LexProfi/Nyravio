@@ -20,9 +20,14 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Optional;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 class MemoryOperationTokenServiceTest {
@@ -52,6 +57,8 @@ class MemoryOperationTokenServiceTest {
         assertThat(verified.get().commandType()).isEqualTo("CREATE");
         assertThat(verified.get().nonce()).isNotBlank();
         assertThat(verified.get().issuedAt()).isPositive();
+        assertThat(verified.get().expiresAt())
+                .isEqualTo(verified.get().issuedAt() + 300);
     }
 
     @Test
@@ -144,9 +151,83 @@ class MemoryOperationTokenServiceTest {
         assertThat(verified).isEmpty();
     }
 
+    // ── Violation reproduction (Section 4) ────────────────────────────
+
+    @Nested
+    class IdentityContractViolations {
+
+        /**
+         * Verifies that a config change does not retroactively invalidate a
+         * previously issued token. The embedded expiresAt is authoritative.
+         */
+        @Test
+        void configChangeDoesNotRetroactivelyInvalidateToken() throws Exception {
+            // Token issued 200s ago with embedded expiresAt = issuedAt + 300
+            long issuedAt = Instant.now().getEpochSecond() - 200;
+            long expiresAt = issuedAt + 300;
+            String token = buildTokenWithIssuedAtAndExpiry("CREATE", issuedAt, expiresAt);
+
+            // With original validity (300s): within window → valid
+            when(configResolver.resolve(any())).thenReturn(configWithValidity(300));
+            assertThat(tokenService.verifyToken(token, TENANT, USER))
+                    .as("Token within original validity window should verify")
+                    .isPresent();
+            assertThat(tokenService.verifyToken(token, TENANT, USER).get().expiresAt())
+                    .isEqualTo(expiresAt);
+
+            // Config shortened to 100s: embedded expiry is still issuedAt+300 → still valid
+            when(configResolver.resolve(any())).thenReturn(configWithValidity(100));
+            assertThat(tokenService.verifyToken(token, TENANT, USER))
+                    .as("FIX: config change must not retroactively invalidate token")
+                    .isPresent();
+        }
+
+        /**
+         * Verifies that a token with an embedded expiresAt in the past is
+         * rejected regardless of current configuration.
+         */
+        @Test
+        void expiredEmbeddedTimestampRejectsToken() throws Exception {
+            // Token issued 400s ago with embedded expiresAt = issuedAt + 300 = 100s ago
+            long issuedAt = Instant.now().getEpochSecond() - 400;
+            long expiresAt = issuedAt + 300;
+            String token = buildTokenWithIssuedAtAndExpiry("CREATE", issuedAt, expiresAt);
+
+            // Even with long config validity, embedded expiry is authoritative
+            when(configResolver.resolve(any())).thenReturn(configWithValidity(600));
+            assertThat(tokenService.verifyToken(token, TENANT, USER))
+                    .as("Token past embedded expiresAt must be rejected")
+                    .isEmpty();
+        }
+    }
+
+    // ── Helpers ──────────────────────────────────────────────────────────
+
+    /**
+     * Constructs a valid 5-part token with specific issuedAt and expiresAt,
+     * using the known test signing key to replicate the HMAC computation.
+     */
+    private String buildTokenWithIssuedAtAndExpiry(
+            String commandType, long issuedAt, long expiresAt) throws Exception {
+        String nonce = HexFormat.of().formatHex(new byte[16]);
+        String payload = nonce + "." + commandType + "." + issuedAt + "." + expiresAt;
+        String hmacInput = TENANT + '\0' + USER + '\0' + payload;
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(testKey, "HmacSHA256"));
+        String hmac = HexFormat.of().formatHex(
+                mac.doFinal(hmacInput.getBytes(StandardCharsets.UTF_8)));
+        String raw = payload + "." + hmac;
+        return Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+    }
+
     private static MemoryModuleConfig defaultConfig() {
+        return configWithValidity(300);
+    }
+
+    private static MemoryModuleConfig configWithValidity(long identityValiditySeconds) {
         return new MemoryModuleConfig(
                 MemoryModuleConfig.ConfigState.ACTIVE, true, true, 500, 10, 0.2, 1.5, 0.92,
-                120, 300, 300, 500, true, "instruction", "opening", "");
+                120, 300, identityValiditySeconds, 500, true, "instruction", "opening", "");
     }
 }

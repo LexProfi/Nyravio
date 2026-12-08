@@ -41,7 +41,12 @@ import org.springframework.stereotype.Service;
  * SHA-256 with a domain-specific salt. This ensures tokens survive
  * restarts and are not interchangeable with other HMAC-based tokens.</p>
  *
- * <p>Token format: {@code base64(nonce.commandType.issuedEpochSeconds.hmac)}</p>
+ * <p>Token format: {@code base64(nonce.commandType.issuedEpochSeconds.expiresAtEpochSeconds.hmac)}</p>
+ *
+ * <p>The {@code expiresAt} is computed at issuance time from the configured
+ * identity validity period and embedded in the token. Verification checks
+ * the embedded expiry, not the current configuration — ensuring that
+ * configuration changes cannot retroactively invalidate issued tokens.</p>
  */
 @Service
 public class MemoryOperationTokenService {
@@ -98,20 +103,26 @@ public class MemoryOperationTokenService {
      * @param nonce       unique identifier for this operation
      * @param commandType the operation type this token was issued for
      * @param issuedAt    epoch seconds when the token was issued
+     * @param expiresAt   epoch seconds when the token expires (immutable from issuance)
      */
-    public record VerifiedToken(String nonce, String commandType, long issuedAt) {}
+    public record VerifiedToken(String nonce, String commandType,
+                                 long issuedAt, long expiresAt) {}
 
     /**
      * Issues a new operation token for the given tenant, user and command type.
-     * The token is self-contained and verifiable without state.
+     * The token is self-contained and verifiable without state. The absolute
+     * expiry is computed at issuance time and embedded in the token.
      */
     public String issueToken(String tenantId, String userId, String commandType) {
         byte[] nonceBytes = new byte[NONCE_BYTES];
         new SecureRandom().nextBytes(nonceBytes);
         String nonce = HexFormat.of().formatHex(nonceBytes);
         long issuedAt = Instant.now().getEpochSecond();
+        long validitySeconds = resolveTokenValiditySeconds(tenantId);
+        long expiresAt = issuedAt + validitySeconds;
 
-        String payload = nonce + SEPARATOR + commandType + SEPARATOR + issuedAt;
+        String payload = nonce + SEPARATOR + commandType + SEPARATOR
+                + issuedAt + SEPARATOR + expiresAt;
         String hmac = computeHmac(payload, tenantId, userId);
 
         String raw = payload + SEPARATOR + hmac;
@@ -122,6 +133,7 @@ public class MemoryOperationTokenService {
     /**
      * Verifies a token's authenticity and extracts its contents.
      * Returns empty if the token is malformed, tampered with, or expired.
+     * Expiry is checked against the embedded absolute timestamp, not config.
      */
     public Optional<VerifiedToken> verifyToken(String token,
                                                 String tenantId,
@@ -132,21 +144,24 @@ public class MemoryOperationTokenService {
         try {
             String raw = new String(
                     Base64.getUrlDecoder().decode(token), StandardCharsets.UTF_8);
-            String[] parts = raw.split("\\.", 4);
-            if (parts.length != 4) {
+            String[] parts = raw.split("\\.", 5);
+            if (parts.length != 5) {
                 return Optional.empty();
             }
             String nonce = parts[0];
             String commandType = parts[1];
             long issuedAt;
+            long expiresAt;
             try {
                 issuedAt = Long.parseLong(parts[2]);
+                expiresAt = Long.parseLong(parts[3]);
             } catch (NumberFormatException e) {
                 return Optional.empty();
             }
-            String claimedHmac = parts[3];
+            String claimedHmac = parts[4];
 
-            String payload = nonce + SEPARATOR + commandType + SEPARATOR + issuedAt;
+            String payload = nonce + SEPARATOR + commandType + SEPARATOR
+                    + issuedAt + SEPARATOR + expiresAt;
             String expectedHmac = computeHmac(payload, tenantId, userId);
 
             if (!constantTimeEquals(expectedHmac, claimedHmac)) {
@@ -154,16 +169,15 @@ public class MemoryOperationTokenService {
                 return Optional.empty();
             }
 
-            // Check expiry using configured identity validity period.
-            long validitySeconds = resolveTokenValiditySeconds(tenantId);
-            long age = Instant.now().getEpochSecond() - issuedAt;
-            if (age < 0 || age > validitySeconds) {
-                log.debug("Operation token expired: age={}s, validity={}s",
-                        age, validitySeconds);
+            // Check expiry against the embedded absolute timestamp.
+            long now = Instant.now().getEpochSecond();
+            if (now < issuedAt || now > expiresAt) {
+                log.debug("Operation token expired: now={}, issuedAt={}, expiresAt={}",
+                        now, issuedAt, expiresAt);
                 return Optional.empty();
             }
 
-            return Optional.of(new VerifiedToken(nonce, commandType, issuedAt));
+            return Optional.of(new VerifiedToken(nonce, commandType, issuedAt, expiresAt));
         } catch (IllegalArgumentException e) {
             // Base64 decode failure
             return Optional.empty();

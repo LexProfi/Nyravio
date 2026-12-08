@@ -44,6 +44,7 @@ import ai.evacortex.nyravio.memory.MemoryOperationLedgerEntry;
 import ai.evacortex.nyravio.memory.MemoryOperationLedgerRepository;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
+import ai.evacortex.nyravio.memory.MemoryOperationTokenService;
 import ai.evacortex.nyravio.memory.MemoryStatsResponse;
 import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -112,6 +113,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     @Autowired private TenantRepository tenantRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private ImportPreviewCache importPreviewCache;
+    @Autowired private MemoryOperationTokenService tokenService;
     @Autowired private EntityManager entityManager;
     @Autowired private TransactionTemplate transactionTemplate;
 
@@ -157,18 +159,22 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
     private MemoryOperationResult storeDirect(
             String tenant, String userId, String content) {
+        String token = tokenService.issueToken(tenant, userId, "CREATE");
         return verifyIfStored(
                 memoryService.storeFact(
-                        new StoreFactCommand.UserDirect(tenant, userId, content, "general", null)),
+                        new StoreFactCommand.UserDirect(tenant, userId, content, "general", null),
+                        token),
                 tenant, userId, null);
     }
 
     private MemoryOperationResult storeDirectInProject(
             String tenant, String userId, String content, String projectId) {
+        String token = tokenService.issueToken(tenant, userId, "CREATE");
         return verifyIfStored(
                 memoryService.storeFact(
                         new StoreFactCommand.UserDirect(
-                                tenant, userId, content, "general", projectId)),
+                                tenant, userId, content, "general", projectId),
+                        token),
                 tenant, userId, projectId);
     }
 
@@ -213,12 +219,18 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     private MemoryOperationResult storeInProject(
             String tenant, String userId, String content,
             String projectId, String conversationId) {
+        String toolCallId = "tc-proj-" + UUID.randomUUID();
         return verifyIfStored(
                 memoryService.storeFact(new StoreFactCommand.ToolRemember(
                         tenant, userId, content, "general", conversationId, projectId, null,
                         OriginAuthor.USER, null, null, List.of(),
-                        null, null, null, null, null)),
+                        null, null, null, toolCallId, null)),
                 tenant, userId, projectId);
+    }
+
+    /** Issues a fresh operation token for the given command type. */
+    private String token(String tenant, String userId, String commandType) {
+        return tokenService.issueToken(tenant, userId, commandType);
     }
 
     private void setConfig(String tenant, String json) {
@@ -1740,7 +1752,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             long currentVersion = factRepository.findById(factId).orElseThrow().getVersion();
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, "User likes PostgreSQL",
-                    "general", currentVersion, ActorType.USER);
+                    "general", currentVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(editResult)
                     .as("Edit must be allowed when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
@@ -1761,7 +1774,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // 8. Manual forget with re-read persisted version.
             long versionAfterEdit = factRepository.findById(factId).orElseThrow().getVersion();
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, user, factId, versionAfterEdit, ActorType.USER);
+                    tenant, user, factId, versionAfterEdit, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
             assertThat(forgetResult)
                     .as("Forget must be allowed when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
@@ -1869,14 +1883,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Service: edit denied.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, "Edited under OFF",
-                    "general", factVersion, ActorType.USER);
+                    "general", factVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(editResult)
                     .as("Module OFF: edit denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             // Service: forget denied.
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, user, factId, factVersion, ActorType.USER);
+                    tenant, user, factId, factVersion, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
             assertThat(forgetResult)
                     .as("Module OFF: forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -2014,7 +2030,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Manual edit attempt — should be denied under Module OFF.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, "Edited under Module OFF",
-                    "general", factVersion, ActorType.USER);
+                    "general", factVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
 
             assertAll(
                     () -> assertThat(config.configState())
@@ -2268,7 +2285,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             long versionA = factRepository.findById(factIdA).orElseThrow().getVersion();
             MemoryOperationResult corrected = memoryService.updateFactV2(
                     tenant, user, factIdA, "User lives in Berlin",
-                    "location", versionA, ActorType.USER);
+                    "location", versionA, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(corrected)
                     .as("Edit must return Corrected")
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
@@ -2282,7 +2300,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Forget the edited fact with persisted version.
             long versionAfterEdit = factRepository.findById(factIdA).orElseThrow().getVersion();
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, user, factIdA, versionAfterEdit, ActorType.USER);
+                    tenant, user, factIdA, versionAfterEdit, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
             assertThat(forgetResult)
                     .as("Forget must return Forgotten")
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
@@ -2368,7 +2387,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     try {
                         barrier.await(10, TimeUnit.SECONDS);
                         forgetResult.set(memoryService.forgetByIdV2(
-                                tenant, user, factId, factVersion, ActorType.USER));
+                                tenant, user, factId, factVersion, ActorType.USER,
+                                token(tenant, user, "FORGET_BY_ID")));
                     } catch (Exception e) {
                         throw new RuntimeException(e);
                     }
@@ -2589,7 +2609,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // User corrects the fact with persisted version.
             MemoryOperationResult corrected = memoryService.updateFactV2(
                     tenant, user, factId, "User lives in Berlin",
-                    "location", versionForEdit, ActorType.USER);
+                    "location", versionForEdit, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(corrected).isInstanceOf(MemoryOperationResult.Corrected.class);
 
             // Snapshot before rejected assistant edit.
@@ -2600,7 +2621,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             long currentVersion = factRepository.findById(factId).orElseThrow().getVersion();
             MemoryOperationResult assistantEdit = memoryService.updateFactV2(
                     tenant, user, factId, "User lives in Paris",
-                    "location", currentVersion, ActorType.ASSISTANT);
+                    "location", currentVersion, ActorType.ASSISTANT,
+                    token(tenant, user, "UPDATE"));
             assertThat(assistantEdit)
                     .as("Assistant must not overwrite a user-corrected fact")
                     .isInstanceOf(MemoryOperationResult.InvalidInput.class);
@@ -2756,7 +2778,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .orElseThrow().getVersion();
             MemoryOperationResult projEdit = memoryService.updateFactV2(
                     tenant, memberId, projFactId, "Member project preference v2",
-                    "general", projVersion1, ActorType.USER);
+                    "general", projVersion1, ActorType.USER,
+                    token(tenant, memberId, "UPDATE"));
             assertThat(projEdit).isInstanceOf(MemoryOperationResult.Corrected.class);
             FactCorrection projCorrection =
                     ((MemoryOperationResult.Corrected) projEdit).correction();
@@ -2865,7 +2888,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Edit project fact denied.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, memberId, projFactId, "Edited after revocation",
-                    "general", projVersion2, ActorType.USER);
+                    "general", projVersion2, ActorType.USER,
+                    token(tenant, memberId, "UPDATE"));
             assertThat(editResult)
                     .as("Edit of project fact must be denied after revocation")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -2873,14 +2897,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Scope change global → revoked project denied (actual persisted version).
             MemoryOperationResult scopeToProject = memoryService.changeScopeV2(
                     tenant, memberId, globalFactId, project.getId(),
-                    globalVersionBefore);
+                    globalVersionBefore,
+                    token(tenant, memberId, "SCOPE_CHANGE"));
             assertThat(scopeToProject)
                     .as("Scope change to revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
             // Scope change revoked project → global denied.
             MemoryOperationResult scopeToGlobal = memoryService.changeScopeV2(
-                    tenant, memberId, projFactId, null, projVersion2);
+                    tenant, memberId, projFactId, null, projVersion2,
+                    token(tenant, memberId, "SCOPE_CHANGE"));
             assertThat(scopeToGlobal)
                     .as("Scope change from revoked project to global must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -2932,7 +2958,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .orElseThrow().getVersion();
             MemoryOperationResult globalEdit = memoryService.updateFactV2(
                     tenant, memberId, globalFactId, "Global updated after revocation",
-                    "general", globalVersion, ActorType.USER);
+                    "general", globalVersion, ActorType.USER,
+                    token(tenant, memberId, "UPDATE"));
             assertThat(globalEdit)
                     .as("Global fact must remain editable after project revocation")
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
@@ -3055,7 +3082,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Normative: forgetByScope must succeed — user owns the facts.
             // Production: returns Unauthorized because canAccess=false.
             MemoryOperationResult forgetResult = memoryService.forgetByScope(
-                    tenant, memberId, project.getId());
+                    tenant, memberId, project.getId(),
+                    token(tenant, memberId, "FORGET_BY_SCOPE"));
 
             // B1+B2: assertAll ensures all checks execute even when RED.
             assertAll(
@@ -3183,7 +3211,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // forgetByIdV2 does not check project access — succeeds.
             MemoryOperationResult forgetResult = memoryService.forgetByIdV2(
-                    tenant, memberId, factId, factVersion, ActorType.USER);
+                    tenant, memberId, factId, factVersion, ActorType.USER,
+                    token(tenant, memberId, "FORGET_BY_ID"));
             assertThat(forgetResult)
                     .as("forgetById must succeed after revocation — no project access check")
                     .isInstanceOf(MemoryOperationResult.Forgotten.class);
@@ -3325,7 +3354,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Try to scope-change to an inaccessible project.
             MemoryOperationResult scopeResult = memoryService.changeScopeV2(
-                    tenant, user, factId, inaccessible.getId(), null);
+                    tenant, user, factId, inaccessible.getId(), null,
+                    token(tenant, user, "SCOPE_CHANGE"));
             assertThat(scopeResult)
                     .as("Scope change to inaccessible project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -3365,7 +3395,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(globalStored).isInstanceOf(MemoryOperationResult.Stored.class);
             String globalId = ((MemoryOperationResult.Stored) globalStored).fact().getId();
             memoryService.updateFactV2(tenant, user, globalId,
-                    "Global corrected", "general", null, ActorType.USER);
+                    "Global corrected", "general", null, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
 
             // listCorrections should exclude corrections for inaccessible project facts.
             Page<FactCorrection> corrections = memoryService.listCorrections(
@@ -3448,14 +3479,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // ── User B cannot edit Owner A's fact → NotFound ──
             MemoryOperationResult editB = memoryService.updateFactV2(
                     tenantA, userB, factIdA, "Edited by B",
-                    "general", factVersionA, ActorType.USER);
+                    "general", factVersionA, ActorType.USER,
+                    token(tenantA, userB, "UPDATE"));
             assertThat(editB)
                     .as("User B edit of Owner A's fact must return NotFound")
                     .isInstanceOf(MemoryOperationResult.NotFound.class);
 
             // ── User B cannot forget Owner A's fact → NotFound ──
             MemoryOperationResult forgetB = memoryService.forgetByIdV2(
-                    tenantA, userB, factIdA, factVersionA, ActorType.USER);
+                    tenantA, userB, factIdA, factVersionA, ActorType.USER,
+                    token(tenantA, userB, "FORGET_BY_ID"));
             assertThat(forgetB)
                     .as("User B forget of Owner A's fact must return NotFound")
                     .isInstanceOf(MemoryOperationResult.NotFound.class);
@@ -3483,14 +3516,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // ── Owner C cannot edit Owner A's fact → NotFound ──
             MemoryOperationResult editC = memoryService.updateFactV2(
                     tenantC, ownerC, factIdA, "Edited by C",
-                    "general", factVersionA, ActorType.USER);
+                    "general", factVersionA, ActorType.USER,
+                    token(tenantC, ownerC, "UPDATE"));
             assertThat(editC)
                     .as("Owner C edit of Owner A's fact must return NotFound")
                     .isInstanceOf(MemoryOperationResult.NotFound.class);
 
             // ── Owner C cannot forget Owner A's fact → NotFound ──
             MemoryOperationResult forgetC = memoryService.forgetByIdV2(
-                    tenantC, ownerC, factIdA, factVersionA, ActorType.USER);
+                    tenantC, ownerC, factIdA, factVersionA, ActorType.USER,
+                    token(tenantC, ownerC, "FORGET_BY_ID"));
             assertThat(forgetC)
                     .as("Owner C forget of Owner A's fact must return NotFound")
                     .isInstanceOf(MemoryOperationResult.NotFound.class);
@@ -3512,7 +3547,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .orElseThrow().getVersion();
             MemoryOperationResult editA = memoryService.updateFactV2(
                     tenantA, ownerA, factIdA, "Owner A updated preference",
-                    "general", currentVersionA, ActorType.USER);
+                    "general", currentVersionA, ActorType.USER,
+                    token(tenantA, ownerA, "UPDATE"));
             assertThat(editA)
                     .as("Owner A must be able to edit their own fact")
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
@@ -3597,7 +3633,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult stored = storeDirect(tenant, user, "User likes Ruby");
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String originalId = ((MemoryOperationResult.Stored) stored).fact().getId();
-            memoryService.forgetByIdV2(tenant, user, originalId, null, ActorType.USER);
+            memoryService.forgetByIdV2(tenant, user, originalId, null, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
 
             // Preview: same content triggers RESURRECTION_WARNING.
             ImportPreviewResponse preview = memoryService.previewImport(
@@ -3775,7 +3812,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             memoryService.forgetByIdV2(tenant, user,
                     ((MemoryOperationResult.Stored) stored).fact().getId(),
-                    null, ActorType.USER);
+                    null, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
 
             // Fill quota.
             storeDirect(tenant, user, "New fact filling quota");
@@ -3825,11 +3863,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String id2 = ((MemoryOperationResult.Stored) s2).fact().getId();
 
             // Forget one first.
-            memoryService.forgetByIdV2(tenant, user, id1, null, ActorType.USER);
+            memoryService.forgetByIdV2(tenant, user, id1, null, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
 
             // Batch forget: id1 (already forgotten), id2 (active), "ghost" (not found).
             MemoryOperationResult batchResult = memoryService.batchForgetV2(
-                    tenant, user, List.of(id1, id2, "nonexistent-id"));
+                    tenant, user, List.of(id1, id2, "nonexistent-id"),
+                    token(tenant, user, "BATCH_FORGET"));
             assertThat(batchResult)
                     .isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
             var batch = (MemoryOperationResult.BatchForgetResult) batchResult;
@@ -3865,7 +3905,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget by project scope — should only affect project facts.
             MemoryOperationResult scopeResult = memoryService.forgetByScope(
-                    tenant, user, project.getId());
+                    tenant, user, project.getId(),
+                    token(tenant, user, "FORGET_BY_SCOPE"));
             assertThat(scopeResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
             int forgottenCount = ((MemoryOperationResult.Forgotten) scopeResult).count();
             assertThat(forgottenCount)
@@ -3895,7 +3936,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget by global scope (projectId=null).
             MemoryOperationResult scopeResult = memoryService.forgetByScope(
-                    tenant, user, null);
+                    tenant, user, null,
+                    token(tenant, user, "FORGET_BY_SCOPE"));
             assertThat(scopeResult).isInstanceOf(MemoryOperationResult.Forgotten.class);
             int forgottenCount = ((MemoryOperationResult.Forgotten) scopeResult).count();
             assertThat(forgottenCount)
@@ -3936,7 +3978,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Edit the fact — version incremented.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, "Versioned fact updated", "general",
-                    initialVersion, ActorType.USER);
+                    initialVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(editResult).isInstanceOf(MemoryOperationResult.Corrected.class);
             long versionAfterEdit = factRepository.findById(factId).orElseThrow().getVersion();
             assertThat(versionAfterEdit)
@@ -3945,7 +3988,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Batch forget: no version parameter available in the API.
             MemoryOperationResult batchResult = memoryService.batchForgetV2(
-                    tenant, user, List.of(factId));
+                    tenant, user, List.of(factId),
+                    token(tenant, user, "BATCH_FORGET"));
             assertThat(batchResult)
                     .isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
             var batch = (MemoryOperationResult.BatchForgetResult) batchResult;
@@ -4053,7 +4097,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Edit the fact using the actual persisted version.
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, editedContent, "general",
-                    storedVersion, ActorType.USER);
+                    storedVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(editResult).isInstanceOf(MemoryOperationResult.Corrected.class);
 
             // Persisted state after edit — content and contentVersion changed.
@@ -4170,7 +4215,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Forget the fact using the actual persisted version.
             Long persistedVersion = afterStore.version();
             MemoryOperationResult forgot = memoryService.forgetByIdV2(
-                    tenant, user, factId, persistedVersion, ActorType.USER);
+                    tenant, user, factId, persistedVersion, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
             assertThat(forgot).isInstanceOf(MemoryOperationResult.Forgotten.class);
 
             // Persisted state: fact is now forgotten.
@@ -4925,7 +4971,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // ── A1: Edit with actual persisted expectedVersion ──
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, "User prefers MySQL", "preference",
-                    originalVersion, ActorType.USER);
+                    originalVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(editResult)
                     .as("Edit with correct version must return Corrected")
                     .isInstanceOf(MemoryOperationResult.Corrected.class);
@@ -4998,7 +5045,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             MemoryOperationResult noOpResult = memoryService.updateFactV2(
                     tenant, user, factId, "User prefers MySQL", "preference",
-                    versionBeforeNoOp, ActorType.USER);
+                    versionBeforeNoOp, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             // Current contract: no-op returns Stored (the existing fact unchanged)
             assertThat(noOpResult)
                     .as("No-op edit (content unchanged) returns without error")
@@ -5023,7 +5071,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             MemoryOperationResult staleEditResult = memoryService.updateFactV2(
                     tenant, user, factId, "User prefers SQLite", "preference",
-                    staleVersion, ActorType.USER);
+                    staleVersion, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(staleEditResult)
                     .as("Stale expectedVersion must return VersionConflict")
                     .isInstanceOf(MemoryOperationResult.VersionConflict.class);
@@ -5041,7 +5090,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // ── A3 continued: Stale expectedVersion on forget ──
             MemoryOperationResult staleForgetResult = memoryService.forgetByIdV2(
-                    tenant, user, factId, staleVersion, ActorType.USER);
+                    tenant, user, factId, staleVersion, ActorType.USER,
+                    token(tenant, user, "FORGET_BY_ID"));
             assertThat(staleForgetResult)
                     .as("Stale expectedVersion on forget must return VersionConflict")
                     .isInstanceOf(MemoryOperationResult.VersionConflict.class);
@@ -5055,7 +5105,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // ── A3 continued: Stale expectedVersion on scope change ──
             MemoryOperationResult staleScopeResult = memoryService.changeScopeV2(
-                    tenant, user, factId, project.getId(), staleVersion);
+                    tenant, user, factId, project.getId(), staleVersion,
+                    token(tenant, user, "SCOPE_CHANGE"));
             assertThat(staleScopeResult)
                     .as("Stale expectedVersion on scope change must return VersionConflict")
                     .isInstanceOf(MemoryOperationResult.VersionConflict.class);
@@ -5259,7 +5310,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             long versionForEdit = factRepository.findById(factId).orElseThrow().getVersion();
             MemoryOperationResult editResult = memoryService.updateFactV2(
                     tenant, user, factId, "User lives in Berlin", "location",
-                    versionForEdit, ActorType.USER);
+                    versionForEdit, ActorType.USER,
+                    token(tenant, user, "UPDATE"));
             assertThat(editResult).isInstanceOf(MemoryOperationResult.Corrected.class);
 
             // 3. Verify lastModifiedBy=user and new revision.
@@ -5741,7 +5793,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(toForget).isInstanceOf(MemoryOperationResult.Stored.class);
             String forgetId = ((MemoryOperationResult.Stored) toForget).fact().getId();
             memoryService.forgetByIdV2(
-                    ctx.tenantId(), ctx.userId(), forgetId, null, ActorType.USER);
+                    ctx.tenantId(), ctx.userId(), forgetId, null, ActorType.USER,
+                    token(ctx.tenantId(), ctx.userId(), "FORGET_BY_ID"));
 
             // Sweep must pass — both active and forgotten facts are consistent.
             assertAllFactsConsistent(ctx);

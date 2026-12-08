@@ -1517,15 +1517,36 @@ public class PersonalMemoryService {
         // Durable identity: previewToken is a SHA-256 digest scoped to
         // tenant+user+payload. Combined with management identity derivation,
         // it produces a durable ledger entry that survives restart.
+        // Temporal binding is established on first execution and preserved
+        // on redelivery (same pattern as resolveToolCallIdentity).
         String importHash = operationLedger.computeManagementIdentity(
                 tenantId, userId, "IMPORT_CONFIRM", previewToken).hash();
-        Instant importIssuedAt = Instant.now();
-        long importValidity = resolveIdentityValiditySeconds(tenantId);
-        VerifiedOperationIdentity importIdentity = new VerifiedOperationIdentity(
-                importHash, tenantId, userId, "IMPORT_CONFIRM",
-                importIssuedAt, importIssuedAt.plusSeconds(importValidity),
-                MemoryOperationLedger.computePayloadHash(previewToken),
-                VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+        String importPayloadHash = MemoryOperationLedger.computePayloadHash(previewToken);
+        Optional<MemoryOperationLedger.PriorOutcome> importPrior =
+                operationLedger.findPriorOutcome(importHash);
+        VerifiedOperationIdentity importIdentity;
+        if (importPrior.isPresent()) {
+            MemoryOperationLedger.PriorOutcome p = importPrior.get();
+            Instant issuedAt = p.createdAt();
+            Instant expiresAt = p.identityExpiresAt() != null
+                    ? p.identityExpiresAt()
+                    : p.expiresAt() != null
+                            ? p.expiresAt()
+                            : issuedAt.plusSeconds(
+                                    resolveIdentityValiditySeconds(tenantId));
+            importIdentity = new VerifiedOperationIdentity(
+                    importHash, tenantId, userId, "IMPORT_CONFIRM",
+                    issuedAt, expiresAt, importPayloadHash,
+                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+        } else {
+            Instant importIssuedAt = Instant.now();
+            long importValidity = resolveIdentityValiditySeconds(tenantId);
+            importIdentity = new VerifiedOperationIdentity(
+                    importHash, tenantId, userId, "IMPORT_CONFIRM",
+                    importIssuedAt, importIssuedAt.plusSeconds(importValidity),
+                    importPayloadHash,
+                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+        }
         Optional<MemoryOperationResult> ledgerPrior =
                 checkPriorOutcome(importIdentity, tenantId, userId);
         if (ledgerPrior.isPresent()) {
@@ -2066,9 +2087,9 @@ public class PersonalMemoryService {
      * Resolves a management API operation identity from a server-issued token.
      * Fail-closed: null/blank/invalid tokens produce {@link IdentityAdmission.Denied}.
      *
-     * <p>Temporal validity is derived from the token's {@code issuedAt} plus the
-     * configured {@code identityValidityPeriodSeconds}. This ensures the expiry
-     * is immutable and independent of subsequent configuration changes.</p>
+     * <p>Temporal validity is taken directly from the token's embedded
+     * {@code expiresAt} — set at issuance, immutable, and independent of
+     * subsequent configuration changes.</p>
      */
     IdentityAdmission resolveManagementIdentity(
             String operationToken, String tenantId, String userId,
@@ -2096,8 +2117,7 @@ public class PersonalMemoryService {
         String hash = operationLedger.computeManagementIdentity(
                 tenantId, userId, commandType, token.nonce()).hash();
         Instant issuedAt = Instant.ofEpochSecond(token.issuedAt());
-        long validitySeconds = resolveIdentityValiditySeconds(tenantId);
-        Instant expiresAt = issuedAt.plusSeconds(validitySeconds);
+        Instant expiresAt = Instant.ofEpochSecond(token.expiresAt());
         String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
         return new IdentityAdmission.Admitted(new VerifiedOperationIdentity(
                 hash, tenantId, userId, commandType,
@@ -2106,10 +2126,12 @@ public class PersonalMemoryService {
     }
 
     /**
-     * Creates a {@link VerifiedOperationIdentity} for a tool-dispatched operation.
-     * Temporal validity starts at the current instant (server admission time).
+     * Resolves a {@link VerifiedOperationIdentity} for a tool-dispatched
+     * operation. If the ledger already contains an entry for this tool call,
+     * the original temporal binding is preserved. Otherwise a new identity
+     * is created with issuedAt = now.
      *
-     * @param toolCallId      provider-assigned tool call ID (must be non-null/non-blank)
+     * @param toolCallId       provider-assigned tool call ID (must be non-null/non-blank)
      * @param canonicalPayload deterministic string of semantically significant intent fields
      */
     VerifiedOperationIdentity resolveToolCallIdentity(
@@ -2118,10 +2140,30 @@ public class PersonalMemoryService {
             String canonicalPayload) {
         String hash = operationLedger.computeToolCallIdentity(
                 tenantId, userId, commandType, toolCallId).hash();
+        String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
+        // Check ledger: if a prior exists, preserve its temporal binding.
+        Optional<MemoryOperationLedger.PriorOutcome> prior =
+                operationLedger.findPriorOutcome(hash);
+        if (prior.isPresent()) {
+            MemoryOperationLedger.PriorOutcome p = prior.get();
+            Instant issuedAt = p.createdAt();
+            // Prefer explicit identity expiry; fall back to replay window;
+            // last resort: compute from creation time + config (legacy entries).
+            Instant expiresAt = p.identityExpiresAt() != null
+                    ? p.identityExpiresAt()
+                    : p.expiresAt() != null
+                            ? p.expiresAt()
+                            : issuedAt.plusSeconds(
+                                    resolveIdentityValiditySeconds(tenantId));
+            return new VerifiedOperationIdentity(
+                    hash, tenantId, userId, commandType,
+                    issuedAt, expiresAt, payloadHash,
+                    VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+        }
+        // First execution: establish temporal binding.
         Instant issuedAt = Instant.now();
         long validitySeconds = resolveIdentityValiditySeconds(tenantId);
         Instant expiresAt = issuedAt.plusSeconds(validitySeconds);
-        String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
         return new VerifiedOperationIdentity(
                 hash, tenantId, userId, commandType,
                 issuedAt, expiresAt, payloadHash,
@@ -2130,9 +2172,17 @@ public class PersonalMemoryService {
 
     /**
      * Checks the ledger for a prior outcome of an identified operation.
-     * Returns the reconstructed result if a valid, non-expired prior exists
-     * and payload binding passes. Returns empty if no prior exists.
-     * Returns an error result if the prior is expired or payload mismatches.
+     *
+     * <p>Three temporal boundaries apply:</p>
+     * <ol>
+     *   <li><b>Within replay window</b> ({@code expiresAt} in future):
+     *       full result reconstructed with content.</li>
+     *   <li><b>Past replay window, within identity validity</b>
+     *       ({@code expiresAt} past, {@code identityExpiresAt} future):
+     *       minimal {@code AlreadyApplied(null)} — prevents re-execution
+     *       but does not disclose content.</li>
+     *   <li><b>Past identity validity</b>: {@code ExpiredIdentity}.</li>
+     * </ol>
      */
     Optional<MemoryOperationResult> checkPriorOutcome(
             VerifiedOperationIdentity identity, String tenantId, String userId) {
@@ -2151,6 +2201,12 @@ public class PersonalMemoryService {
         if (bindingError.isPresent()) {
             return Optional.of(new MemoryOperationResult.InvalidInput(
                     "operationToken", bindingError.get()));
+        }
+        // After replay window but within identity validity: prevent re-execution
+        // but do not disclose full content.
+        Instant now = Instant.now();
+        if (p.expiresAt() != null && now.isAfter(p.expiresAt())) {
+            return Optional.of(new MemoryOperationResult.AlreadyApplied(null));
         }
         return Optional.of(reconstructResult(p, tenantId, userId));
     }
