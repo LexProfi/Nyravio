@@ -32,6 +32,10 @@ import type {
 
 const BASE = '/api/memory';
 
+export function requestOperationToken(commandType: string): Promise<{ token: string }> {
+	return api.post<{ token: string }>(`${BASE}/operation-token`, { commandType });
+}
+
 export function listFacts(params: {
 	page?: number;
 	size?: number;
@@ -52,22 +56,37 @@ export function listFacts(params: {
 	return api.get<PageResponse<MemoryFact>>(`${BASE}/facts?${query.toString()}`);
 }
 
-export function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact> {
+export function createFact(
+	req: CreateMemoryFactRequest & { operationToken?: string }
+): Promise<MemoryFact> {
 	return api.post<MemoryFact>(`${BASE}/facts`, req);
 }
 
-export function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact> {
+export function updateFact(
+	id: string,
+	req: UpdateMemoryFactRequest & { operationToken?: string }
+): Promise<MemoryFact> {
 	return api.put<MemoryFact>(`${BASE}/facts/${encodeURIComponent(id)}`, req);
 }
 
-export function deleteFact(id: string, expectedVersion: number): Promise<void> {
-	return api.delete<void>(
-		`${BASE}/facts/${encodeURIComponent(id)}?expectedVersion=${expectedVersion}`
-	);
+export function deleteFact(
+	id: string,
+	expectedVersion: number,
+	operationToken?: string
+): Promise<void> {
+	let url = `${BASE}/facts/${encodeURIComponent(id)}?expectedVersion=${expectedVersion}`;
+	if (operationToken) {
+		url += `&operationToken=${encodeURIComponent(operationToken)}`;
+	}
+	return api.delete<void>(url);
 }
 
-export function batchForget(ids: string[]): Promise<BatchForgetResponse> {
-	return api.post<BatchForgetResponse>(`${BASE}/facts/batch-forget`, ids);
+export function batchForget(ids: string[], operationToken?: string): Promise<BatchForgetResponse> {
+	let url = `${BASE}/facts/batch-forget`;
+	if (operationToken) {
+		url += `?operationToken=${encodeURIComponent(operationToken)}`;
+	}
+	return api.post<BatchForgetResponse>(url, ids);
 }
 
 export function getStats(): Promise<MemoryStats> {
@@ -78,7 +97,10 @@ export function exportFacts(): Promise<MemoryExportResponse> {
 	return api.get<MemoryExportResponse>(`${BASE}/export`);
 }
 
-export function changeScope(factId: string, req: ChangeScopeRequest): Promise<MemoryFact> {
+export function changeScope(
+	factId: string,
+	req: ChangeScopeRequest & { operationToken?: string }
+): Promise<MemoryFact> {
 	return api.patch<MemoryFact>(`${BASE}/facts/${encodeURIComponent(factId)}/scope`, req);
 }
 
@@ -90,7 +112,13 @@ export function confirmImport(req: ImportConfirmRequest): Promise<MemoryImportRe
 	return api.post<MemoryImportResponse>(`${BASE}/import/confirm`, req);
 }
 
-export function forgetByScope(projectId?: string): Promise<{ forgotten: number }> {
-	const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
-	return api.delete<{ forgotten: number }>(`${BASE}/facts/by-scope${query}`);
+export function forgetByScope(
+	projectId?: string,
+	operationToken?: string
+): Promise<{ forgotten: number }> {
+	const params = new URLSearchParams();
+	if (projectId) params.set('projectId', projectId);
+	if (operationToken) params.set('operationToken', operationToken);
+	const query = params.toString();
+	return api.delete<{ forgotten: number }>(`${BASE}/facts/by-scope${query ? '?' + query : ''}`);
 }

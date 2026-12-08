@@ -24,5 +24,6 @@ import jakarta.validation.constraints.NotNull;
  */
 public record ChangeScopeRequest(
         String projectId,
-        @NotNull Long expectedVersion
+        @NotNull Long expectedVersion,
+        String operationToken
 ) {}

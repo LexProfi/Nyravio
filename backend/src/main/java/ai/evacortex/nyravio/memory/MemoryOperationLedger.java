@@ -84,13 +84,23 @@ public class MemoryOperationLedger {
     /**
      * A previously recorded outcome for a domain operation.
      * {@code expiresAt} is the immutable expiry set at recording time.
+     * {@code canonicalOutcome} holds structured JSON for replay-sufficient data.
+     * {@code payloadHash} enables payload binding verification.
      */
     public record PriorOutcome(
             String outcome,
             String resultFactId,
             Instant createdAt,
-            Instant expiresAt
-    ) {}
+            Instant expiresAt,
+            String canonicalOutcome,
+            String payloadHash
+    ) {
+        /** Backward-compatible constructor without canonical/payload fields. */
+        public PriorOutcome(String outcome, String resultFactId,
+                            Instant createdAt, Instant expiresAt) {
+            this(outcome, resultFactId, createdAt, expiresAt, null, null);
+        }
+    }
 
     /**
      * Computes the deterministic identity hash for a memory operation.
@@ -121,14 +131,33 @@ public class MemoryOperationLedger {
      * Computes identity derived from a tool call ID. This binds the operation
      * to the specific tool invocation rather than to content, enabling
      * idempotency across retries of the same tool call.
+     *
+     * @param commandType the logical operation type (e.g. "REMEMBER", "FORGET")
      */
     public OperationIdentity computeToolCallIdentity(
-            String tenantId, String userId, String toolCallId) {
+            String tenantId, String userId,
+            String commandType, String toolCallId) {
         String identityInput = tenantId + '\0' + userId + "\0TOOL:" + toolCallId;
         String hash = sha256(identityInput);
         return new OperationIdentity(
-                hash, tenantId, userId, "REMEMBER", null,
+                hash, tenantId, userId, commandType, null,
                 null, "", "TOOL_CALL", toolCallId);
+    }
+
+    /**
+     * Computes identity for a management API operation using a server-issued
+     * operation token nonce. The nonce is the sole distinguishing factor —
+     * the server guarantees uniqueness at issuance time.
+     */
+    public OperationIdentity computeManagementIdentity(
+            String tenantId, String userId,
+            String commandType, String tokenNonce) {
+        String identityInput = tenantId + '\0' + userId + '\0'
+                + commandType + "\0MGMT:" + tokenNonce;
+        String hash = sha256(identityInput);
+        return new OperationIdentity(
+                hash, tenantId, userId, commandType, null,
+                null, "", "MANAGEMENT", null);
     }
 
     /**
@@ -138,7 +167,8 @@ public class MemoryOperationLedger {
         return repository.findById(identity.hash())
                 .map(e -> new PriorOutcome(
                         e.getOutcome(), e.getResultFactId(),
-                        e.getCreatedAt(), e.getExpiresAt()));
+                        e.getCreatedAt(), e.getExpiresAt(),
+                        e.getCanonicalOutcome(), e.getPayloadHash()));
     }
 
     /**
@@ -159,6 +189,20 @@ public class MemoryOperationLedger {
     @Transactional(propagation = Propagation.MANDATORY)
     public PriorOutcome recordOutcome(OperationIdentity identity,
                                        String outcome, String resultFactId) {
+        return recordOutcome(identity, outcome, resultFactId, null, null);
+    }
+
+    /**
+     * Records an immutable outcome with canonical outcome data and payload binding.
+     *
+     * @param canonicalOutcome structured JSON sufficient to replay the outcome
+     * @param payloadHash      SHA-256 of the request payload for binding verification
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PriorOutcome recordOutcome(OperationIdentity identity,
+                                       String outcome, String resultFactId,
+                                       String canonicalOutcome,
+                                       String payloadHash) {
         var prior = findPriorOutcome(identity);
         if (prior.isPresent()) {
             return prior.get();
@@ -170,11 +214,39 @@ public class MemoryOperationLedger {
                 outcome, resultFactId);
         entry.setToolCallId(identity.toolCallId());
         entry.setOriginType(identity.originType() != null ? identity.originType() : "CONTENT");
+        entry.setCanonicalOutcome(canonicalOutcome);
+        entry.setPayloadHash(payloadHash);
         long validitySeconds = resolveIdentityValiditySeconds(identity.tenantId());
         entry.setExpiresAt(Instant.now().plusSeconds(validitySeconds));
         entityManager.persist(entry);
         return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt(),
-                entry.getExpiresAt());
+                entry.getExpiresAt(), canonicalOutcome, payloadHash);
+    }
+
+    /**
+     * Verifies that a replay request carries the same payload as the original.
+     * Returns an error message if the hashes differ, empty if binding passes.
+     */
+    public Optional<String> verifyPayloadBinding(PriorOutcome prior,
+                                                  String currentPayloadHash) {
+        if (prior.payloadHash() == null || currentPayloadHash == null) {
+            return Optional.empty();
+        }
+        if (!prior.payloadHash().equals(currentPayloadHash)) {
+            return Optional.of(
+                    "Payload mismatch: operation token was bound to a different request");
+        }
+        return Optional.empty();
+    }
+
+    /**
+     * Computes a SHA-256 hash of arbitrary payload content for binding.
+     */
+    public static String computePayloadHash(String payload) {
+        if (payload == null || payload.isEmpty()) {
+            return null;
+        }
+        return sha256(payload);
     }
 
     /**

@@ -52,6 +52,19 @@ const selectedIds = new SvelteSet<string>();
 // Plain counter (not $state) — staleness guard for in-flight operations.
 let generation = 0;
 
+/**
+ * Requests a server-issued operation token for idempotent mutations.
+ * Returns undefined on failure — callers proceed without idempotency.
+ */
+async function acquireToken(commandType: string): Promise<string | undefined> {
+	try {
+		const { token } = await memoryApi.requestOperationToken(commandType);
+		return token;
+	} catch {
+		return undefined;
+	}
+}
+
 async function loadFacts(page = 0) {
 	const guard = authService.createSessionGuard();
 	const gen = generation;
@@ -99,7 +112,8 @@ async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | nu
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
-		const fact = await memoryApi.createFact(req);
+		const operationToken = await acquireToken('CREATE');
+		const fact = await memoryApi.createFact({ ...req, operationToken });
 		if (!guard.isValid()) return null;
 		await loadFacts(currentPage);
 		await loadStats();
@@ -112,7 +126,8 @@ async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | nu
 async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<MemoryFact | null> {
 	const guard = authService.createSessionGuard();
 	generation++;
-	const fact = await memoryApi.updateFact(id, req);
+	const operationToken = await acquireToken('UPDATE');
+	const fact = await memoryApi.updateFact(id, { ...req, operationToken });
 	if (!guard.isValid()) return null;
 	const idx = facts.findIndex((f) => f.id === id);
 	if (idx !== -1) {
@@ -126,7 +141,8 @@ async function deleteFact(id: string, expectedVersion: number): Promise<void> {
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
-		await memoryApi.deleteFact(id, expectedVersion);
+		const operationToken = await acquireToken('FORGET_BY_ID');
+		await memoryApi.deleteFact(id, expectedVersion, operationToken);
 		if (!guard.isValid()) return;
 		facts = facts.filter((f) => f.id !== id);
 		selectedIds.delete(id);
@@ -143,7 +159,8 @@ async function batchDelete(): Promise<BatchForgetResponse> {
 	generation++;
 	try {
 		const ids = [...selectedIds];
-		const result = await memoryApi.batchForget(ids);
+		const operationToken = await acquireToken('BATCH_FORGET');
+		const result = await memoryApi.batchForget(ids, operationToken);
 		if (!guard.isValid()) return result;
 		for (const id of ids) {
 			selectedIds.delete(id);
@@ -172,7 +189,12 @@ async function changeScope(
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
-		const fact = await memoryApi.changeScope(factId, { projectId, expectedVersion });
+		const operationToken = await acquireToken('SCOPE_CHANGE');
+		const fact = await memoryApi.changeScope(factId, {
+			projectId,
+			expectedVersion,
+			operationToken
+		});
 		if (!guard.isValid()) return null;
 		const idx = facts.findIndex((f) => f.id === factId);
 		if (idx !== -1) {
@@ -216,7 +238,8 @@ async function forgetByScope(projectId?: string): Promise<number> {
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
-		const result = await memoryApi.forgetByScope(projectId);
+		const operationToken = await acquireToken('FORGET_BY_SCOPE');
+		const result = await memoryApi.forgetByScope(projectId, operationToken);
 		if (!guard.isValid()) return 0;
 		await loadFacts(currentPage);
 		await loadStats();

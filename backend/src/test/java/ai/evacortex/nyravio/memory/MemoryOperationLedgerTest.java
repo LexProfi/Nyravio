@@ -211,8 +211,8 @@ class MemoryOperationLedgerTest {
 
     @Test
     void computeToolCallIdentity_deterministicHash() {
-        var id1 = ledger.computeToolCallIdentity("t1", "u1", "call-abc-123");
-        var id2 = ledger.computeToolCallIdentity("t1", "u1", "call-abc-123");
+        var id1 = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "call-abc-123");
+        var id2 = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "call-abc-123");
 
         assertThat(id1.hash()).isEqualTo(id2.hash());
         assertThat(id1.hash()).hasSize(64);
@@ -220,15 +220,15 @@ class MemoryOperationLedgerTest {
 
     @Test
     void computeToolCallIdentity_differentCallId_differentHash() {
-        var id1 = ledger.computeToolCallIdentity("t1", "u1", "call-1");
-        var id2 = ledger.computeToolCallIdentity("t1", "u1", "call-2");
+        var id1 = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "call-1");
+        var id2 = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "call-2");
 
         assertThat(id1.hash()).isNotEqualTo(id2.hash());
     }
 
     @Test
     void computeToolCallIdentity_differentFromContentIdentity() {
-        var toolId = ledger.computeToolCallIdentity("t1", "u1", "call-1");
+        var toolId = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "call-1");
         var contentId = ledger.computeIdentity("t1", "u1", "REMEMBER", "msg-1", "fact", null);
 
         assertThat(toolId.hash()).isNotEqualTo(contentId.hash());
@@ -238,7 +238,7 @@ class MemoryOperationLedgerTest {
 
     @Test
     void recordOutcome_persistsOriginTypeAndToolCallId() {
-        var identity = ledger.computeToolCallIdentity("t1", "u1", "call-42");
+        var identity = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "call-42");
 
         when(repository.findById(identity.hash())).thenReturn(Optional.empty());
 
@@ -303,6 +303,147 @@ class MemoryOperationLedgerTest {
         int purged = ledger.purgeTombstones("t1");
 
         assertThat(purged).isEqualTo(3);
+    }
+
+    // ── Management-token-based identity ───────────────────────────────
+
+    @Test
+    void computeManagementIdentity_deterministicHash() {
+        var id1 = ledger.computeManagementIdentity("t1", "u1", "CREATE", "nonce-abc");
+        var id2 = ledger.computeManagementIdentity("t1", "u1", "CREATE", "nonce-abc");
+
+        assertThat(id1.hash()).isEqualTo(id2.hash());
+        assertThat(id1.hash()).hasSize(64);
+    }
+
+    @Test
+    void computeManagementIdentity_differentNonce_differentHash() {
+        var id1 = ledger.computeManagementIdentity("t1", "u1", "CREATE", "nonce-1");
+        var id2 = ledger.computeManagementIdentity("t1", "u1", "CREATE", "nonce-2");
+
+        assertThat(id1.hash()).isNotEqualTo(id2.hash());
+    }
+
+    @Test
+    void computeManagementIdentity_setsOriginTypeManagement() {
+        var id = ledger.computeManagementIdentity("t1", "u1", "FORGET_BY_ID", "nonce-x");
+
+        assertThat(id.originType()).isEqualTo("MANAGEMENT");
+        assertThat(id.commandType()).isEqualTo("FORGET_BY_ID");
+        assertThat(id.sourceMessageId()).isNull();
+        assertThat(id.contentHash()).isNull();
+    }
+
+    @Test
+    void computeManagementIdentity_differentFromToolCallIdentity() {
+        var mgmt = ledger.computeManagementIdentity("t1", "u1", "REMEMBER", "same-id");
+        var tool = ledger.computeToolCallIdentity("t1", "u1", "REMEMBER", "same-id");
+
+        assertThat(mgmt.hash()).isNotEqualTo(tool.hash());
+    }
+
+    // ── Canonical outcome and payload binding ───────────────────────────
+
+    @Test
+    void recordOutcome_withCanonicalOutcomeAndPayloadHash_persists() {
+        var identity = ledger.computeManagementIdentity("t1", "u1", "CREATE", "nonce-co");
+
+        when(repository.findById(identity.hash())).thenReturn(Optional.empty());
+        when(configResolver.resolve("t1")).thenReturn(defaultConfig());
+
+        ledger.recordOutcome(identity, "STORED", "fact-1",
+                "{\"factId\":\"fact-1\"}", "sha256-payload-hash");
+
+        ArgumentCaptor<MemoryOperationLedgerEntry> captor =
+                ArgumentCaptor.forClass(MemoryOperationLedgerEntry.class);
+        verify(entityManager).persist(captor.capture());
+
+        MemoryOperationLedgerEntry saved = captor.getValue();
+        assertThat(saved.getCanonicalOutcome()).isEqualTo("{\"factId\":\"fact-1\"}");
+        assertThat(saved.getPayloadHash()).isEqualTo("sha256-payload-hash");
+        assertThat(saved.getOriginType()).isEqualTo("MANAGEMENT");
+    }
+
+    @Test
+    void recordOutcome_withCanonicalOutcome_returnedInPriorOutcome() {
+        var identity = ledger.computeManagementIdentity("t1", "u1", "CREATE", "nonce-pr");
+
+        when(repository.findById(identity.hash())).thenReturn(Optional.empty());
+        when(configResolver.resolve("t1")).thenReturn(defaultConfig());
+
+        var result = ledger.recordOutcome(identity, "STORED", "fact-1",
+                "{\"factId\":\"fact-1\"}", "hash-abc");
+
+        assertThat(result.canonicalOutcome()).isEqualTo("{\"factId\":\"fact-1\"}");
+        assertThat(result.payloadHash()).isEqualTo("hash-abc");
+    }
+
+    @Test
+    void verifyPayloadBinding_matchingHash_passes() {
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1", Instant.now(), Instant.now().plusSeconds(300),
+                "{\"factId\":\"fact-1\"}", "hash-abc");
+
+        Optional<String> error = ledger.verifyPayloadBinding(prior, "hash-abc");
+
+        assertThat(error).isEmpty();
+    }
+
+    @Test
+    void verifyPayloadBinding_mismatchedHash_returnsError() {
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1", Instant.now(), Instant.now().plusSeconds(300),
+                "{\"factId\":\"fact-1\"}", "hash-abc");
+
+        Optional<String> error = ledger.verifyPayloadBinding(prior, "hash-different");
+
+        assertThat(error).isPresent();
+        assertThat(error.get()).contains("Payload mismatch");
+    }
+
+    @Test
+    void verifyPayloadBinding_nullPriorHash_passes() {
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1", Instant.now(), Instant.now().plusSeconds(300),
+                null, null);
+
+        Optional<String> error = ledger.verifyPayloadBinding(prior, "hash-abc");
+
+        assertThat(error).isEmpty();
+    }
+
+    @Test
+    void verifyPayloadBinding_nullCurrentHash_passes() {
+        var prior = new MemoryOperationLedger.PriorOutcome(
+                "STORED", "fact-1", Instant.now(), Instant.now().plusSeconds(300),
+                "{}", "hash-abc");
+
+        Optional<String> error = ledger.verifyPayloadBinding(prior, null);
+
+        assertThat(error).isEmpty();
+    }
+
+    @Test
+    void computePayloadHash_deterministicForSameInput() {
+        String hash1 = MemoryOperationLedger.computePayloadHash("{\"content\":\"hello\"}");
+        String hash2 = MemoryOperationLedger.computePayloadHash("{\"content\":\"hello\"}");
+
+        assertThat(hash1).isEqualTo(hash2);
+        assertThat(hash1).hasSize(64);
+    }
+
+    @Test
+    void computePayloadHash_differentForDifferentInput() {
+        String hash1 = MemoryOperationLedger.computePayloadHash("{\"content\":\"hello\"}");
+        String hash2 = MemoryOperationLedger.computePayloadHash("{\"content\":\"world\"}");
+
+        assertThat(hash1).isNotEqualTo(hash2);
+    }
+
+    @Test
+    void computePayloadHash_nullOrEmpty_returnsNull() {
+        assertThat(MemoryOperationLedger.computePayloadHash(null)).isNull();
+        assertThat(MemoryOperationLedger.computePayloadHash("")).isNull();
     }
 
     private static MemoryModuleConfig defaultConfig() {

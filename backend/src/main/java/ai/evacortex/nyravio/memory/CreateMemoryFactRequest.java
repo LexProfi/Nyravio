@@ -20,5 +20,6 @@ import jakarta.validation.constraints.Size;
 public record CreateMemoryFactRequest(
         @NotBlank @Size(max = 2000) String content,
         String category,
-        String projectId
+        String projectId,
+        String operationToken
 ) {}

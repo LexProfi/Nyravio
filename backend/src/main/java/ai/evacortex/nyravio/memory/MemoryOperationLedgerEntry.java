@@ -42,19 +42,19 @@ public class MemoryOperationLedgerEntry {
     @Column(name = "user_id", nullable = false, length = 255)
     private String userId;
 
-    @Column(name = "command_type", nullable = false, length = 16)
+    @Column(name = "command_type", nullable = false, length = 32)
     private String commandType;
 
-    @Column(name = "source_message_id", nullable = false, length = 255)
+    @Column(name = "source_message_id", length = 255)
     private String sourceMessageId;
 
-    @Column(name = "content_hash", nullable = false, length = 64)
+    @Column(name = "content_hash", length = 64)
     private String contentHash;
 
     @Column(name = "scope_key", nullable = false, length = 255)
     private String scopeKey;
 
-    @Column(nullable = false, length = 32)
+    @Column(nullable = false, length = 64)
     private String outcome;
 
     @Column(name = "result_fact_id", length = 255)
@@ -77,6 +77,12 @@ public class MemoryOperationLedgerEntry {
 
     @Column(name = "tombstone_expires_at")
     private Instant tombstoneExpiresAt;
+
+    @Column(name = "canonical_outcome", columnDefinition = "TEXT")
+    private String canonicalOutcome;
+
+    @Column(name = "payload_hash", length = 64)
+    private String payloadHash;
 
     protected MemoryOperationLedgerEntry() {}
 
@@ -118,5 +124,13 @@ public class MemoryOperationLedgerEntry {
     public Instant getTombstoneExpiresAt() { return tombstoneExpiresAt; }
     public void setTombstoneExpiresAt(Instant tombstoneExpiresAt) {
         this.tombstoneExpiresAt = tombstoneExpiresAt;
+    }
+    public String getCanonicalOutcome() { return canonicalOutcome; }
+    public void setCanonicalOutcome(String canonicalOutcome) {
+        this.canonicalOutcome = canonicalOutcome;
+    }
+    public String getPayloadHash() { return payloadHash; }
+    public void setPayloadHash(String payloadHash) {
+        this.payloadHash = payloadHash;
     }
 }

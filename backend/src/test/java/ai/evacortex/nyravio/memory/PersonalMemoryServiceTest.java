@@ -63,6 +63,7 @@ class PersonalMemoryServiceTest {
     private ProjectAccessPolicy projectAccessPolicy;
     private MemoryOperationPolicy operationPolicy;
     private MemoryOperationLedger operationLedger;
+    private MemoryOperationTokenService tokenService;
     private MemoryDeduplicationService deduplicationService;
     private MemoryVectorService vectorService;
     private ImportPreviewCache importPreviewCache;
@@ -79,6 +80,7 @@ class PersonalMemoryServiceTest {
         projectAccessPolicy = mock(ProjectAccessPolicy.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
         operationLedger = mock(MemoryOperationLedger.class);
+        tokenService = mock(MemoryOperationTokenService.class);
         deduplicationService = mock(MemoryDeduplicationService.class);
         vectorService = mock(MemoryVectorService.class);
         importPreviewCache = new ImportPreviewCache();
@@ -106,8 +108,9 @@ class PersonalMemoryServiceTest {
         service = new PersonalMemoryService(
                 repository, correctionRepository, messageRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
-                operationPolicy, operationLedger, deduplicationService,
-                vectorService, new ObjectMapper(), importPreviewCache);
+                operationPolicy, operationLedger, tokenService,
+                deduplicationService, vectorService, new ObjectMapper(),
+                importPreviewCache);
         when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryDeduplicationService.DedupDecision.StoreNew());
     }
@@ -2883,9 +2886,9 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-f", TENANT, USER, "REMEMBER", null,
+                    "hash-f", TENANT, USER, "FORGET", null,
                     null, "", "TOOL_CALL", "call-forget-1");
-            when(operationLedger.computeToolCallIdentity(TENANT, USER, "call-forget-1"))
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "FORGET", "call-forget-1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.empty());
@@ -2902,13 +2905,13 @@ class PersonalMemoryServiceTest {
             UserFact fact = new UserFact(TENANT, USER, "likes Java", "general", null, null, null);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-f", TENANT, USER, "REMEMBER", null,
+                    "hash-f", TENANT, USER, "FORGET", null,
                     null, "", "TOOL_CALL", "call-forget-1");
             var prior = new MemoryOperationLedger.PriorOutcome(
                     "FORGOTTEN", fact.getId(),
                     java.time.Instant.now().minusSeconds(30),
                     java.time.Instant.now().plusSeconds(270));
-            when(operationLedger.computeToolCallIdentity(TENANT, USER, "call-forget-1"))
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "FORGET", "call-forget-1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(prior));

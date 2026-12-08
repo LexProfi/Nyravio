@@ -86,6 +86,7 @@ public class PersonalMemoryService {
     private final ProjectAccessPolicy projectAccessPolicy;
     private final MemoryOperationPolicy operationPolicy;
     private final MemoryOperationLedger operationLedger;
+    private final MemoryOperationTokenService tokenService;
     private final MemoryDeduplicationService deduplicationService;
     private final MemoryVectorService vectorService;
     private final ObjectMapper objectMapper;
@@ -100,6 +101,7 @@ public class PersonalMemoryService {
                                  ProjectAccessPolicy projectAccessPolicy,
                                  MemoryOperationPolicy operationPolicy,
                                  MemoryOperationLedger operationLedger,
+                                 MemoryOperationTokenService tokenService,
                                  MemoryDeduplicationService deduplicationService,
                                  MemoryVectorService vectorService,
                                  ObjectMapper objectMapper,
@@ -113,6 +115,7 @@ public class PersonalMemoryService {
         this.projectAccessPolicy = projectAccessPolicy;
         this.operationPolicy = operationPolicy;
         this.operationLedger = operationLedger;
+        this.tokenService = tokenService;
         this.deduplicationService = deduplicationService;
         this.vectorService = vectorService;
         this.objectMapper = objectMapper;
@@ -121,7 +124,29 @@ public class PersonalMemoryService {
 
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command) {
+        return storeFact(command, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult storeFact(StoreFactCommand command,
+                                            String operationToken) {
         Objects.requireNonNull(command, "command");
+
+        // Management API identity for user-direct creates.
+        ManagementOpContext mgmtCtx = null;
+        if (command instanceof StoreFactCommand.UserDirect && operationToken != null) {
+            mgmtCtx = resolveManagementIdentity(
+                    operationToken, command.tenantId(), command.userId(),
+                    "CREATE", command.content()).orElse(null);
+            if (mgmtCtx != null) {
+                Optional<MemoryOperationResult> prior =
+                        checkPriorManagementOutcome(
+                                mgmtCtx, command.tenantId(), command.userId());
+                if (prior.isPresent()) {
+                    return prior.get();
+                }
+            }
+        }
 
         MemoryOperationPolicy.PolicyResult policyResult = switch (command) {
             case StoreFactCommand.ToolRemember tr ->
@@ -133,7 +158,7 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
-        return storeFactV2(
+        MemoryOperationResult result = storeFactV2(
                 command.tenantId(), command.userId(), command.content(),
                 command.category(), command.conversationId(), command.projectId(),
                 command.confidence(), command.originAuthor(),
@@ -141,6 +166,28 @@ public class PersonalMemoryService {
                 command.sourceMessageId(), command.sourceConversationId(),
                 command.relation(), command.dispatchedFactIds(),
                 command.toolCallId(), command.sourceMessageRevision());
+
+        // Record outcome for management API create operations.
+        if (mgmtCtx != null) {
+            String outcomeType = switch (result) {
+                case MemoryOperationResult.Stored s -> "STORED";
+                case MemoryOperationResult.AlreadyApplied a -> "ALREADY_APPLIED";
+                case MemoryOperationResult.QuotaExceeded q -> "QUOTA_EXCEEDED";
+                case MemoryOperationResult.Superseded s -> "SUPERSEDED";
+                default -> "STORED";
+            };
+            String factId = switch (result) {
+                case MemoryOperationResult.Stored s -> s.fact().getId();
+                case MemoryOperationResult.AlreadyApplied a ->
+                        a.existing() != null ? a.existing().getId() : null;
+                case MemoryOperationResult.Superseded s -> s.successor().getId();
+                default -> null;
+            };
+            recordManagementOutcome(mgmtCtx, outcomeType, factId,
+                    factId != null ? "{\"factId\":\"" + factId + "\"}" : null);
+        }
+
+        return result;
     }
 
     MemoryOperationResult storeFactV2(
@@ -169,7 +216,8 @@ public class PersonalMemoryService {
 
         MemoryOperationLedger.OperationIdentity opId = null;
         if (toolCallId != null && !toolCallId.isBlank()) {
-            opId = operationLedger.computeToolCallIdentity(tenantId, userId, toolCallId);
+            opId = operationLedger.computeToolCallIdentity(
+                    tenantId, userId, "REMEMBER", toolCallId);
         } else if (sourceMessageId != null) {
             opId = operationLedger.computeIdentity(
                     tenantId, userId, "REMEMBER", sourceMessageId,
@@ -430,7 +478,8 @@ public class PersonalMemoryService {
 
         MemoryOperationLedger.OperationIdentity opId = null;
         if (toolCallId != null && !toolCallId.isBlank()) {
-            opId = operationLedger.computeToolCallIdentity(tenantId, userId, toolCallId);
+            opId = operationLedger.computeToolCallIdentity(
+                    tenantId, userId, "FORGET", toolCallId);
             Optional<MemoryOperationLedger.PriorOutcome> prior =
                     operationLedger.findPriorOutcome(opId);
             if (prior.isPresent()) {
@@ -550,12 +599,32 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByIdV2(
             String tenantId, String userId, String factId,
             Long expectedVersion, ActorType actor) {
+        return forgetByIdV2(tenantId, userId, factId,
+                expectedVersion, actor, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByIdV2(
+            String tenantId, String userId, String factId,
+            Long expectedVersion, ActorType actor,
+            String operationToken) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(actor, "actor");
         if (actor != ActorType.USER && actor != ActorType.ASSISTANT) {
             throw new IllegalArgumentException(
                     "Forget actor must be USER or ASSISTANT, got: " + actor);
+        }
+
+        ManagementOpContext mgmtCtx = resolveManagementIdentity(
+                operationToken, tenantId, userId, "FORGET_BY_ID", factId)
+                .orElse(null);
+        if (mgmtCtx != null) {
+            Optional<MemoryOperationResult> prior =
+                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+            if (prior.isPresent()) {
+                return prior.get();
+            }
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -595,6 +664,9 @@ public class PersonalMemoryService {
         }
 
         scheduleVectorRemoveAfterCommit(fact.getId());
+
+        recordManagementOutcome(mgmtCtx, "FORGOTTEN", fact.getId(),
+                "{\"count\":1}");
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -817,12 +889,34 @@ public class PersonalMemoryService {
             String tenantId, String userId, String factId,
             String content, String category,
             Long expectedVersion, ActorType actor) {
+        return updateFactV2(tenantId, userId, factId, content,
+                category, expectedVersion, actor, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult updateFactV2(
+            String tenantId, String userId, String factId,
+            String content, String category,
+            Long expectedVersion, ActorType actor,
+            String operationToken) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
         Objects.requireNonNull(actor, "actor");
         if (actor != ActorType.USER && actor != ActorType.ASSISTANT) {
             throw new IllegalArgumentException(
                     "Update actor must be USER or ASSISTANT, got: " + actor);
+        }
+
+        String payloadForHash = factId + ":" + content + ":" + category;
+        ManagementOpContext mgmtCtx = resolveManagementIdentity(
+                operationToken, tenantId, userId, "UPDATE", payloadForHash)
+                .orElse(null);
+        if (mgmtCtx != null) {
+            Optional<MemoryOperationResult> prior =
+                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+            if (prior.isPresent()) {
+                return prior.get();
+            }
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -907,6 +1001,9 @@ public class PersonalMemoryService {
                     actor.toStorageValue());
             correctionRepository.save(correction);
 
+            recordManagementOutcome(mgmtCtx, "CORRECTED", fact.getId(),
+                    "{\"factId\":\"" + fact.getId() + "\"}");
+
             auditService.record(
                     AuditEntry.builder(tenantId, AuditAction.FACT_CORRECTED,
                                     AuditResourceType.USER_FACT)
@@ -916,6 +1013,9 @@ public class PersonalMemoryService {
 
             return new MemoryOperationResult.Corrected(fact, correction);
         }
+
+        recordManagementOutcome(mgmtCtx, "STORED", fact.getId(),
+                "{\"factId\":\"" + fact.getId() + "\"}");
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_UPDATED,
@@ -935,8 +1035,29 @@ public class PersonalMemoryService {
     public MemoryOperationResult changeScopeV2(
             String tenantId, String userId, String factId,
             String newProjectId, Long expectedVersion) {
+        return changeScopeV2(tenantId, userId, factId,
+                newProjectId, expectedVersion, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult changeScopeV2(
+            String tenantId, String userId, String factId,
+            String newProjectId, Long expectedVersion,
+            String operationToken) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
+
+        String payloadForHash = factId + ":" + (newProjectId != null ? newProjectId : "");
+        ManagementOpContext mgmtCtx = resolveManagementIdentity(
+                operationToken, tenantId, userId, "SCOPE_CHANGE", payloadForHash)
+                .orElse(null);
+        if (mgmtCtx != null) {
+            Optional<MemoryOperationResult> prior =
+                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+            if (prior.isPresent()) {
+                return prior.get();
+            }
+        }
 
         MemoryOperationPolicy.PolicyResult policyResult =
                 operationPolicy.checkManualEdit(tenantId);
@@ -994,6 +1115,9 @@ public class PersonalMemoryService {
         }
 
         scheduleVectorIndexAfterCommit(fact);
+
+        recordManagementOutcome(mgmtCtx, "SCOPE_CHANGED", fact.getId(),
+                "{\"factId\":\"" + fact.getId() + "\"}");
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_SCOPE_CHANGED,
@@ -1515,10 +1639,29 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult batchForgetV2(
             String tenantId, String userId, List<String> factIds) {
+        return batchForgetV2(tenantId, userId, factIds, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult batchForgetV2(
+            String tenantId, String userId, List<String> factIds,
+            String operationToken) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
         if (factIds == null || factIds.isEmpty()) {
             return new MemoryOperationResult.BatchForgetResult(Map.of(), 0);
+        }
+
+        String payloadForHash = String.join(",", factIds);
+        ManagementOpContext mgmtCtx = resolveManagementIdentity(
+                operationToken, tenantId, userId, "BATCH_FORGET", payloadForHash)
+                .orElse(null);
+        if (mgmtCtx != null) {
+            Optional<MemoryOperationResult> prior =
+                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+            if (prior.isPresent()) {
+                return prior.get();
+            }
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -1565,7 +1708,24 @@ public class PersonalMemoryService {
             }
         }
 
+        if (mgmtCtx != null) {
+            String canonical = serializeBatchForgetCanonical(outcomes, forgottenCount);
+            recordManagementOutcome(mgmtCtx, "BATCH_FORGET", null, canonical);
+        }
+
         return new MemoryOperationResult.BatchForgetResult(outcomes, forgottenCount);
+    }
+
+    private String serializeBatchForgetCanonical(
+            Map<String, String> outcomes, int forgottenCount) {
+        try {
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("outcomes", outcomes);
+            data.put("forgottenCount", forgottenCount);
+            return objectMapper.writeValueAsString(data);
+        } catch (Exception e) {
+            return "{\"forgottenCount\":" + forgottenCount + "}";
+        }
     }
 
     /**
@@ -1577,8 +1737,27 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult forgetByScope(
             String tenantId, String userId, String projectId) {
+        return forgetByScope(tenantId, userId, projectId, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByScope(
+            String tenantId, String userId, String projectId,
+            String operationToken) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
+
+        String payloadForHash = "scope:" + (projectId != null ? projectId : "global");
+        ManagementOpContext mgmtCtx = resolveManagementIdentity(
+                operationToken, tenantId, userId, "FORGET_BY_SCOPE", payloadForHash)
+                .orElse(null);
+        if (mgmtCtx != null) {
+            Optional<MemoryOperationResult> prior =
+                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+            if (prior.isPresent()) {
+                return prior.get();
+            }
+        }
 
         MemoryOperationPolicy.PolicyResult policyResult =
                 operationPolicy.checkManualForget(tenantId);
@@ -1604,6 +1783,9 @@ public class PersonalMemoryService {
         for (String factId : affectedIds) {
             scheduleVectorRemoveAfterCommit(factId);
         }
+
+        recordManagementOutcome(mgmtCtx, "FORGOTTEN_BY_SCOPE", null,
+                "{\"count\":" + count + "}");
 
         if (count > 0) {
             String scope = (projectId != null && !projectId.isBlank())
@@ -1795,6 +1977,86 @@ public class PersonalMemoryService {
     }
 
 
+    // ── Management API operation identity helpers ────────────────────────
+
+    /**
+     * Context for a management API operation backed by a server-issued token.
+     * Null when no token is provided (backward-compatible, no idempotency).
+     */
+    record ManagementOpContext(
+            MemoryOperationLedger.OperationIdentity identity,
+            String payloadHash
+    ) {}
+
+    /**
+     * Resolves a management API operation identity from a server-issued token.
+     * Returns empty if no token is provided or if the token is invalid.
+     */
+    Optional<ManagementOpContext> resolveManagementIdentity(
+            String operationToken, String tenantId, String userId,
+            String commandType, String payloadForHash) {
+        if (operationToken == null || operationToken.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<MemoryOperationTokenService.VerifiedToken> verified =
+                tokenService.verifyToken(operationToken, tenantId, userId);
+        if (verified.isEmpty()) {
+            return Optional.empty();
+        }
+        MemoryOperationTokenService.VerifiedToken token = verified.get();
+        if (!commandType.equals(token.commandType())) {
+            log.warn("Operation token commandType mismatch: expected={}, got={}",
+                    commandType, token.commandType());
+            return Optional.empty();
+        }
+        MemoryOperationLedger.OperationIdentity identity =
+                operationLedger.computeManagementIdentity(
+                        tenantId, userId, commandType, token.nonce());
+        String payloadHash = MemoryOperationLedger.computePayloadHash(payloadForHash);
+        return Optional.of(new ManagementOpContext(identity, payloadHash));
+    }
+
+    /**
+     * Checks the ledger for a prior outcome of a management API operation.
+     * Returns the reconstructed result if a valid, non-expired prior exists
+     * and payload binding passes. Returns empty if no prior exists.
+     * Returns an error result if the prior is expired or payload mismatches.
+     */
+    Optional<MemoryOperationResult> checkPriorManagementOutcome(
+            ManagementOpContext ctx, String tenantId, String userId) {
+        Optional<MemoryOperationLedger.PriorOutcome> prior =
+                operationLedger.findPriorOutcome(ctx.identity());
+        if (prior.isEmpty()) {
+            return Optional.empty();
+        }
+        MemoryOperationLedger.PriorOutcome p = prior.get();
+        if (operationLedger.isExpired(p)) {
+            return Optional.of(new MemoryOperationResult.ExpiredIdentity(
+                    "Operation identity has expired"));
+        }
+        Optional<String> bindingError =
+                operationLedger.verifyPayloadBinding(p, ctx.payloadHash());
+        if (bindingError.isPresent()) {
+            return Optional.of(new MemoryOperationResult.InvalidInput(
+                    "operationToken", bindingError.get()));
+        }
+        return Optional.of(reconstructResult(p, tenantId, userId));
+    }
+
+    /**
+     * Records an outcome for a management API operation in the ledger.
+     * No-op if ctx is null (no token was provided).
+     */
+    void recordManagementOutcome(ManagementOpContext ctx,
+                                  String outcome, String resultFactId,
+                                  String canonicalOutcome) {
+        if (ctx == null) {
+            return;
+        }
+        operationLedger.recordOutcome(ctx.identity(), outcome, resultFactId,
+                canonicalOutcome, ctx.payloadHash());
+    }
+
     /**
      * Reconstructs a result from a prior operation outcome. Checks project
      * access on loaded facts before disclosing content — a subsequent scope
@@ -1862,10 +2124,88 @@ public class PersonalMemoryService {
             case "FORGOTTEN" ->
                     // Replay of a forget operation: confirm the count but never
                     // disclose the content of a forgotten fact.
-                    new MemoryOperationResult.Forgotten(List.of(), 1);
+                    reconstructForgotten(prior);
+            case "CORRECTED" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    if (fact.isPresent()
+                            && !isProjectInaccessible(fact.get(), tenantId, userId)) {
+                        yield new MemoryOperationResult.AlreadyApplied(fact.get());
+                    }
+                }
+                yield new MemoryOperationResult.AlreadyApplied(null);
+            }
+            case "SCOPE_CHANGED" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    if (fact.isPresent()
+                            && !isProjectInaccessible(fact.get(), tenantId, userId)) {
+                        yield new MemoryOperationResult.ScopeChanged(fact.get());
+                    }
+                }
+                yield new MemoryOperationResult.AlreadyApplied(null);
+            }
+            case "VERSION_CONFLICT" -> {
+                if (prior.resultFactId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            prior.resultFactId(), tenantId, userId);
+                    yield new MemoryOperationResult.VersionConflict(fact.orElse(null));
+                }
+                yield new MemoryOperationResult.VersionConflict(null);
+            }
+            case "NOT_FOUND" ->
+                    new MemoryOperationResult.NotFound();
+            case "ALREADY_FORGOTTEN" ->
+                    new MemoryOperationResult.AlreadyForgotten(
+                            prior.resultFactId() != null ? prior.resultFactId() : "");
+            case "BATCH_FORGET" ->
+                    reconstructBatchForget(prior);
+            case "FORGOTTEN_BY_SCOPE" ->
+                    reconstructForgotten(prior);
             default ->
                     new MemoryOperationResult.AlreadyApplied(null);
         };
+    }
+
+    private MemoryOperationResult reconstructForgotten(
+            MemoryOperationLedger.PriorOutcome prior) {
+        int count = 1;
+        if (prior.canonicalOutcome() != null) {
+            try {
+                var node = objectMapper.readTree(prior.canonicalOutcome());
+                if (node.has("count")) {
+                    count = node.get("count").intValue();
+                }
+            } catch (Exception ignored) {
+                // Fall back to default count
+            }
+        }
+        return new MemoryOperationResult.Forgotten(List.of(), count);
+    }
+
+    @SuppressWarnings("unchecked")
+    private MemoryOperationResult reconstructBatchForget(
+            MemoryOperationLedger.PriorOutcome prior) {
+        if (prior.canonicalOutcome() != null) {
+            try {
+                var node = objectMapper.readTree(prior.canonicalOutcome());
+                int forgottenCount = node.has("forgottenCount")
+                        ? node.get("forgottenCount").intValue() : 0;
+                Map<String, String> outcomes = new LinkedHashMap<>();
+                if (node.has("outcomes")) {
+                    var outcomesNode = node.get("outcomes");
+                    outcomesNode.properties().forEach(
+                            e -> outcomes.put(e.getKey(), e.getValue().asString()));
+                }
+                return new MemoryOperationResult.BatchForgetResult(
+                        outcomes, forgottenCount);
+            } catch (Exception ignored) {
+                // Fall back to empty result
+            }
+        }
+        return new MemoryOperationResult.BatchForgetResult(Map.of(), 0);
     }
 
     private boolean isProjectInaccessible(UserFact fact, String tenantId, String userId) {

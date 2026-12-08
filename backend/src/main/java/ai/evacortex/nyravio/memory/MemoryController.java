@@ -43,11 +43,35 @@ public class MemoryController {
 
     private final PersonalMemoryService memoryService;
     private final MemoryOperationPolicy operationPolicy;
+    private final MemoryOperationTokenService tokenService;
 
     public MemoryController(PersonalMemoryService memoryService,
-                            MemoryOperationPolicy operationPolicy) {
+                            MemoryOperationPolicy operationPolicy,
+                            MemoryOperationTokenService tokenService) {
         this.memoryService = memoryService;
         this.operationPolicy = operationPolicy;
+        this.tokenService = tokenService;
+    }
+
+    /**
+     * Issues a server-signed operation token for idempotent mutation requests.
+     * The token binds to the requesting tenant, user and command type.
+     */
+    @PostMapping("/operation-token")
+    public ResponseEntity<Map<String, String>> issueOperationToken(
+            @RequestBody Map<String, String> body,
+            HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        String commandType = body != null ? body.get("commandType") : null;
+        if (commandType == null || commandType.isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
+        String token = tokenService.issueToken(
+                claims.tenantId(), claims.subject(), commandType);
+        return ResponseEntity.ok(Map.of("token", token));
     }
 
     @GetMapping("/facts")
@@ -87,7 +111,8 @@ public class MemoryController {
                 new StoreFactCommand.UserDirect(
                         claims.tenantId(), claims.subject(),
                         body.content(), body.category(),
-                        body.projectId()));
+                        body.projectId()),
+                body.operationToken());
         return switch (result) {
             case MemoryOperationResult.Stored s ->
                     ResponseEntity.status(HttpStatus.CREATED)
@@ -123,7 +148,8 @@ public class MemoryController {
         MemoryOperationResult result = memoryService.updateFactV2(
                 claims.tenantId(), claims.subject(),
                 factId, body.content(), body.category(),
-                body.expectedVersion(), ActorType.USER);
+                body.expectedVersion(), ActorType.USER,
+                body.operationToken());
         return switch (result) {
             case MemoryOperationResult.Corrected c ->
                     ResponseEntity.ok(MemoryFactResponse.from(c.updated()));
@@ -145,6 +171,7 @@ public class MemoryController {
     public ResponseEntity<Void> forgetFact(
             @PathVariable String factId,
             @RequestParam Long expectedVersion,
+            @RequestParam(required = false) String operationToken,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
@@ -152,7 +179,7 @@ public class MemoryController {
         }
         MemoryOperationResult result = memoryService.forgetByIdV2(
                 claims.tenantId(), claims.subject(), factId,
-                expectedVersion, ActorType.USER);
+                expectedVersion, ActorType.USER, operationToken);
         return switch (result) {
             case MemoryOperationResult.Forgotten ignored ->
                     ResponseEntity.noContent().build();
@@ -177,7 +204,8 @@ public class MemoryController {
         }
         MemoryOperationResult result = memoryService.changeScopeV2(
                 claims.tenantId(), claims.subject(), factId,
-                body.projectId(), body.expectedVersion());
+                body.projectId(), body.expectedVersion(),
+                body.operationToken());
         return switch (result) {
             case MemoryOperationResult.ScopeChanged s ->
                     ResponseEntity.ok(MemoryFactResponse.from(s.updated()));
@@ -198,13 +226,14 @@ public class MemoryController {
     @PostMapping("/facts/batch-forget")
     public ResponseEntity<BatchForgetResponse> batchForget(
             @RequestBody @jakarta.validation.constraints.Size(max = 500) List<String> factIds,
+            @RequestParam(required = false) String operationToken,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         MemoryOperationResult result = memoryService.batchForgetV2(
-                claims.tenantId(), claims.subject(), factIds);
+                claims.tenantId(), claims.subject(), factIds, operationToken);
         return switch (result) {
             case MemoryOperationResult.BatchForgetResult r ->
                     ResponseEntity.ok(new BatchForgetResponse(
@@ -218,13 +247,14 @@ public class MemoryController {
     @DeleteMapping("/facts/by-scope")
     public ResponseEntity<Map<String, Integer>> forgetByScope(
             @RequestParam(required = false) String projectId,
+            @RequestParam(required = false) String operationToken,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         MemoryOperationResult result = memoryService.forgetByScope(
-                claims.tenantId(), claims.subject(), projectId);
+                claims.tenantId(), claims.subject(), projectId, operationToken);
         return switch (result) {
             case MemoryOperationResult.Forgotten f ->
                     ResponseEntity.ok(Map.of("forgotten", f.count()));
