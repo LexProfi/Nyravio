@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -107,6 +108,9 @@ class PersonalMemoryServiceTest {
         when(operationLedger.computeManagementIdentity(any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationLedger.OperationIdentity(
                         "mgmt-hash", TENANT, USER, "CMD", null, null, "", "MANAGEMENT", null));
+        when(operationLedger.computeToolCallIdentity(any(), any(), any(), any()))
+                .thenReturn(new MemoryOperationLedger.OperationIdentity(
+                        "tool-hash", TENANT, USER, "CMD", null, null, "", "TOOL_CALL", "tc-default"));
         when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 any(), any(), any(Pageable.class)))
                 .thenReturn(Page.empty());
@@ -1823,7 +1827,7 @@ class PersonalMemoryServiceTest {
                     "hash-1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-1");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "STORED", existing.getId(), java.time.Instant.now(), null)));
             when(repository.findByIdAndTenantIdAndUserId(existing.getId(), TENANT, USER))
@@ -1844,12 +1848,12 @@ class PersonalMemoryServiceTest {
                     "hash-2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-2");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-2"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+            when(operationLedger.findPriorOutcome(opId.hash())).thenReturn(Optional.empty());
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
-            when(operationLedger.recordOutcome(any(), any(), any()))
+            when(operationLedger.recordOutcome(any(VerifiedOperationIdentity.class), any(), any(), any()))
                     .thenReturn(new MemoryOperationLedger.PriorOutcome(
                             "STORED", "new-id", java.time.Instant.now(), null));
 
@@ -1887,12 +1891,12 @@ class PersonalMemoryServiceTest {
                     "hash-3", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-3");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-3"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+            when(operationLedger.findPriorOutcome(opId.hash())).thenReturn(Optional.empty());
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
-            when(operationLedger.recordOutcome(any(), any(), any()))
+            when(operationLedger.recordOutcome(any(VerifiedOperationIdentity.class), any(), any(), any()))
                     .thenReturn(new MemoryOperationLedger.PriorOutcome(
                             "STORED", "new-id", java.time.Instant.now(), null));
 
@@ -1919,7 +1923,7 @@ class PersonalMemoryServiceTest {
                     "hash-d1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-10");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-10"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "STORED", forgotten.getId(), java.time.Instant.now(), null)));
             when(repository.findByIdAndTenantIdAndUserId(
@@ -1947,7 +1951,7 @@ class PersonalMemoryServiceTest {
                     "hash-d2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-11");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-11"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "ALREADY_APPLIED", forgotten.getId(),
                             java.time.Instant.now(), null)));
@@ -1973,7 +1977,7 @@ class PersonalMemoryServiceTest {
                     "hash-d3", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-12");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-12"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "STORED", active.getId(), java.time.Instant.now(), null)));
             when(repository.findByIdAndTenantIdAndUserId(
@@ -2004,7 +2008,7 @@ class PersonalMemoryServiceTest {
                     "hash-c1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-c1");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-c1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty())
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "ALREADY_APPLIED", existing.getId(),
@@ -2037,7 +2041,7 @@ class PersonalMemoryServiceTest {
                     "hash-c2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-c2");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-c2"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty())
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "STORED", existing.getId(), java.time.Instant.now(), null)));
@@ -2075,7 +2079,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(opId);
             // First check (domain idempotency): no prior outcome
             // Second check (post-lock recheck): finds the STORED entry pointing to forgotten fact
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty())
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
                             "STORED", forgotten.getId(), java.time.Instant.now(), null)));
@@ -2102,12 +2106,12 @@ class PersonalMemoryServiceTest {
                     "hash-r2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-r2");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-r2"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+            when(operationLedger.findPriorOutcome(opId.hash())).thenReturn(Optional.empty());
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
             when(repository.save(any(UserFact.class)))
                     .thenAnswer(inv -> inv.getArgument(0));
-            when(operationLedger.recordOutcome(any(), any(), any()))
+            when(operationLedger.recordOutcome(any(VerifiedOperationIdentity.class), any(), any(), any()))
                     .thenReturn(new MemoryOperationLedger.PriorOutcome(
                             "STORED", "new-id", java.time.Instant.now(), null));
 
@@ -2134,7 +2138,7 @@ class PersonalMemoryServiceTest {
                     null, null, null, List.of(), null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
-            verify(operationLedger, never()).findPriorOutcome(any());
+            verify(operationLedger, never()).findPriorOutcome(any(String.class));
         }
     }
 
@@ -2406,7 +2410,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "REMEMBER", "msg-forgotten",
                     "rephrased content", null))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty());
 
             MemoryOperationResult result = service.storeFactV2(
@@ -2437,9 +2441,9 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "REMEMBER", "msg-new",
                     "new content", null))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty());
-            when(operationLedger.recordOutcome(any(), any(), any()))
+            when(operationLedger.recordOutcome(any(VerifiedOperationIdentity.class), any(), any(), any()))
                     .thenReturn(new MemoryOperationLedger.PriorOutcome(
                             "STORED", "new-id", java.time.Instant.now(), null));
 
@@ -2482,7 +2486,7 @@ class PersonalMemoryServiceTest {
                     "hash-block", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-block");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-block"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty());
 
             service.storeFactV2(
@@ -2491,7 +2495,7 @@ class PersonalMemoryServiceTest {
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
                     null, "msg-block", null, null, List.of(), "tc-block", null);
 
-            verify(operationLedger).recordOutcome(opId, "RESURRECTION_BLOCKED", null);
+            verify(operationLedger).recordOutcome(any(VerifiedOperationIdentity.class), eq("RESURRECTION_BLOCKED"), isNull(), any());
         }
     }
 
@@ -2504,7 +2508,7 @@ class PersonalMemoryServiceTest {
         when(operationLedger.computeIdentity(
                 TENANT, USER, "REMEMBER", "source-message", "I use Java", null))
                 .thenReturn(identity);
-        when(operationLedger.findPriorOutcome(identity)).thenReturn(Optional.empty());
+        when(operationLedger.findPriorOutcome(identity.hash())).thenReturn(Optional.empty());
         when(repository.findActiveGlobalWithContent(TENANT, USER, "i use java"))
                 .thenReturn(Optional.of(existing));
         when(deduplicationService.evaluate(any(), any(), any(), any(), any(), any(), any()))
@@ -2519,7 +2523,7 @@ class PersonalMemoryServiceTest {
         assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         assertThat(((MemoryOperationResult.AlreadyApplied) result).existing())
                 .isSameAs(existing);
-        verify(operationLedger, never()).recordOutcome(any(), any(), any());
+        verify(operationLedger, never()).recordOutcome(any(VerifiedOperationIdentity.class), any(), any(), any());
     }
 
 
@@ -2706,7 +2710,7 @@ class PersonalMemoryServiceTest {
 
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(expiredPrior));
             when(operationLedger.isExpired(expiredPrior)).thenReturn(true);
 
@@ -2734,7 +2738,7 @@ class PersonalMemoryServiceTest {
 
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(validPrior));
             when(operationLedger.isExpired(validPrior)).thenReturn(false);
 
@@ -2920,14 +2924,14 @@ class PersonalMemoryServiceTest {
                     null, "", "TOOL_CALL", "call-forget-1");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "FORGET", "call-forget-1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.empty());
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
                     TENANT, USER, null, "likes Java", "call-forget-1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
-            verify(operationLedger).recordOutcome(opId, "FORGOTTEN", fact.getId());
+            verify(operationLedger).recordOutcome(any(VerifiedOperationIdentity.class), eq("FORGOTTEN"), eq(fact.getId()), any());
         }
 
         @Test
@@ -2943,7 +2947,7 @@ class PersonalMemoryServiceTest {
                     java.time.Instant.now().plusSeconds(270));
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "FORGET", "call-forget-1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId))
+            when(operationLedger.findPriorOutcome(opId.hash()))
                     .thenReturn(Optional.of(prior));
             when(operationLedger.isExpired(prior)).thenReturn(false);
             when(repository.findByIdAndTenantIdAndUserId(fact.getId(), TENANT, USER))
@@ -3026,7 +3030,7 @@ class PersonalMemoryServiceTest {
                     "hash-d", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
             when(operationLedger.computeIdentity(any(), any(), any(), any(), any(), any()))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+            when(operationLedger.findPriorOutcome(opId.hash())).thenReturn(Optional.empty());
 
             UserFact existing = new UserFact(TENANT, USER, "fact", "general", null, null, null);
             when(repository.findByIdAndTenantIdAndUserId(existing.getId(), TENANT, USER))
@@ -3041,7 +3045,7 @@ class PersonalMemoryServiceTest {
                     "msg-1", null, null, List.of(), null, null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
-            verify(operationLedger, never()).recordOutcome(any(), any(), any());
+            verify(operationLedger, never()).recordOutcome(any(VerifiedOperationIdentity.class), any(), any(), any());
         }
 
         @Test
@@ -3050,7 +3054,7 @@ class PersonalMemoryServiceTest {
                     "hash-s", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-s1");
             when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-s1"))
                     .thenReturn(opId);
-            when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
+            when(operationLedger.findPriorOutcome(opId.hash())).thenReturn(Optional.empty());
 
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
                     .thenReturn(0L);
@@ -3064,7 +3068,7 @@ class PersonalMemoryServiceTest {
                     "msg-1", null, null, List.of(), "tc-s1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
-            verify(operationLedger).recordOutcome(eq(opId), eq("STORED"), any());
+            verify(operationLedger).recordOutcome(any(VerifiedOperationIdentity.class), eq("STORED"), any(), any());
         }
     }
 

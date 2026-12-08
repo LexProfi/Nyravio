@@ -83,7 +83,8 @@ public class MemoryOperationLedger {
 
     /**
      * A previously recorded outcome for a domain operation.
-     * {@code expiresAt} is the immutable expiry set at recording time.
+     * {@code expiresAt} is the replay retention window end (execution + replayWindow).
+     * {@code identityExpiresAt} is the identity validity end (issuedAt + identityValidity).
      * {@code canonicalOutcome} holds structured JSON for replay-sufficient data.
      * {@code payloadHash} enables payload binding verification.
      */
@@ -93,12 +94,21 @@ public class MemoryOperationLedger {
             Instant createdAt,
             Instant expiresAt,
             String canonicalOutcome,
-            String payloadHash
+            String payloadHash,
+            Instant identityExpiresAt
     ) {
-        /** Backward-compatible constructor without canonical/payload fields. */
+        /** Backward-compatible constructor without canonical/payload/identity fields. */
         public PriorOutcome(String outcome, String resultFactId,
                             Instant createdAt, Instant expiresAt) {
-            this(outcome, resultFactId, createdAt, expiresAt, null, null);
+            this(outcome, resultFactId, createdAt, expiresAt, null, null, null);
+        }
+
+        /** Constructor without identityExpiresAt (legacy compatibility). */
+        public PriorOutcome(String outcome, String resultFactId,
+                            Instant createdAt, Instant expiresAt,
+                            String canonicalOutcome, String payloadHash) {
+            this(outcome, resultFactId, createdAt, expiresAt,
+                    canonicalOutcome, payloadHash, null);
         }
     }
 
@@ -164,20 +174,38 @@ public class MemoryOperationLedger {
      * Looks up a previously recorded outcome for the given operation identity.
      */
     public Optional<PriorOutcome> findPriorOutcome(OperationIdentity identity) {
-        return repository.findById(identity.hash())
-                .map(e -> new PriorOutcome(
-                        e.getOutcome(), e.getResultFactId(),
-                        e.getCreatedAt(), e.getExpiresAt(),
-                        e.getCanonicalOutcome(), e.getPayloadHash()));
+        return findPriorOutcome(identity.hash());
     }
 
     /**
-     * Checks if a prior outcome has expired using its persisted {@code expiresAt},
-     * not the current configuration. This ensures config changes do not
-     * retroactively extend or shorten existing entries.
+     * Looks up a previously recorded outcome by ledger hash.
+     */
+    public Optional<PriorOutcome> findPriorOutcome(String hash) {
+        return repository.findById(hash)
+                .map(e -> new PriorOutcome(
+                        e.getOutcome(), e.getResultFactId(),
+                        e.getCreatedAt(), e.getExpiresAt(),
+                        e.getCanonicalOutcome(), e.getPayloadHash(),
+                        e.getIdentityExpiresAt()));
+    }
+
+    /**
+     * Checks if a prior outcome's identity has expired, using persisted
+     * timestamps rather than current configuration.
+     *
+     * <p>New entries (V87+) have an explicit {@code identityExpiresAt} that
+     * tracks identity validity independently of the replay retention window.
+     * Legacy entries fall back to {@code expiresAt} (which conflated identity
+     * validity with replay retention).</p>
      */
     public boolean isExpired(PriorOutcome prior) {
-        return prior.expiresAt() != null && Instant.now().isAfter(prior.expiresAt());
+        Instant now = Instant.now();
+        // Prefer explicit identity expiry (new entries, V87+).
+        if (prior.identityExpiresAt() != null) {
+            return now.isAfter(prior.identityExpiresAt());
+        }
+        // Legacy fallback: expiresAt was used for both purposes.
+        return prior.expiresAt() != null && now.isAfter(prior.expiresAt());
     }
 
     /**
@@ -224,9 +252,40 @@ public class MemoryOperationLedger {
     }
 
     /**
-     * Verifies that a replay request carries the same payload as the original.
-     * Returns an error message if the hashes differ, empty if binding passes.
+     * Records an immutable outcome using a {@link VerifiedOperationIdentity}.
+     *
+     * <p>Unlike the {@link OperationIdentity} overload, temporal values are
+     * taken from the verified identity rather than recomputed from configuration:
+     * <ul>
+     *   <li>{@code identityExpiresAt} = identity's immutable expiry (from issuance)</li>
+     *   <li>{@code expiresAt} = execution time + replay retention window</li>
+     * </ul>
+     * This ensures configuration changes do not retroactively alter existing entries.</p>
      */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PriorOutcome recordOutcome(VerifiedOperationIdentity identity,
+                                       String outcome, String resultFactId,
+                                       String canonicalOutcome) {
+        var prior = findPriorOutcome(identity.hash());
+        if (prior.isPresent()) {
+            return prior.get();
+        }
+        var entry = new MemoryOperationLedgerEntry(
+                identity.hash(), identity.tenantId(), identity.userId(),
+                identity.commandType(), null, null, "",
+                outcome, resultFactId);
+        entry.setOriginType(identity.originKind().name());
+        entry.setCanonicalOutcome(canonicalOutcome);
+        entry.setPayloadHash(identity.payloadHash());
+        entry.setIdentityExpiresAt(identity.expiresAt());
+        long replayWindow = resolveReplayWindowSeconds(identity.tenantId());
+        entry.setExpiresAt(Instant.now().plusSeconds(replayWindow));
+        entityManager.persist(entry);
+        return new PriorOutcome(outcome, resultFactId, entry.getCreatedAt(),
+                entry.getExpiresAt(), canonicalOutcome, identity.payloadHash(),
+                identity.expiresAt());
+    }
+
     /**
      * Verifies that a replay request carries the same payload as the original.
      * Strict binding: a replay must carry a hash if the original did.
@@ -262,26 +321,40 @@ public class MemoryOperationLedger {
     }
 
     /**
-     * Transitions expired non-tombstone entries to tombstone state.
-     * Tombstones prevent identity reuse during the retention window.
+     * Transitions non-tombstone entries to tombstone state when both the replay
+     * retention window ({@code expiresAt}) and identity validity
+     * ({@code identityExpiresAt}) have passed.
+     *
+     * <p>Legacy entries without {@code identityExpiresAt} are eligible for
+     * transition once {@code expiresAt} is past (backward compatible).</p>
      */
     @Transactional(propagation = Propagation.REQUIRED)
     public int transitionToTombstones(String tenantId) {
+        Instant now = Instant.now();
         var expired = repository.findByTenantIdAndTombstoneFalseAndExpiresAtBefore(
-                tenantId, Instant.now());
+                tenantId, now);
         if (expired.isEmpty()) {
             return 0;
         }
+        int transitioned = 0;
         for (var entry : expired) {
+            // New entries: also require identity validity to have elapsed.
+            if (entry.getIdentityExpiresAt() != null
+                    && now.isBefore(entry.getIdentityExpiresAt())) {
+                continue;
+            }
             long tombstoneRetention = resolveTombstoneRetentionSeconds(tenantId);
             entry.setTombstone(true);
-            entry.setTombstoneExpiresAt(Instant.now().plusSeconds(tombstoneRetention));
+            entry.setTombstoneExpiresAt(now.plusSeconds(tombstoneRetention));
             // Clear sensitive data — identity hash continues to prevent reuse.
             entry.setCanonicalOutcome(null);
             entry.setPayloadHash(null);
+            transitioned++;
         }
-        repository.saveAll(expired);
-        return expired.size();
+        if (transitioned > 0) {
+            repository.saveAll(expired);
+        }
+        return transitioned;
     }
 
     /**
@@ -306,6 +379,14 @@ public class MemoryOperationLedger {
             return configResolver.resolve(tenantId).identityValidityPeriodSeconds();
         } catch (Exception e) {
             return 300L;
+        }
+    }
+
+    private long resolveReplayWindowSeconds(String tenantId) {
+        try {
+            return configResolver.resolve(tenantId).replayRetentionWindowSeconds();
+        } catch (Exception e) {
+            return 120L;
         }
     }
 

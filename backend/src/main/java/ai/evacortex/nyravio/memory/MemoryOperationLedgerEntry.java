@@ -84,6 +84,9 @@ public class MemoryOperationLedgerEntry {
     @Column(name = "payload_hash", length = 64)
     private String payloadHash;
 
+    @Column(name = "identity_expires_at")
+    private Instant identityExpiresAt;
+
     protected MemoryOperationLedgerEntry() {}
 
     public MemoryOperationLedgerEntry(String id, String tenantId, String userId,
@@ -132,5 +135,9 @@ public class MemoryOperationLedgerEntry {
     public String getPayloadHash() { return payloadHash; }
     public void setPayloadHash(String payloadHash) {
         this.payloadHash = payloadHash;
+    }
+    public Instant getIdentityExpiresAt() { return identityExpiresAt; }
+    public void setIdentityExpiresAt(Instant identityExpiresAt) {
+        this.identityExpiresAt = identityExpiresAt;
     }
 }

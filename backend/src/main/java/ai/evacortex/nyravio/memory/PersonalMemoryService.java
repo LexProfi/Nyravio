@@ -141,18 +141,22 @@ public class PersonalMemoryService {
         Objects.requireNonNull(command, "command");
 
         // Management API identity for user-direct creates.
-        ManagementOpContext mgmtCtx = null;
+        VerifiedOperationIdentity mgmtIdentity = null;
         if (command instanceof StoreFactCommand.UserDirect) {
+            String canonical = canonicalizeStorePayload(
+                    command.content(), command.category(),
+                    command.projectId(), command.relation(),
+                    command.sourceMessageRevision());
             IdentityAdmission admission = resolveManagementIdentity(
                     operationToken, command.tenantId(), command.userId(),
-                    "CREATE", command.content());
+                    "CREATE", canonical);
             switch (admission) {
                 case IdentityAdmission.Denied d -> { return d.error(); }
-                case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+                case IdentityAdmission.Admitted a -> mgmtIdentity = a.identity();
             }
             Optional<MemoryOperationResult> prior =
-                    checkPriorManagementOutcome(
-                            mgmtCtx, command.tenantId(), command.userId());
+                    checkPriorOutcome(
+                            mgmtIdentity, command.tenantId(), command.userId());
             if (prior.isPresent()) {
                 return prior.get();
             }
@@ -185,7 +189,7 @@ public class PersonalMemoryService {
                 command.toolCallId(), command.sourceMessageRevision());
 
         // Record outcome for management API create operations.
-        if (mgmtCtx != null) {
+        if (mgmtIdentity != null) {
             String outcomeType = switch (result) {
                 case MemoryOperationResult.Stored s -> "STORED";
                 case MemoryOperationResult.AlreadyApplied a -> "ALREADY_APPLIED";
@@ -205,7 +209,7 @@ public class PersonalMemoryService {
                 case MemoryOperationResult.Superseded s -> s.successor().getId();
                 default -> null;
             };
-            recordManagementOutcome(mgmtCtx, outcomeType, factId,
+            recordIdentifiedOutcome(mgmtIdentity, outcomeType, factId,
                     factId != null ? "{\"factId\":\"" + factId + "\"}" : null);
         }
 
@@ -238,20 +242,18 @@ public class PersonalMemoryService {
 
         // Identity for tool-dispatched operations is derived from toolCallId.
         // Content-derived identity is retired for new operations.
-        MemoryOperationLedger.OperationIdentity opId = null;
+        VerifiedOperationIdentity opId = null;
         if (toolCallId != null && !toolCallId.isBlank()) {
-            opId = operationLedger.computeToolCallIdentity(
-                    tenantId, userId, "REMEMBER", toolCallId);
+            String canonical = canonicalizeStorePayload(
+                    content, category, projectId, relation, sourceMessageRevision);
+            opId = resolveToolCallIdentity(
+                    tenantId, userId, "REMEMBER", toolCallId, canonical);
         }
         if (opId != null) {
-            Optional<MemoryOperationLedger.PriorOutcome> prior =
-                    operationLedger.findPriorOutcome(opId);
-            if (prior.isPresent()) {
-                if (operationLedger.isExpired(prior.get())) {
-                    return new MemoryOperationResult.ExpiredIdentity(
-                            "Operation identity has expired");
-                }
-                return reconstructResult(prior.get(), tenantId, userId);
+            Optional<MemoryOperationResult> priorResult =
+                    checkPriorOutcome(opId, tenantId, userId);
+            if (priorResult.isPresent()) {
+                return priorResult.get();
             }
         }
 
@@ -260,14 +262,10 @@ public class PersonalMemoryService {
         advisoryLockService.acquireLock("memory_quota", tenantId, userId);
 
         if (opId != null) {
-            Optional<MemoryOperationLedger.PriorOutcome> postLockPrior =
-                    operationLedger.findPriorOutcome(opId);
+            Optional<MemoryOperationResult> postLockPrior =
+                    checkPriorOutcome(opId, tenantId, userId);
             if (postLockPrior.isPresent()) {
-                if (operationLedger.isExpired(postLockPrior.get())) {
-                    return new MemoryOperationResult.ExpiredIdentity(
-                            "Operation identity has expired");
-                }
-                return reconstructResult(postLockPrior.get(), tenantId, userId);
+                return postLockPrior.get();
             }
         }
 
@@ -275,7 +273,7 @@ public class PersonalMemoryService {
                 && repository.existsForgottenWithSourceMessageIdInScope(
                         tenantId, userId, sourceMessageId, projectId)) {
             if (opId != null) {
-                operationLedger.recordOutcome(opId, "RESURRECTION_BLOCKED", null);
+                recordIdentifiedOutcome(opId, "RESURRECTION_BLOCKED", null, null);
             }
             return new MemoryOperationResult.ResurrectionBlocked(null);
         }
@@ -285,7 +283,7 @@ public class PersonalMemoryService {
                     messageRepository.findByIdAndTenantId(sourceMessageId, tenantId);
             if (sourceOpt.isEmpty()) {
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "GROUNDING_FAILED", null);
+                    recordIdentifiedOutcome(opId, "GROUNDING_FAILED", null, null);
                 }
                 return new MemoryOperationResult.GroundingFailed(
                         "source message not found at mutation boundary");
@@ -293,7 +291,7 @@ public class PersonalMemoryService {
             ChatMessage source = sourceOpt.get();
             if (source.getEditCount() != sourceMessageRevision.intValue()) {
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "SOURCE_REVISION_MISMATCH", null);
+                    recordIdentifiedOutcome(opId, "SOURCE_REVISION_MISMATCH", null, null);
                 }
                 return new MemoryOperationResult.SourceRevisionMismatch(
                         sourceMessageRevision, source.getEditCount());
@@ -320,7 +318,7 @@ public class PersonalMemoryService {
                     tenantId, userId);
             if (activeCount >= maxFacts) {
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "QUOTA_EXCEEDED", null);
+                    recordIdentifiedOutcome(opId, "QUOTA_EXCEEDED", null, null);
                 }
                 return new MemoryOperationResult.QuotaExceeded(
                         (int) activeCount, maxFacts);
@@ -332,8 +330,8 @@ public class PersonalMemoryService {
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         noop.existingFactId(), tenantId, userId);
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED",
-                            existing.map(UserFact::getId).orElse(null));
+                    recordIdentifiedOutcome(opId, "ALREADY_APPLIED",
+                            existing.map(UserFact::getId).orElse(null), null);
                 }
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
             }
@@ -341,20 +339,20 @@ public class PersonalMemoryService {
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         equiv.existingFactId(), tenantId, userId);
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED",
-                            existing.map(UserFact::getId).orElse(null));
+                    recordIdentifiedOutcome(opId, "ALREADY_APPLIED",
+                            existing.map(UserFact::getId).orElse(null), null);
                 }
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
             }
             case MemoryDeduplicationService.DedupDecision.ConservativeSkip skip -> {
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "CONSERVATIVE_SKIP", null);
+                    recordIdentifiedOutcome(opId, "CONSERVATIVE_SKIP", null, null);
                 }
                 yield new MemoryOperationResult.ConservativeSkip(skip.reason());
             }
             case MemoryDeduplicationService.DedupDecision.Reject rej -> {
                 if (opId != null) {
-                    operationLedger.recordOutcome(opId, "REJECTED", null);
+                    recordIdentifiedOutcome(opId, "REJECTED", null, null);
                 }
                 yield new MemoryOperationResult.InvalidInput("relation", rej.reason());
             }
@@ -388,7 +386,7 @@ public class PersonalMemoryService {
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
-            MemoryOperationLedger.OperationIdentity opId,
+            VerifiedOperationIdentity opId,
             Integer sourceMessageRevision) {
 
         UserFact fact = new UserFact(
@@ -420,7 +418,7 @@ public class PersonalMemoryService {
         scheduleVectorIndexAfterCommit(fact);
 
         if (opId != null) {
-            operationLedger.recordOutcome(opId, "STORED", fact.getId());
+            recordIdentifiedOutcome(opId, "STORED", fact.getId(), null);
         }
 
         auditService.record(
@@ -439,7 +437,7 @@ public class PersonalMemoryService {
             Double confidence, OriginAuthor originAuthor,
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
-            String predecessorId, MemoryOperationLedger.OperationIdentity opId,
+            String predecessorId, VerifiedOperationIdentity opId,
             Integer sourceMessageRevision) {
 
         Optional<UserFact> predOpt = repository.findByIdAndTenantIdAndUserId(
@@ -492,7 +490,7 @@ public class PersonalMemoryService {
         correctionRepository.save(correction);
 
         if (opId != null) {
-            operationLedger.recordOutcome(opId, "SUPERSEDED", successor.getId());
+            recordIdentifiedOutcome(opId, "SUPERSEDED", successor.getId(), null);
         }
 
         auditService.record(
@@ -524,17 +522,13 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
-        MemoryOperationLedger.OperationIdentity opId =
-                operationLedger.computeToolCallIdentity(
-                        tenantId, userId, "FORGET", toolCallId);
-        Optional<MemoryOperationLedger.PriorOutcome> prior =
-                operationLedger.findPriorOutcome(opId);
-        if (prior.isPresent()) {
-            if (operationLedger.isExpired(prior.get())) {
-                return new MemoryOperationResult.ExpiredIdentity(
-                        "Operation identity has expired");
-            }
-            return reconstructResult(prior.get(), tenantId, userId);
+        String canonical = canonicalizeForgetPayload(description, projectId);
+        VerifiedOperationIdentity opId = resolveToolCallIdentity(
+                tenantId, userId, "FORGET", toolCallId, canonical);
+        Optional<MemoryOperationResult> priorResult =
+                checkPriorOutcome(opId, tenantId, userId);
+        if (priorResult.isPresent()) {
+            return priorResult.get();
         }
 
         if (projectId != null && !projectId.isBlank()
@@ -546,19 +540,19 @@ public class PersonalMemoryService {
                 tenantId, userId, projectId, description);
 
         if (matches.isEmpty()) {
-            operationLedger.recordOutcome(opId, "NO_MATCHES", null);
+            recordIdentifiedOutcome(opId, "NO_MATCHES", null, null);
             return new MemoryOperationResult.NoMatches();
         }
 
         if (matches.size() >= 2) {
-            operationLedger.recordOutcome(opId, "NEEDS_CLARIFICATION", null);
+            recordIdentifiedOutcome(opId, "NEEDS_CLARIFICATION", null, null);
             return new MemoryOperationResult.NeedsClarification(matches);
         }
 
         UserFact fact = matches.getFirst();
 
         if (!isHighConfidenceMatch(description, fact.getContent())) {
-            operationLedger.recordOutcome(opId, "NEEDS_CLARIFICATION", null);
+            recordIdentifiedOutcome(opId, "NEEDS_CLARIFICATION", null, null);
             return new MemoryOperationResult.NeedsClarification(matches);
         }
 
@@ -566,7 +560,7 @@ public class PersonalMemoryService {
         repository.save(fact);
         scheduleVectorRemoveAfterCommit(fact.getId());
 
-        operationLedger.recordOutcome(opId, "FORGOTTEN", fact.getId());
+        recordIdentifiedOutcome(opId, "FORGOTTEN", fact.getId(), "{\"count\":1}");
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -663,15 +657,16 @@ public class PersonalMemoryService {
                     "Forget actor must be USER or ASSISTANT, got: " + actor);
         }
 
+        String canonical = canonicalizeForgetByIdPayload(factId, expectedVersion);
         IdentityAdmission admission = resolveManagementIdentity(
-                operationToken, tenantId, userId, "FORGET_BY_ID", factId);
-        ManagementOpContext mgmtCtx;
+                operationToken, tenantId, userId, "FORGET_BY_ID", canonical);
+        VerifiedOperationIdentity identity;
         switch (admission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
-            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+            case IdentityAdmission.Admitted a -> identity = a.identity();
         }
         Optional<MemoryOperationResult> prior =
-                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+                checkPriorOutcome(identity, tenantId, userId);
         if (prior.isPresent()) {
             return prior.get();
         }
@@ -714,7 +709,7 @@ public class PersonalMemoryService {
 
         scheduleVectorRemoveAfterCommit(fact.getId());
 
-        recordManagementOutcome(mgmtCtx, "FORGOTTEN", fact.getId(),
+        recordIdentifiedOutcome(identity, "FORGOTTEN", fact.getId(),
                 "{\"count\":1}");
 
         auditService.record(
@@ -956,16 +951,16 @@ public class PersonalMemoryService {
                     "Update actor must be USER or ASSISTANT, got: " + actor);
         }
 
-        String payloadForHash = factId + ":" + content + ":" + category;
+        String canonical = canonicalizeUpdatePayload(factId, content, category);
         IdentityAdmission admission = resolveManagementIdentity(
-                operationToken, tenantId, userId, "UPDATE", payloadForHash);
-        ManagementOpContext mgmtCtx;
+                operationToken, tenantId, userId, "UPDATE", canonical);
+        VerifiedOperationIdentity identity;
         switch (admission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
-            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+            case IdentityAdmission.Admitted a -> identity = a.identity();
         }
         Optional<MemoryOperationResult> prior =
-                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+                checkPriorOutcome(identity, tenantId, userId);
         if (prior.isPresent()) {
             return prior.get();
         }
@@ -1052,7 +1047,7 @@ public class PersonalMemoryService {
                     actor.toStorageValue());
             correctionRepository.save(correction);
 
-            recordManagementOutcome(mgmtCtx, "CORRECTED", fact.getId(),
+            recordIdentifiedOutcome(identity, "CORRECTED", fact.getId(),
                     "{\"factId\":\"" + fact.getId() + "\"}");
 
             auditService.record(
@@ -1065,7 +1060,7 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Corrected(fact, correction);
         }
 
-        recordManagementOutcome(mgmtCtx, "STORED", fact.getId(),
+        recordIdentifiedOutcome(identity, "STORED", fact.getId(),
                 "{\"factId\":\"" + fact.getId() + "\"}");
 
         auditService.record(
@@ -1098,16 +1093,16 @@ public class PersonalMemoryService {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
-        String payloadForHash = factId + ":" + (newProjectId != null ? newProjectId : "");
+        String canonical = canonicalizeScopeChangePayload(factId, newProjectId);
         IdentityAdmission admission = resolveManagementIdentity(
-                operationToken, tenantId, userId, "SCOPE_CHANGE", payloadForHash);
-        ManagementOpContext mgmtCtx;
+                operationToken, tenantId, userId, "SCOPE_CHANGE", canonical);
+        VerifiedOperationIdentity identity;
         switch (admission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
-            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+            case IdentityAdmission.Admitted a -> identity = a.identity();
         }
         Optional<MemoryOperationResult> prior =
-                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+                checkPriorOutcome(identity, tenantId, userId);
         if (prior.isPresent()) {
             return prior.get();
         }
@@ -1169,7 +1164,7 @@ public class PersonalMemoryService {
 
         scheduleVectorIndexAfterCommit(fact);
 
-        recordManagementOutcome(mgmtCtx, "SCOPE_CHANGED", fact.getId(),
+        recordIdentifiedOutcome(identity, "SCOPE_CHANGED", fact.getId(),
                 "{\"factId\":\"" + fact.getId() + "\"}");
 
         auditService.record(
@@ -1522,17 +1517,19 @@ public class PersonalMemoryService {
         // Durable identity: previewToken is a SHA-256 digest scoped to
         // tenant+user+payload. Combined with management identity derivation,
         // it produces a durable ledger entry that survives restart.
-        MemoryOperationLedger.OperationIdentity importOpId =
-                operationLedger.computeManagementIdentity(
-                        tenantId, userId, "IMPORT_CONFIRM", previewToken);
-        Optional<MemoryOperationLedger.PriorOutcome> ledgerPrior =
-                operationLedger.findPriorOutcome(importOpId);
+        String importHash = operationLedger.computeManagementIdentity(
+                tenantId, userId, "IMPORT_CONFIRM", previewToken).hash();
+        Instant importIssuedAt = Instant.now();
+        long importValidity = resolveIdentityValiditySeconds(tenantId);
+        VerifiedOperationIdentity importIdentity = new VerifiedOperationIdentity(
+                importHash, tenantId, userId, "IMPORT_CONFIRM",
+                importIssuedAt, importIssuedAt.plusSeconds(importValidity),
+                MemoryOperationLedger.computePayloadHash(previewToken),
+                VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+        Optional<MemoryOperationResult> ledgerPrior =
+                checkPriorOutcome(importIdentity, tenantId, userId);
         if (ledgerPrior.isPresent()) {
-            if (operationLedger.isExpired(ledgerPrior.get())) {
-                return new MemoryOperationResult.ExpiredIdentity(
-                        "Import confirmation identity has expired");
-            }
-            return reconstructResult(ledgerPrior.get(), tenantId, userId);
+            return ledgerPrior.get();
         }
 
         Optional<ImportPreviewCache.CachedPreview> cached =
@@ -1635,8 +1632,7 @@ public class PersonalMemoryService {
 
         // Record durable import outcome in the operation ledger.
         String importCanonical = "{\"imported\":" + imported + ",\"skipped\":" + skipped + "}";
-        operationLedger.recordOutcome(importOpId, "IMPORT_CONFIRMED", null,
-                importCanonical, null);
+        recordIdentifiedOutcome(importIdentity, "IMPORT_CONFIRMED", null, importCanonical);
 
         return importResult;
     }
@@ -1727,16 +1723,16 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.BatchForgetResult(Map.of(), 0);
         }
 
-        String payloadForHash = String.join(",", factIds);
+        String canonical = canonicalizeBatchForgetPayload(factIds);
         IdentityAdmission admission = resolveManagementIdentity(
-                operationToken, tenantId, userId, "BATCH_FORGET", payloadForHash);
-        ManagementOpContext mgmtCtx;
+                operationToken, tenantId, userId, "BATCH_FORGET", canonical);
+        VerifiedOperationIdentity identity;
         switch (admission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
-            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+            case IdentityAdmission.Admitted a -> identity = a.identity();
         }
         Optional<MemoryOperationResult> prior =
-                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+                checkPriorOutcome(identity, tenantId, userId);
         if (prior.isPresent()) {
             return prior.get();
         }
@@ -1785,8 +1781,8 @@ public class PersonalMemoryService {
             }
         }
 
-        String canonical = serializeBatchForgetCanonical(outcomes, forgottenCount);
-        recordManagementOutcome(mgmtCtx, "BATCH_FORGET", null, canonical);
+        String batchCanonical = serializeBatchForgetCanonical(outcomes, forgottenCount);
+        recordIdentifiedOutcome(identity, "BATCH_FORGET", null, batchCanonical);
 
         return new MemoryOperationResult.BatchForgetResult(outcomes, forgottenCount);
     }
@@ -1822,16 +1818,16 @@ public class PersonalMemoryService {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
-        String payloadForHash = "scope:" + (projectId != null ? projectId : "global");
+        String canonical = canonicalizeScopeForgetPayload(projectId);
         IdentityAdmission admission = resolveManagementIdentity(
-                operationToken, tenantId, userId, "FORGET_BY_SCOPE", payloadForHash);
-        ManagementOpContext mgmtCtx;
+                operationToken, tenantId, userId, "FORGET_BY_SCOPE", canonical);
+        VerifiedOperationIdentity identity;
         switch (admission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
-            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+            case IdentityAdmission.Admitted a -> identity = a.identity();
         }
         Optional<MemoryOperationResult> prior =
-                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+                checkPriorOutcome(identity, tenantId, userId);
         if (prior.isPresent()) {
             return prior.get();
         }
@@ -1861,7 +1857,7 @@ public class PersonalMemoryService {
             scheduleVectorRemoveAfterCommit(factId);
         }
 
-        recordManagementOutcome(mgmtCtx, "FORGOTTEN_BY_SCOPE", null,
+        recordIdentifiedOutcome(identity, "FORGOTTEN_BY_SCOPE", null,
                 "{\"count\":" + count + "}");
 
         if (count > 0) {
@@ -2054,33 +2050,29 @@ public class PersonalMemoryService {
     }
 
 
-    // ── Management API operation identity helpers ────────────────────────
+    // ── Operation identity helpers ──────────────────────────────────────
 
     /**
-     * Context for a management API operation backed by a server-issued token.
-     */
-    record ManagementOpContext(
-            MemoryOperationLedger.OperationIdentity identity,
-            String payloadHash
-    ) {}
-
-    /**
-     * Three-state admission result for management API identity verification.
+     * Two-state admission result for operation identity verification.
      * Fail-closed: callers must handle Denied explicitly rather than
      * silently proceeding without identity.
      */
     sealed interface IdentityAdmission {
-        record Admitted(ManagementOpContext ctx) implements IdentityAdmission {}
+        record Admitted(VerifiedOperationIdentity identity) implements IdentityAdmission {}
         record Denied(MemoryOperationResult error) implements IdentityAdmission {}
     }
 
     /**
      * Resolves a management API operation identity from a server-issued token.
      * Fail-closed: null/blank/invalid tokens produce {@link IdentityAdmission.Denied}.
+     *
+     * <p>Temporal validity is derived from the token's {@code issuedAt} plus the
+     * configured {@code identityValidityPeriodSeconds}. This ensures the expiry
+     * is immutable and independent of subsequent configuration changes.</p>
      */
     IdentityAdmission resolveManagementIdentity(
             String operationToken, String tenantId, String userId,
-            String commandType, String payloadForHash) {
+            String commandType, String canonicalPayload) {
         if (operationToken == null || operationToken.isBlank()) {
             return new IdentityAdmission.Denied(
                     new MemoryOperationResult.InvalidInput(
@@ -2101,24 +2093,51 @@ public class PersonalMemoryService {
                     new MemoryOperationResult.InvalidInput(
                             "operationToken", "command type mismatch"));
         }
-        MemoryOperationLedger.OperationIdentity identity =
-                operationLedger.computeManagementIdentity(
-                        tenantId, userId, commandType, token.nonce());
-        String payloadHash = MemoryOperationLedger.computePayloadHash(payloadForHash);
-        return new IdentityAdmission.Admitted(
-                new ManagementOpContext(identity, payloadHash));
+        String hash = operationLedger.computeManagementIdentity(
+                tenantId, userId, commandType, token.nonce()).hash();
+        Instant issuedAt = Instant.ofEpochSecond(token.issuedAt());
+        long validitySeconds = resolveIdentityValiditySeconds(tenantId);
+        Instant expiresAt = issuedAt.plusSeconds(validitySeconds);
+        String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
+        return new IdentityAdmission.Admitted(new VerifiedOperationIdentity(
+                hash, tenantId, userId, commandType,
+                issuedAt, expiresAt, payloadHash,
+                VerifiedOperationIdentity.OriginKind.MANAGEMENT));
     }
 
     /**
-     * Checks the ledger for a prior outcome of a management API operation.
+     * Creates a {@link VerifiedOperationIdentity} for a tool-dispatched operation.
+     * Temporal validity starts at the current instant (server admission time).
+     *
+     * @param toolCallId      provider-assigned tool call ID (must be non-null/non-blank)
+     * @param canonicalPayload deterministic string of semantically significant intent fields
+     */
+    VerifiedOperationIdentity resolveToolCallIdentity(
+            String tenantId, String userId,
+            String commandType, String toolCallId,
+            String canonicalPayload) {
+        String hash = operationLedger.computeToolCallIdentity(
+                tenantId, userId, commandType, toolCallId).hash();
+        Instant issuedAt = Instant.now();
+        long validitySeconds = resolveIdentityValiditySeconds(tenantId);
+        Instant expiresAt = issuedAt.plusSeconds(validitySeconds);
+        String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
+        return new VerifiedOperationIdentity(
+                hash, tenantId, userId, commandType,
+                issuedAt, expiresAt, payloadHash,
+                VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+    }
+
+    /**
+     * Checks the ledger for a prior outcome of an identified operation.
      * Returns the reconstructed result if a valid, non-expired prior exists
      * and payload binding passes. Returns empty if no prior exists.
      * Returns an error result if the prior is expired or payload mismatches.
      */
-    Optional<MemoryOperationResult> checkPriorManagementOutcome(
-            ManagementOpContext ctx, String tenantId, String userId) {
+    Optional<MemoryOperationResult> checkPriorOutcome(
+            VerifiedOperationIdentity identity, String tenantId, String userId) {
         Optional<MemoryOperationLedger.PriorOutcome> prior =
-                operationLedger.findPriorOutcome(ctx.identity());
+                operationLedger.findPriorOutcome(identity.hash());
         if (prior.isEmpty()) {
             return Optional.empty();
         }
@@ -2128,7 +2147,7 @@ public class PersonalMemoryService {
                     "Operation identity has expired"));
         }
         Optional<String> bindingError =
-                operationLedger.verifyPayloadBinding(p, ctx.payloadHash());
+                operationLedger.verifyPayloadBinding(p, identity.payloadHash());
         if (bindingError.isPresent()) {
             return Optional.of(new MemoryOperationResult.InvalidInput(
                     "operationToken", bindingError.get()));
@@ -2137,13 +2156,21 @@ public class PersonalMemoryService {
     }
 
     /**
-     * Records an outcome for a management API operation in the ledger.
+     * Records an outcome for an identified operation in the ledger.
      */
-    void recordManagementOutcome(ManagementOpContext ctx,
+    void recordIdentifiedOutcome(VerifiedOperationIdentity identity,
                                   String outcome, String resultFactId,
                                   String canonicalOutcome) {
-        operationLedger.recordOutcome(ctx.identity(), outcome, resultFactId,
-                canonicalOutcome, ctx.payloadHash());
+        operationLedger.recordOutcome(identity, outcome, resultFactId,
+                canonicalOutcome);
+    }
+
+    private long resolveIdentityValiditySeconds(String tenantId) {
+        try {
+            return configResolver.resolve(tenantId).identityValidityPeriodSeconds();
+        } catch (Exception e) {
+            return 300L;
+        }
     }
 
     /**
@@ -2334,6 +2361,80 @@ public class PersonalMemoryService {
     private boolean isProjectInaccessible(UserFact fact, String tenantId, String userId) {
         return fact.getProjectId() != null
                 && !projectAccessPolicy.canAccess(tenantId, userId, fact.getProjectId());
+    }
+
+    // ── Canonical payload computation ────────────────────────────────────
+
+    /**
+     * Builds a deterministic string of semantically significant fields for
+     * a store (REMEMBER / CREATE) operation. The result is hashed to produce
+     * the payload binding. Field order is fixed; null-safe.
+     */
+    static String canonicalizeStorePayload(String content, String category,
+                                            String projectId, FactRelation relation,
+                                            Integer sourceMessageRevision) {
+        return "content=" + nullSafe(content)
+                + "\0category=" + nullSafe(category)
+                + "\0scope=" + nullSafe(projectId)
+                + "\0relation=" + (relation != null ? relation : "")
+                + "\0srcRev=" + (sourceMessageRevision != null ? sourceMessageRevision : "");
+    }
+
+    /**
+     * Builds a deterministic payload string for a forget-by-description operation.
+     */
+    static String canonicalizeForgetPayload(String description, String projectId) {
+        return "desc=" + nullSafe(description)
+                + "\0scope=" + nullSafe(projectId);
+    }
+
+    /**
+     * Builds a deterministic payload string for an update (CORRECTED) operation.
+     */
+    static String canonicalizeUpdatePayload(String factId, String content,
+                                             String category) {
+        return "target=" + nullSafe(factId)
+                + "\0content=" + nullSafe(content)
+                + "\0category=" + nullSafe(category);
+    }
+
+    /**
+     * Builds a deterministic payload string for a forget-by-ID operation.
+     */
+    static String canonicalizeForgetByIdPayload(String factId,
+                                                 Long expectedVersion) {
+        return "target=" + nullSafe(factId)
+                + "\0version=" + (expectedVersion != null ? expectedVersion : "");
+    }
+
+    /**
+     * Builds a deterministic payload string for a scope-change operation.
+     */
+    static String canonicalizeScopeChangePayload(String factId,
+                                                   String newProjectId) {
+        return "target=" + nullSafe(factId)
+                + "\0scope=" + nullSafe(newProjectId);
+    }
+
+    /**
+     * Builds a deterministic payload string for a batch-forget operation.
+     * Fact IDs are sorted to ensure deterministic ordering.
+     */
+    static String canonicalizeBatchForgetPayload(List<String> factIds) {
+        List<String> sorted = new ArrayList<>(factIds);
+        sorted.sort(null);
+        return "targets=" + String.join(",", sorted);
+    }
+
+    /**
+     * Builds a deterministic payload string for a forget-by-scope operation.
+     */
+    static String canonicalizeScopeForgetPayload(String projectId) {
+        return "scope=" + (projectId != null ? projectId : "global");
+    }
+
+    private static String nullSafe(String value) {
+        return value != null ? value : "";
     }
 
     static ActorType resolveRevisionAuthority(UserFact fact) {

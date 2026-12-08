@@ -106,8 +106,11 @@ public class MemoryConfigUpdateValidator implements AdminConfigValidator {
         long identityValidity = longOrDefault(value, "identityValidityPeriodSeconds",
                 MemoryModuleConfigResolver.DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS);
 
+        // Overflow-safe: rearranged to avoid addition overflow.
+        // identityValidity - tombstoneRetention is safe because both are positive
+        // longs within representable range (guaranteed by checkLong above).
         if (replayWindow >= 0 && tombstoneRetention >= 0 && identityValidity >= 0
-                && replayWindow + tombstoneRetention < identityValidity) {
+                && identityValidity - tombstoneRetention > replayWindow) {
             return Optional.of(
                     "Replay-protection invariant violated: replayRetentionWindowSeconds ("
                     + replayWindow + ") + tombstoneRetentionPeriodSeconds ("

@@ -231,7 +231,8 @@ public class MemoryModuleConfigResolver {
                 identityValidity = DEFAULT_IDENTITY_VALIDITY_PERIOD_SECONDS;
             }
 
-            if (replayWindow + tombstoneRetention < identityValidity) {
+            // Overflow-safe: rearranged to avoid long addition overflow.
+            if (identityValidity - tombstoneRetention > replayWindow) {
                 log.warn("Replay-protection invariant violated: replayWindow({}) "
                         + "+ tombstoneRetention({}) < identityValidity({}), "
                         + "using defaults", replayWindow, tombstoneRetention, identityValidity);
