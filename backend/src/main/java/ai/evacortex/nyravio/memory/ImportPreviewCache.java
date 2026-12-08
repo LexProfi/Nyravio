@@ -24,7 +24,9 @@ import org.springframework.stereotype.Component;
 /**
  * In-memory bounded cache for import preview payloads.
  * Max 100 entries, 5-minute TTL per entry.
- * Key: SHA-256 digest of serialized import payload scoped to tenant:user.
+ * Key: unique preview identifier (UUID), not content digest.
+ * Each preview is an independent intent — two previews of the same file
+ * receive different keys.
  *
  * Supports lost-response recovery: after a successful confirm, the result
  * is stored back so a retry with the same token returns the same outcome
@@ -42,6 +44,8 @@ public class ImportPreviewCache {
             MemoryImportRequest request,
             ImportPreviewResponse preview,
             Instant expiresAt,
+            String contentDigest,
+            String operationToken,
             MemoryOperationResult completedResult
     ) {
         boolean isExpired() {
@@ -55,15 +59,16 @@ public class ImportPreviewCache {
 
     private final ConcurrentHashMap<String, CachedPreview> cache = new ConcurrentHashMap<>();
 
-    public void put(String token, String tenantId, String userId,
-                    MemoryImportRequest request, ImportPreviewResponse preview) {
+    public void put(String key, String tenantId, String userId,
+                    MemoryImportRequest request, ImportPreviewResponse preview,
+                    String contentDigest, String operationToken) {
         evictExpired();
         if (cache.size() >= MAX_ENTRIES) {
             evictEarliestExpiry();
         }
-        cache.put(token, new CachedPreview(
+        cache.put(key, new CachedPreview(
                 tenantId, userId, request, preview,
-                Instant.now().plus(TTL), null));
+                Instant.now().plus(TTL), contentDigest, operationToken, null));
     }
 
     public Optional<CachedPreview> get(String token) {
@@ -90,7 +95,8 @@ public class ImportPreviewCache {
         cache.put(token, new CachedPreview(
                 existing.tenantId(), existing.userId(),
                 existing.request(), existing.preview(),
-                existing.expiresAt(), result));
+                existing.expiresAt(), existing.contentDigest(),
+                existing.operationToken(), result));
     }
 
     public void remove(String token) {

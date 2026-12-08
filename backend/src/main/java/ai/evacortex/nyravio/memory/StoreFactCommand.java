@@ -38,6 +38,8 @@ public sealed interface StoreFactCommand {
     default String toolCallId() { return null; }
     default Integer sourceMessageRevision() { return null; }
     default java.time.Instant reservedAt() { return null; }
+    default String reservationId() { return null; }
+    default java.time.Instant identityExpiresAt() { return null; }
 
     record ToolRemember(
             String tenantId, String userId, String content, String category,
@@ -48,7 +50,9 @@ public sealed interface StoreFactCommand {
             String sourceConversationId,
             String toolCallId,
             Integer sourceMessageRevision,
-            java.time.Instant reservedAt
+            java.time.Instant reservedAt,
+            String reservationId,
+            java.time.Instant identityExpiresAt
     ) implements StoreFactCommand {
         public ToolRemember {
             if (originAuthor != OriginAuthor.USER

@@ -92,7 +92,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "my email is test@test.com", "identity",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("my email"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("my email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
 
         var call = new AccumulatedToolCall(
@@ -105,13 +105,13 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"forgotten\"");
         assertThat(content).contains("\"forgotten\":1");
-        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), isNull(), eq("my email"), any(), any(), any());
+        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), isNull(), eq("my email"), any(), any(), any(), any(), any());
     }
 
     @Test
     void executeReturnsNoMatchesOnZeroMatches() {
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("nonexistent"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("nonexistent"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -124,7 +124,7 @@ class ForgetToolHandlerTest {
         String content = ((ToolCallResult.Success) result).content();
         assertThat(content).contains("\"status\":\"no_matches\"");
         assertThat(content).contains("\"forgotten\":0");
-        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), isNull(), eq("nonexistent"), any(), any(), any());
+        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), isNull(), eq("nonexistent"), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -137,7 +137,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -162,7 +162,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -177,7 +177,7 @@ class ForgetToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any()))
+        when(memoryService.forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -195,7 +195,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "my email is test@test.com", "identity",
                 "conv", PROJECT, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), eq(PROJECT), eq("my email"), any(), any(), any()))
+                eq("tenant"), eq("user"), eq(PROJECT), eq("my email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
 
         var call = new AccumulatedToolCall(
@@ -205,7 +205,7 @@ class ForgetToolHandlerTest {
         ToolCallResult result = handler.execute(call, projectContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), eq(PROJECT), eq("my email"), any(), any(), any());
+        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), eq(PROJECT), eq("my email"), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -214,7 +214,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "test fact", "uncategorized",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("test"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("test"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.Forgotten(List.of(fact), 1));
 
         var call = new AccumulatedToolCall(
@@ -223,7 +223,7 @@ class ForgetToolHandlerTest {
 
         handler.execute(call, globalContext).join();
 
-        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), isNull(), eq("test"), any(), any(), any());
+        verify(memoryService).forgetByDescriptionV2(eq("tenant"), eq("user"), isNull(), eq("test"), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -241,7 +241,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("disabled");
-        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -253,7 +253,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "personal email is me@test.com", "identity",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NeedsClarification(
                         List.of(fact1, fact2)));
 
@@ -280,7 +280,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -293,7 +293,7 @@ class ForgetToolHandlerTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("direct user authorization");
         verify(memoryService, never()).forgetByIdV2(any(), any(), any(), any(), any());
-        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -304,7 +304,7 @@ class ForgetToolHandlerTest {
         ToolCallResult result = handler.execute(call, globalContext).join();
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         verify(memoryService, never()).forgetByIdV2(any(), any(), any(), any(), any());
-        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescriptionV2(any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -316,7 +316,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "personal email is me@test.com", "identity",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NeedsClarification(
                         List.of(fact1, fact2)));
 
@@ -341,7 +341,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "personal email is me@test.com", "identity",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NeedsClarification(
                         List.of(fact1, fact2)));
 
@@ -365,7 +365,7 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "personal email is me@test.com", "identity",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NeedsClarification(
                         List.of(fact1, fact2)));
 
@@ -390,11 +390,11 @@ class ForgetToolHandlerTest {
                 "tenant", "user", "work email is work@test.com", "identity",
                 "conv", null, null);
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("email"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NeedsClarification(
                         List.of(fact1)));
         when(memoryService.forgetByDescriptionV2(
-                eq("tenant"), eq("user"), isNull(), eq("phone"), any(), any(), any()))
+                eq("tenant"), eq("user"), isNull(), eq("phone"), any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call1 = new AccumulatedToolCall(

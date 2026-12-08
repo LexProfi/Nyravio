@@ -30,7 +30,9 @@ public record ToolDispatchContext(
         String executionId,
         String preparedUserMessageId,
         java.util.List<String> dispatchedMemoryFactIds,
-        Instant reservedAt
+        Instant reservedAt,
+        String reservationId,
+        Instant identityExpiresAt
 ) {
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
@@ -69,7 +71,7 @@ public record ToolDispatchContext(
                                String executionId) {
         this(tenantId, userId, projectId, correlationId, conversationId,
                 counters, allowedToolNames, executionControl, executionId,
-                null, null, null);
+                null, null, null, null, null);
     }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
@@ -81,7 +83,7 @@ public record ToolDispatchContext(
                                String preparedUserMessageId) {
         this(tenantId, userId, projectId, correlationId, conversationId,
                 counters, allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, null, null);
+                preparedUserMessageId, null, null, null, null);
     }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
@@ -94,7 +96,26 @@ public record ToolDispatchContext(
                                java.util.List<String> dispatchedMemoryFactIds) {
         this(tenantId, userId, projectId, correlationId, conversationId,
                 counters, allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, dispatchedMemoryFactIds, null);
+                preparedUserMessageId, dispatchedMemoryFactIds, null, null, null);
+    }
+
+    /**
+     * 12-param backward-compatible constructor: delegates to canonical with
+     * null reservationId and identityExpiresAt.
+     */
+    public ToolDispatchContext(String tenantId, String userId, String projectId,
+                               String correlationId, String conversationId,
+                               Map<String, AtomicInteger> counters,
+                               java.util.Set<String> allowedToolNames,
+                               ExecutionControl executionControl,
+                               String executionId,
+                               String preparedUserMessageId,
+                               java.util.List<String> dispatchedMemoryFactIds,
+                               Instant reservedAt) {
+        this(tenantId, userId, projectId, correlationId, conversationId,
+                counters, allowedToolNames, executionControl, executionId,
+                preparedUserMessageId, dispatchedMemoryFactIds, reservedAt,
+                null, null);
     }
 
     public ToolDispatchContext {
@@ -117,34 +138,47 @@ public record ToolDispatchContext(
                 tenantId, userId, projectId, correlationId,
                 conversationId, counters, allowedToolNames, executionControl,
                 executionId, preparedUserMessageId, dispatchedMemoryFactIds,
-                reservedAt);
+                reservedAt, reservationId, identityExpiresAt);
     }
 
     public ToolDispatchContext withExecutionControl(ExecutionControl control) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, control, executionId, preparedUserMessageId,
-                dispatchedMemoryFactIds, reservedAt);
+                dispatchedMemoryFactIds, reservedAt, reservationId,
+                identityExpiresAt);
     }
 
     public ToolDispatchContext withExecutionId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, id, preparedUserMessageId,
-                dispatchedMemoryFactIds, reservedAt);
+                dispatchedMemoryFactIds, reservedAt, reservationId,
+                identityExpiresAt);
     }
 
     public ToolDispatchContext withPreparedUserMessageId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId, id,
-                dispatchedMemoryFactIds, reservedAt);
+                dispatchedMemoryFactIds, reservedAt, reservationId,
+                identityExpiresAt);
     }
 
     public ToolDispatchContext withReservedAt(Instant instant) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, dispatchedMemoryFactIds, instant);
+                preparedUserMessageId, dispatchedMemoryFactIds, instant,
+                reservationId, identityExpiresAt);
+    }
+
+    public ToolDispatchContext withReservationIdentity(
+            Instant reservedAt, String reservationId, Instant identityExpiresAt) {
+        return new ToolDispatchContext(tenantId, userId, projectId,
+                correlationId, conversationId, toolInvocationCounters,
+                allowedToolNames, executionControl, executionId,
+                preparedUserMessageId, dispatchedMemoryFactIds, reservedAt,
+                reservationId, identityExpiresAt);
     }
 }

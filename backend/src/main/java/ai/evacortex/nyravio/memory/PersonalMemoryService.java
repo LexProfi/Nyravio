@@ -188,7 +188,8 @@ public class PersonalMemoryService {
                 command.sourceMessageId(), command.sourceConversationId(),
                 command.relation(), command.dispatchedFactIds(),
                 command.toolCallId(), command.sourceMessageRevision(),
-                command.reservedAt());
+                command.reservedAt(), command.reservationId(),
+                command.identityExpiresAt());
 
         // Record outcome for management API create operations.
         if (mgmtIdentity != null) {
@@ -226,7 +227,8 @@ public class PersonalMemoryService {
             String sourceMessageId, String sourceConversationId,
             FactRelation relation, List<String> dispatchedFactIds,
             String toolCallId, Integer sourceMessageRevision,
-            Instant reservedAt) {
+            Instant reservedAt, String reservationId,
+            Instant identityExpiresAt) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -243,18 +245,27 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Unauthorized("no access to project");
         }
 
-        // Identity for tool-dispatched operations is derived from toolCallId
-        // and the authoritative reservation timestamp from the execution ledger.
+        // Identity for tool-dispatched operations uses the authoritative
+        // reservation id and pre-computed expiry from the execution ledger.
         VerifiedOperationIdentity opId = null;
         if (toolCallId != null && !toolCallId.isBlank()) {
             if (reservedAt == null) {
                 return new MemoryOperationResult.InvalidInput(
                         "reservedAt", "required for tool operations");
             }
+            if (reservationId == null || reservationId.isBlank()) {
+                return new MemoryOperationResult.InvalidInput(
+                        "reservationId", "required for tool operations");
+            }
+            if (identityExpiresAt == null) {
+                return new MemoryOperationResult.InvalidInput(
+                        "identityExpiresAt", "required for tool operations");
+            }
             String canonical = canonicalizeStorePayload(
                     content, category, projectId, relation, sourceMessageRevision);
             VerifiedOperationIdentity identity = buildToolIdentity(
-                    tenantId, userId, "REMEMBER", toolCallId, reservedAt, canonical);
+                    tenantId, userId, "REMEMBER", reservationId,
+                    reservedAt, identityExpiresAt, canonical);
             IdentityAdmission admission = admitIdentity(identity);
             switch (admission) {
                 case IdentityAdmission.Denied d -> { return d.error(); }
@@ -520,7 +531,8 @@ public class PersonalMemoryService {
             String tenantId, String userId,
             String projectId, String description,
             String toolCallId, String conversationId,
-            Instant reservedAt) {
+            Instant reservedAt, String reservationId,
+            Instant identityExpiresAt) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -532,6 +544,14 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.InvalidInput(
                     "reservedAt", "required for tool operations");
         }
+        if (reservationId == null || reservationId.isBlank()) {
+            return new MemoryOperationResult.InvalidInput(
+                    "reservationId", "required for tool operations");
+        }
+        if (identityExpiresAt == null) {
+            return new MemoryOperationResult.InvalidInput(
+                    "identityExpiresAt", "required for tool operations");
+        }
 
         MemoryOperationPolicy.PolicyResult policyResult =
                 operationPolicy.checkAutoExtraction(tenantId, conversationId);
@@ -541,7 +561,8 @@ public class PersonalMemoryService {
 
         String canonical = canonicalizeForgetPayload(description, projectId);
         VerifiedOperationIdentity identity = buildToolIdentity(
-                tenantId, userId, "FORGET", toolCallId, reservedAt, canonical);
+                tenantId, userId, "FORGET", reservationId,
+                reservedAt, identityExpiresAt, canonical);
         IdentityAdmission admission = admitIdentity(identity);
         VerifiedOperationIdentity opId;
         switch (admission) {
@@ -1435,16 +1456,18 @@ public class PersonalMemoryService {
         }
 
         String digest = computeImportDigest(tenantId, userId, request);
+        String previewKey = java.util.UUID.randomUUID().toString();
         String operationToken = tokenService.issueToken(
                 tenantId, userId, "IMPORT_CONFIRM");
         Instant expiresAt = Instant.now().plus(ImportPreviewCache.TTL);
         ImportPreviewResponse preview = new ImportPreviewResponse(
-                digest, totalInFile, willImport, willSkipDuplicate,
+                previewKey, totalInFile, willImport, willSkipDuplicate,
                 willSkipResurrection, willSkipProjectDenied,
                 willSkipQuotaExceeded, willSkipValidation, entries, expiresAt,
                 operationToken);
 
-        importPreviewCache.put(digest, tenantId, userId, request, preview);
+        importPreviewCache.put(previewKey, tenantId, userId, request, preview,
+                digest, operationToken);
         return preview;
     }
 
@@ -1568,6 +1591,15 @@ public class PersonalMemoryService {
         if (!tenantId.equals(preview.tenantId()) || !userId.equals(preview.userId())) {
             return new MemoryOperationResult.Unauthorized(
                     "Preview token does not belong to the requesting user");
+        }
+
+        // Cross-token validation: the operation token must match the one
+        // issued with this specific preview. Prevents using a token from
+        // one preview to confirm a different one.
+        if (preview.operationToken() != null
+                && !preview.operationToken().equals(operationToken)) {
+            return new MemoryOperationResult.Unauthorized(
+                    "Operation token does not match this preview");
         }
 
         // Lost-response recovery: if already confirmed, return the cached result
@@ -2132,27 +2164,29 @@ public class PersonalMemoryService {
     /**
      * Constructs a tool-dispatched identity from the execution reservation.
      *
-     * <p>Pure construction — no ledger query. The {@code reservedAt} timestamp
-     * is the authoritative issuance instant from {@code ToolExecutionLedger},
-     * and {@code expiresAt} is computed once from the current config. This
-     * eliminates independent identity issuance on ledger miss.</p>
+     * <p>Pure construction — no ledger query, no config lookup. The
+     * {@code reservationId} is the authoritative identity hash from
+     * {@code ToolExecutionLedger.Reservation.id()}, and {@code expiresAt}
+     * is pre-computed by the dispatcher before handler execution.</p>
      *
-     * @param reservedAt       authoritative issuance timestamp from execution reservation
+     * <p>Different execution reservations with the same provider toolCallId
+     * produce different identity hashes because the reservation id includes
+     * the unique executionId.</p>
+     *
+     * @param reservationId    SHA-256 identity from execution reservation
+     * @param issuedAt         authoritative issuance timestamp from reservation
+     * @param expiresAt        pre-computed expiry from dispatcher
      * @param canonicalPayload deterministic JSON of semantically significant intent fields
      */
     VerifiedOperationIdentity buildToolIdentity(
             String tenantId, String userId,
-            String commandType, String toolCallId,
-            Instant reservedAt, String canonicalPayload) {
-        String hash = operationLedger.computeToolCallIdentity(
-                tenantId, userId, commandType, toolCallId).hash();
+            String commandType, String reservationId,
+            Instant issuedAt, Instant expiresAt,
+            String canonicalPayload) {
         String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
-        long validitySeconds = configResolver.resolve(tenantId)
-                .identityValidityPeriodSeconds();
-        Instant expiresAt = reservedAt.plusSeconds(validitySeconds);
         return new VerifiedOperationIdentity(
-                hash, tenantId, userId, commandType,
-                reservedAt, expiresAt, payloadHash,
+                reservationId, tenantId, userId, commandType,
+                issuedAt, expiresAt, payloadHash,
                 VerifiedOperationIdentity.OriginKind.TOOL_CALL);
     }
 

@@ -28,7 +28,8 @@ class StoreFactCommandTest {
                 "conv", "proj", null,
                 OriginAuthor.USER, "direct", null,
                 java.util.List.of(),
-                "msg:m1", "m1", "conv", null, null, null);
+                "msg:m1", "m1", "conv", null, null, null,
+                "test-reservation", java.time.Instant.now().plusSeconds(300));
 
         assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.USER);
         assertThat(cmd.extractionMethod()).isEqualTo(ExtractionMethod.TOOL_EXTRACTION);
@@ -41,7 +42,8 @@ class StoreFactCommandTest {
                 "conv", "proj", null,
                 OriginAuthor.ASSISTANT, null, null,
                 java.util.List.of(),
-                null, null, null, null, null, null);
+                null, null, null, null, null, null,
+                "test-reservation", java.time.Instant.now().plusSeconds(300));
 
         assertThat(cmd.originAuthor()).isEqualTo(OriginAuthor.ASSISTANT);
     }
@@ -53,7 +55,8 @@ class StoreFactCommandTest {
                 "conv", "proj", null,
                 OriginAuthor.SYSTEM, null, null,
                 java.util.List.of(),
-                null, null, null, null, null, null))
+                null, null, null, null, null, null,
+                "test-reservation", java.time.Instant.now().plusSeconds(300)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("USER or ASSISTANT");
     }
@@ -65,7 +68,8 @@ class StoreFactCommandTest {
                 "conv", "proj", null,
                 OriginAuthor.UNKNOWN, null, null,
                 java.util.List.of(),
-                null, null, null, null, null, null))
+                null, null, null, null, null, null,
+                "test-reservation", java.time.Instant.now().plusSeconds(300)))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("USER or ASSISTANT");
     }

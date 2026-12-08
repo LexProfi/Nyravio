@@ -149,7 +149,9 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                     context.tenantId(), context.userId(),
                     context.projectId(), description,
                     call.toolCallId(), context.conversationId(),
-                    context.reservedAt());
+                    context.reservedAt(),
+                    context.reservationId(),
+                    context.identityExpiresAt());
 
             return switch (result) {
                 case MemoryOperationResult.Forgotten f ->

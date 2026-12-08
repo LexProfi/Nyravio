@@ -30,6 +30,7 @@ import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -64,11 +65,14 @@ class MemoryOperationPostgresTest extends PostgresIntegrationTestBase {
 
     private MemoryOperationResult store(String tenant, String content,
                                          String sourceMessageId) {
+        Instant reservedAt = Instant.now();
+        String toolCallId = "tc-" + UUID.randomUUID();
         return memoryService.storeFact(new StoreFactCommand.ToolRemember(
                 tenant, USER, content, "general", null, null, null,
                 OriginAuthor.USER, null, null, List.of(),
                 sourceMessageId != null ? "msg:" + sourceMessageId : null,
-                sourceMessageId, null, null, null, null));
+                sourceMessageId, null, toolCallId, null, reservedAt,
+                "res-" + toolCallId, reservedAt.plusSeconds(300)));
     }
 
     // ── Concurrent store tests ──────────────────────────────────────────

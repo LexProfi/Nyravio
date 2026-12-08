@@ -165,7 +165,9 @@ public class RememberToolHandler implements BuiltInToolHandler {
                             sourceRef, sourceMessageId,
                             sourceConversationId, call.toolCallId(),
                             grounding.sourceMessageRevision(),
-                            context.reservedAt()));
+                            context.reservedAt(),
+                            context.reservationId(),
+                            context.identityExpiresAt()));
 
             return switch (opResult) {
                 case MemoryOperationResult.Stored s -> {

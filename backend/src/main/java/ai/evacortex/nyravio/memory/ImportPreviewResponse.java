@@ -19,7 +19,8 @@ import java.util.List;
 
 /**
  * Server-owned preview of an import operation, returned before confirmation.
- * The previewToken binds to the cached payload via SHA-256 digest.
+ * The previewToken is a unique identifier for this specific preview intent.
+ * Two previews of the same file receive different tokens.
  */
 public record ImportPreviewResponse(
         String previewToken,

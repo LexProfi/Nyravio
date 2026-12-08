@@ -32,6 +32,8 @@ import ai.evacortex.nyravio.toolserver.SharedToolPolicy;
 import ai.evacortex.nyravio.toolserver.ToolApprovalService;
 import ai.evacortex.nyravio.toolserver.ToolTrustService;
 import ai.evacortex.nyravio.toolserver.TrustLevel;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -60,6 +62,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     private final ObjectMapper objectMapper;
     private final SharedToolPolicy sharedToolPolicy;
     private final ToolExecutionLedger executionLedger;
+    private final MemoryModuleConfigResolver memoryConfigResolver;
 
     @Autowired
     public DefaultToolDispatcher(
@@ -72,7 +75,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             AuditService auditService,
             ObjectMapper objectMapper,
             SharedToolPolicy sharedToolPolicy,
-            ToolExecutionLedger executionLedger) {
+            ToolExecutionLedger executionLedger,
+            MemoryModuleConfigResolver memoryConfigResolver) {
         this.registry = registry;
         this.externalToolRegistry = externalToolRegistry;
         this.personalToolRegistry = personalToolRegistry;
@@ -83,6 +87,23 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         this.objectMapper = objectMapper;
         this.sharedToolPolicy = sharedToolPolicy;
         this.executionLedger = executionLedger;
+        this.memoryConfigResolver = memoryConfigResolver;
+    }
+
+    public DefaultToolDispatcher(
+            BuiltInToolRegistry registry,
+            ExternalToolRegistry externalToolRegistry,
+            PersonalToolRegistry personalToolRegistry,
+            ToolTrustService trustService,
+            ToolApprovalService approvalService,
+            PersonalToolServerConfigService configService,
+            AuditService auditService,
+            ObjectMapper objectMapper,
+            SharedToolPolicy sharedToolPolicy,
+            ToolExecutionLedger executionLedger) {
+        this(registry, externalToolRegistry, personalToolRegistry,
+                trustService, approvalService, configService, auditService,
+                objectMapper, sharedToolPolicy, executionLedger, null);
     }
 
     public DefaultToolDispatcher(
@@ -97,7 +118,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             SharedToolPolicy sharedToolPolicy) {
         this(registry, externalToolRegistry, personalToolRegistry,
                 trustService, approvalService, configService, auditService,
-                objectMapper, sharedToolPolicy, null);
+                objectMapper, sharedToolPolicy, null, null);
     }
 
     public DefaultToolDispatcher(
@@ -775,8 +796,16 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     call.toolCallId(), call.name(), "Tool command was not safely authorized"));
         }
 
-        final ToolDispatchContext enriched = context.withReservedAt(
-                reservation.reservedAt());
+        // Compute identity expiry once before execution so the memory service
+        // uses the pre-computed value without re-reading config.
+        Instant identityExpiresAt = null;
+        if (memoryConfigResolver != null && reservation.reservedAt() != null) {
+            long validitySeconds = memoryConfigResolver.resolve(context.tenantId())
+                    .identityValidityPeriodSeconds();
+            identityExpiresAt = reservation.reservedAt().plusSeconds(validitySeconds);
+        }
+        final ToolDispatchContext enriched = context.withReservationIdentity(
+                reservation.reservedAt(), reservation.id(), identityExpiresAt);
         final CompletableFuture<ToolCallResult> started;
         try {
             // Serialization with cancellation guarantees that an action
