@@ -111,8 +111,8 @@ describe('parseCapabilities', () => {
 describe('filterModels', () => {
 	const models = [
 		makeModel({ id: '1', displayName: 'GPT-4o' }),
-		makeModel({ id: '2', displayName: 'Claude Sonnet' }),
-		makeModel({ id: '3', displayName: 'Gemini Pro' })
+		makeModel({ id: '2', displayName: 'Claude Sonnet', baseModelId: 'claude-3-5-sonnet' }),
+		makeModel({ id: '3', displayName: 'Gemini Pro', baseModelId: 'gemini-pro' })
 	];
 
 	it('returns all models for empty query', () => {
@@ -133,6 +133,21 @@ describe('filterModels', () => {
 		const result = filterModels(models, 'son');
 		expect(result).toHaveLength(1);
 		expect(result[0].id).toBe('2');
+	});
+
+	it('matches a base model ID case-insensitively and trims the query', () => {
+		const model = makeModel({ id: 'local', displayName: 'Local Coder', baseModelId: 'qwen3-coder' });
+		expect(filterModels([model], ' QWEN3 ')).toEqual([model]);
+	});
+
+	it('matches the display name when the base model ID is null', () => {
+		const model = makeModel({ id: 'custom', displayName: 'Local Coder', baseModelId: null });
+		expect(filterModels([model], ' local ')).toEqual([model]);
+	});
+
+	it('returns a model once when the query matches both fields', () => {
+		const model = makeModel({ id: 'custom', displayName: 'Qwen3 Coder', baseModelId: 'qwen3-coder' });
+		expect(filterModels([model], 'qwen3')).toEqual([model]);
 	});
 
 	it('returns empty array for no match', () => {

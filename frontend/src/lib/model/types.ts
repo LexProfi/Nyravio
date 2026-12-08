@@ -94,7 +94,11 @@ export type GroupingMode = 'flat' | 'alphabetical' | 'capability';
 export function filterModels(models: ModelInfo[], query: string): ModelInfo[] {
 	const q = query.trim().toLowerCase();
 	if (!q) return models;
-	return models.filter((m) => m.displayName.toLowerCase().includes(q));
+	return models.filter(
+		(m) =>
+			m.displayName.toLowerCase().includes(q) ||
+			(m.baseModelId?.toLowerCase().includes(q) ?? false)
+	);
 }
 
 export function filterByCapabilities(
