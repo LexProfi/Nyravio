@@ -3884,8 +3884,12 @@ class PersonalMemoryServiceTest {
             // No prior on first call → fresh identity
             when(operationLedger.findPriorOutcome("tool-hash"))
                     .thenReturn(Optional.empty());
-            var id1 = service.resolveToolCallIdentity(
+            var admission1 = service.resolveToolCallIdentity(
                     TENANT, USER, "REMEMBER", "tc-1", "payload");
+            assertThat(admission1).isInstanceOf(
+                    PersonalMemoryService.IdentityAdmission.Admitted.class);
+            var id1 = ((PersonalMemoryService.IdentityAdmission.Admitted) admission1)
+                    .identity();
             assertThat(id1.hash()).isEqualTo("tool-hash");
 
             // Prior exists on redelivery → original timestamps preserved
@@ -3895,8 +3899,12 @@ class PersonalMemoryServiceTest {
                     null, null, originalExpiresAt);
             when(operationLedger.findPriorOutcome("tool-hash"))
                     .thenReturn(Optional.of(prior));
-            var id2 = service.resolveToolCallIdentity(
+            var admission2 = service.resolveToolCallIdentity(
                     TENANT, USER, "REMEMBER", "tc-1", "payload");
+            assertThat(admission2).isInstanceOf(
+                    PersonalMemoryService.IdentityAdmission.Admitted.class);
+            var id2 = ((PersonalMemoryService.IdentityAdmission.Admitted) admission2)
+                    .identity();
 
             // FIX: same hash AND same temporal binding
             assertThat(id2.hash()).isEqualTo(id1.hash());
@@ -4042,34 +4050,38 @@ class PersonalMemoryServiceTest {
         }
 
         /**
-         * Verifies that an expired identity is rejected even when the ledger
-         * entry has been purged (empty prior). The identity carries its own
-         * expiresAt — expiry does not depend on ledger presence.
+         * Verifies that an expired identity is rejected through the admission
+         * gate even when the full outcome has been purged to tombstone.
+         * The tombstone retains identityExpiresAt, so the admission gate
+         * detects expiry and returns Denied without domain mutation.
          */
         @Test
         void expiredIdentityRejectedEvenAfterPurge() {
-            // Identity expired 50s ago
-            var identity = new VerifiedOperationIdentity(
-                    "hash-purged", TENANT, USER, "CREATE",
-                    Instant.now().minusSeconds(400),
-                    Instant.now().minusSeconds(50),
-                    "payload-hash",
-                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+            // Tombstone: outcome purged, identity hash and timestamps remain.
+            Instant issuedAt = Instant.now().minusSeconds(400);
+            Instant identityExpiresAt = Instant.now().minusSeconds(50); // expired
 
-            // Ledger purged — no prior exists
-            when(operationLedger.findPriorOutcome("hash-purged"))
-                    .thenReturn(Optional.empty());
+            var tombstonePrior = new MemoryOperationLedger.PriorOutcome(
+                    "STORED", null,
+                    issuedAt,
+                    issuedAt.plusSeconds(120),  // replay window (also past)
+                    null,  // canonicalOutcome cleared by tombstone
+                    null,  // payloadHash cleared by tombstone
+                    identityExpiresAt);
 
-            Optional<MemoryOperationResult> result =
-                    service.checkPriorOutcome(identity, TENANT, USER);
+            when(operationLedger.findPriorOutcome("tool-hash"))
+                    .thenReturn(Optional.of(tombstonePrior));
 
-            // No prior → empty optional. The identity expiry is checked by the
-            // caller (storeFact/etc.) before proceeding, using
-            // identity.isExpiredAt(now). Verify the identity itself is expired.
-            assertThat(result).isEmpty();
-            assertThat(identity.isExpiredAt(Instant.now()))
-                    .as("Expired identity must report expired")
-                    .isTrue();
+            // Go through the actual admission gate — not just isExpiredAt()
+            var admission = service.resolveToolCallIdentity(
+                    TENANT, USER, "REMEMBER", "tc-1", "payload");
+
+            assertThat(admission)
+                    .as("Expired identity must be denied at admission gate")
+                    .isInstanceOf(PersonalMemoryService.IdentityAdmission.Denied.class);
+            var denied = (PersonalMemoryService.IdentityAdmission.Denied) admission;
+            assertThat(denied.error())
+                    .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
         }
 
         private static MemoryModuleConfig configWithValidity(long identityValiditySeconds) {

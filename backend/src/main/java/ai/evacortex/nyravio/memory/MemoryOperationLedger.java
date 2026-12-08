@@ -321,12 +321,14 @@ public class MemoryOperationLedger {
     }
 
     /**
-     * Transitions non-tombstone entries to tombstone state when both the replay
-     * retention window ({@code expiresAt}) and identity validity
-     * ({@code identityExpiresAt}) have passed.
+     * Transitions non-tombstone entries to tombstone state when the replay
+     * retention window ({@code expiresAt}) has passed.
      *
-     * <p>Legacy entries without {@code identityExpiresAt} are eligible for
-     * transition once {@code expiresAt} is past (backward compatible).</p>
+     * <p>Full outcome is cleaned at replay window end — not deferred until
+     * identity validity expires. The tombstone (identity hash) prevents
+     * re-execution until purge. The config invariant
+     * {@code replayWindow + tombstoneRetention >= identityValidity} ensures
+     * the tombstone outlives the identity.</p>
      */
     @Transactional(propagation = Propagation.REQUIRED)
     public int transitionToTombstones(String tenantId) {
@@ -336,17 +338,12 @@ public class MemoryOperationLedger {
         if (expired.isEmpty()) {
             return 0;
         }
+        long tombstoneRetention = resolveTombstoneRetentionSeconds(tenantId);
         int transitioned = 0;
         for (var entry : expired) {
-            // New entries: also require identity validity to have elapsed.
-            if (entry.getIdentityExpiresAt() != null
-                    && now.isBefore(entry.getIdentityExpiresAt())) {
-                continue;
-            }
-            long tombstoneRetention = resolveTombstoneRetentionSeconds(tenantId);
             entry.setTombstone(true);
             entry.setTombstoneExpiresAt(now.plusSeconds(tombstoneRetention));
-            // Clear sensitive data — identity hash continues to prevent reuse.
+            // Clear full outcome — identity hash continues to prevent reuse.
             entry.setCanonicalOutcome(null);
             entry.setPayloadHash(null);
             transitioned++;

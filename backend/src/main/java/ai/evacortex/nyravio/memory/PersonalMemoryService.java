@@ -34,6 +34,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.TreeMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -246,8 +247,12 @@ public class PersonalMemoryService {
         if (toolCallId != null && !toolCallId.isBlank()) {
             String canonical = canonicalizeStorePayload(
                     content, category, projectId, relation, sourceMessageRevision);
-            opId = resolveToolCallIdentity(
+            IdentityAdmission admission = resolveToolCallIdentity(
                     tenantId, userId, "REMEMBER", toolCallId, canonical);
+            switch (admission) {
+                case IdentityAdmission.Denied d -> { return d.error(); }
+                case IdentityAdmission.Admitted a -> opId = a.identity();
+            }
         }
         if (opId != null) {
             Optional<MemoryOperationResult> priorResult =
@@ -523,8 +528,13 @@ public class PersonalMemoryService {
         }
 
         String canonical = canonicalizeForgetPayload(description, projectId);
-        VerifiedOperationIdentity opId = resolveToolCallIdentity(
+        IdentityAdmission admission = resolveToolCallIdentity(
                 tenantId, userId, "FORGET", toolCallId, canonical);
+        VerifiedOperationIdentity opId;
+        switch (admission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> opId = a.identity();
+        }
         Optional<MemoryOperationResult> priorResult =
                 checkPriorOutcome(opId, tenantId, userId);
         if (priorResult.isPresent()) {
@@ -951,7 +961,7 @@ public class PersonalMemoryService {
                     "Update actor must be USER or ASSISTANT, got: " + actor);
         }
 
-        String canonical = canonicalizeUpdatePayload(factId, content, category);
+        String canonical = canonicalizeUpdatePayload(factId, content, category, expectedVersion);
         IdentityAdmission admission = resolveManagementIdentity(
                 operationToken, tenantId, userId, "UPDATE", canonical);
         VerifiedOperationIdentity identity;
@@ -1093,7 +1103,7 @@ public class PersonalMemoryService {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
-        String canonical = canonicalizeScopeChangePayload(factId, newProjectId);
+        String canonical = canonicalizeScopeChangePayload(factId, newProjectId, expectedVersion);
         IdentityAdmission admission = resolveManagementIdentity(
                 operationToken, tenantId, userId, "SCOPE_CHANGE", canonical);
         VerifiedOperationIdentity identity;
@@ -1514,38 +1524,20 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
-        // Durable identity: previewToken is a SHA-256 digest scoped to
-        // tenant+user+payload. Combined with management identity derivation,
-        // it produces a durable ledger entry that survives restart.
-        // Temporal binding is established on first execution and preserved
-        // on redelivery (same pattern as resolveToolCallIdentity).
+        // Durable identity via common admission gate. previewToken is a
+        // SHA-256 digest scoped to tenant+user+payload. Import intent includes
+        // allowResurrection — a different value means a different intent.
+        String importCanonical = canonicalizeImportPayload(previewToken, allowResurrection);
         String importHash = operationLedger.computeManagementIdentity(
                 tenantId, userId, "IMPORT_CONFIRM", previewToken).hash();
-        String importPayloadHash = MemoryOperationLedger.computePayloadHash(previewToken);
-        Optional<MemoryOperationLedger.PriorOutcome> importPrior =
-                operationLedger.findPriorOutcome(importHash);
+        IdentityAdmission importAdmission = resolveDurableIdentity(
+                importHash, tenantId, userId, "IMPORT_CONFIRM",
+                MemoryOperationLedger.computePayloadHash(importCanonical),
+                VerifiedOperationIdentity.OriginKind.MANAGEMENT);
         VerifiedOperationIdentity importIdentity;
-        if (importPrior.isPresent()) {
-            MemoryOperationLedger.PriorOutcome p = importPrior.get();
-            Instant issuedAt = p.createdAt();
-            Instant expiresAt = p.identityExpiresAt() != null
-                    ? p.identityExpiresAt()
-                    : p.expiresAt() != null
-                            ? p.expiresAt()
-                            : issuedAt.plusSeconds(
-                                    resolveIdentityValiditySeconds(tenantId));
-            importIdentity = new VerifiedOperationIdentity(
-                    importHash, tenantId, userId, "IMPORT_CONFIRM",
-                    issuedAt, expiresAt, importPayloadHash,
-                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
-        } else {
-            Instant importIssuedAt = Instant.now();
-            long importValidity = resolveIdentityValiditySeconds(tenantId);
-            importIdentity = new VerifiedOperationIdentity(
-                    importHash, tenantId, userId, "IMPORT_CONFIRM",
-                    importIssuedAt, importIssuedAt.plusSeconds(importValidity),
-                    importPayloadHash,
-                    VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+        switch (importAdmission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> importIdentity = a.identity();
         }
         Optional<MemoryOperationResult> ledgerPrior =
                 checkPriorOutcome(importIdentity, tenantId, userId);
@@ -1652,8 +1644,8 @@ public class PersonalMemoryService {
         importPreviewCache.markCompleted(previewToken, importResult);
 
         // Record durable import outcome in the operation ledger.
-        String importCanonical = "{\"imported\":" + imported + ",\"skipped\":" + skipped + "}";
-        recordIdentifiedOutcome(importIdentity, "IMPORT_CONFIRMED", null, importCanonical);
+        String importOutcome = "{\"imported\":" + imported + ",\"skipped\":" + skipped + "}";
+        recordIdentifiedOutcome(importIdentity, "IMPORT_CONFIRMED", null, importOutcome);
 
         return importResult;
     }
@@ -2126,48 +2118,72 @@ public class PersonalMemoryService {
     }
 
     /**
-     * Resolves a {@link VerifiedOperationIdentity} for a tool-dispatched
-     * operation. If the ledger already contains an entry for this tool call,
-     * the original temporal binding is preserved. Otherwise a new identity
-     * is created with issuedAt = now.
+     * Resolves identity for a tool-dispatched operation through the common
+     * durable admission gate. Delegates to {@link #resolveDurableIdentity}.
      *
      * @param toolCallId       provider-assigned tool call ID (must be non-null/non-blank)
-     * @param canonicalPayload deterministic string of semantically significant intent fields
+     * @param canonicalPayload deterministic JSON of semantically significant intent fields
      */
-    VerifiedOperationIdentity resolveToolCallIdentity(
+    IdentityAdmission resolveToolCallIdentity(
             String tenantId, String userId,
             String commandType, String toolCallId,
             String canonicalPayload) {
         String hash = operationLedger.computeToolCallIdentity(
                 tenantId, userId, commandType, toolCallId).hash();
         String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
-        // Check ledger: if a prior exists, preserve its temporal binding.
+        return resolveDurableIdentity(hash, tenantId, userId, commandType,
+                payloadHash, VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+    }
+
+    /**
+     * Common admission gate for durable identities (tool-dispatched and import).
+     *
+     * <p>If the ledger contains a prior entry, the original temporal binding is
+     * preserved. Otherwise a fresh identity is established. Expired identities
+     * are rejected at the admission point regardless of ledger presence.</p>
+     *
+     * @param identityHash SHA-256 of the logical operation identity
+     * @param payloadHash  SHA-256 of the canonicalized intent
+     * @param originKind   how the identity was established
+     */
+    IdentityAdmission resolveDurableIdentity(
+            String identityHash, String tenantId, String userId,
+            String commandType, String payloadHash,
+            VerifiedOperationIdentity.OriginKind originKind) {
         Optional<MemoryOperationLedger.PriorOutcome> prior =
-                operationLedger.findPriorOutcome(hash);
+                operationLedger.findPriorOutcome(identityHash);
+        Instant issuedAt;
+        Instant expiresAt;
         if (prior.isPresent()) {
             MemoryOperationLedger.PriorOutcome p = prior.get();
-            Instant issuedAt = p.createdAt();
-            // Prefer explicit identity expiry; fall back to replay window;
-            // last resort: compute from creation time + config (legacy entries).
-            Instant expiresAt = p.identityExpiresAt() != null
+            issuedAt = p.createdAt();
+            expiresAt = p.identityExpiresAt() != null
                     ? p.identityExpiresAt()
                     : p.expiresAt() != null
                             ? p.expiresAt()
-                            : issuedAt.plusSeconds(
+                            : safeExpiresAt(issuedAt,
                                     resolveIdentityValiditySeconds(tenantId));
-            return new VerifiedOperationIdentity(
-                    hash, tenantId, userId, commandType,
-                    issuedAt, expiresAt, payloadHash,
-                    VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+        } else {
+            issuedAt = Instant.now();
+            expiresAt = safeExpiresAt(issuedAt,
+                    resolveIdentityValiditySeconds(tenantId));
         }
-        // First execution: establish temporal binding.
-        Instant issuedAt = Instant.now();
-        long validitySeconds = resolveIdentityValiditySeconds(tenantId);
-        Instant expiresAt = issuedAt.plusSeconds(validitySeconds);
-        return new VerifiedOperationIdentity(
-                hash, tenantId, userId, commandType,
-                issuedAt, expiresAt, payloadHash,
-                VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+        var identity = new VerifiedOperationIdentity(
+                identityHash, tenantId, userId, commandType,
+                issuedAt, expiresAt, payloadHash, originKind);
+        if (identity.isExpiredAt(Instant.now())) {
+            return new IdentityAdmission.Denied(
+                    new MemoryOperationResult.ExpiredIdentity(
+                            "Operation identity has expired"));
+        }
+        return new IdentityAdmission.Admitted(identity);
+    }
+
+    private static final long MAX_VALIDITY_SECONDS = 365L * 24 * 3600;
+
+    private static Instant safeExpiresAt(Instant issuedAt, long validitySeconds) {
+        long capped = Math.max(0, Math.min(validitySeconds, MAX_VALIDITY_SECONDS));
+        return issuedAt.plusSeconds(capped);
     }
 
     /**
@@ -2422,75 +2438,113 @@ public class PersonalMemoryService {
     // ── Canonical payload computation ────────────────────────────────────
 
     /**
-     * Builds a deterministic string of semantically significant fields for
-     * a store (REMEMBER / CREATE) operation. The result is hashed to produce
-     * the payload binding. Field order is fixed; null-safe.
+     * Serializes intent fields as deterministic JSON for payload binding.
+     * TreeMap ensures alphabetical key ordering; ObjectMapper produces
+     * a stable string for the same input.
      */
-    static String canonicalizeStorePayload(String content, String category,
-                                            String projectId, FactRelation relation,
-                                            Integer sourceMessageRevision) {
-        return "content=" + nullSafe(content)
-                + "\0category=" + nullSafe(category)
-                + "\0scope=" + nullSafe(projectId)
-                + "\0relation=" + (relation != null ? relation : "")
-                + "\0srcRev=" + (sourceMessageRevision != null ? sourceMessageRevision : "");
+    private String canonicalizePayload(TreeMap<String, Object> fields) {
+        try {
+            return objectMapper.writeValueAsString(fields);
+        } catch (Exception e) {
+            throw new IllegalStateException("Canonical payload serialization failed", e);
+        }
     }
 
     /**
-     * Builds a deterministic payload string for a forget-by-description operation.
+     * Canonical payload for a store (REMEMBER / CREATE) operation.
+     * Includes all semantically significant fields of the command.
      */
-    static String canonicalizeForgetPayload(String description, String projectId) {
-        return "desc=" + nullSafe(description)
-                + "\0scope=" + nullSafe(projectId);
+    String canonicalizeStorePayload(String content, String category,
+                                     String projectId, FactRelation relation,
+                                     Integer sourceMessageRevision) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("category", category);
+        fields.put("content", content);
+        fields.put("relTarget", relation != null ? relation.target() : null);
+        fields.put("relType", relation != null && relation.type() != null
+                ? relation.type().name() : null);
+        fields.put("scope", projectId);
+        fields.put("srcRev", sourceMessageRevision);
+        return canonicalizePayload(fields);
     }
 
     /**
-     * Builds a deterministic payload string for an update (CORRECTED) operation.
+     * Canonical payload for a forget-by-description operation.
      */
-    static String canonicalizeUpdatePayload(String factId, String content,
-                                             String category) {
-        return "target=" + nullSafe(factId)
-                + "\0content=" + nullSafe(content)
-                + "\0category=" + nullSafe(category);
+    String canonicalizeForgetPayload(String description, String projectId) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("desc", description);
+        fields.put("scope", projectId);
+        return canonicalizePayload(fields);
     }
 
     /**
-     * Builds a deterministic payload string for a forget-by-ID operation.
+     * Canonical payload for an update (CORRECTED) operation.
+     * Includes expectedVersion — a different version means a different intent.
      */
-    static String canonicalizeForgetByIdPayload(String factId,
-                                                 Long expectedVersion) {
-        return "target=" + nullSafe(factId)
-                + "\0version=" + (expectedVersion != null ? expectedVersion : "");
+    String canonicalizeUpdatePayload(String factId, String content,
+                                      String category, Long expectedVersion) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("category", category);
+        fields.put("content", content);
+        fields.put("target", factId);
+        fields.put("version", expectedVersion);
+        return canonicalizePayload(fields);
     }
 
     /**
-     * Builds a deterministic payload string for a scope-change operation.
+     * Canonical payload for a forget-by-ID operation.
      */
-    static String canonicalizeScopeChangePayload(String factId,
-                                                   String newProjectId) {
-        return "target=" + nullSafe(factId)
-                + "\0scope=" + nullSafe(newProjectId);
+    String canonicalizeForgetByIdPayload(String factId, Long expectedVersion) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("target", factId);
+        fields.put("version", expectedVersion);
+        return canonicalizePayload(fields);
     }
 
     /**
-     * Builds a deterministic payload string for a batch-forget operation.
+     * Canonical payload for a scope-change operation.
+     * Includes expectedVersion — a different version means a different intent.
+     */
+    String canonicalizeScopeChangePayload(String factId, String newProjectId,
+                                            Long expectedVersion) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("scope", newProjectId);
+        fields.put("target", factId);
+        fields.put("version", expectedVersion);
+        return canonicalizePayload(fields);
+    }
+
+    /**
+     * Canonical payload for a batch-forget operation.
      * Fact IDs are sorted to ensure deterministic ordering.
      */
-    static String canonicalizeBatchForgetPayload(List<String> factIds) {
+    String canonicalizeBatchForgetPayload(List<String> factIds) {
         List<String> sorted = new ArrayList<>(factIds);
         sorted.sort(null);
-        return "targets=" + String.join(",", sorted);
+        var fields = new TreeMap<String, Object>();
+        fields.put("targets", sorted);
+        return canonicalizePayload(fields);
     }
 
     /**
-     * Builds a deterministic payload string for a forget-by-scope operation.
+     * Canonical payload for a forget-by-scope operation.
      */
-    static String canonicalizeScopeForgetPayload(String projectId) {
-        return "scope=" + (projectId != null ? projectId : "global");
+    String canonicalizeScopeForgetPayload(String projectId) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("scope", projectId != null ? projectId : "global");
+        return canonicalizePayload(fields);
     }
 
-    private static String nullSafe(String value) {
-        return value != null ? value : "";
+    /**
+     * Canonical payload for an import confirmation operation.
+     * Includes allowResurrection — it determines which entries get imported.
+     */
+    String canonicalizeImportPayload(String previewToken, boolean allowResurrection) {
+        var fields = new TreeMap<String, Object>();
+        fields.put("allowResurrection", allowResurrection);
+        fields.put("previewToken", previewToken);
+        return canonicalizePayload(fields);
     }
 
     static ActorType resolveRevisionAuthority(UserFact fact) {

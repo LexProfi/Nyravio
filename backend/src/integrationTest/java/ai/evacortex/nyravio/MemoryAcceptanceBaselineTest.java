@@ -482,11 +482,27 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
      * hash. After the update, the EntityManager cache is flushed and cleared
      * so subsequent JPA reads see the updated timestamp.
      */
+    /** Expires only the replay window ({@code expires_at}). */
     private void expireLedgerEntry(String identityHash) {
         transactionTemplate.executeWithoutResult(status -> {
             entityManager.createNativeQuery(
                             "UPDATE memory_operation_ledger "
                                     + "SET expires_at = :past WHERE id = :id")
+                    .setParameter("past", Instant.now().minusSeconds(600))
+                    .setParameter("id", identityHash)
+                    .executeUpdate();
+            entityManager.flush();
+            entityManager.clear();
+        });
+    }
+
+    /** Expires both the replay window and the identity validity. */
+    private void expireIdentityFully(String identityHash) {
+        transactionTemplate.executeWithoutResult(status -> {
+            entityManager.createNativeQuery(
+                            "UPDATE memory_operation_ledger "
+                                    + "SET expires_at = :past, identity_expires_at = :past "
+                                    + "WHERE id = :id")
                     .setParameter("past", Instant.now().minusSeconds(600))
                     .setParameter("id", identityHash)
                     .executeUpdate();
@@ -540,8 +556,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Compute the identity hash to locate the ledger entry.
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
             String identityHash = opId.hash();
 
             // Verify ledger entry exists and is not expired.
@@ -550,18 +566,20 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(entry.isTombstone()).isFalse();
             assertThat(entry.getExpiresAt()).isAfter(Instant.now());
 
-            // Deterministically expire the ledger entry.
-            expireLedgerEntry(identityHash);
+            // Expire both replay window and identity validity.
+            expireIdentityFully(identityHash);
 
-            // Verify the entry is now expired in the database.
+            // Verify identity validity is now expired in the database.
             MemoryOperationLedgerEntry expired = ledgerRepository.findById(identityHash)
                     .orElseThrow();
             assertThat(expired.getExpiresAt()).isBefore(Instant.now());
+            assertThat(expired.getIdentityExpiresAt()).isBefore(Instant.now());
 
-            // Replay the same operation — must return ExpiredIdentity.
+            // Replay the same operation — expired identity is rejected
+            // at the admission gate without domain mutation.
             MemoryOperationResult replay = store(tenant, user, content, msgId, threadId);
             assertThat(replay)
-                    .as("Replay of expired operation must return ExpiredIdentity")
+                    .as("Replay of expired identity must return ExpiredIdentity")
                     .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
 
             // Persisted state must not change: original fact still active,
@@ -608,8 +626,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
             String identityHash = opId.hash();
 
             // Phase 1: Verify entry exists and is not a tombstone.
@@ -635,13 +653,17 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isNotNull()
                     .isAfter(Instant.now());
 
-            // Phase 3: Replay during tombstone state — identity is expired,
-            // tombstone is an implementation detail for GC. Replay must still
-            // return ExpiredIdentity.
+            // Phase 3: Replay during tombstone state — replay window expired,
+            // identity may still be valid. Tombstone blocks re-execution with
+            // minimal AlreadyApplied(null) — no content disclosure.
             MemoryOperationResult replayDuringTombstone = store(tenant, user, content, msgId, threadId);
             assertThat(replayDuringTombstone)
-                    .as("Replay of tombstoned (expired) identity must return ExpiredIdentity")
-                    .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
+                    .as("Replay during tombstone must block re-execution")
+                    .isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
+            var applied = (MemoryOperationResult.AlreadyApplied) replayDuringTombstone;
+            assertThat(applied.existing())
+                    .as("After replay window, fact content must not be disclosed")
+                    .isNull();
         }
 
         /**
@@ -695,8 +717,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, PageRequest.of(0, 1)).getTotalElements();
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
             String identityHash = opId.hash();
 
             // Full lifecycle: expire → tombstone → expire tombstone → purge.
@@ -765,15 +787,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("No new correction records must be created")
                     .isEqualTo(correctionsAfterStore);
 
-            // Experimentally determine the ledger state after re-submission.
-            // Content dedup intercepts before ledger recording (the NoOpDedup
-            // path in PersonalMemoryService yields AlreadyApplied without
-            // calling operationLedger.recordOutcome). The ledger entry
-            // should remain absent.
-            assertThat(ledgerRepository.findById(identityHash))
-                    .as("Ledger entry must remain absent after content-dedup "
-                            + "intercept — no new recording occurs")
-                    .isEmpty();
+            // After purge, re-submission creates a fresh identity and content
+            // dedup records the outcome. The ledger now has a new entry.
+            var resubmitEntry = ledgerRepository.findById(identityHash);
+            assertThat(resubmitEntry)
+                    .as("Dedup intercept records ALREADY_APPLIED in ledger")
+                    .isPresent();
+            assertThat(resubmitEntry.get().getOutcome())
+                    .isEqualTo("ALREADY_APPLIED");
         }
 
         /**
@@ -818,15 +839,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         // ── PM-ID-001 content (diagnostic): Hash derivation component test ──
 
         /**
-         * DIAGNOSTIC (component-level): Verifies that content-derived
-         * identity includes the content hash — different payload produces
-         * a different identity hash. This proves hash derivation correctness,
-         * not the normative identity separation contract. The normative
-         * contract (independent operations processed independently) is
-         * tested by the tool-call identity tests above.
+         * DIAGNOSTIC: With tool-call identity, the same sourceMessageId
+         * produces the same toolCallId ("tc-" + msgId) regardless of payload
+         * content. A second store with different content but the same msgId is
+         * therefore a replay of the same identity and must be rejected with
+         * InvalidInput due to payload binding mismatch.
          */
         @Test
-        void contentIdentityWithChangedPayloadIsIndependentOperation() {
+        void sameToolCallIdWithDifferentPayloadIsRejectedAsInvalidInput() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -836,21 +856,13 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             MemoryOperationResult first = store(tenant, user, "User likes Rust", msgId, threadId);
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
-            // Different content with same sourceMessageId produces a different
-            // identity hash — this is not a replay of the same identity.
+            // Same msgId → same toolCallId ("tc-" + msgId). Different content
+            // with an already-registered identity is a payload binding mismatch.
             MemoryOperationResult second = store(tenant, user, "User likes Java", msgId, threadId);
-            // Not a conflict because the identity is different.
-            // Actual result depends on dedup, resurrection, etc. The point is
-            // that the identity is distinct.
-            MemoryOperationLedger.OperationIdentity id1 =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, "User likes Rust", null);
-            MemoryOperationLedger.OperationIdentity id2 =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, "User likes Java", null);
-            assertThat(id1.hash())
-                    .as("Different content must produce different identity hash")
-                    .isNotEqualTo(id2.hash());
+            assertThat(second)
+                    .as("Second store with same toolCallId but different content "
+                            + "must be rejected as InvalidInput (payload binding mismatch)")
+                    .isInstanceOf(MemoryOperationResult.InvalidInput.class);
         }
 
         // PM-ID-001 (tool-call) normative test removed: the spec requires
@@ -894,11 +906,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Verify different identity hashes.
             MemoryOperationLedger.OperationIdentity idA =
-                    operationLedger.computeIdentity(
-                            tenant, ctxA.userId(), "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, ctxA.userId(), "REMEMBER", "tc-" + msgId);
             MemoryOperationLedger.OperationIdentity idB =
-                    operationLedger.computeIdentity(
-                            tenant, userB, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, userB, "REMEMBER", "tc-" + msgId);
             assertThat(idA.hash())
                     .as("Different users must produce different identity hashes")
                     .isNotEqualTo(idB.hash());
@@ -990,11 +1002,11 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Core assertion: identity hashes are different.
             MemoryOperationLedger.OperationIdentity id1 =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId1, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId1);
             MemoryOperationLedger.OperationIdentity id2 =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId2, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId2);
             assertThat(id1.hash())
                     .as("Different sourceMessageIds must produce different identities")
                     .isNotEqualTo(id2.hash());
@@ -1034,14 +1046,14 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             String factId = ((MemoryOperationResult.Stored) first).fact().getId();
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
 
-            // Expire the entry — full result still persisted.
-            expireLedgerEntry(opId.hash());
+            // Expire both replay window and identity validity.
+            expireIdentityFully(opId.hash());
             assertThat(ledgerRepository.findById(opId.hash())).isPresent();
 
-            // Replay must be rejected.
+            // Replay must be rejected at the admission gate.
             MemoryOperationResult replay = store(tenant, user, content, msgId, threadId);
             assertThat(replay)
                     .as("Expired identity replay must return ExpiredIdentity")
@@ -1084,12 +1096,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
 
-            expireLedgerEntry(opId.hash());
+            expireIdentityFully(opId.hash());
 
-            // First replay: ExpiredIdentity.
+            // First replay: ExpiredIdentity at admission gate.
             MemoryOperationResult replay1 = store(tenant, user, content, msgId, threadId);
             assertThat(replay1).isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
 
@@ -1132,8 +1144,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId1 =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId1, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId1);
             expireLedgerEntry(opId1.hash());
 
             // New user action with a fresh sourceMessageId.
@@ -1146,8 +1158,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // New ledger entry created with valid expiry.
             MemoryOperationLedger.OperationIdentity opId2 =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId2, content2, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId2);
             MemoryOperationLedgerEntry newEntry = ledgerRepository.findById(opId2.hash())
                     .orElseThrow();
             assertThat(newEntry.getExpiresAt()).isAfter(Instant.now());
@@ -1175,8 +1187,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
 
             // Entry is active (expiresAt in the future).
             MemoryOperationLedgerEntry entry = ledgerRepository.findById(opId.hash())
@@ -1223,8 +1235,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
 
             // Record the original ledger entry's expiresAt.
             MemoryOperationLedgerEntry entry = ledgerRepository.findById(opId.hash())
@@ -1271,8 +1283,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(first).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId, content, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
             Instant originalExpiry = ledgerRepository.findById(opId.hash())
                     .orElseThrow().getExpiresAt();
 
@@ -1327,9 +1339,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
 
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", msgId,
-                            "User likes config validation", null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + msgId);
             MemoryOperationLedgerEntry entry = ledgerRepository.findById(opId.hash())
                     .orElseThrow();
             long validitySeconds =
@@ -4081,9 +4092,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Ledger entry records STORED with correct factId.
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            originalContent, null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + sourceMsg);
             LedgerSnapshot ledgerAfterStore = snapshotLedger(opId);
             assertThat(ledgerAfterStore.outcome()).isEqualTo("STORED");
             assertThat(ledgerAfterStore.resultFactId()).isEqualTo(factId);
@@ -4200,9 +4210,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Ledger entry records STORED.
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "User lives in Hanoi", null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + sourceMsg);
             LedgerSnapshot ledgerAfterStore = snapshotLedger(opId);
             assertThat(ledgerAfterStore.outcome()).isEqualTo("STORED");
             assertThat(ledgerAfterStore.resultFactId()).isEqualTo(factId);
@@ -4314,9 +4323,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Ledger entry records STORED.
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "Replay quota fact 1", null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + sourceMsg);
             LedgerSnapshot ledgerSnap = snapshotLedger(opId);
             assertThat(ledgerSnap.outcome()).isEqualTo("STORED");
             assertThat(ledgerSnap.resultFactId()).isEqualTo(fact1Id);
@@ -4448,9 +4456,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Ledger entry records SUPERSEDED with successor ID.
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "User lives in Hue", null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + sourceMsg);
             LedgerSnapshot ledgerSnap = snapshotLedger(opId);
             assertThat(ledgerSnap.outcome()).isEqualTo("SUPERSEDED");
             assertThat(ledgerSnap.resultFactId()).isEqualTo(successorId);
@@ -4545,9 +4552,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .as("No facts before concurrent delivery")
                     .isEmpty();
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "Concurrent replay fact", null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + sourceMsg);
             assertThat(operationLedger.findPriorOutcome(opId))
                     .as("No prior ledger entry before concurrent delivery")
                     .isEmpty();
@@ -4710,9 +4716,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Ledger entry with STORED outcome.
             MemoryOperationLedger.OperationIdentity opId =
-                    operationLedger.computeIdentity(
-                            tenant, user, "REMEMBER", sourceMsg,
-                            "Ledger retry fact", null);
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", "tc-" + sourceMsg);
             LedgerSnapshot ledgerSnap = snapshotLedger(opId);
             assertThat(ledgerSnap.outcome()).isEqualTo("STORED");
             assertThat(ledgerSnap.resultFactId()).isEqualTo(originalFactId);
@@ -4764,12 +4769,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         // ── Import cache-loss diagnostic ────────────────────────────
 
         /**
-         * Diagnostic: after removing a completed import's cache entry,
-         * a retry returns ExpiredIdentity because the import confirmation
-         * cache is in-memory only. The imported facts remain in the database.
+         * With durable import identity, a retry after cache removal returns
+         * the reconstructed import result from the operation ledger. The
+         * imported facts remain in the database — no duplicate import.
          */
         @Test
-        void completedImportRetryAfterCacheRemovalReturnsExpiredIdentity() {
+        void completedImportRetryAfterCacheRemovalReturnsDurableResult() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
@@ -4808,12 +4813,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Remove the cache entry (simulates cache eviction, not full restart).
             importPreviewCache.remove(preview.previewToken());
 
-            // Retry after cache removal: returns ExpiredIdentity.
+            // Retry after cache removal: durable ledger returns the import result.
             MemoryOperationResult replay = memoryService.confirmImport(
                     tenant, user, preview.previewToken(), false);
             assertThat(replay)
-                    .as("Cache-dependent retry returns ExpiredIdentity after removal")
-                    .isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
+                    .as("Durable identity returns ledger-reconstructed import result")
+                    .isInstanceOf(MemoryOperationResult.ImportResult.class);
 
             // Persisted state unchanged — facts still exist.
             long factsAfterRetry =
