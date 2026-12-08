@@ -36,6 +36,7 @@ import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.memory.MemoryDeduplicationService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import tools.jackson.databind.ObjectMapper;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +54,7 @@ class PersonalMemoryServiceTest {
     private static final String USER = "u1";
     private static final String PROJECT_A = "proj-a";
     private static final String PROJECT_B = "proj-b";
+    private static final String TOKEN_NONCE = "test-nonce";
 
     private UserFactRepository repository;
     private FactCorrectionRepository correctionRepository;
@@ -102,6 +104,9 @@ class PersonalMemoryServiceTest {
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
         when(operationPolicy.checkExport(any()))
                 .thenReturn(MemoryOperationPolicy.PolicyResult.OK);
+        when(operationLedger.computeManagementIdentity(any(), any(), any(), any()))
+                .thenReturn(new MemoryOperationLedger.OperationIdentity(
+                        "mgmt-hash", TENANT, USER, "CMD", null, null, "", "MANAGEMENT", null));
         when(repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 any(), any(), any(Pageable.class)))
                 .thenReturn(Page.empty());
@@ -121,6 +126,14 @@ class PersonalMemoryServiceTest {
                 "instruction", "opening", "");
     }
 
+    private String validTokenFor(String commandType) {
+        String token = "token-" + commandType;
+        when(tokenService.verifyToken(eq(token), eq(TENANT), eq(USER)))
+                .thenReturn(Optional.of(new MemoryOperationTokenService.VerifiedToken(
+                        TOKEN_NONCE, commandType, Instant.now().getEpochSecond())));
+        return token;
+    }
+
     @Test
     void storeFactCreatesAndPersists() {
         when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -133,7 +146,7 @@ class PersonalMemoryServiceTest {
                         TENANT, USER, "Likes Python", "preference",
                         "conv1", "proj1", 0.9,
                         OriginAuthor.ASSISTANT, null, null,
-                        List.of(), null, "msg-create", null, null, null));
+                        List.of(), null, "msg-create", null, "tc-1", null));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         UserFact stored = ((MemoryOperationResult.Stored) result).fact();
@@ -153,7 +166,8 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, "global fact", "general", null));
+                new StoreFactCommand.UserDirect(TENANT, USER, "global fact", "general", null),
+                validTokenFor("CREATE"));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         assertThat(((MemoryOperationResult.Stored) result).fact().getProjectId()).isNull();
@@ -166,7 +180,9 @@ class PersonalMemoryServiceTest {
         when(repository.save(any(UserFact.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
-        service.storeFact(new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+        service.storeFact(
+                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null),
+                validTokenFor("CREATE"));
 
         ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
         verify(auditService).record(captor.capture());
@@ -179,11 +195,17 @@ class PersonalMemoryServiceTest {
 
     @Test
     void storeFactReturnsInvalidInputOnBlankContent() {
-        assertThat(service.storeFact(new StoreFactCommand.UserDirect(TENANT, USER, "", "general", null)))
+        assertThat(service.storeFact(
+                new StoreFactCommand.UserDirect(TENANT, USER, "", "general", null),
+                validTokenFor("CREATE")))
                 .isInstanceOf(MemoryOperationResult.InvalidInput.class);
-        assertThat(service.storeFact(new StoreFactCommand.UserDirect(TENANT, USER, "  ", "general", null)))
+        assertThat(service.storeFact(
+                new StoreFactCommand.UserDirect(TENANT, USER, "  ", "general", null),
+                validTokenFor("CREATE")))
                 .isInstanceOf(MemoryOperationResult.InvalidInput.class);
-        assertThat(service.storeFact(new StoreFactCommand.UserDirect(TENANT, USER, null, "general", null)))
+        assertThat(service.storeFact(
+                new StoreFactCommand.UserDirect(TENANT, USER, null, "general", null),
+                validTokenFor("CREATE")))
                 .isInstanceOf(MemoryOperationResult.InvalidInput.class);
 
         verify(repository, never()).save(any());
@@ -195,7 +217,8 @@ class PersonalMemoryServiceTest {
                 .thenReturn(500L);
 
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null),
+                validTokenFor("CREATE"));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.QuotaExceeded.class);
         verify(repository, never()).save(any());
@@ -209,7 +232,8 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "UNKNOWN_CAT", null));
+                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "UNKNOWN_CAT", null),
+                validTokenFor("CREATE"));
 
         assertThat(((MemoryOperationResult.Stored) result).fact().getCategory()).isEqualTo("general");
     }
@@ -222,7 +246,8 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, "fact", null, null));
+                new StoreFactCommand.UserDirect(TENANT, USER, "fact", null, null),
+                validTokenFor("CREATE"));
 
         assertThat(((MemoryOperationResult.Stored) result).fact().getCategory()).isEqualTo("uncategorized");
     }
@@ -235,7 +260,8 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "  ", null));
+                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "  ", null),
+                validTokenFor("CREATE"));
 
         assertThat(((MemoryOperationResult.Stored) result).fact().getCategory()).isEqualTo("uncategorized");
     }
@@ -248,7 +274,8 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "PREFERENCE", null));
+                new StoreFactCommand.UserDirect(TENANT, USER, "fact", "PREFERENCE", null),
+                validTokenFor("CREATE"));
 
         assertThat(((MemoryOperationResult.Stored) result).fact().getCategory()).isEqualTo("preference");
     }
@@ -266,7 +293,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(match, noMatch));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming", null, null);
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -287,7 +314,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(a, b));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "Java", null, null);
+                TENANT, USER, null, "Java", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
         var nc = (MemoryOperationResult.NeedsClarification) result;
@@ -305,7 +332,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python", null, null);
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         assertThat(fact.isForgotten()).isFalse();
@@ -313,9 +340,9 @@ class PersonalMemoryServiceTest {
 
     @Test
     void forgetByDescriptionV2ReturnsNoMatchesOnBlankDescription() {
-        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, "", null, null))
+        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, "", "tc-forget", null))
                 .isInstanceOf(MemoryOperationResult.NoMatches.class);
-        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, null, null, null))
+        assertThat(service.forgetByDescriptionV2(TENANT, USER, null, null, "tc-forget", null))
                 .isInstanceOf(MemoryOperationResult.NoMatches.class);
     }
 
@@ -328,7 +355,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "likes python", null, null);
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "likes python", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(fact.isForgotten()).isTrue();
@@ -343,7 +370,8 @@ class PersonalMemoryServiceTest {
                 .thenReturn(Optional.of(fact));
 
         MemoryOperationResult result = service.forgetByIdV2(
-                TENANT, USER, fact.getId(), null, ActorType.USER);
+                TENANT, USER, fact.getId(), null, ActorType.USER,
+                validTokenFor("FORGET_BY_ID"));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(fact.isForgotten()).isTrue();
@@ -359,7 +387,8 @@ class PersonalMemoryServiceTest {
                 .thenReturn(Optional.empty());
 
         MemoryOperationResult result = service.forgetByIdV2(
-                TENANT, USER, "x", null, ActorType.USER);
+                TENANT, USER, "x", null, ActorType.USER,
+                validTokenFor("FORGET_BY_ID"));
         assertThat(result).isInstanceOf(MemoryOperationResult.NotFound.class);
         verify(repository, never()).save(any());
     }
@@ -374,7 +403,8 @@ class PersonalMemoryServiceTest {
                 .thenReturn(Optional.of(fact));
 
         MemoryOperationResult result = service.forgetByIdV2(
-                TENANT, USER, fact.getId(), null, ActorType.USER);
+                TENANT, USER, fact.getId(), null, ActorType.USER,
+                validTokenFor("FORGET_BY_ID"));
         assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyForgotten.class);
         assertThat(((MemoryOperationResult.AlreadyForgotten) result).factId())
                 .isEqualTo(fact.getId());
@@ -493,7 +523,8 @@ class PersonalMemoryServiceTest {
         String longContent = "x".repeat(PersonalMemoryService.MAX_CONTENT_LENGTH + 1);
 
         assertThat(service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, longContent, "general", null)))
+                new StoreFactCommand.UserDirect(TENANT, USER, longContent, "general", null),
+                validTokenFor("CREATE")))
                 .isInstanceOf(MemoryOperationResult.InvalidInput.class);
         verify(repository, never()).save(any());
     }
@@ -507,7 +538,8 @@ class PersonalMemoryServiceTest {
 
         String maxContent = "x".repeat(PersonalMemoryService.MAX_CONTENT_LENGTH);
         MemoryOperationResult result = service.storeFact(
-                new StoreFactCommand.UserDirect(TENANT, USER, maxContent, "general", null));
+                new StoreFactCommand.UserDirect(TENANT, USER, maxContent, "general", null),
+                validTokenFor("CREATE"));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
     }
@@ -524,7 +556,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(partial, full));
 
-        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming", null, null);
+        MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python programming", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -736,7 +768,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Likes Python", null, null);
+            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Likes Python", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(globalFact.isForgotten()).isTrue();
@@ -751,7 +783,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python", null, null);
+            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "Python", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
             verify(repository, never())
@@ -772,7 +804,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(projectFact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, PROJECT_A, "Python", null, null);
+                    TENANT, USER, PROJECT_A, "Python", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
             var nc = (MemoryOperationResult.NeedsClarification) result;
@@ -792,7 +824,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            service.forgetByDescriptionV2(TENANT, USER, PROJECT_A, "Python", null, null);
+            service.forgetByDescriptionV2(TENANT, USER, PROJECT_A, "Python", "tc-forget", null);
 
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
@@ -852,7 +884,8 @@ class PersonalMemoryServiceTest {
 
         MemoryOperationResult result = service.updateFactV2(
                 TENANT, USER, "fact-1", "New content", null,
-                existing.getVersion() + 999L, ActorType.USER);
+                existing.getVersion() + 999L, ActorType.USER,
+                validTokenFor("UPDATE"));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
     }
@@ -866,7 +899,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of());
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "nonexistent", null, null);
+                TENANT, USER, null, "nonexistent", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
     }
@@ -880,7 +913,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(match));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "my email", null, null);
+                TENANT, USER, null, "my email", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(match.isForgotten()).isTrue();
@@ -898,7 +931,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(fact1, fact2));
 
         MemoryOperationResult result = service.forgetByDescriptionV2(
-                TENANT, USER, null, "email", null, null);
+                TENANT, USER, null, "email", "tc-forget", null);
 
         assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
         var nc = (MemoryOperationResult.NeedsClarification) result;
@@ -920,7 +953,7 @@ class PersonalMemoryServiceTest {
 
         MemoryOperationResult result = service.updateFactV2(
                 TENANT, USER, "fact-1", "Assistant override attempt", null,
-                null, ActorType.ASSISTANT);
+                null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
         var inv = (MemoryOperationResult.InvalidInput) result;
@@ -1418,7 +1451,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "email", null, null);
+                    TENANT, USER, null, "email", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
             assertThat(fact.isForgotten()).isFalse();
@@ -1433,7 +1466,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "my email", null, null);
+                    TENANT, USER, null, "my email", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(fact.isForgotten()).isTrue();
@@ -1451,7 +1484,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "long fact", null, null);
+                    TENANT, USER, null, "long fact", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
         }
@@ -1465,7 +1498,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(fact));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "X", null, null);
+                    TENANT, USER, null, "X", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
@@ -1478,7 +1511,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(fact));
 
-            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "email", null, null);
+            MemoryOperationResult result = service.forgetByDescriptionV2(TENANT, USER, null, "email", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
             assertThat(fact.isForgotten()).isFalse();
@@ -1564,7 +1597,8 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "fact-1", "Changed", null,
-                    existing.getVersion() + 999L, ActorType.USER);
+                    existing.getVersion() + 999L, ActorType.USER,
+                    validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
             var vc = (MemoryOperationResult.VersionConflict) result;
@@ -1580,7 +1614,8 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.forgetByIdV2(
                     TENANT, USER, "fact-1",
-                    existing.getVersion() + 999L, ActorType.USER);
+                    existing.getVersion() + 999L, ActorType.USER,
+                    validTokenFor("FORGET_BY_ID"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
         }
@@ -1595,7 +1630,8 @@ class PersonalMemoryServiceTest {
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryOperationResult result = service.forgetByIdV2(
-                    TENANT, USER, "fact-1", null, ActorType.USER);
+                    TENANT, USER, "fact-1", null, ActorType.USER,
+                    validTokenFor("FORGET_BY_ID"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
@@ -1612,7 +1648,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "fact-1", "Changed content", null,
-                    null, ActorType.USER);
+                    null, ActorType.USER, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
         }
@@ -1628,7 +1664,8 @@ class PersonalMemoryServiceTest {
                             UserFact.class.getName(), "fact-1"));
 
             MemoryOperationResult result = service.forgetByIdV2(
-                    TENANT, USER, "fact-1", null, ActorType.USER);
+                    TENANT, USER, "fact-1", null, ActorType.USER,
+                    validTokenFor("FORGET_BY_ID"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
         }
@@ -1661,7 +1698,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "New content", null,
-                    null, ActorType.ASSISTANT);
+                    null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
             var inv = (MemoryOperationResult.InvalidInput) result;
@@ -1677,7 +1714,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "Corrected content", null,
-                    null, ActorType.ASSISTANT);
+                    null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Corrected.class);
         }
@@ -1691,7 +1728,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "Updated content", null,
-                    null, ActorType.ASSISTANT);
+                    null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Corrected.class);
         }
@@ -1703,7 +1740,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "New content", null,
-                    null, ActorType.ASSISTANT);
+                    null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
         }
@@ -1717,7 +1754,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "User corrected", null,
-                    null, ActorType.USER);
+                    null, ActorType.USER, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Corrected.class);
         }
@@ -1731,7 +1768,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "User re-corrected", null,
-                    null, ActorType.USER);
+                    null, ActorType.USER, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Corrected.class);
         }
@@ -1742,7 +1779,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "Original content", "preference",
-                    null, ActorType.ASSISTANT);
+                    null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
             // Even though actor is ASSISTANT on a user fact, no mutation means no-op
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -1755,7 +1792,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "Original content", "technical_skill",
-                    null, ActorType.ASSISTANT);
+                    null, ActorType.ASSISTANT, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
         }
@@ -1766,7 +1803,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "f1", "Original content", "technical_skill",
-                    null, ActorType.USER);
+                    null, ActorType.USER, validTokenFor("UPDATE"));
 
             // Category changed, content unchanged → Stored (category-only update)
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
@@ -1783,9 +1820,8 @@ class PersonalMemoryServiceTest {
             UserFact existing = new UserFact(TENANT, USER, "I like Java",
                     "preference", null, null, null);
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-1", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-1", "I like Java", null))
+                    "hash-1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-1");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
@@ -1797,7 +1833,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Java", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null, null, List.of(), null, null);
+                    "msg-1", null, null, List.of(), "tc-1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         }
@@ -1805,9 +1841,8 @@ class PersonalMemoryServiceTest {
         @Test
         void differentContent_sameSourceMessage_storesBothFacts() {
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-2", TENANT, USER, "REMEMBER", "msg-1", "ch2", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-1", "I like Python", null))
+                    "hash-2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-2");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-2"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -1822,7 +1857,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null, null, List.of(), null, null);
+                    "msg-1", null, null, List.of(), "tc-2", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -1849,9 +1884,8 @@ class PersonalMemoryServiceTest {
         @Test
         void storedFactReceivesSourceIdentityFields() {
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-3", TENANT, USER, "REMEMBER", "msg-5", "ch3", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-5", "I use Vim", null))
+                    "hash-3", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-3");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-3"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -1866,7 +1900,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I use Vim", "preference",
                     "conv-1", null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                    "msg:msg-5", "msg-5", "conv-1", null, List.of(), null, null);
+                    "msg:msg-5", "msg-5", "conv-1", null, List.of(), "tc-3", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact fact = ((MemoryOperationResult.Stored) result).fact();
@@ -1882,9 +1916,8 @@ class PersonalMemoryServiceTest {
             forgotten.forget(ActorType.USER);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-d1", TENANT, USER, "REMEMBER", "msg-10", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-10", "Secret info", null))
+                    "hash-d1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-10");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-10"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
@@ -1897,7 +1930,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Secret info", "identity",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-10", null, null, List.of(), null, null);
+                    "msg-10", null, null, List.of(), "tc-10", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
             var rb = (MemoryOperationResult.ResurrectionBlocked) result;
@@ -1911,9 +1944,8 @@ class PersonalMemoryServiceTest {
             forgotten.forget(ActorType.USER);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-d2", TENANT, USER, "REMEMBER", "msg-11", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-11", "Old fact", null))
+                    "hash-d2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-11");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-11"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
@@ -1927,7 +1959,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Old fact", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-11", null, null, List.of(), null, null);
+                    "msg-11", null, null, List.of(), "tc-11", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
         }
@@ -1938,9 +1970,8 @@ class PersonalMemoryServiceTest {
                     "preference", null, null, null);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-d3", TENANT, USER, "REMEMBER", "msg-12", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-12", "Active fact", null))
+                    "hash-d3", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-12");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-12"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
@@ -1953,7 +1984,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "Active fact", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-12", null, null, List.of(), null, null);
+                    "msg-12", null, null, List.of(), "tc-12", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             var aa = (MemoryOperationResult.AlreadyApplied) result;
@@ -1970,9 +2001,8 @@ class PersonalMemoryServiceTest {
                     "preference", null, null, null);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-c1", TENANT, USER, "REMEMBER", "msg-c1", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-c1", "concurrent fact", null))
+                    "hash-c1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-c1");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-c1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.empty())
@@ -1989,7 +2019,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "concurrent fact", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-c1", null, null, List.of(), null, null);
+                    "msg-c1", null, null, List.of(), "tc-c1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             var aa = (MemoryOperationResult.AlreadyApplied) result;
@@ -2004,9 +2034,8 @@ class PersonalMemoryServiceTest {
                     "preference", null, null, null);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-c2", TENANT, USER, "REMEMBER", "msg-c2", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-c2", "race fact", null))
+                    "hash-c2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-c2");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-c2"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.empty())
@@ -2022,7 +2051,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "race fact", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-c2", null, null, List.of(), null, null);
+                    "msg-c2", null, null, List.of(), "tc-c2", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
             verify(repository, never()).save(any());
@@ -2041,12 +2070,11 @@ class PersonalMemoryServiceTest {
             forgotten.forget(ActorType.USER);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-r1", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-1", "I like Python", null))
+                    "hash-r1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-r1");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-r1"))
                     .thenReturn(opId);
             // First check (domain idempotency): no prior outcome
-            // Second check (resurrection): finds the STORED entry
+            // Second check (post-lock recheck): finds the STORED entry pointing to forgotten fact
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.empty())
                     .thenReturn(Optional.of(new MemoryOperationLedger.PriorOutcome(
@@ -2061,7 +2089,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null, null, List.of(), null, null);
+                    "msg-1", null, null, List.of(), "tc-r1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ResurrectionBlocked.class);
             var rb = (MemoryOperationResult.ResurrectionBlocked) result;
@@ -2071,9 +2099,8 @@ class PersonalMemoryServiceTest {
         @Test
         void newIntentAfterForget_allowed() {
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-r2", TENANT, USER, "REMEMBER", "msg-2", "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-2", "I like Python", null))
+                    "hash-r2", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-r2");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-r2"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
             when(repository.countByTenantIdAndUserIdAndForgottenFalse(TENANT, USER))
@@ -2088,7 +2115,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "I like Python", "preference",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-2", null, null, List.of(), null, null);
+                    "msg-2", null, null, List.of(), "tc-r2", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
         }
@@ -2271,7 +2298,8 @@ class PersonalMemoryServiceTest {
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryOperationResult result = service.forgetByIdV2(
-                    TENANT, USER, "f1", null, ActorType.USER);
+                    TENANT, USER, "f1", null, ActorType.USER,
+                    validTokenFor("FORGET_BY_ID"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
@@ -2279,7 +2307,8 @@ class PersonalMemoryServiceTest {
         @Test
         void forgetByIdV2RejectsAssistantWithoutUserAuthorization() {
             MemoryOperationResult result = service.forgetByIdV2(
-                    TENANT, USER, "f1", null, ActorType.ASSISTANT);
+                    TENANT, USER, "f1", null, ActorType.ASSISTANT,
+                    validTokenFor("FORGET_BY_ID"));
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             verify(repository, never()).findByIdAndTenantIdAndUserId(any(), any(), any());
             verify(repository, never()).save(any());
@@ -2322,7 +2351,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(false);
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, "secret-proj", "some fact", null, null);
+                    TENANT, USER, "secret-proj", "some fact", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
             var u = (MemoryOperationResult.Unauthorized) result;
@@ -2336,7 +2365,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of());
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "query", null, null);
+                    TENANT, USER, null, "query", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         }
@@ -2353,7 +2382,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of());
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, PROJECT_A, "query", null, null);
+                    TENANT, USER, PROJECT_A, "query", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         }
@@ -2450,11 +2479,8 @@ class PersonalMemoryServiceTest {
                     .thenReturn(true);
 
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-block", TENANT, USER, "REMEMBER", "msg-block",
-                    "ch", "");
-            when(operationLedger.computeIdentity(
-                    TENANT, USER, "REMEMBER", "msg-block",
-                    "blocked fact", null))
+                    "hash-block", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-block");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-block"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.empty());
@@ -2463,7 +2489,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "blocked fact", "general",
                     null, null, null,
                     OriginAuthor.USER, ExtractionMethod.TOOL_EXTRACTION,
-                    null, "msg-block", null, null, List.of(), null, null);
+                    null, "msg-block", null, null, List.of(), "tc-block", null);
 
             verify(operationLedger).recordOutcome(opId, "RESURRECTION_BLOCKED", null);
         }
@@ -2533,7 +2559,7 @@ class PersonalMemoryServiceTest {
                             TENANT, USER, "fact", "general",
                             "conv1", null, 0.9,
                             OriginAuthor.ASSISTANT, null, null,
-                            List.of(), null, "msg-1", null, null, null));
+                            List.of(), null, "msg-1", null, "tc-1", null));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             assertThat(((MemoryOperationResult.PolicyDenied) result).reason())
@@ -2548,7 +2574,8 @@ class PersonalMemoryServiceTest {
                             "Memory module is suspended due to configuration issue"));
 
             MemoryOperationResult result = service.storeFact(
-                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null),
+                    validTokenFor("CREATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             verify(repository, never()).save(any());
@@ -2561,7 +2588,8 @@ class PersonalMemoryServiceTest {
                             "Memory module is disabled"));
 
             MemoryOperationResult result = service.storeFact(
-                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null),
+                    validTokenFor("CREATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             assertThat(((MemoryOperationResult.PolicyDenied) result).reason())
@@ -2575,7 +2603,8 @@ class PersonalMemoryServiceTest {
                             "Memory module is disabled"));
 
             MemoryOperationResult result = service.forgetByIdV2(
-                    TENANT, USER, "fact-1", null, ActorType.USER);
+                    TENANT, USER, "fact-1", null, ActorType.USER,
+                    validTokenFor("FORGET_BY_ID"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             verify(repository, never()).save(any());
@@ -2592,7 +2621,8 @@ class PersonalMemoryServiceTest {
             when(repository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
             MemoryOperationResult result = service.forgetByIdV2(
-                    TENANT, USER, "fact-1", null, ActorType.USER);
+                    TENANT, USER, "fact-1", null, ActorType.USER,
+                    validTokenFor("FORGET_BY_ID"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
@@ -2605,7 +2635,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "fact-1", "new content", "general",
-                    null, ActorType.USER);
+                    null, ActorType.USER, validTokenFor("UPDATE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             verify(repository, never()).save(any());
@@ -2623,7 +2653,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.updateFactV2(
                     TENANT, USER, "fact-1", "new content", "general",
-                    null, ActorType.USER);
+                    null, ActorType.USER, validTokenFor("UPDATE"));
 
             assertThat(result).isNotInstanceOf(MemoryOperationResult.PolicyDenied.class);
         }
@@ -2635,7 +2665,7 @@ class PersonalMemoryServiceTest {
                             "Memory module is suspended due to configuration issue"));
 
             MemoryOperationResult result = service.forgetByDescriptionV2(
-                    TENANT, USER, null, "some description", null, null);
+                    TENANT, USER, null, "some description", "tc-forget", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
             verify(repository, never()).save(any());
@@ -2668,13 +2698,13 @@ class PersonalMemoryServiceTest {
         @Test
         void storeFactReturnsExpiredIdentity_whenPriorIsExpired() {
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-1", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
+                    "hash-1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-1");
             var expiredPrior = new MemoryOperationLedger.PriorOutcome(
                     "STORED", "fact-old",
                     java.time.Instant.now().minusSeconds(600),
                     java.time.Instant.now().minusSeconds(60));
 
-            when(operationLedger.computeIdentity(any(), any(), any(), any(), any(), any()))
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(expiredPrior));
@@ -2685,7 +2715,7 @@ class PersonalMemoryServiceTest {
                             TENANT, USER, "fact", "general",
                             "conv1", null, 0.9,
                             OriginAuthor.ASSISTANT, null, null,
-                            List.of(), null, "msg-1", null, null, null));
+                            List.of(), null, "msg-1", null, "tc-1", null));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ExpiredIdentity.class);
             assertThat(((MemoryOperationResult.ExpiredIdentity) result).reason())
@@ -2696,13 +2726,13 @@ class PersonalMemoryServiceTest {
         @Test
         void storeFactReturnsReconstructed_whenPriorNotExpired() {
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-1", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
+                    "hash-1", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-1");
             var validPrior = new MemoryOperationLedger.PriorOutcome(
                     "STORED", "fact-existing",
                     java.time.Instant.now().minusSeconds(60),
                     java.time.Instant.now().plusSeconds(300));
 
-            when(operationLedger.computeIdentity(any(), any(), any(), any(), any(), any()))
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId))
                     .thenReturn(Optional.of(validPrior));
@@ -2717,7 +2747,7 @@ class PersonalMemoryServiceTest {
                             TENANT, USER, "fact", "general",
                             "conv1", null, 0.9,
                             OriginAuthor.ASSISTANT, null, null,
-                            List.of(), null, "msg-1", null, null, null));
+                            List.of(), null, "msg-1", null, "tc-1", null));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyApplied.class);
         }
@@ -3017,8 +3047,8 @@ class PersonalMemoryServiceTest {
         @Test
         void storeNewRecordsInLedger() {
             var opId = new MemoryOperationLedger.OperationIdentity(
-                    "hash-s", TENANT, USER, "REMEMBER", "msg-1", "ch", "");
-            when(operationLedger.computeIdentity(any(), any(), any(), any(), any(), any()))
+                    "hash-s", TENANT, USER, "REMEMBER", null, null, "", "TOOL_CALL", "tc-s1");
+            when(operationLedger.computeToolCallIdentity(TENANT, USER, "REMEMBER", "tc-s1"))
                     .thenReturn(opId);
             when(operationLedger.findPriorOutcome(opId)).thenReturn(Optional.empty());
 
@@ -3031,7 +3061,7 @@ class PersonalMemoryServiceTest {
                     TENANT, USER, "new fact", "general",
                     null, null, null, OriginAuthor.USER,
                     ExtractionMethod.TOOL_EXTRACTION, null,
-                    "msg-1", null, null, List.of(), null, null);
+                    "msg-1", null, null, List.of(), "tc-s1", null);
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
             verify(operationLedger).recordOutcome(eq(opId), eq("STORED"), any());
@@ -3053,7 +3083,8 @@ class PersonalMemoryServiceTest {
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion(),
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
             var sc = (MemoryOperationResult.ScopeChanged) result;
@@ -3074,7 +3105,8 @@ class PersonalMemoryServiceTest {
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), null, fact.getVersion());
+                    TENANT, USER, fact.getId(), null, fact.getVersion(),
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
             assertThat(((MemoryOperationResult.ScopeChanged) result).updated().getProjectId())
@@ -3091,7 +3123,8 @@ class PersonalMemoryServiceTest {
                     .thenAnswer(inv -> inv.getArgument(0));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), PROJECT_B, fact.getVersion());
+                    TENANT, USER, fact.getId(), PROJECT_B, fact.getVersion(),
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
             assertThat(((MemoryOperationResult.ScopeChanged) result).updated().getProjectId())
@@ -3107,7 +3140,7 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.changeScopeV2(
                     TENANT, USER, fact.getId(), PROJECT_A,
-                    fact.getVersion() + 999L);
+                    fact.getVersion() + 999L, validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
             verify(repository, never()).save(any());
@@ -3119,7 +3152,8 @@ class PersonalMemoryServiceTest {
                     .thenReturn(Optional.empty());
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, "unknown", PROJECT_A, 0L);
+                    TENANT, USER, "unknown", PROJECT_A, 0L,
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.NotFound.class);
         }
@@ -3133,7 +3167,8 @@ class PersonalMemoryServiceTest {
                     .thenReturn(Optional.of(fact));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion(),
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.AlreadyForgotten.class);
         }
@@ -3148,7 +3183,8 @@ class PersonalMemoryServiceTest {
                     .thenReturn(false);
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion(),
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Unauthorized.class);
             verify(repository, never()).save(any());
@@ -3161,7 +3197,8 @@ class PersonalMemoryServiceTest {
                             false, "Module disabled"));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, "any-id", PROJECT_A, 0L);
+                    TENANT, USER, "any-id", PROJECT_A, 0L,
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
         }
@@ -3174,7 +3211,8 @@ class PersonalMemoryServiceTest {
                     .thenReturn(Optional.of(fact));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion());
+                    TENANT, USER, fact.getId(), PROJECT_A, fact.getVersion(),
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.ScopeChanged.class);
             verify(repository, never()).save(any());
@@ -3192,7 +3230,8 @@ class PersonalMemoryServiceTest {
                             UserFact.class.getName(), fact.getId()));
 
             MemoryOperationResult result = service.changeScopeV2(
-                    TENANT, USER, fact.getId(), PROJECT_A, null);
+                    TENANT, USER, fact.getId(), PROJECT_A, null,
+                    validTokenFor("SCOPE_CHANGE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.VersionConflict.class);
         }
@@ -3218,7 +3257,8 @@ class PersonalMemoryServiceTest {
 
             MemoryOperationResult result = service.batchForgetV2(
                     TENANT, USER,
-                    List.of(active.getId(), forgotten.getId(), "missing"));
+                    List.of(active.getId(), forgotten.getId(), "missing"),
+                    validTokenFor("BATCH_FORGET"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.BatchForgetResult.class);
             var br = (MemoryOperationResult.BatchForgetResult) result;
@@ -3247,7 +3287,8 @@ class PersonalMemoryServiceTest {
                             false, "Module disabled"));
 
             MemoryOperationResult result = service.batchForgetV2(
-                    TENANT, USER, List.of("any-id"));
+                    TENANT, USER, List.of("any-id"),
+                    validTokenFor("BATCH_FORGET"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
         }
@@ -3263,7 +3304,8 @@ class PersonalMemoryServiceTest {
                     List.of(a.getId(), b.getId()), TENANT, USER))
                     .thenReturn(List.of(a, b));
 
-            service.batchForgetV2(TENANT, USER, List.of(a.getId(), b.getId()));
+            service.batchForgetV2(TENANT, USER, List.of(a.getId(), b.getId()),
+                    validTokenFor("BATCH_FORGET"));
 
             verify(auditService, times(2)).record(
                     argThat(entry -> entry.getAction() == AuditAction.FACT_BATCH_FORGOTTEN));
@@ -3283,7 +3325,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(3);
 
             MemoryOperationResult result = service.forgetByScope(
-                    TENANT, USER, PROJECT_A);
+                    TENANT, USER, PROJECT_A, validTokenFor("FORGET_BY_SCOPE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(3);
@@ -3297,7 +3339,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(5);
 
             MemoryOperationResult result = service.forgetByScope(
-                    TENANT, USER, null);
+                    TENANT, USER, null, validTokenFor("FORGET_BY_SCOPE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(5);
@@ -3310,7 +3352,7 @@ class PersonalMemoryServiceTest {
             when(repository.forgetByProjectIdAndUser(PROJECT_A, TENANT, USER))
                     .thenReturn(2);
 
-            service.forgetByScope(TENANT, USER, PROJECT_A);
+            service.forgetByScope(TENANT, USER, PROJECT_A, validTokenFor("FORGET_BY_SCOPE"));
 
             verify(vectorService).removeFact("v1");
             verify(vectorService).removeFact("v2");
@@ -3323,7 +3365,7 @@ class PersonalMemoryServiceTest {
                             false, "Module disabled"));
 
             MemoryOperationResult result = service.forgetByScope(
-                    TENANT, USER, PROJECT_A);
+                    TENANT, USER, PROJECT_A, validTokenFor("FORGET_BY_SCOPE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
         }
@@ -3341,7 +3383,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(0);
 
             MemoryOperationResult result = service.forgetByScope(
-                    TENANT, USER, PROJECT_A);
+                    TENANT, USER, PROJECT_A, validTokenFor("FORGET_BY_SCOPE"));
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         }
@@ -3352,7 +3394,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of());
             when(repository.forgetGlobalByUser(TENANT, USER)).thenReturn(0);
 
-            service.forgetByScope(TENANT, USER, null);
+            service.forgetByScope(TENANT, USER, null, validTokenFor("FORGET_BY_SCOPE"));
 
             verify(auditService, never()).record(any());
         }
@@ -3701,6 +3743,77 @@ class PersonalMemoryServiceTest {
 
             verify(repository).findAll(
                     any(Specification.class), any(Pageable.class));
+        }
+    }
+
+    // ── Fail-closed identity admission ───────────────────────────────────
+
+    @Nested
+    class FailClosedAdmission {
+
+        @Test
+        void storeFact_userDirect_rejectsWithoutToken() {
+            // The 1-arg overload must reject UserDirect immediately without
+            // reaching the management-identity pipeline.
+            MemoryOperationResult result = service.storeFact(
+                    new StoreFactCommand.UserDirect(TENANT, USER, "fact", "general", null));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            var inv = (MemoryOperationResult.InvalidInput) result;
+            assertThat(inv.field()).isEqualTo("operationToken");
+        }
+
+        @Test
+        void storeFact_toolRemember_rejectsWithoutToolCallId() {
+            // ToolRemember with a null toolCallId must be rejected before any
+            // ledger or policy interaction.
+            MemoryOperationResult result = service.storeFact(
+                    new StoreFactCommand.ToolRemember(
+                            TENANT, USER, "Likes Python", "preference",
+                            "conv1", "proj1", 0.9,
+                            OriginAuthor.ASSISTANT, null, null,
+                            List.of(), null, "msg-1", null, null, null));
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            var inv = (MemoryOperationResult.InvalidInput) result;
+            assertThat(inv.field()).isEqualTo("toolCallId");
+        }
+
+        @Test
+        void forgetByDescriptionV2_rejectsWithoutToolCallId() {
+            // A null toolCallId must be rejected before the ledger lookup or
+            // policy check are reached.
+            MemoryOperationResult result = service.forgetByDescriptionV2(
+                    TENANT, USER, null, "some description", null, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            var inv = (MemoryOperationResult.InvalidInput) result;
+            assertThat(inv.field()).isEqualTo("toolCallId");
+        }
+
+        @Test
+        void updateFactV2_rejectsWithoutToken() {
+            // A null token must be denied by resolveManagementIdentity before
+            // any fact lookup or ledger interaction occurs.
+            MemoryOperationResult result = service.updateFactV2(
+                    TENANT, USER, "fact-1", "New content", null,
+                    0L, ActorType.USER, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            var inv = (MemoryOperationResult.InvalidInput) result;
+            assertThat(inv.field()).isEqualTo("operationToken");
+        }
+
+        @Test
+        void forgetByIdV2_rejectsWithoutToken() {
+            // A null token must be denied by resolveManagementIdentity before
+            // any fact lookup or ledger interaction occurs.
+            MemoryOperationResult result = service.forgetByIdV2(
+                    TENANT, USER, "fact-1", null, ActorType.USER, null);
+
+            assertThat(result).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+            var inv = (MemoryOperationResult.InvalidInput) result;
+            assertThat(inv.field()).isEqualTo("operationToken");
         }
     }
 

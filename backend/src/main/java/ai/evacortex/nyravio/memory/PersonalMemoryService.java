@@ -122,8 +122,16 @@ public class PersonalMemoryService {
         this.importPreviewCache = importPreviewCache;
     }
 
+    /**
+     * No-token overload. Only valid for tool-dispatched callers (ToolRemember).
+     * UserDirect callers must supply an operation token.
+     */
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command) {
+        if (command instanceof StoreFactCommand.UserDirect) {
+            return new MemoryOperationResult.InvalidInput(
+                    "operationToken", "required for user-direct operations");
+        }
         return storeFact(command, null);
     }
 
@@ -134,18 +142,27 @@ public class PersonalMemoryService {
 
         // Management API identity for user-direct creates.
         ManagementOpContext mgmtCtx = null;
-        if (command instanceof StoreFactCommand.UserDirect && operationToken != null) {
-            mgmtCtx = resolveManagementIdentity(
+        if (command instanceof StoreFactCommand.UserDirect) {
+            IdentityAdmission admission = resolveManagementIdentity(
                     operationToken, command.tenantId(), command.userId(),
-                    "CREATE", command.content()).orElse(null);
-            if (mgmtCtx != null) {
-                Optional<MemoryOperationResult> prior =
-                        checkPriorManagementOutcome(
-                                mgmtCtx, command.tenantId(), command.userId());
-                if (prior.isPresent()) {
-                    return prior.get();
-                }
+                    "CREATE", command.content());
+            switch (admission) {
+                case IdentityAdmission.Denied d -> { return d.error(); }
+                case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
             }
+            Optional<MemoryOperationResult> prior =
+                    checkPriorManagementOutcome(
+                            mgmtCtx, command.tenantId(), command.userId());
+            if (prior.isPresent()) {
+                return prior.get();
+            }
+        }
+
+        // Tool-dispatched: require toolCallId for ToolRemember.
+        if (command instanceof StoreFactCommand.ToolRemember tr
+                && (tr.toolCallId() == null || tr.toolCallId().isBlank())) {
+            return new MemoryOperationResult.InvalidInput(
+                    "toolCallId", "required for tool operations");
         }
 
         MemoryOperationPolicy.PolicyResult policyResult = switch (command) {
@@ -174,6 +191,11 @@ public class PersonalMemoryService {
                 case MemoryOperationResult.AlreadyApplied a -> "ALREADY_APPLIED";
                 case MemoryOperationResult.QuotaExceeded q -> "QUOTA_EXCEEDED";
                 case MemoryOperationResult.Superseded s -> "SUPERSEDED";
+                case MemoryOperationResult.ConservativeSkip c -> "CONSERVATIVE_SKIP";
+                case MemoryOperationResult.GroundingFailed g -> "GROUNDING_FAILED";
+                case MemoryOperationResult.SourceRevisionMismatch m -> "SOURCE_REVISION_MISMATCH";
+                case MemoryOperationResult.ResurrectionBlocked r -> "RESURRECTION_BLOCKED";
+                case MemoryOperationResult.InvalidInput i -> "REJECTED";
                 default -> "STORED";
             };
             String factId = switch (result) {
@@ -214,14 +236,12 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Unauthorized("no access to project");
         }
 
+        // Identity for tool-dispatched operations is derived from toolCallId.
+        // Content-derived identity is retired for new operations.
         MemoryOperationLedger.OperationIdentity opId = null;
         if (toolCallId != null && !toolCallId.isBlank()) {
             opId = operationLedger.computeToolCallIdentity(
                     tenantId, userId, "REMEMBER", toolCallId);
-        } else if (sourceMessageId != null) {
-            opId = operationLedger.computeIdentity(
-                    tenantId, userId, "REMEMBER", sourceMessageId,
-                    content, projectId);
         }
         if (opId != null) {
             Optional<MemoryOperationLedger.PriorOutcome> prior =
@@ -264,11 +284,17 @@ public class PersonalMemoryService {
             Optional<ChatMessage> sourceOpt =
                     messageRepository.findByIdAndTenantId(sourceMessageId, tenantId);
             if (sourceOpt.isEmpty()) {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "GROUNDING_FAILED", null);
+                }
                 return new MemoryOperationResult.GroundingFailed(
                         "source message not found at mutation boundary");
             }
             ChatMessage source = sourceOpt.get();
             if (source.getEditCount() != sourceMessageRevision.intValue()) {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "SOURCE_REVISION_MISMATCH", null);
+                }
                 return new MemoryOperationResult.SourceRevisionMismatch(
                         sourceMessageRevision, source.getEditCount());
             }
@@ -293,6 +319,9 @@ public class PersonalMemoryService {
             long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
                     tenantId, userId);
             if (activeCount >= maxFacts) {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "QUOTA_EXCEEDED", null);
+                }
                 return new MemoryOperationResult.QuotaExceeded(
                         (int) activeCount, maxFacts);
             }
@@ -302,17 +331,31 @@ public class PersonalMemoryService {
             case MemoryDeduplicationService.DedupDecision.NoOpDedup noop -> {
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         noop.existingFactId(), tenantId, userId);
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED",
+                            existing.map(UserFact::getId).orElse(null));
+                }
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
             }
             case MemoryDeduplicationService.DedupDecision.NoOpEquivalence equiv -> {
                 Optional<UserFact> existing = repository.findByIdAndTenantIdAndUserId(
                         equiv.existingFactId(), tenantId, userId);
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "ALREADY_APPLIED",
+                            existing.map(UserFact::getId).orElse(null));
+                }
                 yield new MemoryOperationResult.AlreadyApplied(existing.orElse(null));
             }
             case MemoryDeduplicationService.DedupDecision.ConservativeSkip skip -> {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "CONSERVATIVE_SKIP", null);
+                }
                 yield new MemoryOperationResult.ConservativeSkip(skip.reason());
             }
             case MemoryDeduplicationService.DedupDecision.Reject rej -> {
+                if (opId != null) {
+                    operationLedger.recordOutcome(opId, "REJECTED", null);
+                }
                 yield new MemoryOperationResult.InvalidInput("relation", rej.reason());
             }
             case MemoryDeduplicationService.DedupDecision.Supersede sup -> {
@@ -470,25 +513,28 @@ public class PersonalMemoryService {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
+        if (toolCallId == null || toolCallId.isBlank()) {
+            return new MemoryOperationResult.InvalidInput(
+                    "toolCallId", "required for tool operations");
+        }
+
         MemoryOperationPolicy.PolicyResult policyResult =
                 operationPolicy.checkAutoExtraction(tenantId, conversationId);
         if (!policyResult.allowed()) {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
-        MemoryOperationLedger.OperationIdentity opId = null;
-        if (toolCallId != null && !toolCallId.isBlank()) {
-            opId = operationLedger.computeToolCallIdentity(
-                    tenantId, userId, "FORGET", toolCallId);
-            Optional<MemoryOperationLedger.PriorOutcome> prior =
-                    operationLedger.findPriorOutcome(opId);
-            if (prior.isPresent()) {
-                if (operationLedger.isExpired(prior.get())) {
-                    return new MemoryOperationResult.ExpiredIdentity(
-                            "Operation identity has expired");
-                }
-                return reconstructResult(prior.get(), tenantId, userId);
+        MemoryOperationLedger.OperationIdentity opId =
+                operationLedger.computeToolCallIdentity(
+                        tenantId, userId, "FORGET", toolCallId);
+        Optional<MemoryOperationLedger.PriorOutcome> prior =
+                operationLedger.findPriorOutcome(opId);
+        if (prior.isPresent()) {
+            if (operationLedger.isExpired(prior.get())) {
+                return new MemoryOperationResult.ExpiredIdentity(
+                        "Operation identity has expired");
             }
+            return reconstructResult(prior.get(), tenantId, userId);
         }
 
         if (projectId != null && !projectId.isBlank()
@@ -500,16 +546,19 @@ public class PersonalMemoryService {
                 tenantId, userId, projectId, description);
 
         if (matches.isEmpty()) {
+            operationLedger.recordOutcome(opId, "NO_MATCHES", null);
             return new MemoryOperationResult.NoMatches();
         }
 
         if (matches.size() >= 2) {
+            operationLedger.recordOutcome(opId, "NEEDS_CLARIFICATION", null);
             return new MemoryOperationResult.NeedsClarification(matches);
         }
 
         UserFact fact = matches.getFirst();
 
         if (!isHighConfidenceMatch(description, fact.getContent())) {
+            operationLedger.recordOutcome(opId, "NEEDS_CLARIFICATION", null);
             return new MemoryOperationResult.NeedsClarification(matches);
         }
 
@@ -517,9 +566,7 @@ public class PersonalMemoryService {
         repository.save(fact);
         scheduleVectorRemoveAfterCommit(fact.getId());
 
-        if (opId != null) {
-            operationLedger.recordOutcome(opId, "FORGOTTEN", fact.getId());
-        }
+        operationLedger.recordOutcome(opId, "FORGOTTEN", fact.getId());
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,
@@ -616,15 +663,17 @@ public class PersonalMemoryService {
                     "Forget actor must be USER or ASSISTANT, got: " + actor);
         }
 
-        ManagementOpContext mgmtCtx = resolveManagementIdentity(
-                operationToken, tenantId, userId, "FORGET_BY_ID", factId)
-                .orElse(null);
-        if (mgmtCtx != null) {
-            Optional<MemoryOperationResult> prior =
-                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
-            if (prior.isPresent()) {
-                return prior.get();
-            }
+        IdentityAdmission admission = resolveManagementIdentity(
+                operationToken, tenantId, userId, "FORGET_BY_ID", factId);
+        ManagementOpContext mgmtCtx;
+        switch (admission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+        }
+        Optional<MemoryOperationResult> prior =
+                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+        if (prior.isPresent()) {
+            return prior.get();
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -908,15 +957,17 @@ public class PersonalMemoryService {
         }
 
         String payloadForHash = factId + ":" + content + ":" + category;
-        ManagementOpContext mgmtCtx = resolveManagementIdentity(
-                operationToken, tenantId, userId, "UPDATE", payloadForHash)
-                .orElse(null);
-        if (mgmtCtx != null) {
-            Optional<MemoryOperationResult> prior =
-                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
-            if (prior.isPresent()) {
-                return prior.get();
-            }
+        IdentityAdmission admission = resolveManagementIdentity(
+                operationToken, tenantId, userId, "UPDATE", payloadForHash);
+        ManagementOpContext mgmtCtx;
+        switch (admission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+        }
+        Optional<MemoryOperationResult> prior =
+                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+        if (prior.isPresent()) {
+            return prior.get();
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -1048,15 +1099,17 @@ public class PersonalMemoryService {
         Objects.requireNonNull(userId, "userId");
 
         String payloadForHash = factId + ":" + (newProjectId != null ? newProjectId : "");
-        ManagementOpContext mgmtCtx = resolveManagementIdentity(
-                operationToken, tenantId, userId, "SCOPE_CHANGE", payloadForHash)
-                .orElse(null);
-        if (mgmtCtx != null) {
-            Optional<MemoryOperationResult> prior =
-                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
-            if (prior.isPresent()) {
-                return prior.get();
-            }
+        IdentityAdmission admission = resolveManagementIdentity(
+                operationToken, tenantId, userId, "SCOPE_CHANGE", payloadForHash);
+        ManagementOpContext mgmtCtx;
+        switch (admission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+        }
+        Optional<MemoryOperationResult> prior =
+                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+        if (prior.isPresent()) {
+            return prior.get();
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -1466,6 +1519,22 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
+        // Durable identity: previewToken is a SHA-256 digest scoped to
+        // tenant+user+payload. Combined with management identity derivation,
+        // it produces a durable ledger entry that survives restart.
+        MemoryOperationLedger.OperationIdentity importOpId =
+                operationLedger.computeManagementIdentity(
+                        tenantId, userId, "IMPORT_CONFIRM", previewToken);
+        Optional<MemoryOperationLedger.PriorOutcome> ledgerPrior =
+                operationLedger.findPriorOutcome(importOpId);
+        if (ledgerPrior.isPresent()) {
+            if (operationLedger.isExpired(ledgerPrior.get())) {
+                return new MemoryOperationResult.ExpiredIdentity(
+                        "Import confirmation identity has expired");
+            }
+            return reconstructResult(ledgerPrior.get(), tenantId, userId);
+        }
+
         Optional<ImportPreviewCache.CachedPreview> cached =
                 importPreviewCache.get(previewToken);
         if (cached.isEmpty()) {
@@ -1563,6 +1632,12 @@ public class PersonalMemoryService {
                         skippedQuotaExceeded, skippedValidation,
                         "Import complete: " + imported + " imported, " + skipped + " skipped."));
         importPreviewCache.markCompleted(previewToken, importResult);
+
+        // Record durable import outcome in the operation ledger.
+        String importCanonical = "{\"imported\":" + imported + ",\"skipped\":" + skipped + "}";
+        operationLedger.recordOutcome(importOpId, "IMPORT_CONFIRMED", null,
+                importCanonical, null);
+
         return importResult;
     }
 
@@ -1653,15 +1728,17 @@ public class PersonalMemoryService {
         }
 
         String payloadForHash = String.join(",", factIds);
-        ManagementOpContext mgmtCtx = resolveManagementIdentity(
-                operationToken, tenantId, userId, "BATCH_FORGET", payloadForHash)
-                .orElse(null);
-        if (mgmtCtx != null) {
-            Optional<MemoryOperationResult> prior =
-                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
-            if (prior.isPresent()) {
-                return prior.get();
-            }
+        IdentityAdmission admission = resolveManagementIdentity(
+                operationToken, tenantId, userId, "BATCH_FORGET", payloadForHash);
+        ManagementOpContext mgmtCtx;
+        switch (admission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+        }
+        Optional<MemoryOperationResult> prior =
+                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+        if (prior.isPresent()) {
+            return prior.get();
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -1708,10 +1785,8 @@ public class PersonalMemoryService {
             }
         }
 
-        if (mgmtCtx != null) {
-            String canonical = serializeBatchForgetCanonical(outcomes, forgottenCount);
-            recordManagementOutcome(mgmtCtx, "BATCH_FORGET", null, canonical);
-        }
+        String canonical = serializeBatchForgetCanonical(outcomes, forgottenCount);
+        recordManagementOutcome(mgmtCtx, "BATCH_FORGET", null, canonical);
 
         return new MemoryOperationResult.BatchForgetResult(outcomes, forgottenCount);
     }
@@ -1748,15 +1823,17 @@ public class PersonalMemoryService {
         Objects.requireNonNull(userId, "userId");
 
         String payloadForHash = "scope:" + (projectId != null ? projectId : "global");
-        ManagementOpContext mgmtCtx = resolveManagementIdentity(
-                operationToken, tenantId, userId, "FORGET_BY_SCOPE", payloadForHash)
-                .orElse(null);
-        if (mgmtCtx != null) {
-            Optional<MemoryOperationResult> prior =
-                    checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
-            if (prior.isPresent()) {
-                return prior.get();
-            }
+        IdentityAdmission admission = resolveManagementIdentity(
+                operationToken, tenantId, userId, "FORGET_BY_SCOPE", payloadForHash);
+        ManagementOpContext mgmtCtx;
+        switch (admission) {
+            case IdentityAdmission.Denied d -> { return d.error(); }
+            case IdentityAdmission.Admitted a -> mgmtCtx = a.ctx();
+        }
+        Optional<MemoryOperationResult> prior =
+                checkPriorManagementOutcome(mgmtCtx, tenantId, userId);
+        if (prior.isPresent()) {
+            return prior.get();
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -1981,7 +2058,6 @@ public class PersonalMemoryService {
 
     /**
      * Context for a management API operation backed by a server-issued token.
-     * Null when no token is provided (backward-compatible, no idempotency).
      */
     record ManagementOpContext(
             MemoryOperationLedger.OperationIdentity identity,
@@ -1989,31 +2065,48 @@ public class PersonalMemoryService {
     ) {}
 
     /**
-     * Resolves a management API operation identity from a server-issued token.
-     * Returns empty if no token is provided or if the token is invalid.
+     * Three-state admission result for management API identity verification.
+     * Fail-closed: callers must handle Denied explicitly rather than
+     * silently proceeding without identity.
      */
-    Optional<ManagementOpContext> resolveManagementIdentity(
+    sealed interface IdentityAdmission {
+        record Admitted(ManagementOpContext ctx) implements IdentityAdmission {}
+        record Denied(MemoryOperationResult error) implements IdentityAdmission {}
+    }
+
+    /**
+     * Resolves a management API operation identity from a server-issued token.
+     * Fail-closed: null/blank/invalid tokens produce {@link IdentityAdmission.Denied}.
+     */
+    IdentityAdmission resolveManagementIdentity(
             String operationToken, String tenantId, String userId,
             String commandType, String payloadForHash) {
         if (operationToken == null || operationToken.isBlank()) {
-            return Optional.empty();
+            return new IdentityAdmission.Denied(
+                    new MemoryOperationResult.InvalidInput(
+                            "operationToken", "required"));
         }
         Optional<MemoryOperationTokenService.VerifiedToken> verified =
                 tokenService.verifyToken(operationToken, tenantId, userId);
         if (verified.isEmpty()) {
-            return Optional.empty();
+            return new IdentityAdmission.Denied(
+                    new MemoryOperationResult.InvalidInput(
+                            "operationToken", "invalid or expired"));
         }
         MemoryOperationTokenService.VerifiedToken token = verified.get();
         if (!commandType.equals(token.commandType())) {
             log.warn("Operation token commandType mismatch: expected={}, got={}",
                     commandType, token.commandType());
-            return Optional.empty();
+            return new IdentityAdmission.Denied(
+                    new MemoryOperationResult.InvalidInput(
+                            "operationToken", "command type mismatch"));
         }
         MemoryOperationLedger.OperationIdentity identity =
                 operationLedger.computeManagementIdentity(
                         tenantId, userId, commandType, token.nonce());
         String payloadHash = MemoryOperationLedger.computePayloadHash(payloadForHash);
-        return Optional.of(new ManagementOpContext(identity, payloadHash));
+        return new IdentityAdmission.Admitted(
+                new ManagementOpContext(identity, payloadHash));
     }
 
     /**
@@ -2045,14 +2138,10 @@ public class PersonalMemoryService {
 
     /**
      * Records an outcome for a management API operation in the ledger.
-     * No-op if ctx is null (no token was provided).
      */
     void recordManagementOutcome(ManagementOpContext ctx,
                                   String outcome, String resultFactId,
                                   String canonicalOutcome) {
-        if (ctx == null) {
-            return;
-        }
         operationLedger.recordOutcome(ctx.identity(), outcome, resultFactId,
                 canonicalOutcome, ctx.payloadHash());
     }
@@ -2164,6 +2253,18 @@ public class PersonalMemoryService {
                     reconstructBatchForget(prior);
             case "FORGOTTEN_BY_SCOPE" ->
                     reconstructForgotten(prior);
+            case "GROUNDING_FAILED" ->
+                    new MemoryOperationResult.GroundingFailed("previously failed grounding");
+            case "SOURCE_REVISION_MISMATCH" ->
+                    new MemoryOperationResult.SourceRevisionMismatch(0, 0);
+            case "QUOTA_EXCEEDED" ->
+                    new MemoryOperationResult.QuotaExceeded(0, 0);
+            case "NO_MATCHES" ->
+                    new MemoryOperationResult.NoMatches();
+            case "NEEDS_CLARIFICATION" ->
+                    new MemoryOperationResult.NeedsClarification(List.of());
+            case "IMPORT_CONFIRMED" ->
+                    reconstructImportConfirmed(prior);
             default ->
                     new MemoryOperationResult.AlreadyApplied(null);
         };
@@ -2206,6 +2307,28 @@ public class PersonalMemoryService {
             }
         }
         return new MemoryOperationResult.BatchForgetResult(Map.of(), 0);
+    }
+
+    private MemoryOperationResult reconstructImportConfirmed(
+            MemoryOperationLedger.PriorOutcome prior) {
+        int imported = 0;
+        int skipped = 0;
+        if (prior.canonicalOutcome() != null) {
+            try {
+                var node = objectMapper.readTree(prior.canonicalOutcome());
+                if (node.has("imported")) {
+                    imported = node.get("imported").intValue();
+                }
+                if (node.has("skipped")) {
+                    skipped = node.get("skipped").intValue();
+                }
+            } catch (Exception ignored) {
+                // Fall back to zero counts
+            }
+        }
+        return new MemoryOperationResult.ImportResult(buildImportSummary(
+                imported + skipped, 2, imported, 0, 0, 0, 0, skipped,
+                "Import complete: " + imported + " imported, " + skipped + " skipped."));
     }
 
     private boolean isProjectInaccessible(UserFact fact, String tenantId, String userId) {

@@ -59,8 +59,8 @@ final class MemoryConfigRules {
     // ── Long parameter minimums ───────────────────────────────────────
 
     static final long REPLAY_WINDOW_MIN = 60;
-    static final long TOMBSTONE_RETENTION_MIN = 0;
-    static final long IDENTITY_VALIDITY_MIN = 0;
+    static final long TOMBSTONE_RETENTION_MIN = 60;
+    static final long IDENTITY_VALIDITY_MIN = 60;
 
     // ── Type + range validation (shared by resolver and validator) ─────
 

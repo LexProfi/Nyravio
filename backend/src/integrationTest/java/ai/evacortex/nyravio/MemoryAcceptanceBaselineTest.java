@@ -190,7 +190,12 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
     private MemoryOperationResult store(
             String tenant, String userId, String content,
             String sourceMessageId, String conversationId) {
-        return storeWithToolCall(tenant, userId, content, sourceMessageId, null, conversationId);
+        // Derive a deterministic toolCallId from sourceMessageId for
+        // backward-compatible idempotency test behavior.
+        String toolCallId = sourceMessageId != null
+                ? "tc-" + sourceMessageId : "tc-" + UUID.randomUUID();
+        return storeWithToolCall(tenant, userId, content, sourceMessageId,
+                toolCallId, conversationId);
     }
 
     private MemoryOperationResult storeWithToolCall(
@@ -760,113 +765,34 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
         }
 
         /**
-         * DIAGNOSTIC: Reproduces the tool-call identity persistence defect.
-         *
-         * <p>computeToolCallIdentity() sets sourceMessageId=null, but the
-         * memory_operation_ledger.source_message_id column has a NOT NULL
-         * constraint. When a tool-call remember operation is submitted
-         * without a sourceMessageId, the ledger INSERT fails with a
-         * ConstraintViolationException (PostgreSQL SQLState 23502).
-         *
-         * <p>This test verifies:
-         * <ol>
-         *   <li>The specific exception type (DataIntegrityViolationException
-         *       wrapping a typed SQLException).</li>
-         *   <li>SQLState 23502 (not_null_violation) on the
-         *       memory_operation_ledger.source_message_id column.</li>
-         *   <li>Complete rollback: no facts created (active or forgotten),
-         *       no ledger entries, no correction records.</li>
-         * </ol>
-         *
-         * <p>This defect blocks normative acceptance of PM-ID-001 (tool-call
-         * payload conflict) and PM-ID-002 (tool-call operation type conflict).
-         * Both require a successful first tool-call store as a prerequisite.
+         * Verifies that tool-call store with null sourceMessageId succeeds.
+         * V86 migration made source_message_id nullable, resolving the previous
+         * NOT NULL constraint defect. Tool-call identity is derived from
+         * toolCallId alone, independent of sourceMessageId.
          */
         @Test
-        void toolCallIdentityPersistenceDefectReproduction() {
+        void toolCallStoreWithNullSourceMessageIdSucceeds() {
             TestContext ctx = uniqueTenant();
             String tenant = ctx.tenantId();
             String user = ctx.userId();
             String threadId = createThread(tenant, user);
             String toolCallId = "tc-" + UUID.randomUUID();
 
-            long activeFactsBefore = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
-            long totalFactsBefore = entityManager.createQuery(
-                    "SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :t AND f.userId = :u",
-                    Long.class)
-                    .setParameter("t", tenant).setParameter("u", user)
-                    .getSingleResult();
-            long correctionsBefore = correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenant, user, PageRequest.of(0, 1)).getTotalElements();
+            MemoryOperationResult result =
+                    storeWithToolCall(tenant, user, "User speaks French", null, toolCallId, threadId);
 
-            // Compute the identity hash that would be used.
+            assertThat(result).isInstanceOf(MemoryOperationResult.Stored.class);
+            UserFact stored = ((MemoryOperationResult.Stored) result).fact();
+            assertThat(stored.getContent()).isEqualTo("User speaks French");
+            assertThat(stored.getSourceMessageId()).isNull();
+
+            // Verify ledger entry was created with tool-call identity.
             MemoryOperationLedger.OperationIdentity expectedIdentity =
-                    operationLedger.computeToolCallIdentity(tenant, user, toolCallId);
-
-            // Attempt a tool-call store: should fail on the NOT NULL constraint.
-            org.springframework.dao.DataIntegrityViolationException caught = null;
-            try {
-                storeWithToolCall(tenant, user, "User speaks French", null, toolCallId, threadId);
-            } catch (org.springframework.dao.DataIntegrityViolationException e) {
-                caught = e;
-            }
-
-            assertThat(caught)
-                    .as("Tool-call store with null sourceMessageId must throw "
-                            + "DataIntegrityViolationException")
-                    .isNotNull();
-
-            // Walk the cause chain to find the typed SQLException and verify
-            // the specific NOT NULL violation (SQLState 23502).
-            java.sql.SQLException sqlException = null;
-            Throwable walk = caught;
-            while (walk != null) {
-                if (walk instanceof java.sql.SQLException sql) {
-                    sqlException = sql;
-                    break;
-                }
-                walk = walk.getCause();
-            }
-            assertThat(sqlException != null)
-                    .as("Cause chain must contain a typed SQLException")
-                    .isTrue();
-            assertThat(sqlException.getSQLState())
-                    .as("SQLState must be 23502 (not_null_violation)")
-                    .isEqualTo("23502");
-            assertThat(sqlException.getMessage())
-                    .as("SQLException must reference source_message_id column "
-                            + "in memory_operation_ledger table")
-                    .contains("source_message_id")
-                    .contains("memory_operation_ledger");
-
-            // Verify complete rollback by independent reads of persisted state.
-            long activeFactsAfter = factRepository.countByTenantIdAndUserIdAndForgottenFalse(
-                    tenant, user);
-            assertThat(activeFactsAfter)
-                    .as("No active facts must be created after rollback")
-                    .isEqualTo(activeFactsBefore);
-
-            long totalFactsAfter = entityManager.createQuery(
-                    "SELECT COUNT(f) FROM UserFact f WHERE f.tenantId = :t AND f.userId = :u",
-                    Long.class)
-                    .setParameter("t", tenant).setParameter("u", user)
-                    .getSingleResult();
-            assertThat(totalFactsAfter)
-                    .as("No facts (including forgotten) must exist after rollback")
-                    .isEqualTo(totalFactsBefore);
-
+                    operationLedger.computeToolCallIdentity(
+                            tenant, user, "REMEMBER", toolCallId);
             assertThat(ledgerRepository.findById(expectedIdentity.hash()))
-                    .as("No ledger entry must exist after rollback")
-                    .isEmpty();
-
-            long correctionsAfter = correctionRepository
-                    .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                            tenant, user, PageRequest.of(0, 1)).getTotalElements();
-            assertThat(correctionsAfter)
-                    .as("No correction records must be created after rollback")
-                    .isEqualTo(correctionsBefore);
+                    .as("Ledger entry must exist for tool-call identity")
+                    .isPresent();
         }
     }
 

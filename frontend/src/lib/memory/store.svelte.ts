@@ -54,15 +54,12 @@ let generation = 0;
 
 /**
  * Requests a server-issued operation token for idempotent mutations.
- * Returns undefined on failure — callers proceed without idempotency.
+ * Fail-closed: throws on failure so callers never proceed without identity.
  */
-async function acquireToken(commandType: string): Promise<string | undefined> {
-	try {
-		const { token } = await memoryApi.requestOperationToken(commandType);
-		return token;
-	} catch {
-		return undefined;
-	}
+async function acquireToken(commandType: string): Promise<string> {
+	const { token } = await memoryApi.requestOperationToken(commandType);
+	if (!token) throw new Error('Failed to acquire operation token');
+	return token;
 }
 
 async function loadFacts(page = 0) {

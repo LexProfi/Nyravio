@@ -14,9 +14,15 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import ai.evacortex.nyravio.identity.IdentityProperties;
+import ai.evacortex.nyravio.secret.SecretResolutionService;
+import jakarta.annotation.PostConstruct;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Optional;
@@ -31,11 +37,9 @@ import org.springframework.stereotype.Service;
  * idempotency. Tokens are stateless — the server can verify authenticity
  * without a database lookup.
  *
- * <p>The signing key is generated in memory on startup. After a restart,
- * previously issued tokens become unverifiable. This is acceptable:
- * management API operations use optimistic locking as the primary
- * concurrency guard; operation tokens provide lost-response recovery,
- * not strict at-most-once semantics.</p>
+ * <p>The signing key is derived from the application signing secret via
+ * SHA-256 with a domain-specific salt. This ensures tokens survive
+ * restarts and are not interchangeable with other HMAC-based tokens.</p>
  *
  * <p>Token format: {@code base64(nonce.commandType.issuedEpochSeconds.hmac)}</p>
  */
@@ -49,20 +53,42 @@ public class MemoryOperationTokenService {
     private static final int NONCE_BYTES = 16;
     private static final String SEPARATOR = ".";
 
-    private final byte[] signingKey;
     private final MemoryModuleConfigResolver configResolver;
+    private final IdentityProperties identityProperties;
+    private final SecretResolutionService secretService;
+    private volatile byte[] signingKey;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public MemoryOperationTokenService(MemoryModuleConfigResolver configResolver) {
+    public MemoryOperationTokenService(MemoryModuleConfigResolver configResolver,
+                                        IdentityProperties identityProperties,
+                                        SecretResolutionService secretService) {
         this.configResolver = configResolver;
-        this.signingKey = new byte[32];
-        new SecureRandom().nextBytes(this.signingKey);
+        this.identityProperties = identityProperties;
+        this.secretService = secretService;
+    }
+
+    @PostConstruct
+    void init() {
+        String resolved = secretService.resolve(identityProperties.signingSecret());
+        byte[] secretBytes = resolved.getBytes(StandardCharsets.UTF_8);
+        try {
+            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+            sha256.update(secretBytes);
+            sha256.update(":memory-operation-token".getBytes(StandardCharsets.UTF_8));
+            this.signingKey = sha256.digest();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        } finally {
+            Arrays.fill(secretBytes, (byte) 0);
+        }
     }
 
     // Package-private constructor for testing with a known key.
     MemoryOperationTokenService(MemoryModuleConfigResolver configResolver,
                                  byte[] signingKey) {
         this.configResolver = configResolver;
+        this.identityProperties = null;
+        this.secretService = null;
         this.signingKey = signingKey;
     }
 

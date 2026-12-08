@@ -107,6 +107,9 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        if (body.operationToken() == null || body.operationToken().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
         MemoryOperationResult result = memoryService.storeFact(
                 new StoreFactCommand.UserDirect(
                         claims.tenantId(), claims.subject(),
@@ -145,6 +148,9 @@ public class MemoryController {
         if (body.expectedVersion() == null) {
             return ResponseEntity.badRequest().build();
         }
+        if (body.operationToken() == null || body.operationToken().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
         MemoryOperationResult result = memoryService.updateFactV2(
                 claims.tenantId(), claims.subject(),
                 factId, body.content(), body.category(),
@@ -171,7 +177,7 @@ public class MemoryController {
     public ResponseEntity<Void> forgetFact(
             @PathVariable String factId,
             @RequestParam Long expectedVersion,
-            @RequestParam(required = false) String operationToken,
+            @RequestParam String operationToken,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
@@ -202,6 +208,9 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        if (body.operationToken() == null || body.operationToken().isBlank()) {
+            return ResponseEntity.badRequest().build();
+        }
         MemoryOperationResult result = memoryService.changeScopeV2(
                 claims.tenantId(), claims.subject(), factId,
                 body.projectId(), body.expectedVersion(),
@@ -226,7 +235,7 @@ public class MemoryController {
     @PostMapping("/facts/batch-forget")
     public ResponseEntity<BatchForgetResponse> batchForget(
             @RequestBody @jakarta.validation.constraints.Size(max = 500) List<String> factIds,
-            @RequestParam(required = false) String operationToken,
+            @RequestParam String operationToken,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
@@ -247,7 +256,7 @@ public class MemoryController {
     @DeleteMapping("/facts/by-scope")
     public ResponseEntity<Map<String, Integer>> forgetByScope(
             @RequestParam(required = false) String projectId,
-            @RequestParam(required = false) String operationToken,
+            @RequestParam String operationToken,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {

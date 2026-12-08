@@ -227,9 +227,21 @@ public class MemoryOperationLedger {
      * Verifies that a replay request carries the same payload as the original.
      * Returns an error message if the hashes differ, empty if binding passes.
      */
+    /**
+     * Verifies that a replay request carries the same payload as the original.
+     * Strict binding: a replay must carry a hash if the original did.
+     * Legacy entries without payload hash are allowed with a warning.
+     */
     public Optional<String> verifyPayloadBinding(PriorOutcome prior,
                                                   String currentPayloadHash) {
-        if (prior.payloadHash() == null || currentPayloadHash == null) {
+        if (prior.payloadHash() != null && currentPayloadHash == null) {
+            return Optional.of(
+                    "Payload binding required: original operation was bound to a payload");
+        }
+        if (prior.payloadHash() == null) {
+            if (currentPayloadHash != null) {
+                log.warn("Legacy ledger entry without payload hash — allowing replay");
+            }
             return Optional.empty();
         }
         if (!prior.payloadHash().equals(currentPayloadHash)) {
@@ -264,6 +276,9 @@ public class MemoryOperationLedger {
             long tombstoneRetention = resolveTombstoneRetentionSeconds(tenantId);
             entry.setTombstone(true);
             entry.setTombstoneExpiresAt(Instant.now().plusSeconds(tombstoneRetention));
+            // Clear sensitive data — identity hash continues to prevent reuse.
+            entry.setCanonicalOutcome(null);
+            entry.setPayloadHash(null);
         }
         repository.saveAll(expired);
         return expired.size();

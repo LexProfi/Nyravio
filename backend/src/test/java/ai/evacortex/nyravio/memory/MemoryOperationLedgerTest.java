@@ -413,14 +413,15 @@ class MemoryOperationLedgerTest {
     }
 
     @Test
-    void verifyPayloadBinding_nullCurrentHash_passes() {
+    void verifyPayloadBinding_nullCurrentHash_rejectedWhenPriorHasHash() {
         var prior = new MemoryOperationLedger.PriorOutcome(
                 "STORED", "fact-1", Instant.now(), Instant.now().plusSeconds(300),
                 "{}", "hash-abc");
 
         Optional<String> error = ledger.verifyPayloadBinding(prior, null);
 
-        assertThat(error).isEmpty();
+        assertThat(error).isPresent();
+        assertThat(error.get()).contains("Payload binding required");
     }
 
     @Test
