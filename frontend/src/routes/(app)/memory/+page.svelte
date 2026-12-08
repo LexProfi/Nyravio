@@ -267,7 +267,11 @@
 		}
 		isImporting = true;
 		try {
-			const result = await memoryStore.confirmImport(serverPreview.previewToken, allowResurrection);
+			const result = await memoryStore.confirmImport(
+				serverPreview.previewToken,
+				serverPreview.operationToken!,
+				allowResurrection
+			);
 			let msg = result.message;
 			if (result.skipped) {
 				const parts: string[] = [];

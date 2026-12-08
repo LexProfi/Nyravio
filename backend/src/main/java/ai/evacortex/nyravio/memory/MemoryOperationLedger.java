@@ -342,10 +342,22 @@ public class MemoryOperationLedger {
         int transitioned = 0;
         for (var entry : expired) {
             entry.setTombstone(true);
-            entry.setTombstoneExpiresAt(now.plusSeconds(tombstoneRetention));
-            // Clear full outcome — identity hash continues to prevent reuse.
+            // Purge boundary: tombstone must outlive the identity validity period
+            // so that a config change lowering tombstone retention cannot expose
+            // a protection gap while a previously issued identity is still valid.
+            Instant calculatedTombstoneExpiry = now.plusSeconds(tombstoneRetention);
+            Instant identityExpiry = entry.getIdentityExpiresAt();
+            Instant purgeAt = identityExpiry != null
+                    && identityExpiry.isAfter(calculatedTombstoneExpiry)
+                    ? identityExpiry : calculatedTombstoneExpiry;
+            entry.setTombstoneExpiresAt(purgeAt);
+            // Clear full outcome and provenance — identity hash continues
+            // to prevent reuse.
             entry.setCanonicalOutcome(null);
             entry.setPayloadHash(null);
+            entry.setResultFactId(null);
+            entry.setSourceMessageId(null);
+            entry.setContentHash(null);
             transitioned++;
         }
         if (transitioned > 0) {

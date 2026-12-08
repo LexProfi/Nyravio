@@ -337,7 +337,8 @@ public class MemoryController {
         }
         MemoryOperationResult result = memoryService.confirmImport(
                 claims.tenantId(), claims.subject(),
-                body.previewToken(), body.allowResurrection());
+                body.previewToken(), body.allowResurrection(),
+                body.operationToken());
         return switch (result) {
             case MemoryOperationResult.ImportResult ir ->
                     ResponseEntity.ok(ir.summary());

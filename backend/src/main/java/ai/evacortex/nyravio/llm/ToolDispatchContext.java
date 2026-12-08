@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -28,7 +29,8 @@ public record ToolDispatchContext(
         ExecutionControl executionControl,
         String executionId,
         String preparedUserMessageId,
-        java.util.List<String> dispatchedMemoryFactIds
+        java.util.List<String> dispatchedMemoryFactIds,
+        Instant reservedAt
 ) {
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
@@ -66,7 +68,8 @@ public record ToolDispatchContext(
                                ExecutionControl executionControl,
                                String executionId) {
         this(tenantId, userId, projectId, correlationId, conversationId,
-                counters, allowedToolNames, executionControl, executionId, null, null);
+                counters, allowedToolNames, executionControl, executionId,
+                null, null, null);
     }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
@@ -78,7 +81,20 @@ public record ToolDispatchContext(
                                String preparedUserMessageId) {
         this(tenantId, userId, projectId, correlationId, conversationId,
                 counters, allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, null);
+                preparedUserMessageId, null, null);
+    }
+
+    public ToolDispatchContext(String tenantId, String userId, String projectId,
+                               String correlationId, String conversationId,
+                               Map<String, AtomicInteger> counters,
+                               java.util.Set<String> allowedToolNames,
+                               ExecutionControl executionControl,
+                               String executionId,
+                               String preparedUserMessageId,
+                               java.util.List<String> dispatchedMemoryFactIds) {
+        this(tenantId, userId, projectId, correlationId, conversationId,
+                counters, allowedToolNames, executionControl, executionId,
+                preparedUserMessageId, dispatchedMemoryFactIds, null);
     }
 
     public ToolDispatchContext {
@@ -100,27 +116,35 @@ public record ToolDispatchContext(
         return new ToolDispatchContext(
                 tenantId, userId, projectId, correlationId,
                 conversationId, counters, allowedToolNames, executionControl,
-                executionId, preparedUserMessageId, dispatchedMemoryFactIds);
+                executionId, preparedUserMessageId, dispatchedMemoryFactIds,
+                reservedAt);
     }
 
     public ToolDispatchContext withExecutionControl(ExecutionControl control) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, control, executionId, preparedUserMessageId,
-                dispatchedMemoryFactIds);
+                dispatchedMemoryFactIds, reservedAt);
     }
 
     public ToolDispatchContext withExecutionId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, id, preparedUserMessageId,
-                dispatchedMemoryFactIds);
+                dispatchedMemoryFactIds, reservedAt);
     }
 
     public ToolDispatchContext withPreparedUserMessageId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId, id,
-                dispatchedMemoryFactIds);
+                dispatchedMemoryFactIds, reservedAt);
+    }
+
+    public ToolDispatchContext withReservedAt(Instant instant) {
+        return new ToolDispatchContext(tenantId, userId, projectId,
+                correlationId, conversationId, toolInvocationCounters,
+                allowedToolNames, executionControl, executionId,
+                preparedUserMessageId, dispatchedMemoryFactIds, instant);
     }
 }

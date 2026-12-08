@@ -212,7 +212,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                         tenant, userId, content, "general", conversationId, null, null,
                         OriginAuthor.USER, null, null, List.of(),
                         sourceMessageId != null ? "msg:" + sourceMessageId : null,
-                        sourceMessageId, null, toolCallId, null)),
+                        sourceMessageId, null, toolCallId, null, Instant.now())),
                 tenant, userId, null);
     }
 
@@ -224,7 +224,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                 memoryService.storeFact(new StoreFactCommand.ToolRemember(
                         tenant, userId, content, "general", conversationId, projectId, null,
                         OriginAuthor.USER, null, null, List.of(),
-                        null, null, null, toolCallId, null)),
+                        null, null, null, toolCallId, null, Instant.now())),
                 tenant, userId, projectId);
     }
 
@@ -1492,7 +1492,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Service: tool auto-forget denied.
             MemoryOperationResult autoForgetResult = memoryService.forgetByDescriptionV2(
                     tenant, user, null, "User likes coffee",
-                    null, threadId);
+                    null, threadId, Instant.now());
             assertThat(autoForgetResult)
                     .as("Tool auto-forget must be denied when toolExposureEnabled=false")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1578,7 +1578,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User likes Python", "general",
                             threadOff, null, null, OriginAuthor.ASSISTANT,
-                            null, null, List.of(), null, null, null, null, null));
+                            null, null, List.of(), null, null, null, null, null,
+                            Instant.now()));
             assertThat(extractOffResult)
                     .as("Extraction must be denied for OFF conversation")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1586,7 +1587,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Auto-forget with OFF thread: denied.
             MemoryOperationResult forgetOff = memoryService.forgetByDescriptionV2(
                     tenant, user, null, "User likes Java",
-                    null, threadOff);
+                    null, threadOff, Instant.now());
             assertThat(forgetOff)
                     .as("Auto-forget must be denied for OFF conversation")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1717,7 +1718,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes databases", null, threadId);
+                    tenant, user, null, "User likes databases", null, threadId,
+                    Instant.now());
             assertThat(toolForget)
                     .as("Tool forget denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1728,7 +1730,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
 
             MemoryOperationResult importConfirm = memoryService.confirmImport(
-                    tenant, user, importPreview.previewToken(), false);
+                    tenant, user, importPreview.previewToken(), false,
+                    importPreview.operationToken());
             assertThat(importConfirm)
                     .as("Import confirm denied when SUSPENDED")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -1880,7 +1883,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Service: auto-forget (tool) denied.
             MemoryOperationResult toolForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes Haskell", null, threadId);
+                    tenant, user, null, "User likes Haskell", null, threadId,
+                    Instant.now());
             assertThat(toolForget)
                     .as("Module OFF: tool auto-forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -2127,7 +2131,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // 7. Real auto-forget operation → PolicyDenied.
             MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User likes composition", null, threadId);
+                    tenant, user, null, "User likes composition", null, threadId,
+                    Instant.now());
             assertThat(autoForget)
                     .as("SUSPENDED prevails over quota row: auto-forget denied")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -2202,7 +2207,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     new StoreFactCommand.ToolRemember(
                             tenant, user, "User likes cats", "preference",
                             threadId, null, null, OriginAuthor.USER,
-                            null, null, List.of(), null, messageId, null, null, 1));
+                            null, null, List.of(), null, messageId, null, null, 1,
+                            Instant.now()));
             assertThat(result)
                     .as("Extraction from an edited source message must return "
                             + "SourceRevisionMismatch")
@@ -2246,7 +2252,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, "User likes dogs", "preference",
                             threadId, null, null, OriginAuthor.USER,
                             null, null, List.of(), null,
-                            "nonexistent-msg-id", null, null, 1));
+                            "nonexistent-msg-id", null, null, 1,
+                            Instant.now()));
             assertThat(result)
                     .as("Extraction referencing a non-existent source message "
                             + "must return GroundingFailed")
@@ -2456,7 +2463,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget-by-description with ambiguous query matching both.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "User works at Google", null, threadId);
+                    tenant, user, null, "User works at Google", null, threadId,
+                    Instant.now());
             assertThat(result)
                     .as("Ambiguous description must yield NeedsClarification")
                     .isInstanceOf(MemoryOperationResult.NeedsClarification.class);
@@ -2497,7 +2505,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Forget with a very short, low-confidence description.
             MemoryOperationResult result = memoryService.forgetByDescriptionV2(
-                    tenant, user, null, "search", null, threadId);
+                    tenant, user, null, "search", null, threadId,
+                    Instant.now());
             assertThat(result)
                     .as("Single-word description with one keyword match "
                             + "must return NeedsClarification")
@@ -2611,7 +2620,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     memoryService.storeFact(new StoreFactCommand.ToolRemember(
                             tenant, user, "User lives in London", "location",
                             threadId, null, null, OriginAuthor.ASSISTANT,
-                            null, null, List.of(), null, null, null, null, null)),
+                            null, null, List.of(), null, null, null, null, null,
+                            Instant.now())),
                     tenant, user, null);
             assertThat(stored).isInstanceOf(MemoryOperationResult.Stored.class);
             String factId = ((MemoryOperationResult.Stored) stored).fact().getId();
@@ -2925,14 +2935,16 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
             // Auto-forget in revoked project context denied.
             MemoryOperationResult autoForget = memoryService.forgetByDescriptionV2(
                     tenant, memberId, project.getId(),
-                    "Member project preference v2", null, memberProjectThreadId);
+                    "Member project preference v2", null, memberProjectThreadId,
+                    Instant.now());
             assertThat(autoForget)
                     .as("Auto-forget in revoked project must be denied")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
 
             // A1: Import confirmation after revocation — project denied.
             MemoryOperationResult importResult = memoryService.confirmImport(
-                    tenant, memberId, previewToken, false);
+                    tenant, memberId, previewToken, false,
+                    importPreview.operationToken());
             assertThat(importResult)
                     .as("Import confirmation must return ImportResult")
                     .isInstanceOf(MemoryOperationResult.ImportResult.class);
@@ -3621,7 +3633,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm the import — quota is now full, should re-evaluate.
             MemoryOperationResult confirmResult = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(confirmResult).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) confirmResult).summary();
@@ -3660,7 +3673,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm with allowResurrection=true.
             MemoryOperationResult confirmResult = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), true);
+                    tenant, user, preview.previewToken(), true,
+                    preview.operationToken());
             assertThat(confirmResult).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) confirmResult).summary();
@@ -3710,7 +3724,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // First confirm — creates the facts.
             MemoryOperationResult first = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse firstSummary =
                     ((MemoryOperationResult.ImportResult) first).summary();
@@ -3740,7 +3755,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Second confirm — live-cache replay.
             MemoryOperationResult second = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(second)
                     .as("Repeated confirmation must return original result")
                     .isInstanceOf(MemoryOperationResult.ImportResult.class);
@@ -3799,7 +3815,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm: policy must be re-evaluated. Module OFF denies import.
             MemoryOperationResult confirmResult = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(confirmResult)
                     .as("Import confirmation must re-evaluate policy — Module OFF must deny")
                     .isInstanceOf(MemoryOperationResult.PolicyDenied.class);
@@ -3839,7 +3856,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm with resurrection opt-in — but quota is full.
             MemoryOperationResult confirm = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), true);
+                    tenant, user, preview.previewToken(), true,
+                    preview.operationToken());
             assertThat(confirm).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse summary =
                     ((MemoryOperationResult.ImportResult) confirm).summary();
@@ -4414,7 +4432,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, "User lives in Hanoi", "general",
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             null, List.of(),
-                            "msg:" + predSourceMsg, predSourceMsg, null, null, null));
+                            "msg:" + predSourceMsg, predSourceMsg, null, null, null,
+                            Instant.now()));
             assertThat(predResult).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact predecessor =
                     ((MemoryOperationResult.Stored) predResult).fact();
@@ -4437,7 +4456,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation,
                             List.of(dispatchedRef),
-                            "msg:" + sourceMsg, sourceMsg, null, null, null));
+                            "msg:" + sourceMsg, sourceMsg, null, null, null,
+                            Instant.now()));
             assertThat(supResult).isInstanceOf(MemoryOperationResult.Superseded.class);
             String successorId =
                     ((MemoryOperationResult.Superseded) supResult).successor().getId();
@@ -4493,7 +4513,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation,
                             List.of(dispatchedRef),
-                            "msg:" + sourceMsg, sourceMsg, null, null, null));
+                            "msg:" + sourceMsg, sourceMsg, null, null, null,
+                            Instant.now()));
 
             // Replay returns AlreadyApplied with the successor ID.
             assertThat(replay)
@@ -4790,7 +4811,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm — verify fact was imported.
             MemoryOperationResult first = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(first).isInstanceOf(MemoryOperationResult.ImportResult.class);
             MemoryImportResponse firstSummary =
                     ((MemoryOperationResult.ImportResult) first).summary();
@@ -4815,7 +4837,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Retry after cache removal: durable ledger returns the import result.
             MemoryOperationResult replay = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(replay)
                     .as("Durable identity returns ledger-reconstructed import result")
                     .isInstanceOf(MemoryOperationResult.ImportResult.class);
@@ -4870,7 +4893,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Confirm as different user — must be rejected as Unauthorized.
             MemoryOperationResult crossUser = memoryService.confirmImport(
-                    tenant, otherUser, preview.previewToken(), false);
+                    tenant, otherUser, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(crossUser)
                     .as("Import confirmation by wrong user must be rejected")
                     .isInstanceOf(MemoryOperationResult.Unauthorized.class);
@@ -4899,7 +4923,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
 
             // Original owner can still confirm after the rejected attempt.
             MemoryOperationResult ownerConfirm = memoryService.confirmImport(
-                    tenant, user, preview.previewToken(), false);
+                    tenant, user, preview.previewToken(), false,
+                    preview.operationToken());
             assertThat(ownerConfirm)
                     .as("Original owner must be able to confirm after wrong-user rejection")
                     .isInstanceOf(MemoryOperationResult.ImportResult.class);
@@ -4954,7 +4979,7 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                     memoryService.storeFact(new StoreFactCommand.ToolRemember(
                             tenant, user, "User prefers PostgreSQL", "preference",
                             threadId, null, null, OriginAuthor.USER, null, null,
-                            List.of(), null, null, null, null, null)),
+                            List.of(), null, null, null, null, null, Instant.now())),
                     tenant, user, null);
             assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact created = ((MemoryOperationResult.Stored) storeResult).fact();
@@ -5156,7 +5181,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, "User prefers dark mode", "preference",
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             null, List.of(),
-                            "msg:" + predSourceMsg, predSourceMsg, null, null, null));
+                            "msg:" + predSourceMsg, predSourceMsg, null, null, null,
+                            Instant.now()));
             assertThat(predResult).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact predecessor = ((MemoryOperationResult.Stored) predResult).fact();
             String predecessorId = predecessor.getId();
@@ -5180,7 +5206,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, "User prefers light mode", "preference",
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation, List.of(dispatchedRef),
-                            "msg:" + sourceMsg, sourceMsg, null, null, null));
+                            "msg:" + sourceMsg, sourceMsg, null, null, null,
+                            Instant.now()));
             assertThat(supResult)
                     .as("Valid supersession must return Superseded")
                     .isInstanceOf(MemoryOperationResult.Superseded.class);
@@ -5306,7 +5333,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, "User lives in London", "location",
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             null, List.of(),
-                            "msg:" + predSourceMsg, predSourceMsg, null, null, null));
+                            "msg:" + predSourceMsg, predSourceMsg, null, null, null,
+                            Instant.now()));
             assertThat(storeResult).isInstanceOf(MemoryOperationResult.Stored.class);
             UserFact original = ((MemoryOperationResult.Stored) storeResult).fact();
             String factId = original.getId();
@@ -5338,7 +5366,8 @@ class MemoryAcceptanceBaselineTest extends PostgresIntegrationTestBase {
                             tenant, user, "User lives in Paris", "location",
                             threadId, null, null, OriginAuthor.ASSISTANT, null,
                             supersessionRelation, List.of(dispatchedRef),
-                            "msg:" + supSourceMsg, supSourceMsg, null, null, null));
+                            "msg:" + supSourceMsg, supSourceMsg, null, null, null,
+                            Instant.now()));
 
             // 5. Verify rejection due to authority check.
             assertThat(supResult)

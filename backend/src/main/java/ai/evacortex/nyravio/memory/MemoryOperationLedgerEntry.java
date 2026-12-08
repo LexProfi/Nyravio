@@ -111,10 +111,19 @@ public class MemoryOperationLedgerEntry {
     public String getUserId() { return userId; }
     public String getCommandType() { return commandType; }
     public String getSourceMessageId() { return sourceMessageId; }
+    public void setSourceMessageId(String sourceMessageId) {
+        this.sourceMessageId = sourceMessageId;
+    }
     public String getContentHash() { return contentHash; }
+    public void setContentHash(String contentHash) {
+        this.contentHash = contentHash;
+    }
     public String getScopeKey() { return scopeKey; }
     public String getOutcome() { return outcome; }
     public String getResultFactId() { return resultFactId; }
+    public void setResultFactId(String resultFactId) {
+        this.resultFactId = resultFactId;
+    }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getExpiresAt() { return expiresAt; }
     public void setExpiresAt(Instant expiresAt) { this.expiresAt = expiresAt; }

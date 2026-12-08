@@ -123,11 +123,13 @@ export interface ImportPreviewResponse {
 	willSkipValidation: number;
 	entries: ImportPreviewEntry[];
 	expiresAt: string;
+	operationToken: string | null;
 }
 
 export interface ImportConfirmRequest {
 	previewToken: string;
 	allowResurrection: boolean;
+	operationToken: string;
 }
 
 export type ScopeFilter = 'ALL' | 'GLOBAL' | 'PROJECT';

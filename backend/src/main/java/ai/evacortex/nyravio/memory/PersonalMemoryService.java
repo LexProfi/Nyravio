@@ -187,7 +187,8 @@ public class PersonalMemoryService {
                 command.extractionMethod(), command.sourceReference(),
                 command.sourceMessageId(), command.sourceConversationId(),
                 command.relation(), command.dispatchedFactIds(),
-                command.toolCallId(), command.sourceMessageRevision());
+                command.toolCallId(), command.sourceMessageRevision(),
+                command.reservedAt());
 
         // Record outcome for management API create operations.
         if (mgmtIdentity != null) {
@@ -224,7 +225,8 @@ public class PersonalMemoryService {
             ExtractionMethod extractionMethod, String sourceReference,
             String sourceMessageId, String sourceConversationId,
             FactRelation relation, List<String> dispatchedFactIds,
-            String toolCallId, Integer sourceMessageRevision) {
+            String toolCallId, Integer sourceMessageRevision,
+            Instant reservedAt) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -241,14 +243,19 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.Unauthorized("no access to project");
         }
 
-        // Identity for tool-dispatched operations is derived from toolCallId.
-        // Content-derived identity is retired for new operations.
+        // Identity for tool-dispatched operations is derived from toolCallId
+        // and the authoritative reservation timestamp from the execution ledger.
         VerifiedOperationIdentity opId = null;
         if (toolCallId != null && !toolCallId.isBlank()) {
+            if (reservedAt == null) {
+                return new MemoryOperationResult.InvalidInput(
+                        "reservedAt", "required for tool operations");
+            }
             String canonical = canonicalizeStorePayload(
                     content, category, projectId, relation, sourceMessageRevision);
-            IdentityAdmission admission = resolveToolCallIdentity(
-                    tenantId, userId, "REMEMBER", toolCallId, canonical);
+            VerifiedOperationIdentity identity = buildToolIdentity(
+                    tenantId, userId, "REMEMBER", toolCallId, reservedAt, canonical);
+            IdentityAdmission admission = admitIdentity(identity);
             switch (admission) {
                 case IdentityAdmission.Denied d -> { return d.error(); }
                 case IdentityAdmission.Admitted a -> opId = a.identity();
@@ -512,13 +519,18 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByDescriptionV2(
             String tenantId, String userId,
             String projectId, String description,
-            String toolCallId, String conversationId) {
+            String toolCallId, String conversationId,
+            Instant reservedAt) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
         if (toolCallId == null || toolCallId.isBlank()) {
             return new MemoryOperationResult.InvalidInput(
                     "toolCallId", "required for tool operations");
+        }
+        if (reservedAt == null) {
+            return new MemoryOperationResult.InvalidInput(
+                    "reservedAt", "required for tool operations");
         }
 
         MemoryOperationPolicy.PolicyResult policyResult =
@@ -528,8 +540,9 @@ public class PersonalMemoryService {
         }
 
         String canonical = canonicalizeForgetPayload(description, projectId);
-        IdentityAdmission admission = resolveToolCallIdentity(
-                tenantId, userId, "FORGET", toolCallId, canonical);
+        VerifiedOperationIdentity identity = buildToolIdentity(
+                tenantId, userId, "FORGET", toolCallId, reservedAt, canonical);
+        IdentityAdmission admission = admitIdentity(identity);
         VerifiedOperationIdentity opId;
         switch (admission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
@@ -1381,7 +1394,7 @@ public class PersonalMemoryService {
         int totalInFile = request.facts() != null ? request.facts().size() : 0;
         if (request.facts() == null || request.facts().isEmpty()) {
             return new ImportPreviewResponse(null, 0, 0, 0, 0, 0, 0, 0,
-                    List.of(), Instant.now());
+                    List.of(), Instant.now(), null);
         }
 
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
@@ -1422,11 +1435,14 @@ public class PersonalMemoryService {
         }
 
         String digest = computeImportDigest(tenantId, userId, request);
+        String operationToken = tokenService.issueToken(
+                tenantId, userId, "IMPORT_CONFIRM");
         Instant expiresAt = Instant.now().plus(ImportPreviewCache.TTL);
         ImportPreviewResponse preview = new ImportPreviewResponse(
                 digest, totalInFile, willImport, willSkipDuplicate,
                 willSkipResurrection, willSkipProjectDenied,
-                willSkipQuotaExceeded, willSkipValidation, entries, expiresAt);
+                willSkipQuotaExceeded, willSkipValidation, entries, expiresAt,
+                operationToken);
 
         importPreviewCache.put(digest, tenantId, userId, request, preview);
         return preview;
@@ -1514,7 +1530,8 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult confirmImport(
             String tenantId, String userId,
-            String previewToken, boolean allowResurrection) {
+            String previewToken, boolean allowResurrection,
+            String operationToken) {
         Objects.requireNonNull(tenantId, "tenantId");
         Objects.requireNonNull(userId, "userId");
 
@@ -1524,16 +1541,11 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.PolicyDenied(policyResult.reason());
         }
 
-        // Durable identity via common admission gate. previewToken is a
-        // SHA-256 digest scoped to tenant+user+payload. Import intent includes
-        // allowResurrection — a different value means a different intent.
+        // Identity from signed token issued at preview. The token's embedded
+        // timestamps are authoritative — no independent identity creation.
         String importCanonical = canonicalizeImportPayload(previewToken, allowResurrection);
-        String importHash = operationLedger.computeManagementIdentity(
-                tenantId, userId, "IMPORT_CONFIRM", previewToken).hash();
-        IdentityAdmission importAdmission = resolveDurableIdentity(
-                importHash, tenantId, userId, "IMPORT_CONFIRM",
-                MemoryOperationLedger.computePayloadHash(importCanonical),
-                VerifiedOperationIdentity.OriginKind.MANAGEMENT);
+        IdentityAdmission importAdmission = resolveManagementIdentity(
+                operationToken, tenantId, userId, "IMPORT_CONFIRM", importCanonical);
         VerifiedOperationIdentity importIdentity;
         switch (importAdmission) {
             case IdentityAdmission.Denied d -> { return d.error(); }
@@ -2118,59 +2130,37 @@ public class PersonalMemoryService {
     }
 
     /**
-     * Resolves identity for a tool-dispatched operation through the common
-     * durable admission gate. Delegates to {@link #resolveDurableIdentity}.
+     * Constructs a tool-dispatched identity from the execution reservation.
      *
-     * @param toolCallId       provider-assigned tool call ID (must be non-null/non-blank)
+     * <p>Pure construction — no ledger query. The {@code reservedAt} timestamp
+     * is the authoritative issuance instant from {@code ToolExecutionLedger},
+     * and {@code expiresAt} is computed once from the current config. This
+     * eliminates independent identity issuance on ledger miss.</p>
+     *
+     * @param reservedAt       authoritative issuance timestamp from execution reservation
      * @param canonicalPayload deterministic JSON of semantically significant intent fields
      */
-    IdentityAdmission resolveToolCallIdentity(
+    VerifiedOperationIdentity buildToolIdentity(
             String tenantId, String userId,
             String commandType, String toolCallId,
-            String canonicalPayload) {
+            Instant reservedAt, String canonicalPayload) {
         String hash = operationLedger.computeToolCallIdentity(
                 tenantId, userId, commandType, toolCallId).hash();
         String payloadHash = MemoryOperationLedger.computePayloadHash(canonicalPayload);
-        return resolveDurableIdentity(hash, tenantId, userId, commandType,
-                payloadHash, VerifiedOperationIdentity.OriginKind.TOOL_CALL);
+        long validitySeconds = configResolver.resolve(tenantId)
+                .identityValidityPeriodSeconds();
+        Instant expiresAt = reservedAt.plusSeconds(validitySeconds);
+        return new VerifiedOperationIdentity(
+                hash, tenantId, userId, commandType,
+                reservedAt, expiresAt, payloadHash,
+                VerifiedOperationIdentity.OriginKind.TOOL_CALL);
     }
 
     /**
-     * Common admission gate for durable identities (tool-dispatched and import).
-     *
-     * <p>If the ledger contains a prior entry, the original temporal binding is
-     * preserved. Otherwise a fresh identity is established. Expired identities
-     * are rejected at the admission point regardless of ledger presence.</p>
-     *
-     * @param identityHash SHA-256 of the logical operation identity
-     * @param payloadHash  SHA-256 of the canonicalized intent
-     * @param originKind   how the identity was established
+     * Fail-closed admission gate: rejects expired identities before any
+     * ledger or mutation work begins.
      */
-    IdentityAdmission resolveDurableIdentity(
-            String identityHash, String tenantId, String userId,
-            String commandType, String payloadHash,
-            VerifiedOperationIdentity.OriginKind originKind) {
-        Optional<MemoryOperationLedger.PriorOutcome> prior =
-                operationLedger.findPriorOutcome(identityHash);
-        Instant issuedAt;
-        Instant expiresAt;
-        if (prior.isPresent()) {
-            MemoryOperationLedger.PriorOutcome p = prior.get();
-            issuedAt = p.createdAt();
-            expiresAt = p.identityExpiresAt() != null
-                    ? p.identityExpiresAt()
-                    : p.expiresAt() != null
-                            ? p.expiresAt()
-                            : safeExpiresAt(issuedAt,
-                                    resolveIdentityValiditySeconds(tenantId));
-        } else {
-            issuedAt = Instant.now();
-            expiresAt = safeExpiresAt(issuedAt,
-                    resolveIdentityValiditySeconds(tenantId));
-        }
-        var identity = new VerifiedOperationIdentity(
-                identityHash, tenantId, userId, commandType,
-                issuedAt, expiresAt, payloadHash, originKind);
+    IdentityAdmission admitIdentity(VerifiedOperationIdentity identity) {
         if (identity.isExpiredAt(Instant.now())) {
             return new IdentityAdmission.Denied(
                     new MemoryOperationResult.ExpiredIdentity(
@@ -2179,25 +2169,21 @@ public class PersonalMemoryService {
         return new IdentityAdmission.Admitted(identity);
     }
 
-    private static final long MAX_VALIDITY_SECONDS = 365L * 24 * 3600;
-
-    private static Instant safeExpiresAt(Instant issuedAt, long validitySeconds) {
-        long capped = Math.max(0, Math.min(validitySeconds, MAX_VALIDITY_SECONDS));
-        return issuedAt.plusSeconds(capped);
-    }
-
     /**
      * Checks the ledger for a prior outcome of an identified operation.
      *
-     * <p>Three temporal boundaries apply:</p>
+     * <p>Five ordered checks apply:</p>
      * <ol>
-     *   <li><b>Within replay window</b> ({@code expiresAt} in future):
-     *       full result reconstructed with content.</li>
-     *   <li><b>Past replay window, within identity validity</b>
-     *       ({@code expiresAt} past, {@code identityExpiresAt} future):
-     *       minimal {@code AlreadyApplied(null)} — prevents re-execution
-     *       but does not disclose content.</li>
-     *   <li><b>Past identity validity</b>: {@code ExpiredIdentity}.</li>
+     *   <li><b>Identity expired</b>: reject with {@code ExpiredIdentity}.</li>
+     *   <li><b>Past replay window</b> ({@code expiresAt} past): block
+     *       re-execution with {@code AlreadyApplied(null)} — no content
+     *       disclosure. Tombstones (cleared payloadHash) are caught here.</li>
+     *   <li><b>Legacy entry without payloadHash</b>: block content disclosure
+     *       with {@code AlreadyApplied(null)} — prevents unbound replay.</li>
+     *   <li><b>Payload binding</b>: within replay window, verify the current
+     *       request carries the same payload as the original.</li>
+     *   <li><b>Reconstruct</b>: within replay window with valid binding,
+     *       return the full result.</li>
      * </ol>
      */
     Optional<MemoryOperationResult> checkPriorOutcome(
@@ -2208,22 +2194,29 @@ public class PersonalMemoryService {
             return Optional.empty();
         }
         MemoryOperationLedger.PriorOutcome p = prior.get();
+        // 1. Identity expired — reject outright.
         if (operationLedger.isExpired(p)) {
             return Optional.of(new MemoryOperationResult.ExpiredIdentity(
                     "Operation identity has expired"));
         }
+        // 2. Past replay window — block re-execution without content disclosure.
+        // Tombstones have cleared payloadHash and are always past replay window.
+        Instant now = Instant.now();
+        if (p.expiresAt() != null && now.isAfter(p.expiresAt())) {
+            return Optional.of(new MemoryOperationResult.AlreadyApplied(null));
+        }
+        // 3. Legacy entry without payload binding — block content disclosure.
+        if (p.payloadHash() == null) {
+            return Optional.of(new MemoryOperationResult.AlreadyApplied(null));
+        }
+        // 4. Within replay window: verify payload binding.
         Optional<String> bindingError =
                 operationLedger.verifyPayloadBinding(p, identity.payloadHash());
         if (bindingError.isPresent()) {
             return Optional.of(new MemoryOperationResult.InvalidInput(
                     "operationToken", bindingError.get()));
         }
-        // After replay window but within identity validity: prevent re-execution
-        // but do not disclose full content.
-        Instant now = Instant.now();
-        if (p.expiresAt() != null && now.isAfter(p.expiresAt())) {
-            return Optional.of(new MemoryOperationResult.AlreadyApplied(null));
-        }
+        // 5. Full result reconstruction within replay window.
         return Optional.of(reconstructResult(p, tenantId, userId));
     }
 
@@ -2235,14 +2228,6 @@ public class PersonalMemoryService {
                                   String canonicalOutcome) {
         operationLedger.recordOutcome(identity, outcome, resultFactId,
                 canonicalOutcome);
-    }
-
-    private long resolveIdentityValiditySeconds(String tenantId) {
-        try {
-            return configResolver.resolve(tenantId).identityValidityPeriodSeconds();
-        } catch (Exception e) {
-            return 300L;
-        }
     }
 
     /**

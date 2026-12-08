@@ -213,6 +213,7 @@ async function previewImport(req: MemoryImportRequest): Promise<ImportPreviewRes
 
 async function confirmImport(
 	previewToken: string,
+	operationToken: string,
 	allowResurrection: boolean
 ): Promise<MemoryImportResponse> {
 	const guard = authService.createSessionGuard();
@@ -220,7 +221,8 @@ async function confirmImport(
 	try {
 		const result = await memoryApi.confirmImport({
 			previewToken,
-			allowResurrection
+			allowResurrection,
+			operationToken
 		});
 		if (!guard.isValid()) return result;
 		await loadFacts(0);

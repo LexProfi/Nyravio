@@ -35,6 +35,7 @@ import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
@@ -226,8 +227,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     context.correlationId());
 
             if (h.executionType() == ToolExecutionType.SIDE_EFFECT) {
-                return executeWithLedger(call, context, () ->
-                        h.execute(call, context)
+                return executeWithLedger(call, context, ctx ->
+                        h.execute(call, ctx)
                         .thenApply(result -> result instanceof ToolCallResult.Success
                                 ? new ToolCallResult.SideEffectAck(call.toolCallId(), call.name())
                                 : result));
@@ -719,10 +720,17 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     private CompletableFuture<ToolCallResult> executeWithLedger(
             AccumulatedToolCall call, ToolDispatchContext context,
             Supplier<CompletableFuture<ToolCallResult>> operation) {
+        return executeWithLedger(call, context,
+                (Function<ToolDispatchContext, CompletableFuture<ToolCallResult>>) ctx -> operation.get());
+    }
+
+    private CompletableFuture<ToolCallResult> executeWithLedger(
+            AccumulatedToolCall call, ToolDispatchContext context,
+            Function<ToolDispatchContext, CompletableFuture<ToolCallResult>> operation) {
         if (executionLedger == null) {
             // Only used by existing unit-test constructors. Spring always
             // injects the authoritative ledger on the production path.
-            return operation.get();
+            return operation.apply(context);
         }
         final ExecutionControl.Permit permit;
         try {
@@ -767,13 +775,17 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     call.toolCallId(), call.name(), "Tool command was not safely authorized"));
         }
 
+        final ToolDispatchContext enriched = context.withReservedAt(
+                reservation.reservedAt());
         final CompletableFuture<ToolCallResult> started;
         try {
             // Serialization with cancellation guarantees that an action
             // cancelled before this checkpoint cannot start later.
+            Supplier<CompletableFuture<ToolCallResult>> startAction =
+                    () -> operation.apply(enriched);
             started = context.executionControl() == null
-                    ? operation.get()
-                    : context.executionControl().startIfActive(operation);
+                    ? startAction.get()
+                    : context.executionControl().startIfActive(startAction);
         } catch (RuntimeException startFailure) {
             executionLedger.markUnknown(context, call, reservation);
             if (permit != null) permit.close();

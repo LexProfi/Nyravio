@@ -31,5 +31,6 @@ public record ImportPreviewResponse(
         int willSkipQuotaExceeded,
         int willSkipValidation,
         List<ImportPreviewEntry> entries,
-        Instant expiresAt
+        Instant expiresAt,
+        String operationToken
 ) {}

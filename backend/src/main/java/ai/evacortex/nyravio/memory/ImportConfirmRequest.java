@@ -22,8 +22,11 @@ import jakarta.validation.constraints.NotBlank;
  * @param previewToken       digest token from the preview step
  * @param allowResurrection  if true, previously forgotten facts with matching
  *                           content are re-created as new facts (new ID, no link)
+ * @param operationToken     signed identity token issued at preview for
+ *                           idempotent confirmation
  */
 public record ImportConfirmRequest(
         @NotBlank String previewToken,
-        boolean allowResurrection
+        boolean allowResurrection,
+        @NotBlank String operationToken
 ) {}

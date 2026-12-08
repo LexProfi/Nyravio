@@ -45,7 +45,7 @@ public class ToolExecutionLedger {
         RESERVED, STARTED, SUCCEEDED, FAILED, DENIED, CANCELLED, UNKNOWN
     }
 
-    public record Reservation(String id, boolean created, State state) {}
+    public record Reservation(String id, boolean created, State state, Instant reservedAt) {}
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -68,9 +68,11 @@ public class ToolExecutionLedger {
         String id = sha256(context.tenantId(), context.userId(),
                 executionId, call.toolCallId());
         String payloadHash = sha256(call.name(), canonicalArgs(call.arguments()));
+        final Instant[] holder = new Instant[1];
         try {
             transactions.executeWithoutResult(status -> {
                 Instant now = Instant.now();
+                holder[0] = now;
                 jdbc.update("INSERT INTO tool_execution_ledger "
                         + "(id, tenant_id, actor_id, execution_id, tool_call_id, "
                         + "tool_name, payload_hash, state, created_at, updated_at) "
@@ -80,32 +82,37 @@ public class ToolExecutionLedger {
                         payloadHash, Timestamp.from(now), Timestamp.from(now));
                 recordEvent(context, call, id, State.RESERVED, "RESERVED");
             });
-            return new Reservation(id, true, State.RESERVED);
+            return new Reservation(id, true, State.RESERVED, holder[0]);
         } catch (DataIntegrityViolationException collision) {
             // A duplicate may reuse the original tool-call ID OR issue a new
             // ID with identical command arguments (common after ambiguous
             // timeouts). Reject both without dispatching another side effect.
-            List<String[]> existing = jdbc.query(
-                    "SELECT id, payload_hash, state, tool_name FROM tool_execution_ledger "
+            List<Object[]> existing = jdbc.query(
+                    "SELECT id, payload_hash, state, tool_name, created_at "
+                            + "FROM tool_execution_ledger "
                             + "WHERE tenant_id = ? AND actor_id = ? "
                             + "AND (id = ? OR (execution_id = ? AND tool_name = ? "
                             + "AND payload_hash = ?))",
-                    (rs, row) -> new String[] {
+                    (rs, row) -> new Object[] {
                             rs.getString(1), rs.getString(2),
-                            rs.getString(3), rs.getString(4)
+                            rs.getString(3), rs.getString(4),
+                            rs.getTimestamp(5)
                     }, context.tenantId(), context.userId(), id,
                     executionId, call.name(), payloadHash);
             if (existing.size() != 1) {
                 throw new IllegalStateException("Tool execution reservation collision", collision);
             }
-            String[] row = existing.getFirst();
+            Object[] row = existing.getFirst();
             if (!payloadHash.equals(row[1]) || !call.name().equals(row[3])) {
                 throw new SecurityException("Tool execution ID reused with different payload");
             }
+            Instant existingCreatedAt = row[4] != null
+                    ? ((Timestamp) row[4]).toInstant() : Instant.now();
             // Never invoke the remote tool again even if the first attempt
             // completed. Only callers with an explicit reconciliation flow
             // may deal with UNKNOWN.
-            return new Reservation(row[0], false, State.valueOf(row[2]));
+            return new Reservation((String) row[0], false,
+                    State.valueOf((String) row[2]), existingCreatedAt);
         }
     }
 

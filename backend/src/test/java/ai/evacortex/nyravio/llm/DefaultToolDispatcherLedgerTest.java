@@ -55,7 +55,7 @@ class DefaultToolDispatcherLedgerTest {
                 "test-tenant", "alice", null, "correlation-1", "conversation-1",
                 null, Set.of(call.name()), control);
         var reservation = new ToolExecutionLedger.Reservation(
-                "reservation-1", true, ToolExecutionLedger.State.RESERVED);
+                "reservation-1", true, ToolExecutionLedger.State.RESERVED, Instant.now());
 
         when(policy.decide("test-tenant", "alice", "server"))
                 .thenReturn(SharedToolPolicy.Decision.ALLOW);
@@ -118,7 +118,7 @@ class DefaultToolDispatcherLedgerTest {
                 "tenant", "alice", null, "corr-cancel", "conversation",
                 null, Set.of(call.name()), null);
         var reservation = new ToolExecutionLedger.Reservation(
-                "reservation-cancelled", true, ToolExecutionLedger.State.RESERVED);
+                "reservation-cancelled", true, ToolExecutionLedger.State.RESERVED, Instant.now());
 
         when(ledger.reserve(context, call)).thenReturn(reservation);
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
@@ -152,7 +152,7 @@ class DefaultToolDispatcherLedgerTest {
                 "test-tenant", "alice", null, "correlation-db", "conversation",
                 null, Set.of(call.name()), null);
         var reservation = new ToolExecutionLedger.Reservation(
-                "reservation-db", true, ToolExecutionLedger.State.RESERVED);
+                "reservation-db", true, ToolExecutionLedger.State.RESERVED, Instant.now());
 
         when(policy.decide("test-tenant", "alice", "server"))
                 .thenReturn(SharedToolPolicy.Decision.ALLOW);

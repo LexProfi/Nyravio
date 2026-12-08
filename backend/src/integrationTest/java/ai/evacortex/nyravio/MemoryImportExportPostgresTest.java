@@ -30,6 +30,7 @@ import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -96,7 +97,7 @@ class MemoryImportExportPostgresTest extends PostgresIntegrationTestBase {
                 tenant, USER, "Fact one", "general", null));
         memoryService.storeFact(new StoreFactCommand.ToolRemember(
                 tenant, USER, "Fact two", "preference", null, null, null,
-                OriginAuthor.ASSISTANT, null, null, List.of(), null, null, null, null, null));
+                OriginAuthor.ASSISTANT, null, null, List.of(), null, null, null, null, null, null));
 
         MemoryExportResponse export = memoryService.exportFacts(tenant, USER);
         assertThat(export.facts()).hasSize(2);
