@@ -20,7 +20,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "nyravio.tenant")
 public record TenantProperties(
         boolean singleTenant,
-        String defaultId) {
+        String defaultId,
+        PoolConfig pool) {
 
     public static final Pattern TENANT_ID_PATTERN =
             Pattern.compile("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
@@ -33,6 +34,27 @@ public record TenantProperties(
             throw new IllegalArgumentException(
                     "nyravio.tenant.default-id must match pattern "
                             + TENANT_ID_PATTERN.pattern() + ": " + defaultId);
+        }
+        if (pool == null) {
+            pool = new PoolConfig(10, 2, 30_000L, 1_800_000L);
+        }
+    }
+
+    /**
+     * Per-tenant HikariCP pool configuration used in multi-tenant mode.
+     * Ignored in single-tenant mode.
+     */
+    public record PoolConfig(
+            int maximumPoolSize,
+            int minimumIdle,
+            long connectionTimeoutMs,
+            long maxLifetimeMs) {
+
+        public PoolConfig {
+            if (maximumPoolSize < 1) maximumPoolSize = 10;
+            if (minimumIdle < 0) minimumIdle = 2;
+            if (connectionTimeoutMs < 1000) connectionTimeoutMs = 30_000L;
+            if (maxLifetimeMs < 60_000) maxLifetimeMs = 1_800_000L;
         }
     }
 }
