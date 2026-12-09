@@ -26,6 +26,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Manages the tenant lifecycle in multi-tenant mode.
@@ -118,7 +120,9 @@ public class TenantProvisioningService {
     }
 
     /**
-     * Suspends a tenant, closing its connection pool and preventing routing.
+     * Suspends a tenant, preventing routing. The connection pool is evicted
+     * after the status change commits — this ensures the control-plane
+     * reflects the suspension before existing connections are dropped.
      */
     @Transactional("controlPlaneTransactionManager")
     public void suspend(String tenantId) {
@@ -126,13 +130,14 @@ public class TenantProvisioningService {
                 .orElseThrow(() -> new IllegalArgumentException("Tenant not found: " + tenantId));
         tenant.setStatus(TenantStatus.SUSPENDED);
         tenantRepository.save(tenant);
-        dataSourceRegistry.evict(tenantId);
+        evictAfterCommit(tenantId);
         log.info("Tenant '{}' suspended", tenantId);
     }
 
     /**
-     * Deprovisions a tenant, closing its connection pool and archiving the record.
-     * Does not drop the tenant database — that is an operator-level action.
+     * Deprovisions a tenant, archiving the record. The connection pool is
+     * evicted after the status change commits. Does not drop the tenant
+     * database — that is an operator-level action.
      */
     @Transactional("controlPlaneTransactionManager")
     public void deprovision(String tenantId) {
@@ -140,8 +145,53 @@ public class TenantProvisioningService {
                 .orElseThrow(() -> new IllegalArgumentException("Tenant not found: " + tenantId));
         tenant.setStatus(TenantStatus.ARCHIVED);
         tenantRepository.save(tenant);
-        dataSourceRegistry.evict(tenantId);
+        evictAfterCommit(tenantId);
         log.info("Tenant '{}' archived", tenantId);
+    }
+
+    /**
+     * Activates a tenant after data migration. Requires the migration to
+     * have been verified — prevents activation of tenants with incomplete
+     * or inconsistent data.
+     *
+     * @param tenantId          the tenant to activate
+     * @param migrationVerified true only if {@link TenantDataMigrationService}
+     *                          returned a verified {@code MigrationResult}
+     */
+    @Transactional("controlPlaneTransactionManager")
+    public void activate(String tenantId, boolean migrationVerified) {
+        if (!migrationVerified) {
+            throw new IllegalStateException(
+                    "Cannot activate tenant '" + tenantId + "': "
+                            + "data migration not verified");
+        }
+        Tenant tenant = tenantRepository.findById(tenantId)
+                .orElseThrow(() -> new IllegalArgumentException(
+                        "Tenant not found: " + tenantId));
+        if (tenant.getStatus() != TenantStatus.PROVISIONING
+                && tenant.getStatus() != TenantStatus.MIGRATION_FAILED) {
+            throw new IllegalStateException(
+                    "Cannot activate tenant '" + tenantId + "' from status "
+                            + tenant.getStatus());
+        }
+        tenant.setStatus(TenantStatus.ACTIVE);
+        tenantRepository.save(tenant);
+        log.info("Tenant '{}' activated after verified migration", tenantId);
+    }
+
+    /**
+     * Schedules pool eviction to run after the current transaction commits.
+     * If the transaction rolls back, eviction is skipped — the status
+     * change didn't persist, so the pool should remain valid.
+     */
+    private void evictAfterCommit(String tenantId) {
+        TransactionSynchronizationManager.registerSynchronization(
+                new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        dataSourceRegistry.evict(tenantId);
+                    }
+                });
     }
 
     private static final String SEED_SQL =

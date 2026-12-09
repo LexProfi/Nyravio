@@ -97,10 +97,10 @@ public class TenantDataMigrationService {
                                    String dbUsername, String dbPasswordRef) {
         String password = resolvePassword(dbPasswordRef);
 
-        // Phase 1: Schema discovery
+        // Phase 1: Schema discovery and validated classification
         Set<String> tenantTables = discoverTenantScopedTables();
         List<FkRelationship> allFks = loadAllForeignKeys();
-        ClassifiedTables classified = classifyNonTenantTables(tenantTables, allFks);
+        ClassifiedTables classified = classifyAndValidateTables(tenantTables, allFks);
         Map<String, FkFilter> dependentTables = classified.dependentTables();
         Set<String> lookupTables = classified.lookupTables();
 
@@ -118,6 +118,7 @@ public class TenantDataMigrationService {
         List<TableMigrationResult> results = new ArrayList<>();
         int totalRows = 0;
         int failedTables = 0;
+        boolean verified = false;
 
         try (Connection srcConn = controlPlaneDataSource.getConnection()) {
             srcConn.setAutoCommit(false);
@@ -153,8 +154,19 @@ public class TenantDataMigrationService {
 
                 if (failedTables == 0) {
                     syncSequences(srcConn, dstConn);
-                    dstConn.commit();
-                    log.info("Migration committed for tenant '{}'", tenantId);
+
+                    // Verify integrity BEFORE commit — rollback if checks fail
+                    verified = verifyIntegrity(srcConn, dstConn, tenantId,
+                            tenantTables, dependentTables, allFks, orderedTables);
+
+                    if (verified) {
+                        dstConn.commit();
+                        log.info("Migration committed for tenant '{}'", tenantId);
+                    } else {
+                        log.warn("Integrity verification failed "
+                                + "— rolling back migration for '{}'", tenantId);
+                        dstConn.rollback();
+                    }
                 } else {
                     dstConn.rollback();
                     log.warn("Migration rolled back for tenant '{}' due to {} table failures",
@@ -167,13 +179,6 @@ public class TenantDataMigrationService {
             throw new IllegalStateException(
                     "Migration failed for tenant '" + tenantId + "': "
                             + e.getMessage(), e);
-        }
-
-        // Phase 3: Verify integrity after commit
-        boolean verified = false;
-        if (failedTables == 0) {
-            verified = verifyIntegrity(tenantId, tenantTables, dependentTables,
-                    allFks, orderedTables, dbUrl, dbUsername, password);
         }
 
         return new MigrationResult(tenantId, orderedTables.size(), totalRows,
@@ -241,11 +246,45 @@ public class TenantDataMigrationService {
     }
 
     /**
-     * Classifies non-tenant-scoped tables into dependent (FK-filterable)
-     * and lookup (shared reference data).
+     * Discovers all base tables in the public schema.
      */
-    private ClassifiedTables classifyNonTenantTables(
+    private Set<String> discoverAllPublicTables() {
+        String sql = """
+                SELECT table_name FROM information_schema.tables
+                WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+                ORDER BY table_name
+                """;
+        Set<String> tables = new LinkedHashSet<>();
+        try (Connection conn = controlPlaneDataSource.getConnection();
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                tables.add(rs.getString("table_name"));
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(
+                    "Failed to discover public tables: " + e.getMessage(), e);
+        }
+        return tables;
+    }
+
+    /**
+     * Classifies tables into tenant-scoped, dependent, and lookup based
+     * on schema structure, then validates the classification.
+     *
+     * <p>Unlike a pure FK heuristic, this method validates:
+     * <ul>
+     *   <li>Every dependent table's FK target is a tenant-scoped table
+     *       with a {@code tenant_id} column (filterable join path).</li>
+     *   <li>Every public table is either classified or excluded — tables
+     *       with FK relationships to classified tables that are themselves
+     *       unclassified cause an immediate failure.</li>
+     * </ul>
+     */
+    private ClassifiedTables classifyAndValidateTables(
             Set<String> tenantTables, List<FkRelationship> allFks) {
+
+        Set<String> allPublicTables = discoverAllPublicTables();
 
         Map<String, FkFilter> dependentTables = new LinkedHashMap<>();
         Set<String> referencedByTenantOrDependent = new LinkedHashSet<>();
@@ -254,21 +293,18 @@ public class TenantDataMigrationService {
             String src = fk.sourceTable();
             String tgt = fk.targetTable();
 
-            // Non-tenant table with FK to a tenant-scoped table → dependent
             if (!tenantTables.contains(src) && tenantTables.contains(tgt)
                     && !EXCLUDED_TABLES.contains(src)) {
                 dependentTables.putIfAbsent(src,
                         new FkFilter(fk.sourceColumn(), tgt, fk.targetColumn()));
             }
 
-            // Tenant-scoped table references another non-tenant table → lookup candidate
             if (tenantTables.contains(src) && !tenantTables.contains(tgt)
                     && !EXCLUDED_TABLES.contains(tgt)) {
                 referencedByTenantOrDependent.add(tgt);
             }
         }
 
-        // Also discover tables referenced by dependent tables (they may be lookups)
         for (FkRelationship fk : allFks) {
             if (dependentTables.containsKey(fk.sourceTable())
                     && !tenantTables.contains(fk.targetTable())
@@ -278,12 +314,55 @@ public class TenantDataMigrationService {
             }
         }
 
-        // Lookup: referenced by tenant/dependent tables, not dependent themselves
         Set<String> lookupTables = new LinkedHashSet<>();
         for (String table : referencedByTenantOrDependent) {
             if (!dependentTables.containsKey(table) && !tenantTables.contains(table)) {
                 lookupTables.add(table);
             }
+        }
+
+        // Validate: each dependent table FK must target a tenant-scoped table
+        for (var entry : dependentTables.entrySet()) {
+            FkFilter filter = entry.getValue();
+            if (!tenantTables.contains(filter.parentTable())) {
+                throw new IllegalStateException(
+                        "Dependent table '" + entry.getKey()
+                                + "' FK target '" + filter.parentTable()
+                                + "' is not tenant-scoped (no tenant_id column)");
+            }
+        }
+
+        // Validate completeness: tables with FK relationships to the
+        // migration scope must be classified — silent omission risks
+        // data loss or orphaned references.
+        Set<String> classified = new HashSet<>(tenantTables);
+        classified.addAll(dependentTables.keySet());
+        classified.addAll(lookupTables);
+        classified.addAll(EXCLUDED_TABLES);
+
+        Set<String> unclassified = new LinkedHashSet<>(allPublicTables);
+        unclassified.removeAll(classified);
+
+        if (!unclassified.isEmpty()) {
+            Set<String> related = new LinkedHashSet<>();
+            for (FkRelationship fk : allFks) {
+                if ((unclassified.contains(fk.sourceTable())
+                        && classified.contains(fk.targetTable()))
+                        || (unclassified.contains(fk.targetTable())
+                        && classified.contains(fk.sourceTable()))) {
+                    related.add(unclassified.contains(fk.sourceTable())
+                            ? fk.sourceTable() : fk.targetTable());
+                }
+            }
+            if (!related.isEmpty()) {
+                throw new IllegalStateException(
+                        "Tables with FK relationships to migration scope are "
+                                + "unclassified: " + related
+                                + ". Add tenant_id column, FK relationship, "
+                                + "or add to EXCLUDED_TABLES.");
+            }
+            log.info("Tables outside migration scope (no tenant data relationship): {}",
+                    unclassified);
         }
 
         return new ClassifiedTables(dependentTables, lookupTables);
@@ -446,15 +525,18 @@ public class TenantDataMigrationService {
 
     // ── Integrity verification ───────────────────────────────────────────
 
-    private boolean verifyIntegrity(String tenantId, Set<String> tenantTables,
+    /**
+     * Verifies row counts and FK integrity on the destination connection
+     * <b>before</b> commit. Uses the caller's connections so that
+     * uncommitted destination data is visible within the same transaction.
+     */
+    private boolean verifyIntegrity(Connection srcConn, Connection dstConn,
+                                    String tenantId, Set<String> tenantTables,
                                     Map<String, FkFilter> dependentTables,
                                     List<FkRelationship> allFks,
-                                    List<String> migratedTables,
-                                    String dbUrl, String dbUsername, String dbPassword) {
+                                    List<String> migratedTables) {
         boolean allOk = true;
-        try (Connection srcConn = controlPlaneDataSource.getConnection();
-             Connection dstConn = DriverManager.getConnection(dbUrl, dbUsername, dbPassword)) {
-
+        try {
             // Row count match for tenant-scoped tables
             for (String table : tenantTables) {
                 long srcCount = countRowsByTenantId(srcConn, table, tenantId);

@@ -183,11 +183,10 @@ public class TenantDataSourceRegistry {
                 return rs.getString("status");
             }
         } catch (SQLException e) {
-            log.warn("Status revalidation failed for tenant '{}': {}",
-                    tenantId, e.getMessage());
-            // On transient control-plane errors, skip eviction and let the
-            // cached pool continue serving. The next revalidation will retry.
-            return "ACTIVE";
+            throw new TenantResolutionException(
+                    "Cannot verify tenant '" + tenantId + "' status: "
+                            + "control-plane unreachable (" + e.getMessage() + "). "
+                            + "Failing closed — cached pool retained for retry.");
         }
     }
 

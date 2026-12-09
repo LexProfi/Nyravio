@@ -33,6 +33,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
@@ -106,6 +108,9 @@ class MultiTenantRoutingPostgresTest {
 
     @Autowired
     private TenantRepository tenantRepository;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @Autowired
     private TenantProvisioningService provisioningService;
@@ -277,7 +282,7 @@ class MultiTenantRoutingPostgresTest {
     // ── Transaction guard ─────────────────────────────────────────────
 
     @Test
-    void transactionGuardPreventsMidTransactionTenantSwitch() {
+    void transactionGuardRejectsTenantSwitchWithinRealTransaction() {
         provisioningService.provision(
                 "tx-guard", "TX Guard",
                 TENANT_A_PG.getJdbcUrl(),
@@ -285,18 +290,20 @@ class MultiTenantRoutingPostgresTest {
                 "plain:" + TENANT_A_PG.getPassword());
 
         TenantContext.set("tx-guard");
-        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
-        // Without @Transactional, each JdbcTemplate call is auto-committed,
-        // so context can be changed between calls. The guard is tested in
-        // detail in TenantRoutingDataSourceTest. Here we verify that the
-        // routing itself works correctly across context switches.
-        String db1 = jdbc.queryForObject("SELECT current_database()", String.class);
-        assertThat(db1).isEqualTo(TENANT_A_DB);
+        // Use the real (TenantAware) transaction manager to start a
+        // Spring-managed transaction, then verify that switching tenant
+        // context is rejected within the transaction scope.
+        TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.executeWithoutResult(status -> {
+            JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+            String db = jdbc.queryForObject("SELECT current_database()", String.class);
+            assertThat(db).isEqualTo(TENANT_A_DB);
 
-        TenantContext.clear();
-        TenantContext.set("tx-guard");
-        String db2 = jdbc.queryForObject("SELECT current_database()", String.class);
-        assertThat(db2).isEqualTo(TENANT_A_DB);
+            // Switching tenant within the transaction must be rejected
+            assertThatThrownBy(() -> TenantContext.set("other-tenant"))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("Cannot switch tenant context");
+        });
     }
 }
