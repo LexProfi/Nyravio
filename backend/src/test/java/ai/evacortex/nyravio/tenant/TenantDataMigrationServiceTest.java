@@ -178,6 +178,91 @@ class TenantDataMigrationServiceTest {
                 .isFalse();
     }
 
+    // ── verifyMigration (standalone verification for activation) ────────
+
+    /**
+     * Acceptance test: a prepared database (schema + tenant row) that was
+     * never populated with user data fails standalone verification.
+     */
+    @Test
+    void verifyMigrationRejectsUnmigratedDatabase() throws Exception {
+        String srcUrl = h2Url("src_unmigrated");
+        String dstUrl = h2Url("dst_unmigrated");
+
+        // Source: control-plane with tenant data
+        try (Connection conn = DriverManager.getConnection(srcUrl, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE users ("
+                    + "id VARCHAR(50) PRIMARY KEY, "
+                    + "tenant_id VARCHAR(50), "
+                    + "name VARCHAR(100))");
+            stmt.execute("INSERT INTO users (id, tenant_id, name) "
+                    + "VALUES ('u1', 'acme', 'Alice')");
+        }
+
+        // Destination: schema exists but NO data migrated
+        try (Connection conn = DriverManager.getConnection(dstUrl, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE users ("
+                    + "id VARCHAR(50) PRIMARY KEY, "
+                    + "tenant_id VARCHAR(50), "
+                    + "name VARCHAR(100))");
+        }
+
+        SecretResolutionService secrets = mock(SecretResolutionService.class);
+        SingleConnectionDataSource srcDs =
+                new SingleConnectionDataSource(srcUrl, "sa", "", true);
+
+        TenantDataMigrationService service =
+                new TenantDataMigrationService(srcDs, secrets);
+
+        boolean verified = service.verifyMigration("acme", dstUrl, "sa", null);
+
+        assertThat(verified)
+                .as("Prepared but unmigrated DB must fail verification")
+                .isFalse();
+    }
+
+    @Test
+    void verifyMigrationSucceedsWithIdenticalData() throws Exception {
+        String srcUrl = h2Url("src_verify_ok");
+        String dstUrl = h2Url("dst_verify_ok");
+
+        try (Connection conn = DriverManager.getConnection(srcUrl, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE users ("
+                    + "id VARCHAR(50) PRIMARY KEY, "
+                    + "tenant_id VARCHAR(50), "
+                    + "name VARCHAR(100))");
+            stmt.execute("INSERT INTO users (id, tenant_id, name) "
+                    + "VALUES ('u1', 'acme', 'Alice')");
+        }
+
+        // Destination: same schema, same data (simulates successful migration)
+        try (Connection conn = DriverManager.getConnection(dstUrl, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE users ("
+                    + "id VARCHAR(50) PRIMARY KEY, "
+                    + "tenant_id VARCHAR(50), "
+                    + "name VARCHAR(100))");
+            stmt.execute("INSERT INTO users (id, tenant_id, name) "
+                    + "VALUES ('u1', 'acme', 'Alice')");
+        }
+
+        SecretResolutionService secrets = mock(SecretResolutionService.class);
+        SingleConnectionDataSource srcDs =
+                new SingleConnectionDataSource(srcUrl, "sa", "", true);
+
+        TenantDataMigrationService service =
+                new TenantDataMigrationService(srcDs, secrets);
+
+        boolean verified = service.verifyMigration("acme", dstUrl, "sa", null);
+
+        assertThat(verified)
+                .as("Identical data should pass verification")
+                .isTrue();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static String h2Url(String name) {

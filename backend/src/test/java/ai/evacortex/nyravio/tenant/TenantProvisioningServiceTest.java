@@ -17,15 +17,14 @@ package ai.evacortex.nyravio.tenant;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.secret.SecretResolutionService;
-import java.sql.Connection;
-import java.sql.DriverManager;
-import java.sql.Statement;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -37,7 +36,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * Verifies provisioning service lifecycle invariants:
  * <ul>
  *   <li>Pool eviction runs after commit, not before</li>
- *   <li>Activation verifies tenant database state independently</li>
+ *   <li>Activation requires verified data migration, not just schema presence</li>
  *   <li>Activation only allowed from PROVISIONING / MIGRATION_FAILED status</li>
  * </ul>
  */
@@ -45,6 +44,7 @@ class TenantProvisioningServiceTest {
 
     private TenantRepository tenantRepository;
     private TenantDataSourceRegistry dataSourceRegistry;
+    private TenantDataMigrationService migrationService;
     private TenantProvisioningService service;
 
     @BeforeEach
@@ -53,8 +53,10 @@ class TenantProvisioningServiceTest {
         dataSourceRegistry = mock(TenantDataSourceRegistry.class);
         MultiTenantFlywayRunner flywayRunner = mock(MultiTenantFlywayRunner.class);
         SecretResolutionService secretService = mock(SecretResolutionService.class);
+        migrationService = mock(TenantDataMigrationService.class);
         service = new TenantProvisioningService(
-                tenantRepository, dataSourceRegistry, flywayRunner, secretService);
+                tenantRepository, dataSourceRegistry, flywayRunner,
+                secretService, migrationService);
 
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.clearSynchronization();
@@ -120,18 +122,17 @@ class TenantProvisioningServiceTest {
         verify(dataSourceRegistry).evict("test");
     }
 
-    // ── Activation with DB verification ──────────────────────────────────
+    // ── Activation with migration verification ───────────────────────────
 
     @Test
-    void activateSucceedsWhenDatabaseIsVerified() throws Exception {
-        String dbUrl = "jdbc:h2:mem:activate_ok_" + System.nanoTime()
-                + ";DB_CLOSE_DELAY=-1";
-        prepareVerifiedDb(dbUrl, "test");
-
+    void activateSucceedsWhenMigrationVerified() {
         Tenant tenant = tenantWithDb("test", TenantStatus.PROVISIONING,
-                dbUrl, "sa", null);
+                "jdbc:test:db", "user", "ref");
         when(tenantRepository.findById("test")).thenReturn(Optional.of(tenant));
         when(tenantRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(migrationService.verifyMigration(
+                eq("test"), eq("jdbc:test:db"), eq("user"), eq("ref")))
+                .thenReturn(true);
 
         service.activate("test");
 
@@ -140,15 +141,14 @@ class TenantProvisioningServiceTest {
     }
 
     @Test
-    void activateSucceedsFromMigrationFailedStatus() throws Exception {
-        String dbUrl = "jdbc:h2:mem:activate_mf_" + System.nanoTime()
-                + ";DB_CLOSE_DELAY=-1";
-        prepareVerifiedDb(dbUrl, "test");
-
+    void activateSucceedsFromMigrationFailedStatus() {
         Tenant tenant = tenantWithDb("test", TenantStatus.MIGRATION_FAILED,
-                dbUrl, "sa", null);
+                "jdbc:test:db", "user", null);
         when(tenantRepository.findById("test")).thenReturn(Optional.of(tenant));
         when(tenantRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(migrationService.verifyMigration(
+                eq("test"), eq("jdbc:test:db"), eq("user"), isNull()))
+                .thenReturn(true);
 
         service.activate("test");
 
@@ -156,50 +156,21 @@ class TenantProvisioningServiceTest {
     }
 
     @Test
-    void activateRejectsWhenNoFlywayMigrations() throws Exception {
-        String dbUrl = "jdbc:h2:mem:activate_noflyway_" + System.nanoTime()
-                + ";DB_CLOSE_DELAY=-1";
-        try (Connection conn = DriverManager.getConnection(dbUrl, "sa", "");
-             Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE flyway_schema_history "
-                    + "(success BOOLEAN)");
-            stmt.execute("CREATE TABLE tenants "
-                    + "(id VARCHAR(128) PRIMARY KEY)");
-            stmt.execute("INSERT INTO tenants (id) VALUES ('test')");
-            // No flyway rows — simulates migration never ran
-        }
-
+    void activateRejectsUnmigratedDatabase() {
         Tenant tenant = tenantWithDb("test", TenantStatus.PROVISIONING,
-                dbUrl, "sa", null);
+                "jdbc:test:db", "user", "ref");
         when(tenantRepository.findById("test")).thenReturn(Optional.of(tenant));
+        when(migrationService.verifyMigration(
+                eq("test"), eq("jdbc:test:db"), eq("user"), eq("ref")))
+                .thenReturn(false);
 
         assertThatThrownBy(() -> service.activate("test"))
                 .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("no successful Flyway migrations");
-    }
+                .hasMessageContaining("data migration not verified");
 
-    @Test
-    void activateRejectsWhenTenantRowMissing() throws Exception {
-        String dbUrl = "jdbc:h2:mem:activate_norow_" + System.nanoTime()
-                + ";DB_CLOSE_DELAY=-1";
-        try (Connection conn = DriverManager.getConnection(dbUrl, "sa", "");
-             Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE flyway_schema_history "
-                    + "(success BOOLEAN)");
-            stmt.execute("INSERT INTO flyway_schema_history (success) "
-                    + "VALUES (true)");
-            stmt.execute("CREATE TABLE tenants "
-                    + "(id VARCHAR(128) PRIMARY KEY)");
-            // No tenant row — simulates seed never ran
-        }
-
-        Tenant tenant = tenantWithDb("test", TenantStatus.PROVISIONING,
-                dbUrl, "sa", null);
-        when(tenantRepository.findById("test")).thenReturn(Optional.of(tenant));
-
-        assertThatThrownBy(() -> service.activate("test"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("tenant row not found");
+        // Status must NOT have changed
+        assertThat(tenant.getStatus()).isEqualTo(TenantStatus.PROVISIONING);
+        verify(tenantRepository, never()).save(any());
     }
 
     @Test
@@ -227,21 +198,6 @@ class TenantProvisioningServiceTest {
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
-
-    private static void prepareVerifiedDb(String dbUrl, String tenantId)
-            throws Exception {
-        try (Connection conn = DriverManager.getConnection(dbUrl, "sa", "");
-             Statement stmt = conn.createStatement()) {
-            stmt.execute("CREATE TABLE flyway_schema_history "
-                    + "(success BOOLEAN)");
-            stmt.execute("INSERT INTO flyway_schema_history (success) "
-                    + "VALUES (true)");
-            stmt.execute("CREATE TABLE tenants "
-                    + "(id VARCHAR(128) PRIMARY KEY)");
-            stmt.execute("INSERT INTO tenants (id) VALUES "
-                    + "('" + tenantId + "')");
-        }
-    }
 
     private static Tenant tenantWithDb(String id, TenantStatus status,
                                         String dbUrl, String dbUsername,

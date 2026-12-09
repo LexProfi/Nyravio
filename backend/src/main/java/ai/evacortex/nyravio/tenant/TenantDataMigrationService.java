@@ -103,6 +103,51 @@ public class TenantDataMigrationService {
     }
 
     /**
+     * Verifies that the tenant's data in the target database is identical
+     * to the control-plane source. Used by activation to confirm that
+     * migration completed successfully for a specific tenant and DB.
+     *
+     * <p>Runs the same content identity check as {@link #migrate} but
+     * against committed data — no copy, no mutation.
+     *
+     * @return true if all tenant-scoped data matches between source and target
+     */
+    public boolean verifyMigration(String tenantId, String dbUrl,
+                                    String dbUsername, String dbPasswordRef) {
+        String password = resolvePassword(dbPasswordRef);
+        try (Connection srcConn = controlPlaneDataSource.getConnection()) {
+            srcConn.setAutoCommit(false);
+            srcConn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+
+            Set<String> tenantTables = discoverTenantScopedTables(srcConn);
+            List<FkRelationship> allFks = loadAllForeignKeys(srcConn);
+            Map<String, FkFilter> effectiveDependentTables =
+                    filterToExistingTables(srcConn, DEPENDENT_TABLES);
+            Set<String> effectiveLookupTables =
+                    filterToExistingTableSet(srcConn, LOOKUP_TABLES);
+
+            Set<String> allMigrationTables = new LinkedHashSet<>();
+            allMigrationTables.addAll(tenantTables);
+            allMigrationTables.addAll(effectiveDependentTables.keySet());
+            allMigrationTables.addAll(effectiveLookupTables);
+            List<String> orderedTables = topologicalSort(allMigrationTables, allFks);
+
+            try (Connection dstConn = DriverManager.getConnection(
+                    dbUrl, dbUsername, password)) {
+                boolean verified = verifyIntegrity(srcConn, dstConn, tenantId,
+                        tenantTables, effectiveDependentTables,
+                        effectiveLookupTables, allFks, orderedTables);
+                srcConn.rollback();
+                return verified;
+            }
+        } catch (SQLException e) {
+            log.error("Migration verification failed for tenant '{}': {}",
+                    tenantId, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
      * Migrates all tenant-scoped data for the given tenant from the
      * control-plane database to the tenant's dedicated database.
      *

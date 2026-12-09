@@ -23,29 +23,35 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Duration;
-import java.time.Instant;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Manages per-tenant {@link HikariDataSource} pools in multi-tenant mode.
  *
- * <p>Admission (tenant status check) and pool management are separate concerns:
+ * <p>Admission and pool management are separate concerns:
  * <ul>
- *   <li><b>Admission cache</b> — TTL-cached control-plane status check.
- *       Runs before pool access; non-ACTIVE tenants are rejected without
- *       touching the pool. Cross-instance status changes (suspension,
- *       archival) are detected when the TTL expires.</li>
+ *   <li><b>Admission</b> — authoritative control-plane status check on
+ *       every operation boundary. Within a Spring-managed transaction the
+ *       check runs once (at first {@code resolve} call) and is stored as
+ *       a transaction-scoped resource; subsequent calls in the same
+ *       transaction skip the control-plane query. Outside a transaction
+ *       every call is authoritative.</li>
  *   <li><b>Pool cache</b> — physical HikariCP DataSource instances, created
  *       lazily and evicted on status change or shutdown.</li>
  * </ul>
  *
- * <p>The revalidation interval bounds control-plane load to at most
- * {@code activeTenants / revalidationInterval} queries, not one per SQL call.
+ * <p>This design ensures that after a suspension commits on any application
+ * instance, the next operation on any other instance is rejected immediately
+ * — there is no TTL window during which stale cached status could admit a
+ * request.
  *
  * <p><b>Thread safety:</b> per-tenant locks serialize pool creation and
  * eviction to prevent races where a concurrent evict closes a pool that
@@ -64,8 +70,13 @@ public class TenantDataSourceRegistry {
     private static final String URL_UNIQUENESS_SQL =
             "SELECT id FROM tenants WHERE db_url = ? AND id <> ? AND status = 'ACTIVE'";
 
-    private final ConcurrentHashMap<String, AdmissionEntry> admissions =
-            new ConcurrentHashMap<>();
+    /**
+     * Transaction-scoped resource key for admission deduplication.
+     * Bound to a {@code Set<String>} of tenant IDs already admitted
+     * in the current transaction; cleaned up on transaction completion.
+     */
+    static final Object ADMISSION_GATE_KEY = new Object();
+
     private final ConcurrentHashMap<String, CachedPool> pools = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ReentrantLock> tenantLocks = new ConcurrentHashMap<>();
     private final DataSource controlPlaneDataSource;
@@ -81,8 +92,9 @@ public class TenantDataSourceRegistry {
     }
 
     /**
-     * Returns the DataSource for the given tenant. First verifies admission
-     * (TTL-cached status check), then returns or creates the physical pool.
+     * Returns the DataSource for the given tenant. Verifies authoritative
+     * admission status (deduplicated per transaction), then returns or
+     * creates the physical pool.
      *
      * <p>Fails if the tenant does not exist, is not active, has no dedicated
      * database, its database URL is shared with another tenant, or its
@@ -94,43 +106,65 @@ public class TenantDataSourceRegistry {
     }
 
     /**
-     * Removes and closes the pool for a tenant (e.g. on suspend or deprovision).
-     * Also invalidates the admission cache so the next resolve re-checks
-     * the control-plane.
+     * Removes and closes the pool for a tenant (e.g. on suspend or
+     * deprovision). Serialized with {@link #resolve} via per-tenant lock.
      */
     public void evict(String tenantId) {
-        admissions.remove(tenantId);
         evictPool(tenantId);
     }
 
     // ── Admission ────────────────────────────────────────────────────────
 
     /**
-     * TTL-cached status check against the control-plane. Non-ACTIVE tenants
-     * are rejected and their pool evicted. Control-plane unreachable
-     * triggers fail-closed: request rejected, pool retained for retry.
+     * Authoritative status check against the control-plane. Within a
+     * Spring-managed transaction, the result is stored as a transaction-
+     * scoped resource so that subsequent calls in the same transaction
+     * skip the query. Outside a transaction, every call is authoritative.
+     *
+     * <p>Control-plane unreachable triggers fail-closed: the request is
+     * rejected and the cached pool is retained for retry.
      */
     private void checkAdmission(String tenantId) {
-        AdmissionEntry entry = admissions.get(tenantId);
-        if (entry != null && !entry.isExpired(
-                properties.pool().revalidationIntervalMs())) {
-            if (entry.isAdmitted()) {
+        // Within a transaction, skip if already admitted
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            @SuppressWarnings("unchecked")
+            Set<String> admitted = (Set<String>) TransactionSynchronizationManager
+                    .getResource(ADMISSION_GATE_KEY);
+            if (admitted != null && admitted.contains(tenantId)) {
                 return;
             }
-            throw new TenantResolutionException(
-                    "Tenant '" + tenantId + "' is not active "
-                            + "(status: " + entry.status() + ")");
         }
 
-        // TTL expired or no entry — recheck from control-plane.
-        // loadTenantStatus throws on CP unreachable — fail-closed, pool retained.
+        // Authoritative check — always queries control-plane
         String status = loadTenantStatus(tenantId);
-        admissions.put(tenantId, new AdmissionEntry(status, Instant.now()));
         if (!"ACTIVE".equals(status)) {
             evictPool(tenantId);
             throw new TenantResolutionException(
                     "Tenant '" + tenantId + "' is not active "
                             + "(status: " + status + ")");
+        }
+
+        // Store admission for this transaction to avoid per-query overhead
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            @SuppressWarnings("unchecked")
+            Set<String> admitted = (Set<String>) TransactionSynchronizationManager
+                    .getResource(ADMISSION_GATE_KEY);
+            if (admitted == null) {
+                admitted = new HashSet<>();
+                TransactionSynchronizationManager.bindResource(
+                        ADMISSION_GATE_KEY, admitted);
+                TransactionSynchronizationManager.registerSynchronization(
+                        new TransactionSynchronization() {
+                            @Override
+                            public void afterCompletion(int status) {
+                                TransactionSynchronizationManager
+                                        .unbindResourceIfPossible(ADMISSION_GATE_KEY);
+                            }
+                        });
+            }
+            admitted.add(tenantId);
         }
     }
 
@@ -283,7 +317,6 @@ public class TenantDataSourceRegistry {
         log.info("Shutting down {} tenant connection pool(s)", pools.size());
         pools.values().forEach(cp -> closeQuietly(cp.dataSource()));
         pools.clear();
-        admissions.clear();
         tenantLocks.clear();
     }
 
@@ -307,17 +340,6 @@ public class TenantDataSourceRegistry {
         boolean isClosed() {
             return dataSource() instanceof HikariDataSource hikari
                     && hikari.isClosed();
-        }
-    }
-
-    record AdmissionEntry(String status, Instant checkedAt) {
-        boolean isExpired(long intervalMs) {
-            return Duration.between(checkedAt, Instant.now()).toMillis()
-                    > intervalMs;
-        }
-
-        boolean isAdmitted() {
-            return "ACTIVE".equals(status);
         }
     }
 }

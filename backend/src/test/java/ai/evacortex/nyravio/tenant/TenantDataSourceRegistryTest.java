@@ -18,27 +18,44 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
 import java.lang.reflect.Field;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
  * Verifies admission and pool lifecycle:
  * <ul>
+ *   <li>Authoritative admission rejects suspended tenant immediately
+ *       (no stale TTL cache)</li>
  *   <li>Fail-closed admission when control-plane is unreachable</li>
- *   <li>Cross-instance suspension detection via admission TTL expiry</li>
- *   <li>Admission invalidation on eviction</li>
+ *   <li>Per-transaction admission deduplication avoids per-query overhead</li>
  * </ul>
  */
 class TenantDataSourceRegistryTest {
+
+    @AfterEach
+    void cleanup() {
+        TransactionSynchronizationManager.unbindResourceIfPossible(
+                TenantDataSourceRegistry.ADMISSION_GATE_KEY);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+        TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
 
     @Test
     void admissionFailsClosedOnControlPlaneError() throws Exception {
@@ -48,22 +65,14 @@ class TenantDataSourceRegistryTest {
         when(conn.prepareStatement(anyString()))
                 .thenThrow(new SQLException("connection refused"));
 
-        TenantProperties props = new TenantProperties(false, "default",
-                new TenantProperties.PoolConfig(5, 1, 10_000, 600_000, 5_000));
-        SecretResolutionService secrets = mock(SecretResolutionService.class);
+        TenantDataSourceRegistry registry = createRegistry(controlPlane);
 
-        TenantDataSourceRegistry registry =
-                new TenantDataSourceRegistry(controlPlane, props, secrets);
-
-        // Inject an expired admission entry and a pool
+        // Inject a pool so we can verify it's retained
         DataSource tenantDs = mock(DataSource.class);
         injectPool(registry, "test-tenant",
                 new TenantDataSourceRegistry.CachedPool(tenantDs));
-        injectAdmission(registry, "test-tenant",
-                new TenantDataSourceRegistry.AdmissionEntry(
-                        "ACTIVE", Instant.now().minusSeconds(60)));
 
-        // Resolve must fail — control-plane unreachable during re-admission
+        // Resolve must fail — control-plane unreachable
         assertThatThrownBy(() -> registry.resolve("test-tenant"))
                 .isInstanceOf(TenantResolutionException.class)
                 .hasMessageContaining("control-plane unreachable");
@@ -73,70 +82,110 @@ class TenantDataSourceRegistryTest {
     }
 
     @Test
-    void crossInstanceSuspensionDetectedOnAdmissionExpiry() throws Exception {
-        DataSource controlPlane = mock(DataSource.class);
+    void suspendedTenantRejectedImmediatelyWithCachedPool() throws Exception {
+        // Simulates cross-instance suspension: pool is cached from before
+        // suspension, but authoritative check sees SUSPENDED immediately.
         Connection conn = mock(Connection.class);
-        var ps = mock(java.sql.PreparedStatement.class);
-        var rs = mock(java.sql.ResultSet.class);
+        PreparedStatement ps = mock(PreparedStatement.class);
+        ResultSet rs = mock(ResultSet.class);
+        DataSource controlPlane = mock(DataSource.class);
         when(controlPlane.getConnection()).thenReturn(conn);
         when(conn.prepareStatement(anyString())).thenReturn(ps);
         when(ps.executeQuery()).thenReturn(rs);
         when(rs.next()).thenReturn(true);
         when(rs.getString("status")).thenReturn("SUSPENDED");
 
-        TenantProperties props = new TenantProperties(false, "default",
-                new TenantProperties.PoolConfig(5, 1, 10_000, 600_000, 5_000));
-        SecretResolutionService secrets = mock(SecretResolutionService.class);
-
-        TenantDataSourceRegistry registry =
-                new TenantDataSourceRegistry(controlPlane, props, secrets);
+        TenantDataSourceRegistry registry = createRegistry(controlPlane);
 
         DataSource tenantDs = mock(DataSource.class);
         injectPool(registry, "suspended-tenant",
                 new TenantDataSourceRegistry.CachedPool(tenantDs));
-        // Expired admission — forces re-check from control-plane
-        injectAdmission(registry, "suspended-tenant",
-                new TenantDataSourceRegistry.AdmissionEntry(
-                        "ACTIVE", Instant.now().minusSeconds(60)));
 
-        // Resolve must fail — tenant suspended on another instance
+        // Must reject immediately — no TTL grace period
         assertThatThrownBy(() -> registry.resolve("suspended-tenant"))
                 .isInstanceOf(TenantResolutionException.class)
                 .hasMessageContaining("not active");
 
-        // Pool must be evicted — tenant is no longer active
+        // Pool must be evicted
         assertThat(getPoolsMap(registry).containsKey("suspended-tenant"))
                 .isFalse();
-        // Admission cache must reflect the new status
-        assertThat(getAdmissionsMap(registry).get("suspended-tenant").status())
-                .isEqualTo("SUSPENDED");
     }
 
     @Test
-    void evictInvalidatesAdmissionCache() throws Exception {
+    void admissionDeduplicatedWithinTransaction() throws Exception {
+        Connection conn = mock(Connection.class);
+        PreparedStatement ps = mock(PreparedStatement.class);
+        ResultSet rs = mock(ResultSet.class);
         DataSource controlPlane = mock(DataSource.class);
-        TenantProperties props = new TenantProperties(false, "default",
-                new TenantProperties.PoolConfig(5, 1, 10_000, 600_000, 5_000));
-        SecretResolutionService secrets = mock(SecretResolutionService.class);
+        when(controlPlane.getConnection()).thenReturn(conn);
+        when(conn.prepareStatement(anyString())).thenReturn(ps);
+        when(ps.executeQuery()).thenReturn(rs);
+        when(rs.next()).thenReturn(true);
+        when(rs.getString("status")).thenReturn("ACTIVE");
 
-        TenantDataSourceRegistry registry =
-                new TenantDataSourceRegistry(controlPlane, props, secrets);
+        TenantDataSourceRegistry registry = createRegistry(controlPlane);
 
         DataSource tenantDs = mock(DataSource.class);
-        injectPool(registry, "evict-test",
+        injectPool(registry, "dedup-tenant",
                 new TenantDataSourceRegistry.CachedPool(tenantDs));
-        injectAdmission(registry, "evict-test",
-                new TenantDataSourceRegistry.AdmissionEntry(
-                        "ACTIVE", Instant.now()));
 
-        registry.evict("evict-test");
+        // Start a transaction
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
 
-        assertThat(getPoolsMap(registry).containsKey("evict-test")).isFalse();
-        assertThat(getAdmissionsMap(registry).containsKey("evict-test"))
-                .isFalse();
+        registry.resolve("dedup-tenant"); // first call → authoritative check
+        registry.resolve("dedup-tenant"); // second call → deduplicated
+
+        // Control-plane queried exactly once (admission), not per-resolve
+        verify(conn, times(1)).prepareStatement(anyString());
+    }
+
+    @Test
+    void admissionGateCleanedUpOnTransactionCompletion() throws Exception {
+        Connection conn = mock(Connection.class);
+        PreparedStatement ps = mock(PreparedStatement.class);
+        ResultSet rs = mock(ResultSet.class);
+        DataSource controlPlane = mock(DataSource.class);
+        when(controlPlane.getConnection()).thenReturn(conn);
+        when(conn.prepareStatement(anyString())).thenReturn(ps);
+        when(ps.executeQuery()).thenReturn(rs);
+        when(rs.next()).thenReturn(true);
+        when(rs.getString("status")).thenReturn("ACTIVE");
+
+        TenantDataSourceRegistry registry = createRegistry(controlPlane);
+
+        DataSource tenantDs = mock(DataSource.class);
+        injectPool(registry, "cleanup-tenant",
+                new TenantDataSourceRegistry.CachedPool(tenantDs));
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+
+        registry.resolve("cleanup-tenant");
+
+        // Gate resource bound
+        assertThat(TransactionSynchronizationManager.hasResource(
+                TenantDataSourceRegistry.ADMISSION_GATE_KEY)).isTrue();
+
+        // Simulate transaction completion
+        for (TransactionSynchronization sync :
+                TransactionSynchronizationManager.getSynchronizations()) {
+            sync.afterCompletion(TransactionSynchronization.STATUS_COMMITTED);
+        }
+
+        // Gate resource cleaned up
+        assertThat(TransactionSynchronizationManager.hasResource(
+                TenantDataSourceRegistry.ADMISSION_GATE_KEY)).isFalse();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
+
+    private static TenantDataSourceRegistry createRegistry(DataSource controlPlane) {
+        TenantProperties props = new TenantProperties(false, "default",
+                new TenantProperties.PoolConfig(5, 1, 10_000, 600_000, 5_000));
+        SecretResolutionService secrets = mock(SecretResolutionService.class);
+        return new TenantDataSourceRegistry(controlPlane, props, secrets);
+    }
 
     private static void injectPool(TenantDataSourceRegistry registry,
                                     String tenantId,
@@ -145,28 +194,12 @@ class TenantDataSourceRegistryTest {
         getPoolsMap(registry).put(tenantId, pool);
     }
 
-    private static void injectAdmission(TenantDataSourceRegistry registry,
-                                         String tenantId,
-                                         TenantDataSourceRegistry.AdmissionEntry entry)
-            throws Exception {
-        getAdmissionsMap(registry).put(tenantId, entry);
-    }
-
     @SuppressWarnings("unchecked")
     private static ConcurrentHashMap<String, TenantDataSourceRegistry.CachedPool>
     getPoolsMap(TenantDataSourceRegistry registry) throws Exception {
         Field field = TenantDataSourceRegistry.class.getDeclaredField("pools");
         field.setAccessible(true);
         return (ConcurrentHashMap<String, TenantDataSourceRegistry.CachedPool>)
-                field.get(registry);
-    }
-
-    @SuppressWarnings("unchecked")
-    private static ConcurrentHashMap<String, TenantDataSourceRegistry.AdmissionEntry>
-    getAdmissionsMap(TenantDataSourceRegistry registry) throws Exception {
-        Field field = TenantDataSourceRegistry.class.getDeclaredField("admissions");
-        field.setAccessible(true);
-        return (ConcurrentHashMap<String, TenantDataSourceRegistry.AdmissionEntry>)
                 field.get(registry);
     }
 }

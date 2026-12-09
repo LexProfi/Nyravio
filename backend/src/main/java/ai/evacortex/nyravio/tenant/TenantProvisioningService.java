@@ -18,7 +18,6 @@ import ai.evacortex.nyravio.secret.SecretResolutionService;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -55,15 +54,18 @@ public class TenantProvisioningService {
     private final TenantDataSourceRegistry dataSourceRegistry;
     private final MultiTenantFlywayRunner flywayRunner;
     private final SecretResolutionService secretService;
+    private final TenantDataMigrationService migrationService;
 
     public TenantProvisioningService(TenantRepository tenantRepository,
                                      TenantDataSourceRegistry dataSourceRegistry,
                                      MultiTenantFlywayRunner flywayRunner,
-                                     SecretResolutionService secretService) {
+                                     SecretResolutionService secretService,
+                                     TenantDataMigrationService migrationService) {
         this.tenantRepository = tenantRepository;
         this.dataSourceRegistry = dataSourceRegistry;
         this.flywayRunner = flywayRunner;
         this.secretService = secretService;
+        this.migrationService = migrationService;
     }
 
     /**
@@ -151,11 +153,13 @@ public class TenantProvisioningService {
     }
 
     /**
-     * Activates a tenant after data migration by independently verifying
-     * the target database state. Connects to the tenant's dedicated DB
-     * and checks that Flyway migrations completed successfully and the
-     * tenant's own row exists. Prevents activation of tenants with
-     * incomplete or inconsistent databases.
+     * Activates a tenant after data migration by verifying content identity
+     * between the control-plane source and the tenant's target database.
+     * Prevents activation of tenants whose data was not successfully
+     * migrated — a prepared but unmigrated database is rejected.
+     *
+     * <p>For new empty tenants, use {@link #provision} which sets ACTIVE
+     * directly after Flyway + seed success.
      */
     @Transactional("controlPlaneTransactionManager")
     public void activate(String tenantId) {
@@ -168,56 +172,17 @@ public class TenantProvisioningService {
                     "Cannot activate tenant '" + tenantId + "' from status "
                             + tenant.getStatus());
         }
-        verifyTenantDatabase(tenant);
+        if (!migrationService.verifyMigration(tenantId, tenant.getDbUrl(),
+                tenant.getDbUsername(), tenant.getDbPasswordRef())) {
+            throw new IllegalStateException(
+                    "Cannot activate tenant '" + tenantId
+                            + "': data migration not verified — content "
+                            + "identity check failed between control-plane "
+                            + "and target database");
+        }
         tenant.setStatus(TenantStatus.ACTIVE);
         tenantRepository.save(tenant);
-        log.info("Tenant '{}' activated after database verification", tenantId);
-    }
-
-    /**
-     * Connects to the tenant's target database and verifies:
-     * <ol>
-     *   <li>At least one successful Flyway migration in
-     *       {@code flyway_schema_history}</li>
-     *   <li>The tenant's own row exists in the {@code tenants} table</li>
-     * </ol>
-     */
-    private void verifyTenantDatabase(Tenant tenant) {
-        String password = (tenant.getDbPasswordRef() != null
-                && !tenant.getDbPasswordRef().isBlank())
-                ? secretService.resolve(tenant.getDbPasswordRef()) : null;
-        try (Connection conn = DriverManager.getConnection(
-                tenant.getDbUrl(), tenant.getDbUsername(), password)) {
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COUNT(*) FROM flyway_schema_history "
-                            + "WHERE success = true")) {
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next() || rs.getLong(1) == 0) {
-                        throw new IllegalStateException(
-                                "Cannot activate tenant '" + tenant.getId()
-                                        + "': no successful Flyway migrations "
-                                        + "in target database");
-                    }
-                }
-            }
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "SELECT COUNT(*) FROM tenants WHERE id = ?")) {
-                ps.setString(1, tenant.getId());
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (!rs.next() || rs.getLong(1) == 0) {
-                        throw new IllegalStateException(
-                                "Cannot activate tenant '" + tenant.getId()
-                                        + "': tenant row not found "
-                                        + "in target database");
-                    }
-                }
-            }
-        } catch (SQLException e) {
-            throw new IllegalStateException(
-                    "Cannot activate tenant '" + tenant.getId()
-                            + "': target database unreachable ("
-                            + e.getMessage() + ")", e);
-        }
+        log.info("Tenant '{}' activated after migration verification", tenantId);
     }
 
     /**
