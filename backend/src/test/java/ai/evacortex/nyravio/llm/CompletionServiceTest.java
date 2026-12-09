@@ -22,6 +22,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
@@ -205,6 +206,8 @@ class CompletionServiceTest {
         return new ChatCompletionRequest(
                 "gpt-4o",
                 List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
-                true, null, null, null, null, null, null, null, null);
+                true, null, null, null, null, null, null,
+                new RequestMetadata("test-user", null, "corr"),
+                null);
     }
 }

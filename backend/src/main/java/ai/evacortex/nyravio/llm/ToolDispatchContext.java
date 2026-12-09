@@ -66,6 +66,10 @@ public record ToolDispatchContext(
             throw new IllegalArgumentException(
                     "Tenant identity is required for tool dispatch");
         }
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "User identity is required for tool dispatch");
+        }
     }
 
     public ToolDispatchContext withToolInvocationCounters(

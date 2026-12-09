@@ -180,6 +180,38 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
+    void beforeModelDispatchNoOpWithoutMemoryTools() {
+        ChatCompletionRequest request = requestWith(
+                List.of(new ToolDefinition("search_knowledge", "desc", "{}")));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void beforeModelDispatchStripsWhenModuleDisabled() {
+        when(configResolver.resolve()).thenReturn(disabledConfig());
+
+        ChatCompletionRequest request = requestWithMemoryTools();
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+    }
+
+    @Test
+    void beforeModelDispatchPassesThroughWhenEnabled() {
+        ChatCompletionRequest request = requestWithMemoryTools();
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
     void hasMemoryToolsDetectsRemember() {
         assertThat(MemoryToolInstructionStage.hasMemoryTools(
                 List.of(new ToolDefinition("remember", "d", "{}")))).isTrue();

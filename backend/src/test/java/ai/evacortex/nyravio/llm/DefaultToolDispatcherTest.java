@@ -399,8 +399,11 @@ class DefaultToolDispatcherTest {
     void personalMcpErrorDoesNotLeakDiagnosticContent() {
         McpClient mcpClient = mock(McpClient.class);
         String qualifiedName = "personal::MyServer::search";
+        when(personalToolRegistry.fingerprint(
+                eq("test-tenant"), eq("user-1"), eq("MyServer")))
+                .thenReturn(Optional.of("fp-1"));
         when(trustService.getEffectiveTrust(
-                "test-tenant", "user-1", null, qualifiedName))
+                "test-tenant", "user-1", null, qualifiedName, "fp-1"))
                 .thenReturn(TrustLevel.ALWAYS);
         when(personalToolRegistry.resolveClient(
                 eq("test-tenant"), eq("user-1"), eq("MyServer")))
@@ -450,8 +453,11 @@ class DefaultToolDispatcherTest {
     void personalMcpResultIsBoundedBeforeModelContinuation() {
         McpClient mcpClient = mock(McpClient.class);
         String qualifiedName = "personal::MyServer::search";
+        when(personalToolRegistry.fingerprint(
+                eq("test-tenant"), eq("user-1"), eq("MyServer")))
+                .thenReturn(Optional.of("fp-1"));
         when(trustService.getEffectiveTrust(
-                "test-tenant", "user-1", null, qualifiedName))
+                "test-tenant", "user-1", null, qualifiedName, "fp-1"))
                 .thenReturn(TrustLevel.ALWAYS);
         when(personalToolRegistry.resolveClient(
                 eq("test-tenant"), eq("user-1"), eq("MyServer")))
@@ -553,7 +559,7 @@ class DefaultToolDispatcherTest {
 
         dispatcher.dispatch(call, context).join();
 
-        verify(auditService).record(any());
+        verify(auditService, org.mockito.Mockito.atLeastOnce()).record(any());
     }
 
     @Test

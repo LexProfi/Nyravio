@@ -439,12 +439,17 @@ public class CompletionService {
             ProviderRoute route,
             ChatCompletionRequest request) {
         RequestMetadata meta = request.metadata();
+        String userId = meta != null ? meta.userId() : null;
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalStateException(
+                    "User identity is required for tool dispatch");
+        }
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
         return new ToolDispatchContext(
                 route.tenantId(),
-                meta != null ? meta.userId() : null,
-                meta != null ? meta.projectId() : null,
+                userId,
+                meta.projectId(),
                 route.correlationId(),
                 chatId,
                 null,

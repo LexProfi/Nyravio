@@ -52,6 +52,19 @@ public class MemoryToolInstructionStage implements PipelineStage {
     }
 
     @Override
+    public ChatCompletionRequest beforeModelDispatch(
+            ChatCompletionRequest request, ProviderRoute route) {
+        if (!hasMemoryTools(request.tools())) {
+            return request;
+        }
+        MemoryModuleConfig config = configResolver.resolve();
+        if (!config.enabled() || !config.toolExposureEnabled()) {
+            return stripMemoryTools(request);
+        }
+        return request;
+    }
+
+    @Override
     public ChatCompletionRequest preDispatch(ChatCompletionRequest request,
                                               ProviderRoute route) {
         if (!hasMemoryTools(request.tools())) {

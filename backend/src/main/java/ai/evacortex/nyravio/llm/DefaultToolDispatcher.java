@@ -96,7 +96,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             SharedToolPolicy sharedToolPolicy) {
         this(registry, externalToolRegistry, personalToolRegistry,
                 trustService, approvalService, configService, auditService,
-                objectMapper, sharedToolPolicy, null);
+                objectMapper, sharedToolPolicy,
+                ToolExecutionLedger.noop());
     }
 
     public DefaultToolDispatcher(
@@ -117,9 +118,6 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     public CompletableFuture<ToolCallResult> dispatch(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
-        if (executionLedger == null) {
-            return dispatchInternal(call, context);
-        }
         final CompletableFuture<ToolCallResult> dispatched;
         try {
             dispatched = dispatchInternal(call, context);
@@ -453,7 +451,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         String fingerprint = personalToolRegistry.fingerprint(
                 context.tenantId(), context.userId(), personalServerName)
                 .orElse(null);
-        if (executionLedger != null && fingerprint == null) {
+        if (fingerprint == null) {
             executionLedger.recordDenied(context, call, "PERSONAL_CONNECTION_REVOKED");
             return CompletableFuture.completedFuture(new ToolCallResult.Denied(
                     call.toolCallId(), call.name(), "Personal MCP connection is no longer authorized"));
@@ -719,11 +717,6 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     private CompletableFuture<ToolCallResult> executeWithLedger(
             AccumulatedToolCall call, ToolDispatchContext context,
             Supplier<CompletableFuture<ToolCallResult>> operation) {
-        if (executionLedger == null) {
-            // Only used by existing unit-test constructors. Spring always
-            // injects the authoritative ledger on the production path.
-            return operation.get();
-        }
         final ExecutionControl.Permit permit;
         try {
             permit = context.executionControl() != null
@@ -819,6 +812,12 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     return new ToolCallResult.SideEffectAck(
                             call.toolCallId(), call.name());
                 }
+                return result;
+            }
+            // Explicit failure from the tool (not an exception or cancellation)
+            // is a known terminal state — preserve the original error.
+            if (failure == null && result != null) {
+                executionLedger.markFailed(context, call, reservation);
                 return result;
             }
             executionLedger.markUnknown(context, call, reservation);

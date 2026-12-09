@@ -45,11 +45,26 @@ class ToolDispatchContextTest {
     }
 
     @Test
+    void nullUserIdThrows() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new ToolDispatchContext(
+                        "tenant-1", null, null, null, null));
+    }
+
+    @Test
+    void blankUserIdThrows() {
+        assertThatIllegalArgumentException()
+                .isThrownBy(() -> new ToolDispatchContext(
+                        "tenant-1", "   ", null, null, null));
+    }
+
+    @Test
     void optionalFieldsCanBeNull() {
-        var ctx = new ToolDispatchContext("tenant-1", null, null, null, null);
+        var ctx = new ToolDispatchContext(
+                "tenant-1", "user-1", null, null, null);
 
         assertThat(ctx.tenantId()).isEqualTo("tenant-1");
-        assertThat(ctx.userId()).isNull();
+        assertThat(ctx.userId()).isEqualTo("user-1");
         assertThat(ctx.projectId()).isNull();
         assertThat(ctx.correlationId()).isNull();
         assertThat(ctx.conversationId()).isNull();
