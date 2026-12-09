@@ -52,7 +52,7 @@ class MemoryToolInstructionStageTest {
         route = new ProviderRoute(
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
-        when(configResolver.resolve(TENANT)).thenReturn(enabledConfig());
+        when(configResolver.resolve()).thenReturn(enabledConfig());
     }
 
     @Test
@@ -104,7 +104,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void stripsMemoryToolsWhenModuleDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+        when(configResolver.resolve()).thenReturn(disabledConfig());
 
         ChatCompletionRequest request = requestWithMemoryTools();
 
@@ -118,7 +118,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void stripsMemoryToolsWhenToolExposureDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+        when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
                 true, true, false, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", ""));
 

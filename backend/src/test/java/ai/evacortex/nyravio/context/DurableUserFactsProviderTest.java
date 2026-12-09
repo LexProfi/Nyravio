@@ -48,7 +48,7 @@ class DurableUserFactsProviderTest {
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
         configResolver = mock(MemoryModuleConfigResolver.class);
-        when(configResolver.resolve(any())).thenReturn(defaultConfig());
+        when(configResolver.resolve()).thenReturn(defaultConfig());
         provider = new DurableUserFactsProvider(memoryService, configResolver);
     }
 
@@ -72,7 +72,7 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenAutoInjectionDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(configWith(true, false));
+        when(configResolver.resolve()).thenReturn(configWith(true, false));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -83,7 +83,7 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenModuleDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(configWith(false, true));
+        when(configResolver.resolve()).thenReturn(configWith(false, true));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -285,7 +285,7 @@ class DurableUserFactsProviderTest {
     @Test
     void provideUsesConfigTopK() {
         int customTopK = 5;
-        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+        when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
                 true, true, true, 500, customTopK, 0.0, true,
                 "instruction", DEFAULT_OPENING, ""));
         when(memoryService.retrieveForContext(
@@ -300,7 +300,7 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideUsesConfigOpeningAndTrailingLines() {
-        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+        when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
                 true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", "Custom opening:", "End of facts."));
 

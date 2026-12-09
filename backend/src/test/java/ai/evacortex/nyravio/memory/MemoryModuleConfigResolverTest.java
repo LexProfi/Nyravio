@@ -15,37 +15,38 @@
 package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.admin.AdminConfigEntry;
-import ai.evacortex.nyravio.admin.AdminConfigRepository;
-import java.util.Optional;
+import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigResult;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
 
+@ExtendWith(MockitoExtension.class)
 class MemoryModuleConfigResolverTest {
 
-    private static final String TENANT = "t1";
+    @Mock private AdminConfigService adminConfigService;
 
-    private AdminConfigRepository adminConfigRepository;
     private MemoryModuleConfigResolver resolver;
+    private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
-        adminConfigRepository = mock(AdminConfigRepository.class);
-        resolver = new MemoryModuleConfigResolver(
-                adminConfigRepository, new ObjectMapper());
+        resolver = new MemoryModuleConfigResolver(adminConfigService);
     }
 
     @Test
-    void resolveReturnsDefaultsWhenNoAdminConfig() {
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.empty());
+    void resolveReturnsDefaultsWhenAbsent() {
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Absent<>());
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        MemoryModuleConfig config = resolver.resolve();
 
         assertThat(config.enabled()).isTrue();
         assertThat(config.autoInjectionEnabled()).isTrue();
@@ -61,35 +62,24 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveReturnsDefaultsForNullTenant() {
-        MemoryModuleConfig config = resolver.resolve(null);
+    void resolveOverridesFromLoadedConfig() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("memoryModuleEnabled", false);
+        node.put("autoInjectionEnabled", false);
+        node.put("toolExposureEnabled", false);
+        node.put("maxFactsPerUser", 200);
+        node.put("topKRetrieval", 5);
+        node.put("minRelevanceScore", 0.3);
+        node.put("perConversationMemoryExtractionDefault", false);
+        node.put("memoryToolInstruction", "Custom instruction");
+        node.put("userProfileOpeningLine", "User profile:");
+        node.put("userProfileTrailingLine", "End.");
 
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.topK()).isEqualTo(10);
-    }
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
 
-    @Test
-    void resolveOverridesFromAdminConfig() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("""
-                {
-                    "memoryModuleEnabled": false,
-                    "autoInjectionEnabled": false,
-                    "toolExposureEnabled": false,
-                    "maxFactsPerUser": 200,
-                    "topKRetrieval": 5,
-                    "minRelevanceScore": 0.3,
-                    "perConversationMemoryExtractionDefault": false,
-                    "memoryToolInstruction": "Custom instruction",
-                    "userProfileOpeningLine": "User profile:",
-                    "userProfileTrailingLine": "End."
-                }
-                """);
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
-
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        MemoryModuleConfig config = resolver.resolve();
 
         assertThat(config.enabled()).isFalse();
         assertThat(config.autoInjectionEnabled()).isFalse();
@@ -98,22 +88,24 @@ class MemoryModuleConfigResolverTest {
         assertThat(config.topK()).isEqualTo(5);
         assertThat(config.minRelevanceScore()).isEqualTo(0.3);
         assertThat(config.perConversationDefault()).isFalse();
-        assertThat(config.memoryToolInstruction()).isEqualTo("Custom instruction");
-        assertThat(config.userProfileOpeningLine()).isEqualTo("User profile:");
-        assertThat(config.userProfileTrailingLine()).isEqualTo("End.");
+        assertThat(config.memoryToolInstruction())
+                .isEqualTo("Custom instruction");
+        assertThat(config.userProfileOpeningLine())
+                .isEqualTo("User profile:");
+        assertThat(config.userProfileTrailingLine())
+                .isEqualTo("End.");
     }
 
     @Test
     void resolvePartialOverrideKeepsDefaults() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("""
-                {"topKRetrieval": 3}
-                """);
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("topKRetrieval", 3);
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
 
         assertThat(config.enabled()).isTrue();
         assertThat(config.topK()).isEqualTo(3);
@@ -121,14 +113,13 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveFallsBackOnMalformedJson() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("not json at all");
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
+    void resolveFailsClosedOnUnavailable() {
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Unavailable<>(
+                        "configuration store unavailable"));
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        MemoryModuleConfig config = resolver.resolve();
 
         assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
         assertThat(config.enabled()).isFalse();
@@ -137,62 +128,43 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveFallsBackOnBlankConfigValue() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("  ");
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
+    void resolveFailsClosedOnMalformedConfig() {
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Unavailable<>(
+                        "malformed stored configuration"));
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config.enabled()).isTrue();
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
     }
 
     @Test
     void resolveIgnoresNegativeMaxFactsPerUser() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("""
-                {"maxFactsPerUser": -1}
-                """);
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("maxFactsPerUser", -1);
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
 
         assertThat(config.maxFactsPerUser()).isEqualTo(500);
     }
 
     @Test
-    void resolveFallsBackOnRepositoryException() {
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenThrow(new RuntimeException("DB down"));
-
-        MemoryModuleConfig config = resolver.resolve(TENANT);
-
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
-        assertThat(config.enabled()).isFalse();
-        assertThat(config.toolExposureEnabled()).isFalse();
-        assertThat(config.maxFactsPerUser()).isZero();
-    }
-
-    @Test
     void malformedBooleanSafetyFieldFailsClosed() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("""
-                {
-                    "memoryModuleEnabled": "yes",
-                    "toolExposureEnabled": 1,
-                    "autoInjectionEnabled": "yes"
-                }
-                """);
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("memoryModuleEnabled", "yes");
+        node.put("toolExposureEnabled", 1);
+        node.put("autoInjectionEnabled", "yes");
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
 
         // Safety-critical booleans: present but non-boolean → false
         assertThat(config.enabled()).isFalse();
@@ -203,15 +175,14 @@ class MemoryModuleConfigResolverTest {
 
     @Test
     void malformedIntSafetyFieldFailsClosed() {
-        AdminConfigEntry entry = mock(AdminConfigEntry.class);
-        when(entry.getConfigValue()).thenReturn("""
-                {"maxFactsPerUser": "unlimited"}
-                """);
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.of(entry));
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("maxFactsPerUser", "unlimited");
 
-        MemoryModuleConfig config = resolver.resolve(TENANT);
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
 
         // Safety-critical int: present but non-number → 0
         assertThat(config.maxFactsPerUser()).isZero();

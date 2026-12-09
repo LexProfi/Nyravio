@@ -1048,8 +1048,8 @@ class AdminConfigServiceTest {
 
         ConfigResult<JsonNode> result = configService.readSafe("safe.test");
         assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
-        assertThat(((ConfigResult.Loaded<JsonNode>) result).value().get("flag").asBoolean())
-                .isTrue();
+        assertThat(((ConfigResult.Loaded<JsonNode>) result).value()
+                .get("flag").asBoolean()).isTrue();
     }
 
     @Test
@@ -1060,12 +1060,55 @@ class AdminConfigServiceTest {
 
     @Test
     void readSafeReturnsUnavailableOnInfrastructureFailure() {
-        // Clearing tenant context forces TenantContext.require() to throw,
-        // which readSafe catches and wraps as Unavailable.
         TenantContext.clear();
         ConfigResult<JsonNode> result = configService.readSafe("any.key");
         assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
-        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason()).isNotBlank();
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isNotBlank();
+    }
+
+    @Test
+    void readSafeReturnsUnavailableForMalformedStoredJson() {
+        // Insert malformed JSON directly via repository
+        AdminConfigEntry entry = new AdminConfigEntry(
+                "test-tenant", "malformed.key");
+        entry.setConfigValue("not valid json {{{");
+        entry.setUpdatedBy("test");
+        configRepository.save(entry);
+
+        ConfigResult<JsonNode> result =
+                configService.readSafe("malformed.key");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isEqualTo("malformed stored configuration");
+    }
+
+    @Test
+    void readThrowsOnUnavailableInsteadOfReturningEmpty() {
+        TenantContext.clear();
+        assertThatThrownBy(() -> configService.read("any.key"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+    }
+
+    @Test
+    void readWithDefaultsThrowsOnUnavailable() {
+        defaultsRegistry.register("defaults.throw",
+                () -> objectMapper.createObjectNode().put("x", 1));
+        TenantContext.clear();
+        assertThatThrownBy(() -> configService.readWithDefaults("defaults.throw"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+    }
+
+    @Test
+    void readLayeredThrowsWhenLayerUnavailable() {
+        TenantContext.clear();
+        assertThatThrownBy(
+                () -> configService.readLayered("llm.params", "gpt-4o"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
     }
 
     @Test
@@ -1088,9 +1131,9 @@ class AdminConfigServiceTest {
         assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
 
         JsonNode merged = ((ConfigResult.Loaded<JsonNode>) result).value();
-        assertThat(merged.get("alpha").asInt()).isEqualTo(1);   // from defaults
-        assertThat(merged.get("beta").asInt()).isEqualTo(99);    // stored overrides
-        assertThat(merged.get("gamma").asInt()).isEqualTo(3);    // from stored
+        assertThat(merged.get("alpha").asInt()).isEqualTo(1);
+        assertThat(merged.get("beta").asInt()).isEqualTo(99);
+        assertThat(merged.get("gamma").asInt()).isEqualTo(3);
     }
 
     @Test
@@ -1105,8 +1148,8 @@ class AdminConfigServiceTest {
         ConfigResult<JsonNode> result =
                 configService.readWithDefaultsSafe("defaults.absent");
         assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
-        assertThat(((ConfigResult.Loaded<JsonNode>) result).value().get("x").asInt())
-                .isEqualTo(42);
+        assertThat(((ConfigResult.Loaded<JsonNode>) result).value()
+                .get("x").asInt()).isEqualTo(42);
     }
 
     @Test
@@ -1118,14 +1161,26 @@ class AdminConfigServiceTest {
                     return d;
                 });
 
-        // Force infrastructure failure via missing tenant context
         TenantContext.clear();
 
         ConfigResult<JsonNode> result =
                 configService.readWithDefaultsSafe("defaults.unavailable");
 
-        // Unavailable must NOT be silently converted to Absent/Loaded
         assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+    }
+
+    // ---- diagnostics ----
+
+    @Test
+    void unavailableReasonDoesNotContainRawExceptionMessage() {
+        TenantContext.clear();
+        ConfigResult<JsonNode> result = configService.readSafe("any.key");
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        String reason = ((ConfigResult.Unavailable<JsonNode>) result).reason();
+        // Reason should be a sanitized classification, not raw exception text
+        assertThat(reason).doesNotContain("Exception")
+                .doesNotContain("at ")
+                .doesNotContain("java.");
     }
 
     private ObjectNode keepSentinel() {

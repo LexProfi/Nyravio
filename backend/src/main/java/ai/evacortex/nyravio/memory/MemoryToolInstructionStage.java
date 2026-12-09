@@ -58,7 +58,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
-        MemoryModuleConfig config = configResolver.resolve(route.tenantId());
+        MemoryModuleConfig config = configResolver.resolve();
 
         if (!config.enabled() || !config.toolExposureEnabled()) {
             return stripMemoryTools(request);
