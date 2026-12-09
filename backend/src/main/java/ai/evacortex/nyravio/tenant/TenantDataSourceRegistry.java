@@ -34,32 +34,29 @@ import org.slf4j.LoggerFactory;
 /**
  * Manages per-tenant {@link HikariDataSource} pools in multi-tenant mode.
  *
- * <p>Every active tenant must have a dedicated database ({@code db_url} column).
- * There is no colocation fallback — a tenant without a configured database URL
- * cannot be resolved and is rejected at routing time.
+ * <p>Admission (tenant status check) and pool management are separate concerns:
+ * <ul>
+ *   <li><b>Admission cache</b> — TTL-cached control-plane status check.
+ *       Runs before pool access; non-ACTIVE tenants are rejected without
+ *       touching the pool. Cross-instance status changes (suspension,
+ *       archival) are detected when the TTL expires.</li>
+ *   <li><b>Pool cache</b> — physical HikariCP DataSource instances, created
+ *       lazily and evicted on status change or shutdown.</li>
+ * </ul>
  *
- * <p>Tenant connection metadata is read from the control-plane database via
- * plain JDBC to avoid a circular dependency on the routing DataSource.
- * DataSource instances are created lazily on first access and cached.
- *
- * <p><b>Thread safety:</b> per-tenant locks serialize pool creation and eviction
- * to prevent races where a concurrent evict closes a pool that was just created
- * by another thread.
- *
- * <p><b>Status revalidation:</b> cached pools are periodically revalidated
- * against the control-plane to detect status changes (suspension, archival)
- * made by other application instances. The interval is configurable via
- * {@link TenantProperties.PoolConfig#revalidationIntervalMs} (default 30 s).
- * This bounds control-plane load to at most
+ * <p>The revalidation interval bounds control-plane load to at most
  * {@code activeTenants / revalidationInterval} queries, not one per SQL call.
+ *
+ * <p><b>Thread safety:</b> per-tenant locks serialize pool creation and
+ * eviction to prevent races where a concurrent evict closes a pool that
+ * was just created by another thread.
  */
 public class TenantDataSourceRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(TenantDataSourceRegistry.class);
 
     private static final String LOAD_SQL =
-            "SELECT db_url, db_username, db_password_ref, status "
-                    + "FROM tenants WHERE id = ?";
+            "SELECT db_url, db_username, db_password_ref FROM tenants WHERE id = ?";
 
     private static final String STATUS_SQL =
             "SELECT status FROM tenants WHERE id = ?";
@@ -67,6 +64,8 @@ public class TenantDataSourceRegistry {
     private static final String URL_UNIQUENESS_SQL =
             "SELECT id FROM tenants WHERE db_url = ? AND id <> ? AND status = 'ACTIVE'";
 
+    private final ConcurrentHashMap<String, AdmissionEntry> admissions =
+            new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, CachedPool> pools = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, ReentrantLock> tenantLocks = new ConcurrentHashMap<>();
     private final DataSource controlPlaneDataSource;
@@ -82,93 +81,56 @@ public class TenantDataSourceRegistry {
     }
 
     /**
-     * Returns the DataSource for the given tenant. Fails if the tenant does
-     * not exist, is not active, has no dedicated database, its database URL
-     * is shared with another tenant, or its database is unreachable.
+     * Returns the DataSource for the given tenant. First verifies admission
+     * (TTL-cached status check), then returns or creates the physical pool.
      *
-     * <p>On cache hit the pool is returned immediately unless it is closed
-     * or the revalidation TTL has expired. An expired TTL triggers a
-     * lightweight status check against the control-plane; a non-ACTIVE
-     * result evicts the pool and fails the request.
+     * <p>Fails if the tenant does not exist, is not active, has no dedicated
+     * database, its database URL is shared with another tenant, or its
+     * database is unreachable.
      */
     public DataSource resolve(String tenantId) {
-        CachedPool cached = pools.get(tenantId);
-        if (cached != null) {
-            if (cached.isClosed()) {
-                pools.remove(tenantId, cached);
-            } else if (needsRevalidation(cached)) {
-                revalidateOrEvict(tenantId, cached);
-                cached = pools.get(tenantId);
-                if (cached != null) {
-                    return cached.dataSource();
-                }
-                // Evicted — fall through to rebuild
-            } else {
-                return cached.dataSource();
-            }
-        }
-
-        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
-        lock.lock();
-        try {
-            // Double-check under lock — another thread may have created it
-            cached = pools.get(tenantId);
-            if (cached != null) {
-                if (cached.isClosed()) {
-                    pools.remove(tenantId, cached);
-                } else {
-                    return cached.dataSource();
-                }
-            }
-
-            DataSource created = buildPool(tenantId);
-            pools.put(tenantId, new CachedPool(created, Instant.now()));
-            return created;
-        } finally {
-            lock.unlock();
-        }
+        checkAdmission(tenantId);
+        return getOrCreatePool(tenantId);
     }
 
     /**
      * Removes and closes the pool for a tenant (e.g. on suspend or deprovision).
-     * Serialized with {@link #resolve} via per-tenant lock to prevent a
-     * concurrent resolve from inserting a new pool after eviction.
+     * Also invalidates the admission cache so the next resolve re-checks
+     * the control-plane.
      */
     public void evict(String tenantId) {
-        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
-        lock.lock();
-        try {
-            CachedPool removed = pools.remove(tenantId);
-            if (removed != null) {
-                closeQuietly(removed.dataSource());
-            }
-        } finally {
-            lock.unlock();
-            tenantLocks.remove(tenantId);
-        }
+        admissions.remove(tenantId);
+        evictPool(tenantId);
     }
 
-    private boolean needsRevalidation(CachedPool cached) {
-        long ageMs = Duration.between(cached.validatedAt(), Instant.now()).toMillis();
-        return ageMs > properties.pool().revalidationIntervalMs();
-    }
+    // ── Admission ────────────────────────────────────────────────────────
 
     /**
-     * Checks the tenant's authoritative status in the control-plane. If still
-     * ACTIVE, refreshes the validation timestamp. Otherwise evicts the pool
-     * and throws so the caller gets a clear error.
+     * TTL-cached status check against the control-plane. Non-ACTIVE tenants
+     * are rejected and their pool evicted. Control-plane unreachable
+     * triggers fail-closed: request rejected, pool retained for retry.
      */
-    private void revalidateOrEvict(String tenantId, CachedPool cached) {
-        String status = loadTenantStatus(tenantId);
-        if ("ACTIVE".equals(status)) {
-            pools.replace(tenantId, cached,
-                    new CachedPool(cached.dataSource(), Instant.now()));
-        } else {
-            log.info("Evicting pool for tenant '{}' — status changed to '{}'",
-                    tenantId, status);
-            evict(tenantId);
+    private void checkAdmission(String tenantId) {
+        AdmissionEntry entry = admissions.get(tenantId);
+        if (entry != null && !entry.isExpired(
+                properties.pool().revalidationIntervalMs())) {
+            if (entry.isAdmitted()) {
+                return;
+            }
             throw new TenantResolutionException(
-                    "Tenant '" + tenantId + "' is not active (status: " + status + ")");
+                    "Tenant '" + tenantId + "' is not active "
+                            + "(status: " + entry.status() + ")");
+        }
+
+        // TTL expired or no entry — recheck from control-plane.
+        // loadTenantStatus throws on CP unreachable — fail-closed, pool retained.
+        String status = loadTenantStatus(tenantId);
+        admissions.put(tenantId, new AdmissionEntry(status, Instant.now()));
+        if (!"ACTIVE".equals(status)) {
+            evictPool(tenantId);
+            throw new TenantResolutionException(
+                    "Tenant '" + tenantId + "' is not active "
+                            + "(status: " + status + ")");
         }
     }
 
@@ -190,12 +152,61 @@ public class TenantDataSourceRegistry {
         }
     }
 
+    // ── Pool management ──────────────────────────────────────────────────
+
+    private DataSource getOrCreatePool(String tenantId) {
+        CachedPool cached = pools.get(tenantId);
+        if (cached != null) {
+            if (cached.isClosed()) {
+                pools.remove(tenantId, cached);
+            } else {
+                return cached.dataSource();
+            }
+        }
+
+        ReentrantLock lock = tenantLocks.computeIfAbsent(
+                tenantId, k -> new ReentrantLock());
+        lock.lock();
+        try {
+            cached = pools.get(tenantId);
+            if (cached != null) {
+                if (cached.isClosed()) {
+                    pools.remove(tenantId, cached);
+                } else {
+                    return cached.dataSource();
+                }
+            }
+
+            DataSource created = buildPool(tenantId);
+            pools.put(tenantId, new CachedPool(created));
+            return created;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void evictPool(String tenantId) {
+        ReentrantLock lock = tenantLocks.computeIfAbsent(
+                tenantId, k -> new ReentrantLock());
+        lock.lock();
+        try {
+            CachedPool removed = pools.remove(tenantId);
+            if (removed != null) {
+                closeQuietly(removed.dataSource());
+            }
+        } finally {
+            lock.unlock();
+            tenantLocks.remove(tenantId);
+        }
+    }
+
     private DataSource buildPool(String tenantId) {
         TenantDbConfig cfg = loadConfig(tenantId);
         if (cfg.dbUrl() == null || cfg.dbUrl().isBlank()) {
             throw new TenantResolutionException(
-                    "Tenant '" + tenantId + "' has no dedicated database URL configured. "
-                            + "Every active tenant requires a dedicated database in multi-tenant mode.");
+                    "Tenant '" + tenantId + "' has no dedicated database URL "
+                            + "configured. Every active tenant requires a dedicated "
+                            + "database in multi-tenant mode.");
         }
         validateUrlUniqueness(tenantId, cfg.dbUrl());
         return buildHikariDataSource(tenantId, cfg);
@@ -208,12 +219,8 @@ public class TenantDataSourceRegistry {
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
                     throw new TenantResolutionException(
-                            "Tenant not found in control-plane registry: " + tenantId);
-                }
-                String status = rs.getString("status");
-                if (!"ACTIVE".equals(status)) {
-                    throw new TenantResolutionException(
-                            "Tenant '" + tenantId + "' is not active (status: " + status + ")");
+                            "Tenant not found in control-plane registry: "
+                                    + tenantId);
                 }
                 return new TenantDbConfig(
                         rs.getString("db_url"),
@@ -222,15 +229,11 @@ public class TenantDataSourceRegistry {
             }
         } catch (SQLException e) {
             throw new TenantResolutionException(
-                    "Failed to load tenant database configuration: " + e.getMessage());
+                    "Failed to load tenant database configuration: "
+                            + e.getMessage());
         }
     }
 
-    /**
-     * Verifies that no other active tenant uses the same database URL.
-     * Database-per-tenant isolation requires a one-to-one mapping between
-     * tenants and databases.
-     */
     private void validateUrlUniqueness(String tenantId, String dbUrl) {
         try (Connection conn = controlPlaneDataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(URL_UNIQUENESS_SQL)) {
@@ -240,14 +243,16 @@ public class TenantDataSourceRegistry {
                 if (rs.next()) {
                     String other = rs.getString("id");
                     throw new TenantResolutionException(
-                            "Database URL for tenant '" + tenantId + "' is already used by "
-                                    + "active tenant '" + other + "'. "
-                                    + "Each tenant must have a unique dedicated database.");
+                            "Database URL for tenant '" + tenantId
+                                    + "' is already used by active tenant '"
+                                    + other + "'. Each tenant must have a "
+                                    + "unique dedicated database.");
                 }
             }
         } catch (SQLException e) {
             throw new TenantResolutionException(
-                    "Failed to validate database URL uniqueness: " + e.getMessage());
+                    "Failed to validate database URL uniqueness: "
+                            + e.getMessage());
         }
     }
 
@@ -278,6 +283,7 @@ public class TenantDataSourceRegistry {
         log.info("Shutting down {} tenant connection pool(s)", pools.size());
         pools.values().forEach(cp -> closeQuietly(cp.dataSource()));
         pools.clear();
+        admissions.clear();
         tenantLocks.clear();
     }
 
@@ -292,11 +298,26 @@ public class TenantDataSourceRegistry {
         }
     }
 
-    private record TenantDbConfig(String dbUrl, String dbUsername, String dbPasswordRef) {}
+    // ── Records ──────────────────────────────────────────────────────────
 
-    record CachedPool(DataSource dataSource, Instant validatedAt) {
+    private record TenantDbConfig(String dbUrl, String dbUsername,
+                                  String dbPasswordRef) {}
+
+    record CachedPool(DataSource dataSource) {
         boolean isClosed() {
-            return dataSource() instanceof HikariDataSource hikari && hikari.isClosed();
+            return dataSource() instanceof HikariDataSource hikari
+                    && hikari.isClosed();
+        }
+    }
+
+    record AdmissionEntry(String status, Instant checkedAt) {
+        boolean isExpired(long intervalMs) {
+            return Duration.between(checkedAt, Instant.now()).toMillis()
+                    > intervalMs;
+        }
+
+        boolean isAdmitted() {
+            return "ACTIVE".equals(status);
         }
     }
 }

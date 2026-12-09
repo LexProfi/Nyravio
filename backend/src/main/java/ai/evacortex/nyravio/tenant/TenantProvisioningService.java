@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.secret.SecretResolutionService;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -150,21 +151,14 @@ public class TenantProvisioningService {
     }
 
     /**
-     * Activates a tenant after data migration. Requires the migration to
-     * have been verified — prevents activation of tenants with incomplete
-     * or inconsistent data.
-     *
-     * @param tenantId          the tenant to activate
-     * @param migrationVerified true only if {@link TenantDataMigrationService}
-     *                          returned a verified {@code MigrationResult}
+     * Activates a tenant after data migration by independently verifying
+     * the target database state. Connects to the tenant's dedicated DB
+     * and checks that Flyway migrations completed successfully and the
+     * tenant's own row exists. Prevents activation of tenants with
+     * incomplete or inconsistent databases.
      */
     @Transactional("controlPlaneTransactionManager")
-    public void activate(String tenantId, boolean migrationVerified) {
-        if (!migrationVerified) {
-            throw new IllegalStateException(
-                    "Cannot activate tenant '" + tenantId + "': "
-                            + "data migration not verified");
-        }
+    public void activate(String tenantId) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new IllegalArgumentException(
                         "Tenant not found: " + tenantId));
@@ -174,9 +168,56 @@ public class TenantProvisioningService {
                     "Cannot activate tenant '" + tenantId + "' from status "
                             + tenant.getStatus());
         }
+        verifyTenantDatabase(tenant);
         tenant.setStatus(TenantStatus.ACTIVE);
         tenantRepository.save(tenant);
-        log.info("Tenant '{}' activated after verified migration", tenantId);
+        log.info("Tenant '{}' activated after database verification", tenantId);
+    }
+
+    /**
+     * Connects to the tenant's target database and verifies:
+     * <ol>
+     *   <li>At least one successful Flyway migration in
+     *       {@code flyway_schema_history}</li>
+     *   <li>The tenant's own row exists in the {@code tenants} table</li>
+     * </ol>
+     */
+    private void verifyTenantDatabase(Tenant tenant) {
+        String password = (tenant.getDbPasswordRef() != null
+                && !tenant.getDbPasswordRef().isBlank())
+                ? secretService.resolve(tenant.getDbPasswordRef()) : null;
+        try (Connection conn = DriverManager.getConnection(
+                tenant.getDbUrl(), tenant.getDbUsername(), password)) {
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT COUNT(*) FROM flyway_schema_history "
+                            + "WHERE success = true")) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next() || rs.getLong(1) == 0) {
+                        throw new IllegalStateException(
+                                "Cannot activate tenant '" + tenant.getId()
+                                        + "': no successful Flyway migrations "
+                                        + "in target database");
+                    }
+                }
+            }
+            try (PreparedStatement ps = conn.prepareStatement(
+                    "SELECT COUNT(*) FROM tenants WHERE id = ?")) {
+                ps.setString(1, tenant.getId());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next() || rs.getLong(1) == 0) {
+                        throw new IllegalStateException(
+                                "Cannot activate tenant '" + tenant.getId()
+                                        + "': tenant row not found "
+                                        + "in target database");
+                    }
+                }
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(
+                    "Cannot activate tenant '" + tenant.getId()
+                            + "': target database unreachable ("
+                            + e.getMessage() + ")", e);
+        }
     }
 
     /**

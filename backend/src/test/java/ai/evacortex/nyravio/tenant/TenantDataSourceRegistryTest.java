@@ -31,13 +31,17 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies fail-closed admission behavior when the control-plane
- * database is unreachable during pool revalidation.
+ * Verifies admission and pool lifecycle:
+ * <ul>
+ *   <li>Fail-closed admission when control-plane is unreachable</li>
+ *   <li>Cross-instance suspension detection via admission TTL expiry</li>
+ *   <li>Admission invalidation on eviction</li>
+ * </ul>
  */
 class TenantDataSourceRegistryTest {
 
     @Test
-    void revalidationFailsClosedOnControlPlaneError() throws Exception {
+    void admissionFailsClosedOnControlPlaneError() throws Exception {
         DataSource controlPlane = mock(DataSource.class);
         Connection conn = mock(Connection.class);
         when(controlPlane.getConnection()).thenReturn(conn);
@@ -51,13 +55,15 @@ class TenantDataSourceRegistryTest {
         TenantDataSourceRegistry registry =
                 new TenantDataSourceRegistry(controlPlane, props, secrets);
 
-        // Inject a stale pool entry (validated 60s ago, past 5s interval)
+        // Inject an expired admission entry and a pool
         DataSource tenantDs = mock(DataSource.class);
-        injectCachedPool(registry, "test-tenant",
-                new TenantDataSourceRegistry.CachedPool(
-                        tenantDs, Instant.now().minusSeconds(60)));
+        injectPool(registry, "test-tenant",
+                new TenantDataSourceRegistry.CachedPool(tenantDs));
+        injectAdmission(registry, "test-tenant",
+                new TenantDataSourceRegistry.AdmissionEntry(
+                        "ACTIVE", Instant.now().minusSeconds(60)));
 
-        // Resolve must fail — control-plane unreachable
+        // Resolve must fail — control-plane unreachable during re-admission
         assertThatThrownBy(() -> registry.resolve("test-tenant"))
                 .isInstanceOf(TenantResolutionException.class)
                 .hasMessageContaining("control-plane unreachable");
@@ -67,7 +73,7 @@ class TenantDataSourceRegistryTest {
     }
 
     @Test
-    void revalidationEvictsNonActiveTenant() throws Exception {
+    void crossInstanceSuspensionDetectedOnAdmissionExpiry() throws Exception {
         DataSource controlPlane = mock(DataSource.class);
         Connection conn = mock(Connection.class);
         var ps = mock(java.sql.PreparedStatement.class);
@@ -86,27 +92,64 @@ class TenantDataSourceRegistryTest {
                 new TenantDataSourceRegistry(controlPlane, props, secrets);
 
         DataSource tenantDs = mock(DataSource.class);
-        injectCachedPool(registry, "suspended-tenant",
-                new TenantDataSourceRegistry.CachedPool(
-                        tenantDs, Instant.now().minusSeconds(60)));
+        injectPool(registry, "suspended-tenant",
+                new TenantDataSourceRegistry.CachedPool(tenantDs));
+        // Expired admission — forces re-check from control-plane
+        injectAdmission(registry, "suspended-tenant",
+                new TenantDataSourceRegistry.AdmissionEntry(
+                        "ACTIVE", Instant.now().minusSeconds(60)));
 
-        // Resolve must fail — tenant suspended
+        // Resolve must fail — tenant suspended on another instance
         assertThatThrownBy(() -> registry.resolve("suspended-tenant"))
                 .isInstanceOf(TenantResolutionException.class)
                 .hasMessageContaining("not active");
 
-        // Pool must be evicted
-        assertThat(getPoolsMap(registry).containsKey("suspended-tenant")).isFalse();
+        // Pool must be evicted — tenant is no longer active
+        assertThat(getPoolsMap(registry).containsKey("suspended-tenant"))
+                .isFalse();
+        // Admission cache must reflect the new status
+        assertThat(getAdmissionsMap(registry).get("suspended-tenant").status())
+                .isEqualTo("SUSPENDED");
+    }
+
+    @Test
+    void evictInvalidatesAdmissionCache() throws Exception {
+        DataSource controlPlane = mock(DataSource.class);
+        TenantProperties props = new TenantProperties(false, "default",
+                new TenantProperties.PoolConfig(5, 1, 10_000, 600_000, 5_000));
+        SecretResolutionService secrets = mock(SecretResolutionService.class);
+
+        TenantDataSourceRegistry registry =
+                new TenantDataSourceRegistry(controlPlane, props, secrets);
+
+        DataSource tenantDs = mock(DataSource.class);
+        injectPool(registry, "evict-test",
+                new TenantDataSourceRegistry.CachedPool(tenantDs));
+        injectAdmission(registry, "evict-test",
+                new TenantDataSourceRegistry.AdmissionEntry(
+                        "ACTIVE", Instant.now()));
+
+        registry.evict("evict-test");
+
+        assertThat(getPoolsMap(registry).containsKey("evict-test")).isFalse();
+        assertThat(getAdmissionsMap(registry).containsKey("evict-test"))
+                .isFalse();
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────
 
-    @SuppressWarnings("unchecked")
-    private static void injectCachedPool(TenantDataSourceRegistry registry,
-                                          String tenantId,
-                                          TenantDataSourceRegistry.CachedPool pool)
+    private static void injectPool(TenantDataSourceRegistry registry,
+                                    String tenantId,
+                                    TenantDataSourceRegistry.CachedPool pool)
             throws Exception {
         getPoolsMap(registry).put(tenantId, pool);
+    }
+
+    private static void injectAdmission(TenantDataSourceRegistry registry,
+                                         String tenantId,
+                                         TenantDataSourceRegistry.AdmissionEntry entry)
+            throws Exception {
+        getAdmissionsMap(registry).put(tenantId, entry);
     }
 
     @SuppressWarnings("unchecked")
@@ -115,6 +158,15 @@ class TenantDataSourceRegistryTest {
         Field field = TenantDataSourceRegistry.class.getDeclaredField("pools");
         field.setAccessible(true);
         return (ConcurrentHashMap<String, TenantDataSourceRegistry.CachedPool>)
+                field.get(registry);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static ConcurrentHashMap<String, TenantDataSourceRegistry.AdmissionEntry>
+    getAdmissionsMap(TenantDataSourceRegistry registry) throws Exception {
+        Field field = TenantDataSourceRegistry.class.getDeclaredField("admissions");
+        field.setAccessible(true);
+        return (ConcurrentHashMap<String, TenantDataSourceRegistry.AdmissionEntry>)
                 field.get(registry);
     }
 }
