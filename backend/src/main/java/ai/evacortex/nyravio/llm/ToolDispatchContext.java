@@ -91,4 +91,10 @@ public record ToolDispatchContext(
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, id);
     }
+
+    public ToolDispatchContext withAllowedToolNames(java.util.Set<String> names) {
+        return new ToolDispatchContext(tenantId, userId, projectId,
+                correlationId, conversationId, toolInvocationCounters,
+                names, executionControl, executionId);
+    }
 }

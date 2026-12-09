@@ -211,7 +211,12 @@ public class ToolLoopOrchestrator {
         List<AccumulatedToolCall> calls =
                 accumulator.getAccumulatedCalls();
 
-        AtomicInteger cumulative = context.toolInvocationCounters()
+        java.util.Set<String> validatedTools = accumulator.validatedToolNames();
+        ToolDispatchContext iterationContext = validatedTools != null
+                ? context.withAllowedToolNames(validatedTools)
+                : context;
+
+        AtomicInteger cumulative = iterationContext.toolInvocationCounters()
                 .computeIfAbsent(TOTAL_CALLS_KEY, ignored -> new AtomicInteger());
         while (true) {
             int used = cumulative.get();
@@ -228,7 +233,7 @@ public class ToolLoopOrchestrator {
         log.info("Tool loop iteration {} — dispatching {} "
                 + "tool call(s) (correlationId={})",
                 iteration, calls.size(),
-                context.correlationId());
+                iterationContext.correlationId());
 
         Flux<StreamEvent> statusEvents = Flux.fromIterable(calls)
                 .map(call -> new StreamEvent.StatusEvent(
@@ -237,7 +242,7 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchInitialCalls(calls, context, perCallTimeout, deadline)
+                dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
@@ -245,7 +250,7 @@ public class ToolLoopOrchestrator {
                     Flux<StreamEvent> resolveAndContinue =
                             resolveApprovalsAsync(
                                     initialResults, perCallTimeout,
-                                    context.executionControl(), deadline)
+                                    iterationContext.executionControl(), deadline)
                             .flatMapMany(results -> {
                                 Flux<StreamEvent> resultEvents =
                                         emitToolResults(results);

@@ -186,4 +186,158 @@ class DefaultToolDispatcherLedgerTest {
         verify(ledger).recordOutcome(context, call,
                 ToolExecutionLedger.State.UNKNOWN, "OUTCOME_UNDETERMINED");
     }
+
+    @Test
+    void duplicateReservationBeforeApprovalBlocksEntireDispatch() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var call = new AccumulatedToolCall(0, "dup-call", "server::write", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-dup", "conversation",
+                null, Set.of(call.name()), null);
+        when(ledger.reserve(context, call)).thenReturn(
+                new ToolExecutionLedger.Reservation(
+                        "existing-id", false,
+                        ToolExecutionLedger.State.STARTED));
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("already recorded");
+        verify(ledger, never()).markStarted(any(), any(), any());
+        verify(ledger, never()).markDeniedBeforeDispatch(any(), any(), any());
+    }
+
+    @Test
+    void ledgerUnavailableBlocksDispatchWithoutApprovalOrHandler() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var call = new AccumulatedToolCall(0, "fail-call", "server::write", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-fail", "conversation",
+                null, Set.of(call.name()), null);
+        when(ledger.reserve(context, call))
+                .thenThrow(new RuntimeException("database unavailable"));
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .contains("not safely authorized");
+        verify(ledger, never()).markStarted(any(), any(), any());
+    }
+
+    @Test
+    void authorizationDenialPersistsDeniedNotFailed() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var call = new AccumulatedToolCall(0, "denied-call", "server::write", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-denied", "conversation",
+                null, Set.of("other_tool"), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-denied", true, ToolExecutionLedger.State.RESERVED);
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markDeniedBeforeDispatch(context, call, reservation))
+                .thenReturn(true);
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Denied.class);
+        assertThat(((ToolCallResult.Denied) result).reason())
+                .contains("not authorized");
+        verify(ledger).markDeniedBeforeDispatch(context, call, reservation);
+        verify(ledger, never()).markFailed(any(), any(), any());
+        verify(ledger, never()).markFailedBeforeDispatch(any(), any(), any());
+    }
+
+    @Test
+    void cancellationBeforeExecutionPersistsCancelledState() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var control = new ExecutionControl(
+                Instant.now().minusSeconds(10), 2, 4096, 4);
+        var call = new AccumulatedToolCall(0, "cancel-call", "server::write", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-cancel", "conversation",
+                null, Set.of(call.name()), control);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-cancel", true, ToolExecutionLedger.State.RESERVED);
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Denied.class);
+        verify(ledger).markCancelledBeforeDispatch(context, call, reservation);
+        verify(ledger, never()).markFailed(any(), any(), any());
+        verify(ledger, never()).markDeniedBeforeDispatch(any(), any(), any());
+    }
+
+    @Test
+    void toolRemovedByFinalValidationIsDenied() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var call = new AccumulatedToolCall(0, "removed-call", "remember", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-removed", "conversation",
+                null, Set.of("search_knowledge"), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-removed", true, ToolExecutionLedger.State.RESERVED);
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markDeniedBeforeDispatch(context, call, reservation))
+                .thenReturn(true);
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Denied.class);
+        assertThat(((ToolCallResult.Denied) result).reason())
+                .contains("not authorized");
+        verify(ledger).markDeniedBeforeDispatch(context, call, reservation);
+    }
 }

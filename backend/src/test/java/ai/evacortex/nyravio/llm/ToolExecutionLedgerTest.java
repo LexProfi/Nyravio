@@ -115,4 +115,48 @@ class ToolExecutionLedgerTest {
         assertThat(ledger.currentState(reservation.id()))
                 .isEqualTo(ToolExecutionLedger.State.CANCELLED);
     }
+
+    @Test
+    void deniedBeforeDispatchPersistsDeniedState() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call =
+                new AccumulatedToolCall(0, "denied-pre", "server::mutate", "{}");
+        var reservation = ledger.reserve(context, call);
+        assertThat(ledger.markDeniedBeforeDispatch(context, call, reservation))
+                .isTrue();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.DENIED);
+        assertThat(ledger.markStarted(context, call, reservation)).isFalse();
+    }
+
+    @Test
+    void deniedAfterStartPersistsDeniedState() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call =
+                new AccumulatedToolCall(0, "denied-post", "server::mutate", "{}");
+        var reservation = ledger.reserve(context, call);
+        assertThat(ledger.markStarted(context, call, reservation)).isTrue();
+        assertThat(ledger.markDenied(context, call, reservation)).isTrue();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.DENIED);
+    }
+
+    @Test
+    void failedBeforeDispatchPersistsFailedState() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call =
+                new AccumulatedToolCall(0, "failed-pre", "server::query", "{}");
+        var reservation = ledger.reserve(context, call);
+        assertThat(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .isTrue();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.FAILED);
+        assertThat(ledger.markStarted(context, call, reservation)).isFalse();
+    }
 }

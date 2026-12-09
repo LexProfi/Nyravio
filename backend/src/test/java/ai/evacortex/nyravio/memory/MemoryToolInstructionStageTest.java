@@ -212,6 +212,38 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
+    void beforeModelDispatchStripsWhenConversationPolicyDisabled() {
+        String chatId = "thread-policy-change";
+        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
+        thread.setMemoryExtractionEnabled(false);
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
+                .thenReturn(Optional.of(thread));
+
+        ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+    }
+
+    @Test
+    void beforeModelDispatchFailsClosedOnThreadLookupError() {
+        String chatId = "thread-fail";
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
+                .thenThrow(new RuntimeException("DB timeout"));
+
+        ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+    }
+
+    @Test
     void hasMemoryToolsDetectsRemember() {
         assertThat(MemoryToolInstructionStage.hasMemoryTools(
                 List.of(new ToolDefinition("remember", "d", "{}")))).isTrue();

@@ -61,6 +61,9 @@ public class MemoryToolInstructionStage implements PipelineStage {
         if (!config.enabled() || !config.toolExposureEnabled()) {
             return stripMemoryTools(request);
         }
+        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
+            return stripMemoryTools(request);
+        }
         return request;
     }
 

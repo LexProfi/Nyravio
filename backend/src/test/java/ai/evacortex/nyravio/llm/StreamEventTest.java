@@ -100,6 +100,7 @@ class StreamEventTest {
                 case StreamEvent.IterationComplete e -> "iteration_complete";
                 case StreamEvent.MemoryEvent e -> "memory";
                 case StreamEvent.AgentParentResolved e -> "agent_parent_resolved";
+                case StreamEvent.ValidatedToolsEvent e -> "validated_tools";
             };
             assertThat(type).isNotBlank();
         }

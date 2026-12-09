@@ -75,4 +75,7 @@ public sealed interface StreamEvent {
                        String summary) implements StreamEvent {
         public enum MemoryEventType { RECALLED, STORED }
     }
+
+    record ValidatedToolsEvent(java.util.Set<String> toolNames)
+            implements StreamEvent {}
 }

@@ -149,6 +149,27 @@ public class ToolExecutionLedger {
                 "CANCELLED_BEFORE_DISPATCH", State.RESERVED);
     }
 
+    public boolean markDeniedBeforeDispatch(ToolDispatchContext context,
+                                            AccumulatedToolCall call,
+                                            Reservation reservation) {
+        return transition(context, call, reservation.id(), State.DENIED,
+                "DENIED_BEFORE_DISPATCH", State.RESERVED);
+    }
+
+    public boolean markDenied(ToolDispatchContext context,
+                              AccumulatedToolCall call,
+                              Reservation reservation) {
+        return transition(context, call, reservation.id(), State.DENIED,
+                "AUTHORIZATION_DENIED", State.STARTED);
+    }
+
+    public boolean markFailedBeforeDispatch(ToolDispatchContext context,
+                                            AccumulatedToolCall call,
+                                            Reservation reservation) {
+        return transition(context, call, reservation.id(), State.FAILED,
+                "FAILED_BEFORE_DISPATCH", State.RESERVED);
+    }
+
     public void recordDenied(ToolDispatchContext context, AccumulatedToolCall call,
                              String reasonCode) {
         transactions.executeWithoutResult(status -> recordEvent(context, call,

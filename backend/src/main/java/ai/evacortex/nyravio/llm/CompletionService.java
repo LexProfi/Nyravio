@@ -221,6 +221,11 @@ public class CompletionService {
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
+                java.util.Set<String> validatedTools = validated.tools() == null
+                        ? java.util.Set.of()
+                        : validated.tools().stream()
+                                .map(ToolDefinition::name)
+                                .collect(java.util.stream.Collectors.toUnmodifiableSet());
                 String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
@@ -276,8 +281,11 @@ public class CompletionService {
 
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
-                return adapter.translateStream(route, responseBody)
-                        .doFinally(signal -> closeQuietly(responseBody));
+                Flux<StreamEvent> toolsEvent = Flux.just(
+                        new StreamEvent.ValidatedToolsEvent(validatedTools));
+                return Flux.concat(toolsEvent,
+                        adapter.translateStream(route, responseBody)
+                                .doFinally(signal -> closeQuietly(responseBody)));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
