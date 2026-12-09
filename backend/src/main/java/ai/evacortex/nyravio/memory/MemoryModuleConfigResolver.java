@@ -25,8 +25,10 @@ import tools.jackson.databind.JsonNode;
  * Resolves personal-memory module configuration from the admin config
  * store via the common tri-state read mechanism.
  *
- * <p>Safety-critical fields ({@code memoryModuleEnabled},
- * {@code toolExposureEnabled}, {@code maxFactsPerUser}) use fail-closed
+ * <p>All controlling fields ({@code memoryModuleEnabled},
+ * {@code autoInjectionEnabled}, {@code toolExposureEnabled},
+ * {@code perConversationMemoryExtractionDefault},
+ * {@code maxFactsPerUser}) use fail-closed
  * extraction: a present but non-boolean/non-numeric value yields the
  * restrictive default rather than the permissive one.
  *
@@ -103,7 +105,16 @@ public class MemoryModuleConfigResolver {
      * Requires an active {@code TenantContext}.
      */
     public MemoryModuleConfig resolve() {
-        ConfigResult<JsonNode> result = adminConfigService.readSafe(ADMIN_CONFIG_KEY);
+        ConfigResult<JsonNode> result;
+        try {
+            result = adminConfigService.readSafe(ADMIN_CONFIG_KEY);
+        } catch (Exception e) {
+            // Covers transaction open/commit/close failures that escape
+            // readSafe's own catch — e.g. Spring proxy TransactionException.
+            log.warn("Config read failed for personal-memory: [{}]",
+                    e.getClass().getSimpleName());
+            return FAIL_CLOSED;
+        }
         return switch (result) {
             case ConfigResult.Loaded<JsonNode> loaded ->
                     parseConfig(loaded.value());
@@ -117,10 +128,15 @@ public class MemoryModuleConfigResolver {
     }
 
     private MemoryModuleConfig parseConfig(JsonNode node) {
+        if (!node.isObject()) {
+            log.warn("Personal memory config is not a JSON object — "
+                    + "applying fail-closed defaults");
+            return FAIL_CLOSED;
+        }
         return new MemoryModuleConfig(
                 safeBooleanField(node, "memoryModuleEnabled",
                         DEFAULT_ENABLED),
-                booleanField(node, "autoInjectionEnabled",
+                safeBooleanField(node, "autoInjectionEnabled",
                         DEFAULT_AUTO_INJECTION_ENABLED),
                 safeBooleanField(node, "toolExposureEnabled",
                         DEFAULT_TOOL_EXPOSURE_ENABLED),
@@ -129,7 +145,7 @@ public class MemoryModuleConfigResolver {
                 intField(node, "topKRetrieval", DEFAULT_TOP_K),
                 doubleField(node, "minRelevanceScore",
                         DEFAULT_MIN_RELEVANCE_SCORE),
-                booleanField(node, "perConversationMemoryExtractionDefault",
+                safeBooleanField(node, "perConversationMemoryExtractionDefault",
                         DEFAULT_PER_CONVERSATION_DEFAULT),
                 stringField(node, "memoryToolInstruction",
                         DEFAULT_MEMORY_TOOL_INSTRUCTION),
@@ -137,13 +153,6 @@ public class MemoryModuleConfigResolver {
                         DEFAULT_USER_PROFILE_OPENING_LINE),
                 stringField(node, "userProfileTrailingLine",
                         DEFAULT_USER_PROFILE_TRAILING_LINE));
-    }
-
-    private static boolean booleanField(JsonNode node, String field,
-                                        boolean defaultValue) {
-        JsonNode child = node.get(field);
-        return child != null && child.isBoolean()
-                ? child.booleanValue() : defaultValue;
     }
 
     /**
@@ -173,6 +182,12 @@ public class MemoryModuleConfigResolver {
      * Safety-critical positive int: returns {@code 0} when the field is
      * present but not a number (fail-closed on type mismatch).
      */
+    /**
+     * Safety-critical positive int: returns {@code 0} when the field is
+     * present but not a number (fail-closed on type mismatch), and
+     * {@code 0} when the value is non-positive (fail-closed on invalid
+     * capacity — never restores a permissive default).
+     */
     private static int safePositiveIntField(JsonNode node, String field,
                                             int defaultValue) {
         JsonNode child = node.get(field);
@@ -183,7 +198,7 @@ public class MemoryModuleConfigResolver {
             return 0;
         }
         int value = child.intValue();
-        return value > 0 ? value : defaultValue;
+        return value > 0 ? value : 0;
     }
 
     private static double doubleField(JsonNode node, String field,

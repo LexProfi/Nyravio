@@ -165,7 +165,7 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void gracefulOnThreadLookupFailure() {
+    void stripsMemoryToolsOnThreadLookupFailure() {
         String chatId = "thread-err";
         when(threadRepository.findByIdAndTenantId(chatId, TENANT))
                 .thenThrow(new RuntimeException("DB error"));
@@ -174,7 +174,9 @@ class MemoryToolInstructionStageTest {
 
         ChatCompletionRequest result = stage.preDispatch(request, route);
 
-        assertThat(result.tools()).anyMatch(t -> t.name().equals("remember"));
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
     }
 
     @Test

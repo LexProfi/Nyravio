@@ -140,7 +140,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveIgnoresNegativeMaxFactsPerUser() {
+    void resolveFailsClosedOnNegativeMaxFactsPerUser() {
         ObjectNode node = objectMapper.createObjectNode();
         node.put("maxFactsPerUser", -1);
 
@@ -150,7 +150,21 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config.maxFactsPerUser()).isEqualTo(500);
+        assertThat(config.maxFactsPerUser()).isZero();
+    }
+
+    @Test
+    void resolveFailsClosedOnZeroMaxFactsPerUser() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("maxFactsPerUser", 0);
+
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
+
+        assertThat(config.maxFactsPerUser()).isZero();
     }
 
     @Test
@@ -166,11 +180,10 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        // Safety-critical booleans: present but non-boolean → false
+        // All controlling booleans: present but non-boolean → false
         assertThat(config.enabled()).isFalse();
         assertThat(config.toolExposureEnabled()).isFalse();
-        // Non-safety-critical boolean: present but non-boolean → default
-        assertThat(config.autoInjectionEnabled()).isTrue();
+        assertThat(config.autoInjectionEnabled()).isFalse();
     }
 
     @Test
@@ -188,5 +201,42 @@ class MemoryModuleConfigResolverTest {
         assertThat(config.maxFactsPerUser()).isZero();
         // Other fields remain at permissive defaults
         assertThat(config.enabled()).isTrue();
+    }
+
+    @Test
+    void malformedPerConversationDefaultFailsClosed() {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("perConversationMemoryExtractionDefault", "yes");
+
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
+
+        assertThat(config.perConversationDefault()).isFalse();
+    }
+
+    @Test
+    void resolveFailsClosedOnArrayConfig() {
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(
+                        objectMapper.createArrayNode().add("bad")));
+
+        MemoryModuleConfig config = resolver.resolve();
+
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+    }
+
+    @Test
+    void resolveFailsClosedOnTransactionException() {
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenThrow(new RuntimeException("transaction failed"));
+
+        MemoryModuleConfig config = resolver.resolve();
+
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
     }
 }

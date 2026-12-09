@@ -1085,6 +1085,38 @@ class AdminConfigServiceTest {
     }
 
     @Test
+    void readSafeReturnsUnavailableForEmptyStoredValue() {
+        AdminConfigEntry entry = new AdminConfigEntry(
+                "test-tenant", "empty.value.key");
+        entry.setConfigValue("");
+        entry.setUpdatedBy("test");
+        configRepository.save(entry);
+
+        ConfigResult<JsonNode> result =
+                configService.readSafe("empty.value.key");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isEqualTo("empty stored configuration");
+    }
+
+    @Test
+    void readSafeReturnsUnavailableForBlankStoredValue() {
+        AdminConfigEntry entry = new AdminConfigEntry(
+                "test-tenant", "blank.value.key");
+        entry.setConfigValue("   ");
+        entry.setUpdatedBy("test");
+        configRepository.save(entry);
+
+        ConfigResult<JsonNode> result =
+                configService.readSafe("blank.value.key");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isEqualTo("empty stored configuration");
+    }
+
+    @Test
     void readThrowsOnUnavailableInsteadOfReturningEmpty() {
         TenantContext.clear();
         assertThatThrownBy(() -> configService.read("any.key"))

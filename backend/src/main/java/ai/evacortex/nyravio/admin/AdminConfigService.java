@@ -654,7 +654,9 @@ public class AdminConfigService {
      */
     private ConfigResult<JsonNode> parseJsonSafe(String json) {
         if (json == null || json.isBlank()) {
-            return new ConfigResult.Loaded<>(objectMapper.createObjectNode());
+            log.warn("Empty or blank config value in store");
+            return new ConfigResult.Unavailable<>(
+                    "empty stored configuration");
         }
         try {
             return new ConfigResult.Loaded<>(objectMapper.readTree(json));

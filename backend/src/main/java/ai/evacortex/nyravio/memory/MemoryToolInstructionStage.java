@@ -90,9 +90,9 @@ public class MemoryToolInstructionStage implements PipelineStage {
                     .map(thread -> !thread.isMemoryExtractionEnabled())
                     .orElse(false);
         } catch (Exception e) {
-            log.debug("Failed to check memory extraction for thread={}: {}",
-                    chatId, e.getMessage());
-            return false;
+            log.warn("Failed to check memory extraction for thread={}: [{}]",
+                    chatId, e.getClass().getSimpleName());
+            return true;
         }
     }
 
