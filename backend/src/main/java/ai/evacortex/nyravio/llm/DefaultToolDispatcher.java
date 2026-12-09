@@ -84,36 +84,6 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         this.executionLedger = executionLedger;
     }
 
-    public DefaultToolDispatcher(
-            BuiltInToolRegistry registry,
-            ExternalToolRegistry externalToolRegistry,
-            PersonalToolRegistry personalToolRegistry,
-            ToolTrustService trustService,
-            ToolApprovalService approvalService,
-            PersonalToolServerConfigService configService,
-            AuditService auditService,
-            ObjectMapper objectMapper,
-            SharedToolPolicy sharedToolPolicy) {
-        this(registry, externalToolRegistry, personalToolRegistry,
-                trustService, approvalService, configService, auditService,
-                objectMapper, sharedToolPolicy,
-                ToolExecutionLedger.noop());
-    }
-
-    public DefaultToolDispatcher(
-            BuiltInToolRegistry registry,
-            ExternalToolRegistry externalToolRegistry,
-            PersonalToolRegistry personalToolRegistry,
-            ToolTrustService trustService,
-            ToolApprovalService approvalService,
-            PersonalToolServerConfigService configService,
-            AuditService auditService,
-            ObjectMapper objectMapper) {
-        this(registry, externalToolRegistry, personalToolRegistry,
-                trustService, approvalService, configService, auditService,
-                objectMapper, null);
-    }
-
     @Override
     public CompletableFuture<ToolCallResult> dispatch(
             AccumulatedToolCall call,
@@ -230,7 +200,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                 ? new ToolCallResult.SideEffectAck(call.toolCallId(), call.name())
                                 : result));
             }
-            return executeReadOnly(call, context,
+            return executeWithLedger(call, context,
                     () -> h.execute(call, context));
         }
 
@@ -425,16 +395,15 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     return new ToolCallResult.Success(
                             call.toolCallId(), call.name(), content, rich);
                 })
-                .exceptionally(ex -> {
-                    log.warn("External tool '{}' failed "
-                                    + "(correlationId={})",
-                            call.name(), context.correlationId());
-                    externalToolRegistry.evict(
-                            context.tenantId(),
-                            parsed.serverPrefix());
-                    return new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "External tool execution failed");
+                .whenComplete((result, ex) -> {
+                    if (ex != null) {
+                        log.warn("External tool '{}' transport failure "
+                                        + "(correlationId={})",
+                                call.name(), context.correlationId());
+                        externalToolRegistry.evict(
+                                context.tenantId(),
+                                parsed.serverPrefix());
+                    }
                 });
         });
     }
@@ -655,58 +624,17 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     return new ToolCallResult.Success(
                             call.toolCallId(), call.name(), content, rich);
                 })
-                .exceptionally(ex -> {
-                    log.warn("Personal tool '{}' failed "
-                            + "(correlationId={})",
-                            call.name(), context.correlationId());
-                    personalToolRegistry.evict(
-                            context.tenantId(), context.userId(),
-                            personalServerName);
-                    return new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Personal tool execution failed");
+                .whenComplete((result, ex) -> {
+                    if (ex != null) {
+                        log.warn("Personal tool '{}' transport failure "
+                                + "(correlationId={})",
+                                call.name(), context.correlationId());
+                        personalToolRegistry.evict(
+                                context.tenantId(), context.userId(),
+                                personalServerName);
+                    }
                 });
         });
-    }
-
-    /**
-     * Enforces the same request-wide concurrency, estimated cost and output
-     * budgets for read-only built-in tools. At-most-once persistence is only
-     * necessary for actions with potential side effects.
-     */
-    private CompletableFuture<ToolCallResult> executeReadOnly(
-            AccumulatedToolCall call, ToolDispatchContext context,
-            Supplier<CompletableFuture<ToolCallResult>> operation) {
-        ExecutionControl control = context.executionControl();
-        if (control == null) {
-            return operation.get();
-        }
-        final ExecutionControl.Permit permit;
-        try {
-            permit = control.reserveOperation(1);
-        } catch (RuntimeException exhausted) {
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
-                    call.toolCallId(), call.name(), "Tool resource budget exhausted"));
-        }
-        try {
-            CompletableFuture<ToolCallResult> started = control.startIfActive(operation);
-            return started.handle((result, error) -> {
-                if (error != null || !control.isActive()) {
-                    return new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(), "Tool execution cancelled or failed");
-                }
-                if (result instanceof ToolCallResult.Success success
-                        && !control.reserveResultBytes(estimateResultBytes(success))) {
-                    return new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(), "Tool result volume budget exceeded");
-                }
-                return result;
-            }).whenComplete((result, error) -> permit.close());
-        } catch (RuntimeException startFailure) {
-            permit.close();
-            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
-                    call.toolCallId(), call.name(), "Tool execution could not start"));
-        }
     }
 
     /**

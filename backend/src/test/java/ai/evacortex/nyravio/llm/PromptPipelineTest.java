@@ -620,7 +620,7 @@ class PromptPipelineTest {
     }
 
     @Test
-    void validateFinalRequestSkipsNonRequiredStages() {
+    void validateFinalRequestRunsOptionalStages() {
         PipelineStage optional = new PipelineStage() {
             @Override
             public int priority() { return 1; }
@@ -634,11 +634,94 @@ class PromptPipelineTest {
             @Override
             public ChatCompletionRequest beforeModelDispatch(
                     ChatCompletionRequest request, ProviderRoute route) {
-                throw new RuntimeException("should not be called");
+                return new ChatCompletionRequest(
+                        "validated-by-optional",
+                        request.messages(), request.streaming(),
+                        request.samplingParameters(), request.maxOutputTokens(),
+                        request.tools(), request.responseFormat(),
+                        request.thinkingBudget(), request.routingHints(),
+                        request.metadata(), request.auxiliaryFields());
             }
         };
 
         PromptPipeline pipeline = new PromptPipeline(List.of(optional));
+        ChatCompletionRequest result = pipeline.validateFinalRequest(
+                minimalRequest("m"), testRoute());
+        assertThat(result.modelIdentifier()).isEqualTo("validated-by-optional");
+    }
+
+    @Test
+    void validateFinalRequestOptionalExceptionSkipsStage() {
+        PipelineStage throwingOptional = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("optional validation failed");
+            }
+        };
+
+        PipelineStage normalRequired = new PipelineStage() {
+            @Override
+            public int priority() { return 10; }
+
+            @Override
+            public StageCategory category() { return StageCategory.REQUIRED; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return new ChatCompletionRequest(
+                        "after-optional-failure",
+                        request.messages(), request.streaming(),
+                        request.samplingParameters(), request.maxOutputTokens(),
+                        request.tools(), request.responseFormat(),
+                        request.thinkingBudget(), request.routingHints(),
+                        request.metadata(), request.auxiliaryFields());
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(throwingOptional, normalRequired));
+        ChatCompletionRequest result = pipeline.validateFinalRequest(
+                minimalRequest("m"), testRoute());
+        assertThat(result.modelIdentifier()).isEqualTo("after-optional-failure");
+    }
+
+    @Test
+    void validateFinalRequestOptionalNullSkipsStage() {
+        PipelineStage nullOptional = new PipelineStage() {
+            @Override
+            public int priority() { return 1; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return null;
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(List.of(nullOptional));
         ChatCompletionRequest result = pipeline.validateFinalRequest(
                 minimalRequest("m"), testRoute());
         assertThat(result).isNotNull();

@@ -58,55 +58,6 @@ public class ToolExecutionLedger {
         this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    /**
-     * Marker constructor for the noop subclass. Accepts a {@code Void}
-     * parameter so CGLIB proxy creation (which looks for a no-arg constructor)
-     * cannot accidentally invoke it.
-     */
-    private ToolExecutionLedger(Void marker) {
-        this.jdbc = null;
-        this.transactions = null;
-    }
-
-    /**
-     * Returns a ledger that satisfies the at-most-once contract without
-     * database access. Every reservation succeeds; every transition succeeds.
-     * Intended exclusively for test configurations where the full ledger
-     * infrastructure is not available.
-     */
-    public static ToolExecutionLedger noop() {
-        return new ToolExecutionLedger((Void) null) {
-            @Override public Reservation reserve(ToolDispatchContext ctx,
-                                                  AccumulatedToolCall call) {
-                Objects.requireNonNull(ctx);
-                Objects.requireNonNull(call);
-                return new Reservation(UUID.randomUUID().toString(),
-                        true, State.RESERVED);
-            }
-            @Override public boolean markStarted(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, Reservation r) { return true; }
-            @Override public boolean markSucceeded(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, Reservation r) { return true; }
-            @Override public void markFailed(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, Reservation r) {}
-            @Override public void markUnknown(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, Reservation r) {}
-            @Override public void markCancelledBeforeDispatch(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, Reservation r) {}
-            @Override public void recordDenied(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, String reason) {}
-            @Override public void recordOutcome(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, State outcome, String reason) {}
-            @Override public void recordApproval(ToolDispatchContext ctx,
-                    AccumulatedToolCall call, String decision) {}
-            @Override public State currentState(String executionId) {
-                throw new UnsupportedOperationException(
-                        "No-op ledger does not track state");
-            }
-            @Override public void reconcileOrphanedExecutions() {}
-        };
-    }
-
     public Reservation reserve(ToolDispatchContext context, AccumulatedToolCall call) {
         Objects.requireNonNull(context);
         Objects.requireNonNull(call);

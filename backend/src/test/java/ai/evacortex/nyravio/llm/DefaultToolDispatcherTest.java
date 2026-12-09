@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import tools.jackson.databind.ObjectMapper;
 
 class DefaultToolDispatcherTest {
@@ -58,13 +59,14 @@ class DefaultToolDispatcherTest {
     private final AuditService auditService =
             mock(AuditService.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ToolExecutionLedger ledger = permissiveLedger();
 
     private final DefaultToolDispatcher dispatcher =
             new DefaultToolDispatcher(
                     EMPTY_REGISTRY, externalToolRegistry,
                     personalToolRegistry, trustService,
                     approvalService, configService,
-                    auditService, objectMapper);
+                    auditService, objectMapper, null, ledger);
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
@@ -213,7 +215,7 @@ class DefaultToolDispatcherTest {
                 registry, externalToolRegistry,
                 personalToolRegistry, trustService,
                 approvalService, configService,
-                auditService, objectMapper);
+                auditService, objectMapper, null, ledger);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "remember", "{\"fact\":\"test\"}");
@@ -263,7 +265,7 @@ class DefaultToolDispatcherTest {
                 registry, externalToolRegistry,
                 personalToolRegistry, trustService,
                 approvalService, configService,
-                auditService, objectMapper);
+                auditService, objectMapper, null, ledger);
         var call = new AccumulatedToolCall(
                 0, "c1", "test_tool", "{}");
 
@@ -306,7 +308,7 @@ class DefaultToolDispatcherTest {
                 registry, externalToolRegistry,
                 personalToolRegistry, trustService,
                 approvalService, configService,
-                auditService, objectMapper);
+                auditService, objectMapper, null, ledger);
         var call = new AccumulatedToolCall(
                 0, "c1", "unknown_tool", "{}");
 
@@ -495,7 +497,7 @@ class DefaultToolDispatcherTest {
     }
 
     @Test
-    void externalToolConnectionFailureReturnsFail() {
+    void externalToolTransportFailureReturnsUnknown() {
         McpClient mcpClient = mock(McpClient.class);
         when(externalToolRegistry.resolveClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
@@ -514,7 +516,7 @@ class DefaultToolDispatcherTest {
         assertThat(result)
                 .isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .contains("External tool execution failed")
+                .startsWith("UNKNOWN:")
                 .doesNotContain("connection refused");
     }
 
@@ -640,7 +642,7 @@ class DefaultToolDispatcherTest {
                 registry, externalToolRegistry,
                 personalToolRegistry, trustService,
                 approvalService, configService,
-                auditService, objectMapper);
+                auditService, objectMapper, null, ledger);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "ping", "{}");
@@ -695,5 +697,16 @@ class DefaultToolDispatcherTest {
         dispatcher.dispatch(call, context).join();
 
         verify(auditService, never()).record(any());
+    }
+
+    private static ToolExecutionLedger permissiveLedger() {
+        var mock = Mockito.mock(ToolExecutionLedger.class);
+        when(mock.reserve(any(), any())).thenReturn(
+                new ToolExecutionLedger.Reservation(
+                        "test-reservation", true,
+                        ToolExecutionLedger.State.RESERVED));
+        when(mock.markStarted(any(), any(), any())).thenReturn(true);
+        when(mock.markSucceeded(any(), any(), any())).thenReturn(true);
+        return mock;
     }
 }

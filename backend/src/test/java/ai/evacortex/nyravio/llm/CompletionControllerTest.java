@@ -262,6 +262,13 @@ class CompletionControllerTest {
         ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
         when(extReg.resolveClient(any(), any()))
                 .thenReturn(java.util.Optional.empty());
+        var ledger = mock(ToolExecutionLedger.class);
+        when(ledger.reserve(any(), any())).thenReturn(
+                new ToolExecutionLedger.Reservation(
+                        "test-reservation", true,
+                        ToolExecutionLedger.State.RESERVED));
+        when(ledger.markStarted(any(), any(), any())).thenReturn(true);
+        when(ledger.markSucceeded(any(), any(), any())).thenReturn(true);
         return new ToolLoopOrchestrator(
                 new DefaultToolDispatcher(
                         new BuiltInToolRegistry(List.of()),
@@ -271,7 +278,8 @@ class CompletionControllerTest {
                         mock(ai.evacortex.nyravio.toolserver.ToolApprovalService.class),
                         mock(ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService.class),
                         mock(AuditService.class),
-                        new ObjectMapper()),
+                        new ObjectMapper(),
+                        null, ledger),
                 new ToolExecutionProperties(64, 10, 30, 120));
     }
 
