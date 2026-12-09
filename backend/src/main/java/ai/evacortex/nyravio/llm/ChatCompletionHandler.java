@@ -26,10 +26,10 @@ import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
-import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
@@ -66,6 +66,7 @@ public class ChatCompletionHandler {
             LoggerFactory.getLogger(ChatCompletionHandler.class);
 
     private final Executor tenantExecutor;
+    private final Executor infraExecutor;
     private final MessageService messageService;
     private final MessageRepository messageRepository;
     private final MessageAttachmentRepository attachmentRepository;
@@ -99,6 +100,7 @@ public class ChatCompletionHandler {
 
     public ChatCompletionHandler(
             @Qualifier("tenantTaskExecutor") Executor tenantExecutor,
+            @Qualifier("infrastructureTaskExecutor") Executor infraExecutor,
             MessageService messageService,
             MessageRepository messageRepository,
             MessageAttachmentRepository attachmentRepository,
@@ -110,6 +112,7 @@ public class ChatCompletionHandler {
             EventPublisher eventPublisher,
             ToolExecutionProperties toolExecutionProperties) {
         this.tenantExecutor = tenantExecutor;
+        this.infraExecutor = infraExecutor;
         this.messageService = messageService;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -130,6 +133,13 @@ public class ChatCompletionHandler {
         if (chatId == null) {
             return events;
         }
+
+        // Capture authoritative identity on the HTTP request thread before
+        // any Reactor thread switch. The snapshot is installed inside the
+        // persistence Mono so that final persistence does not depend on the
+        // ambient context of the thread that completed streaming.
+        AsyncContextSnapshot persistenceContext =
+                AsyncContextSnapshot.captureRequiringTenant();
 
         String userContent = extractLastUserContent(request.messages());
         boolean priorUserPersisted = request.auxiliaryFields() != null
@@ -169,10 +179,8 @@ public class ChatCompletionHandler {
                     toolCollector.observe(event);
                 })
                 // Do not signal SSE completion before durable assistant persistence.
-                .concatWith(Mono.fromRunnable(() -> {
-                    TenantContext.set(tenantId);
-                    try {
-                        FinishReason finalReason = accumulator.getFinishReason();
+                .concatWith(Mono.fromRunnable(persistenceContext.wrap(() -> {
+                    FinishReason finalReason = accumulator.getFinishReason();
                         if (finalReason == FinishReason.ERROR
                                 || finalReason == FinishReason.LIMIT_REACHED
                                 || finalReason == FinishReason.CONTENT_FILTER
@@ -285,10 +293,7 @@ public class ChatCompletionHandler {
                             log.warn("Post-completion enrichment unavailable: {}",
                                     e.getMessage());
                         }
-                    } finally {
-                        TenantContext.clear();
-                    }
-                }).subscribeOn(Schedulers.fromExecutor(tenantExecutor))
+                })).subscribeOn(Schedulers.fromExecutor(infraExecutor))
                         .then(Mono.<StreamEvent>empty()));
     }
 

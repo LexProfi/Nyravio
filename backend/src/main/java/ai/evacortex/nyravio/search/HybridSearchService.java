@@ -32,6 +32,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -63,7 +64,7 @@ public class HybridSearchService {
     private final boolean pgvectorNativeQueryEnabled;
 
     @Autowired
-    HybridSearchService(@Qualifier("infrastructureTaskExecutor") Executor taskExecutor,
+    HybridSearchService(@Qualifier("tenantTaskExecutor") Executor taskExecutor,
                         KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
                         EmbeddingAdapterResolver embeddingAdapterResolver,
@@ -276,32 +277,34 @@ public class HybridSearchService {
     }
 
     /**
-     * Submits a task with bounded concurrency. The semaphore limits the total
-     * number of in-flight search tasks across all concurrent requests, preventing
-     * unbounded virtual-thread and connection-pool pressure under high load.
+     * Submits a task with bounded concurrency. The semaphore is checked before
+     * virtual thread creation to prevent unbounded thread and connection-pool
+     * pressure under high load. Returns a completed future with null on
+     * capacity exhaustion.
      */
     private <T> CompletableFuture<T> submitBounded(Supplier<T> task,
                                                     int timeoutSeconds) {
+        if (!searchPermits.tryAcquire()) {
+            log.warn("Search concurrency limit reached ({} permits)",
+                    MAX_CONCURRENT_SEARCH_TASKS);
+            return CompletableFuture.completedFuture(null);
+        }
+        AtomicReference<Thread> executingThread = new AtomicReference<>();
         return CompletableFuture.supplyAsync(() -> {
-            boolean acquired = false;
+            executingThread.set(Thread.currentThread());
             try {
-                acquired = searchPermits.tryAcquire(
-                        timeoutSeconds, TimeUnit.SECONDS);
-                if (!acquired) {
-                    log.warn("Search concurrency limit reached ({} permits)",
-                            MAX_CONCURRENT_SEARCH_TASKS);
-                    return null;
-                }
                 return task.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return null;
             } finally {
-                if (acquired) {
-                    searchPermits.release();
-                }
+                executingThread.set(null);
+                searchPermits.release();
             }
-        }, taskExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS);
+        }, taskExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .whenComplete((result, ex) -> {
+                    if (ex != null) {
+                        Thread t = executingThread.getAndSet(null);
+                        if (t != null) t.interrupt();
+                    }
+                });
     }
 
     private static boolean detectPgvector(DataSource dataSource) {

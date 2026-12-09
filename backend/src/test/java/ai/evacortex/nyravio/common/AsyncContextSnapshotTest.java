@@ -235,6 +235,73 @@ class AsyncContextSnapshotTest {
     }
 
     @Test
+    void nestedExecutionRestoresOuterContext() throws Exception {
+        TenantContext.set("outer-tenant");
+        MDC.put("correlationId", "outer-req");
+        AsyncContextSnapshot outerSnapshot = AsyncContextSnapshot.capture();
+
+        TenantContext.clear();
+        TenantContext.set("inner-tenant");
+        MDC.put("correlationId", "inner-req");
+        AsyncContextSnapshot innerSnapshot = AsyncContextSnapshot.capture();
+        TenantContext.clear();
+        MDC.clear();
+
+        AtomicReference<String> tenantDuringInner = new AtomicReference<>();
+        AtomicReference<String> tenantAfterInner = new AtomicReference<>();
+        AtomicReference<String> mdcAfterInner = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+
+        Thread.ofVirtual().start(outerSnapshot.wrap(() -> {
+            // Outer context is installed
+            assertThat(TenantContext.get()).isEqualTo("outer-tenant");
+            assertThat(MDC.get("correlationId")).isEqualTo("outer-req");
+
+            // Nest the inner snapshot
+            innerSnapshot.wrap((Runnable) () -> {
+                tenantDuringInner.set(TenantContext.get());
+            }).run();
+
+            // After inner task, outer context must be restored
+            tenantAfterInner.set(TenantContext.get());
+            mdcAfterInner.set(MDC.get("correlationId"));
+            done.countDown();
+        }));
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(tenantDuringInner.get()).isEqualTo("inner-tenant");
+        assertThat(tenantAfterInner.get()).isEqualTo("outer-tenant");
+        assertThat(mdcAfterInner.get()).isEqualTo("outer-req");
+    }
+
+    @Test
+    void securityContextDefensiveCopyPreventsCrossThreadMutation() throws Exception {
+        var auth = new TestingAuthenticationToken("original-user", "pass", "ROLE_USER");
+        SecurityContextImpl originalCtx = new SecurityContextImpl(auth);
+        SecurityContextHolder.setContext(originalCtx);
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+
+        // Mutate the original context after capture
+        var newAuth = new TestingAuthenticationToken("mutated-user", "pass", "ROLE_ADMIN");
+        originalCtx.setAuthentication(newAuth);
+
+        AtomicReference<String> observedPrincipal = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+
+        Thread.ofVirtual().start(snapshot.wrap(() -> {
+            var ctx = SecurityContextHolder.getContext();
+            if (ctx.getAuthentication() != null) {
+                observedPrincipal.set(ctx.getAuthentication().getName());
+            }
+            done.countDown();
+        }));
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        // The snapshot captured a defensive copy — the mutation should not propagate
+        assertThat(observedPrincipal.get()).isEqualTo("original-user");
+    }
+
+    @Test
     void captureWithoutTenantDoesNotSetTenantOnTarget() throws Exception {
         // No tenant set on capturing thread
         MDC.put("correlationId", "req-99");

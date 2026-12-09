@@ -23,15 +23,19 @@ import org.springframework.security.core.context.SecurityContextHolder;
 
 /**
  * Immutable snapshot of ambient thread context (tenant, MDC, security) that
- * can be installed on another thread and cleaned up after the task completes.
+ * can be installed on another thread and restored after the task completes.
  *
  * <p>Designed for use with {@link org.springframework.core.task.TaskDecorator}
  * to propagate context across async boundaries uniformly. The snapshot is
- * captured on the calling thread and restored/cleared on the target thread.
+ * captured on the calling thread. On the target thread the previous context
+ * is saved before install and restored in {@code finally}, supporting nested
+ * execution safely.
  *
  * <p><b>Thread safety:</b> instances are immutable and safe to share. The
- * {@link #wrap(Runnable)} and {@link #wrap(Callable)} methods produce
- * single-use wrappers — do not submit the same wrapper to multiple threads.
+ * captured {@link SecurityContext} is a defensive copy — mutations on the
+ * originating thread do not affect the snapshot. The {@link #wrap(Runnable)}
+ * and {@link #wrap(Callable)} methods produce single-use wrappers — do not
+ * submit the same wrapper to multiple threads.
  */
 public final class AsyncContextSnapshot {
 
@@ -54,7 +58,7 @@ public final class AsyncContextSnapshot {
         return new AsyncContextSnapshot(
                 TenantContext.get(),
                 MDC.getCopyOfContextMap(),
-                SecurityContextHolder.getContext());
+                copySecurityContext(SecurityContextHolder.getContext()));
     }
 
     /**
@@ -73,36 +77,42 @@ public final class AsyncContextSnapshot {
         return new AsyncContextSnapshot(
                 tenant,
                 MDC.getCopyOfContextMap(),
-                SecurityContextHolder.getContext());
+                copySecurityContext(SecurityContextHolder.getContext()));
     }
 
     /**
      * Wraps a {@link Runnable} so that this snapshot's context is installed
-     * before execution and cleaned up afterward — regardless of success or
-     * failure.
+     * before execution and the previous context is restored afterward —
+     * regardless of success or failure. Safe for nested invocation.
      */
     public Runnable wrap(Runnable task) {
         return () -> {
+            String prevTenant = TenantContext.get();
+            Map<String, String> prevMdc = MDC.getCopyOfContextMap();
+            SecurityContext prevSecurity = SecurityContextHolder.getContext();
             install();
             try {
                 task.run();
             } finally {
-                cleanup();
+                restore(prevTenant, prevMdc, prevSecurity);
             }
         };
     }
 
     /**
      * Wraps a {@link Callable} so that this snapshot's context is installed
-     * before execution and cleaned up afterward.
+     * before execution and the previous context is restored afterward.
      */
     public <T> Callable<T> wrap(Callable<T> task) {
         return () -> {
+            String prevTenant = TenantContext.get();
+            Map<String, String> prevMdc = MDC.getCopyOfContextMap();
+            SecurityContext prevSecurity = SecurityContextHolder.getContext();
             install();
             try {
                 return task.call();
             } finally {
-                cleanup();
+                restore(prevTenant, prevMdc, prevSecurity);
             }
         };
     }
@@ -116,20 +126,51 @@ public final class AsyncContextSnapshot {
         } else {
             MDC.clear();
         }
-        if (securityContext != null) {
-            SecurityContextHolder.setContext(securityContext);
+        SecurityContextHolder.setContext(securityContext != null
+                ? securityContext
+                : SecurityContextHolder.createEmptyContext());
+    }
+
+    private void restore(String prevTenant,
+                         Map<String, String> prevMdc,
+                         SecurityContext prevSecurity) {
+        // Restore tenant: set the previous value, or clear if there was none.
+        // TenantContext.clear() rejects clearing when a transaction-scoped
+        // binding exists; if the task we just ran left such a binding this
+        // is a programming error — the exception is intentional.
+        if (prevTenant != null) {
+            TenantContext.set(prevTenant);
+        } else if (tenantId != null) {
+            // We installed a tenant that wasn't there before — undo it.
+            TenantContext.clear();
+        }
+
+        // Restore MDC
+        if (prevMdc != null) {
+            MDC.setContextMap(prevMdc);
+        } else {
+            MDC.clear();
+        }
+
+        // Restore security context
+        if (prevSecurity != null) {
+            SecurityContextHolder.setContext(prevSecurity);
+        } else {
+            SecurityContextHolder.clearContext();
         }
     }
 
-    private void cleanup() {
-        // TenantContext.clear() is safe on a virtual thread with no active
-        // transaction — the guard in TenantContext only rejects clearing
-        // when a transaction-scoped binding exists.
-        if (tenantId != null) {
-            TenantContext.clear();
+    /**
+     * Creates an independent copy of the SecurityContext so the mutable
+     * holder is not shared between threads.
+     */
+    private static SecurityContext copySecurityContext(SecurityContext original) {
+        if (original == null) {
+            return null;
         }
-        MDC.clear();
-        SecurityContextHolder.clearContext();
+        SecurityContext copy = SecurityContextHolder.createEmptyContext();
+        copy.setAuthentication(original.getAuthentication());
+        return copy;
     }
 
     // Visible for testing

@@ -30,6 +30,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -69,7 +70,7 @@ public class VectorSearchService {
     private final KnowledgeRetrievalProperties retrievalProperties;
 
     public VectorSearchService(
-            @Qualifier("infrastructureTaskExecutor") Executor taskExecutor,
+            @Qualifier("tenantTaskExecutor") Executor taskExecutor,
             EmbeddingAdapterResolver embeddingAdapterResolver,
             VectorIndex vectorIndex,
             CorpusRepository corpusRepository,
@@ -182,12 +183,18 @@ public class VectorSearchService {
         // Fetch one extra to detect truncation
         int querySize = effectiveMax + 1;
 
+        // Bounded admission: check capacity before creating virtual thread.
+        if (!SEARCH_PERMITS.tryAcquire()) {
+            log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0,
+                    VectorSearchResponse.SearchStatus.CAPACITY_EXHAUSTED);
+        }
+
+        AtomicReference<Thread> executingThread = new AtomicReference<>();
         CompletableFuture<List<VectorSearchResult>> pending =
                 CompletableFuture.supplyAsync(() -> {
-            if (!SEARCH_PERMITS.tryAcquire()) {
-                log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
-                throw new CapacityExhaustedException();
-            }
+            executingThread.set(Thread.currentThread());
             try {
                 float[] queryVector = adapter.encode(query);
                 int expected = adapter.dimensions();
@@ -198,6 +205,7 @@ public class VectorSearchService {
                 }
                 return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
             } finally {
+                executingThread.set(null);
                 SEARCH_PERMITS.release();
             }
         }, taskExecutor);
@@ -215,22 +223,21 @@ public class VectorSearchService {
                     VectorSearchResponse.SearchStatus.SUCCESS);
         } catch (TimeoutException e) {
             pending.cancel(true);
+            Thread t = executingThread.getAndSet(null);
+            if (t != null) t.interrupt();
             log.warn("Vector search timed out after {}s for tenant={}",
                     timeoutSeconds, tenantId);
             return new VectorSearchResponse(
                     List.of(), false, true, 0, VectorSearchResponse.SearchStatus.TIMEOUT);
         } catch (InterruptedException e) {
             pending.cancel(true);
+            Thread t = executingThread.getAndSet(null);
+            if (t != null) t.interrupt();
             Thread.currentThread().interrupt();
             return new VectorSearchResponse(
                     List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
         } catch (java.util.concurrent.ExecutionException e) {
             pending.cancel(true);
-            if (e.getCause() instanceof CapacityExhaustedException) {
-                return new VectorSearchResponse(
-                        List.of(), false, true, 0,
-                        VectorSearchResponse.SearchStatus.CAPACITY_EXHAUSTED);
-            }
             log.warn("Vector search failed: {}", e.getMessage());
             return new VectorSearchResponse(
                     List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);

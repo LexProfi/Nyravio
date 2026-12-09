@@ -34,11 +34,12 @@ import org.springframework.scheduling.annotation.AsyncConfigurer;
  *
  * <p>Two executor tiers separate tenant-scoped from infrastructure operations:
  * <ul>
- *   <li><b>tenantTaskExecutor</b> — for operations that require an active
- *       tenant context (title generation, embedding, enrichment). Submission
- *       without tenant context fails immediately.</li>
+ *   <li><b>tenantTaskExecutor</b> — for tenant-scoped operations that
+ *       require an active tenant context (title generation, embedding,
+ *       enrichment, vector search, hybrid search). Submission without
+ *       tenant context fails immediately.</li>
  *   <li><b>infrastructureTaskExecutor</b> — for operations where tenant
- *       context is optional (MCP protocol, vector search, hybrid search).
+ *       context is optional (MCP protocol, Reactor persistence scheduling).
  *       Context is propagated when available.</li>
  * </ul>
  *
