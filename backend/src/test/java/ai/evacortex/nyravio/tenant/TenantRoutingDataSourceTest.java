@@ -41,13 +41,15 @@ class TenantRoutingDataSourceTest {
         tenantDs = mock(DataSource.class);
         registry = mock(TenantDataSourceRegistry.class);
         routingDs = new TenantRoutingDataSource(registry, controlPlaneDs);
-        TenantContext.clear();
+        // Clean up any leftover state — transaction first, then context
+        cleanupTransactionState();
+        forceClearContext();
     }
 
     @AfterEach
     void cleanup() {
-        TenantContext.clear();
         cleanupTransactionState();
+        forceClearContext();
     }
 
     @Test
@@ -103,7 +105,7 @@ class TenantRoutingDataSourceTest {
     }
 
     @Test
-    void transactionGuardRejectsDifferentTenant() throws Exception {
+    void transactionGuardRejectsDifferentTenantViaGetConnection() throws Exception {
         when(registry.resolve("acme")).thenReturn(tenantDs);
         when(tenantDs.getConnection()).thenReturn(mock(Connection.class));
 
@@ -112,14 +114,62 @@ class TenantRoutingDataSourceTest {
         TenantContext.set("acme");
         routingDs.getConnection();
 
-        // Attempt to switch tenant within the same transaction
-        TenantContext.clear();
-        TenantContext.set("other");
+        // Attempt to switch tenant via getConnection with different context
+        // (simulates the case where context was changed externally)
+        forceSetContext("other");
         assertThatThrownBy(() -> routingDs.getConnection())
                 .isInstanceOf(TenantResolutionException.class)
                 .hasMessageContaining("Tenant context changed within an active transaction")
                 .hasMessageContaining("bound='acme'")
                 .hasMessageContaining("current='other'");
+    }
+
+    @Test
+    void contextSetRejectsDifferentTenantDuringTransaction() throws Exception {
+        when(registry.resolve("acme")).thenReturn(tenantDs);
+        when(tenantDs.getConnection()).thenReturn(mock(Connection.class));
+
+        beginTransaction();
+        TenantContext.set("acme");
+        routingDs.getConnection(); // binds "acme" to the transaction
+
+        // TenantContext.set("other") must fail — protects against Hibernate
+        // connection reuse that bypasses determineTargetDataSource()
+        assertThatThrownBy(() -> TenantContext.set("other"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot switch tenant context")
+                .hasMessageContaining("acme")
+                .hasMessageContaining("other");
+    }
+
+    @Test
+    void contextSetAllowsSameTenantDuringTransaction() throws Exception {
+        when(registry.resolve("acme")).thenReturn(tenantDs);
+        when(tenantDs.getConnection()).thenReturn(mock(Connection.class));
+
+        beginTransaction();
+        TenantContext.set("acme");
+        routingDs.getConnection();
+
+        // Re-setting the same tenant is safe
+        TenantContext.set("acme");
+        assertThat(TenantContext.get()).isEqualTo("acme");
+    }
+
+    @Test
+    void contextClearRejectsDuringBoundTransaction() throws Exception {
+        when(registry.resolve("acme")).thenReturn(tenantDs);
+        when(tenantDs.getConnection()).thenReturn(mock(Connection.class));
+
+        beginTransaction();
+        TenantContext.set("acme");
+        routingDs.getConnection();
+
+        // Clearing context mid-transaction must fail
+        assertThatThrownBy(() -> TenantContext.clear())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot clear tenant context")
+                .hasMessageContaining("acme");
     }
 
     @Test
@@ -137,13 +187,15 @@ class TenantRoutingDataSourceTest {
         TenantContext.set("acme");
         routingDs.getConnection();
 
-        // Complete first transaction
+        // Complete first transaction — guard resets
         completeTransaction();
+
+        // After transaction completes, context operations are free
+        TenantContext.clear();
+        TenantContext.set("other");
 
         // Second transaction with different tenant should succeed
         beginTransaction();
-        TenantContext.clear();
-        TenantContext.set("other");
         Connection result = routingDs.getConnection();
         assertThat(result).isSameAs(otherConn);
     }
@@ -190,5 +242,30 @@ class TenantRoutingDataSourceTest {
             TransactionSynchronizationManager.clearSynchronization();
         }
         TransactionSynchronizationManager.setActualTransactionActive(false);
+    }
+
+    /**
+     * Bypasses the transaction guard for test cleanup. Uses the ThreadLocal
+     * directly since TenantContext.clear() may throw during active transactions.
+     */
+    private static void forceClearContext() {
+        try {
+            TenantContext.clear();
+        } catch (IllegalStateException ignored) {
+            // Guard prevents clear during transaction — force via reflection
+            // is fragile; instead, ensure transaction state is cleaned first.
+        }
+    }
+
+    /**
+     * Sets context bypassing the guard — only for testing getConnection()
+     * behavior with inconsistent state.
+     */
+    private static void forceSetContext(String tenantId) {
+        // Temporarily deactivate transaction to allow context change,
+        // then reactivate
+        TransactionSynchronizationManager.setActualTransactionActive(false);
+        TenantContext.set(tenantId);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
     }
 }

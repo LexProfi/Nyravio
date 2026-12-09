@@ -24,6 +24,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -37,8 +38,11 @@ import org.slf4j.LoggerFactory;
  *
  * <p>Tenant connection metadata is read from the control-plane database via
  * plain JDBC to avoid a circular dependency on the routing DataSource.
- * DataSource instances are created lazily on first access and cached for the
- * application lifetime.
+ * DataSource instances are created lazily on first access and cached.
+ *
+ * <p><b>Thread safety:</b> per-tenant locks serialize pool creation and eviction
+ * to prevent races where a concurrent evict closes a pool that was just created
+ * by another thread.
  */
 public class TenantDataSourceRegistry {
 
@@ -48,7 +52,11 @@ public class TenantDataSourceRegistry {
             "SELECT db_url, db_username, db_password_ref, status "
                     + "FROM tenants WHERE id = ?";
 
+    private static final String URL_UNIQUENESS_SQL =
+            "SELECT id FROM tenants WHERE db_url = ? AND id <> ? AND status = 'ACTIVE'";
+
     private final ConcurrentHashMap<String, DataSource> pools = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, ReentrantLock> tenantLocks = new ConcurrentHashMap<>();
     private final DataSource controlPlaneDataSource;
     private final TenantProperties properties;
     private final SecretResolutionService secretService;
@@ -63,32 +71,58 @@ public class TenantDataSourceRegistry {
 
     /**
      * Returns the DataSource for the given tenant. Fails if the tenant does
-     * not exist, is not active, has no dedicated database, or its database
-     * is unreachable.
+     * not exist, is not active, has no dedicated database, its database URL
+     * is shared with another tenant, or its database is unreachable.
+     *
+     * <p>On cache hit, returns immediately if the pool is still open.
+     * A closed pool (from a concurrent eviction) is discarded and rebuilt.
      */
     public DataSource resolve(String tenantId) {
         DataSource cached = pools.get(tenantId);
         if (cached != null) {
-            return cached;
+            if (cached instanceof HikariDataSource hikari && hikari.isClosed()) {
+                pools.remove(tenantId, cached);
+            } else {
+                return cached;
+            }
         }
-        // Avoid computeIfAbsent — the mapping function performs I/O (JDBC +
-        // HikariCP pool creation) which can block the CHM segment and cause
-        // deadlocks under contention.
-        DataSource created = buildPool(tenantId);
-        DataSource existing = pools.putIfAbsent(tenantId, created);
-        if (existing != null) {
-            closeQuietly(created);
-            return existing;
+
+        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
+        lock.lock();
+        try {
+            // Double-check under lock — another thread may have created it
+            cached = pools.get(tenantId);
+            if (cached != null) {
+                if (cached instanceof HikariDataSource hikari && hikari.isClosed()) {
+                    pools.remove(tenantId, cached);
+                } else {
+                    return cached;
+                }
+            }
+
+            DataSource created = buildPool(tenantId);
+            pools.put(tenantId, created);
+            return created;
+        } finally {
+            lock.unlock();
         }
-        return created;
     }
 
     /**
      * Removes and closes the pool for a tenant (e.g. on suspend or deprovision).
+     * Serialized with {@link #resolve} via per-tenant lock to prevent a
+     * concurrent resolve from inserting a new pool after eviction.
      */
     public void evict(String tenantId) {
-        DataSource removed = pools.remove(tenantId);
-        closeQuietly(removed);
+        ReentrantLock lock = tenantLocks.computeIfAbsent(tenantId, k -> new ReentrantLock());
+        lock.lock();
+        try {
+            DataSource removed = pools.remove(tenantId);
+            closeQuietly(removed);
+        } finally {
+            lock.unlock();
+            tenantLocks.remove(tenantId);
+        }
     }
 
     private DataSource buildPool(String tenantId) {
@@ -98,6 +132,7 @@ public class TenantDataSourceRegistry {
                     "Tenant '" + tenantId + "' has no dedicated database URL configured. "
                             + "Every active tenant requires a dedicated database in multi-tenant mode.");
         }
+        validateUrlUniqueness(tenantId, cfg.dbUrl());
         return buildHikariDataSource(tenantId, cfg);
     }
 
@@ -123,6 +158,31 @@ public class TenantDataSourceRegistry {
         } catch (SQLException e) {
             throw new TenantResolutionException(
                     "Failed to load tenant database configuration: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Verifies that no other active tenant uses the same database URL.
+     * Database-per-tenant isolation requires a one-to-one mapping between
+     * tenants and databases.
+     */
+    private void validateUrlUniqueness(String tenantId, String dbUrl) {
+        try (Connection conn = controlPlaneDataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(URL_UNIQUENESS_SQL)) {
+            ps.setString(1, dbUrl);
+            ps.setString(2, tenantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    String other = rs.getString("id");
+                    throw new TenantResolutionException(
+                            "Database URL for tenant '" + tenantId + "' is already used by "
+                                    + "active tenant '" + other + "'. "
+                                    + "Each tenant must have a unique dedicated database.");
+                }
+            }
+        } catch (SQLException e) {
+            throw new TenantResolutionException(
+                    "Failed to validate database URL uniqueness: " + e.getMessage());
         }
     }
 
@@ -153,6 +213,7 @@ public class TenantDataSourceRegistry {
         log.info("Shutting down {} tenant connection pool(s)", pools.size());
         pools.values().forEach(this::closeQuietly);
         pools.clear();
+        tenantLocks.clear();
     }
 
     private void closeQuietly(DataSource ds) {

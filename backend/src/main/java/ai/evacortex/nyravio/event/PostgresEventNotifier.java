@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.event;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
 import jakarta.annotation.PreDestroy;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -175,7 +176,11 @@ public class PostgresEventNotifier {
             return;
         }
 
+        // Set TenantContext so the routing DataSource can resolve the
+        // tenant database. The listener thread runs without ambient context.
+        String previous = TenantContext.get();
         try {
+            TenantContext.set(tenantId);
             List<EventLogEntry> entries = eventLogRepository.findAfterSequenceBounded(
                     tenantId, sequenceNumber - 1, 1);
             if (entries.isEmpty()) {
@@ -188,6 +193,9 @@ public class PostgresEventNotifier {
         } catch (Exception e) {
             log.warn("Failed to deliver cross-instance event: tenant={}, seq={}, error={}",
                     tenantId, sequenceNumber, e.getMessage());
+        } finally {
+            if (previous == null) TenantContext.clear();
+            else TenantContext.set(previous);
         }
     }
 

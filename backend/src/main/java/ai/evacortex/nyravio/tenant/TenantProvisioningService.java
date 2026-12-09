@@ -85,6 +85,11 @@ public class TenantProvisioningService {
         if (dbUrl == null || dbUrl.isBlank()) {
             throw new IllegalArgumentException("db_url is required for multi-tenant provisioning");
         }
+        if (tenantRepository.existsByDbUrlAndStatusAndIdNot(dbUrl, TenantStatus.ACTIVE, tenantId)) {
+            throw new IllegalArgumentException(
+                    "Database URL is already used by another active tenant. "
+                            + "Each tenant requires a unique dedicated database.");
+        }
 
         Tenant tenant = new Tenant(tenantId, displayName);
         tenant.setStatus(TenantStatus.PROVISIONING);
