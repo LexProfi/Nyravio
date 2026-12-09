@@ -263,6 +263,55 @@ class TenantDataMigrationServiceTest {
                 .isTrue();
     }
 
+    // ── Cross-tenant contamination ─────────────────────────────────────
+
+    /**
+     * Target database containing rows belonging to another tenant must
+     * be rejected even when the migrating tenant's own data is identical.
+     */
+    @Test
+    void foreignTenantDataInTargetRejected() throws Exception {
+        String srcUrl = h2Url("src_foreign");
+        String dstUrl = h2Url("dst_foreign");
+
+        // Source: acme's data only
+        try (Connection conn = DriverManager.getConnection(srcUrl, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE users ("
+                    + "id VARCHAR(50) PRIMARY KEY, "
+                    + "tenant_id VARCHAR(50), "
+                    + "name VARCHAR(100))");
+            stmt.execute("INSERT INTO users (id, tenant_id, name) "
+                    + "VALUES ('u1', 'acme', 'Alice')");
+        }
+
+        // Destination: acme's data (identical) + beta's data (contamination)
+        try (Connection conn = DriverManager.getConnection(dstUrl, "sa", "");
+             Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE TABLE users ("
+                    + "id VARCHAR(50) PRIMARY KEY, "
+                    + "tenant_id VARCHAR(50), "
+                    + "name VARCHAR(100))");
+            stmt.execute("INSERT INTO users (id, tenant_id, name) "
+                    + "VALUES ('u1', 'acme', 'Alice')");
+            stmt.execute("INSERT INTO users (id, tenant_id, name) "
+                    + "VALUES ('u2', 'beta', 'Eve')");
+        }
+
+        SecretResolutionService secrets = mock(SecretResolutionService.class);
+        SingleConnectionDataSource srcDs =
+                new SingleConnectionDataSource(srcUrl, "sa", "", true);
+
+        TenantDataMigrationService service =
+                new TenantDataMigrationService(srcDs, secrets);
+
+        boolean verified = service.verifyMigration("acme", dstUrl, "sa", null);
+
+        assertThat(verified)
+                .as("Target containing other tenants' data must be rejected")
+                .isFalse();
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────
 
     private static String h2Url(String name) {

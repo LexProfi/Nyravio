@@ -526,6 +526,17 @@ public class TenantDataMigrationService {
                 }
             }
 
+            // Reject destination containing data from other tenants
+            for (String table : tenantTables) {
+                long foreignRows = countForeignTenantRows(dstConn, table, tenantId);
+                if (foreignRows > 0) {
+                    log.error("Cross-tenant contamination in '{}': "
+                            + "{} row(s) belonging to other tenants",
+                            table, foreignRows);
+                    allOk = false;
+                }
+            }
+
             for (var entry : dependentTables.entrySet()) {
                 String table = entry.getKey();
                 FkFilter filter = entry.getValue();
@@ -615,9 +626,8 @@ public class TenantDataMigrationService {
                         Object dstVal = dstRs.getObject(i);
                         if (!Objects.equals(srcVal, dstVal)) {
                             log.error("Content mismatch in '{}' row {}, "
-                                            + "column '{}': src='{}', dst='{}'",
-                                    table, row, columns.get(i - 1),
-                                    srcVal, dstVal);
+                                            + "column '{}'",
+                                    table, row, columns.get(i - 1));
                             return false;
                         }
                     }
@@ -628,6 +638,18 @@ public class TenantDataMigrationService {
                     return false;
                 }
                 return true;
+            }
+        }
+    }
+
+    private long countForeignTenantRows(Connection conn, String table,
+                                         String tenantId) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM " + table
+                + " WHERE tenant_id <> ? OR tenant_id IS NULL";
+        try (PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, tenantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0;
             }
         }
     }

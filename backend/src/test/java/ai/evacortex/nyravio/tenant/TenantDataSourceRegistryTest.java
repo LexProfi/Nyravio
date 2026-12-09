@@ -33,8 +33,13 @@ import java.util.concurrent.ConcurrentHashMap;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseBuilder;
+import org.springframework.jdbc.datasource.embedded.EmbeddedDatabaseType;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Verifies admission and pool lifecycle:
@@ -176,6 +181,106 @@ class TenantDataSourceRegistryTest {
         // Gate resource cleaned up
         assertThat(TransactionSynchronizationManager.hasResource(
                 TenantDataSourceRegistry.ADMISSION_GATE_KEY)).isFalse();
+    }
+
+    // ── REQUIRES_NEW / REQUIRED admission gate propagation ────────────
+
+    @Test
+    void requiresNewReceivesFreshAdmissionCheck() throws Exception {
+        DataSource txDataSource = new EmbeddedDatabaseBuilder()
+                .setType(EmbeddedDatabaseType.H2)
+                .generateUniqueName(true)
+                .build();
+        DataSourceTransactionManager txManager =
+                new DataSourceTransactionManager(txDataSource);
+
+        Connection cpConn = mock(Connection.class);
+        PreparedStatement cpPs = mock(PreparedStatement.class);
+        ResultSet cpRs = mock(ResultSet.class);
+        DataSource controlPlane = mock(DataSource.class);
+        when(controlPlane.getConnection()).thenReturn(cpConn);
+        when(cpConn.prepareStatement(anyString())).thenReturn(cpPs);
+        when(cpPs.executeQuery()).thenReturn(cpRs);
+        when(cpRs.next()).thenReturn(true);
+        when(cpRs.getString("status")).thenReturn("ACTIVE");
+
+        TenantDataSourceRegistry registry = createRegistry(controlPlane);
+        DataSource tenantDs = mock(DataSource.class);
+        injectPool(registry, "tx-tenant",
+                new TenantDataSourceRegistry.CachedPool(tenantDs));
+
+        TransactionTemplate outer = new TransactionTemplate(txManager);
+        outer.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+
+        TransactionTemplate inner = new TransactionTemplate(txManager);
+        inner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+
+        outer.executeWithoutResult(outerStatus -> {
+            registry.resolve("tx-tenant");   // 1st: authoritative check
+            registry.resolve("tx-tenant");   // 2nd: deduplicated
+
+            inner.executeWithoutResult(innerStatus -> {
+                // Gate must NOT be inherited from suspended outer TX
+                assertThat(TransactionSynchronizationManager.hasResource(
+                        TenantDataSourceRegistry.ADMISSION_GATE_KEY)).isFalse();
+                registry.resolve("tx-tenant"); // 3rd: new authoritative check
+            });
+
+            // After inner TX: outer gate must be restored
+            assertThat(TransactionSynchronizationManager.hasResource(
+                    TenantDataSourceRegistry.ADMISSION_GATE_KEY)).isTrue();
+            registry.resolve("tx-tenant");   // 4th: deduplicated
+        });
+
+        // Exactly 2 authoritative checks: outer first + inner first
+        verify(cpConn, times(2)).prepareStatement(anyString());
+    }
+
+    @Test
+    void requiredJoinReusesTxAdmissionGate() throws Exception {
+        DataSource txDataSource = new EmbeddedDatabaseBuilder()
+                .setType(EmbeddedDatabaseType.H2)
+                .generateUniqueName(true)
+                .build();
+        DataSourceTransactionManager txManager =
+                new DataSourceTransactionManager(txDataSource);
+
+        Connection cpConn = mock(Connection.class);
+        PreparedStatement cpPs = mock(PreparedStatement.class);
+        ResultSet cpRs = mock(ResultSet.class);
+        DataSource controlPlane = mock(DataSource.class);
+        when(controlPlane.getConnection()).thenReturn(cpConn);
+        when(cpConn.prepareStatement(anyString())).thenReturn(cpPs);
+        when(cpPs.executeQuery()).thenReturn(cpRs);
+        when(cpRs.next()).thenReturn(true);
+        when(cpRs.getString("status")).thenReturn("ACTIVE");
+
+        TenantDataSourceRegistry registry = createRegistry(controlPlane);
+        DataSource tenantDs = mock(DataSource.class);
+        injectPool(registry, "tx-tenant",
+                new TenantDataSourceRegistry.CachedPool(tenantDs));
+
+        TransactionTemplate outer = new TransactionTemplate(txManager);
+        outer.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+
+        TransactionTemplate inner = new TransactionTemplate(txManager);
+        inner.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRED);
+
+        outer.executeWithoutResult(outerStatus -> {
+            registry.resolve("tx-tenant");   // authoritative check
+
+            inner.executeWithoutResult(innerStatus -> {
+                // REQUIRED joins outer TX — gate inherited
+                assertThat(TransactionSynchronizationManager.hasResource(
+                        TenantDataSourceRegistry.ADMISSION_GATE_KEY)).isTrue();
+                registry.resolve("tx-tenant"); // deduplicated
+            });
+
+            registry.resolve("tx-tenant");   // still deduplicated
+        });
+
+        // Only 1 authoritative check — REQUIRED joins, no new check
+        verify(cpConn, times(1)).prepareStatement(anyString());
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────

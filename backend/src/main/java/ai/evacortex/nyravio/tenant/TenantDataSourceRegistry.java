@@ -155,8 +155,21 @@ public class TenantDataSourceRegistry {
                 admitted = new HashSet<>();
                 TransactionSynchronizationManager.bindResource(
                         ADMISSION_GATE_KEY, admitted);
+                Set<String> gate = admitted;
                 TransactionSynchronizationManager.registerSynchronization(
                         new TransactionSynchronization() {
+                            @Override
+                            public void suspend() {
+                                TransactionSynchronizationManager
+                                        .unbindResourceIfPossible(ADMISSION_GATE_KEY);
+                            }
+                            @Override
+                            public void resume() {
+                                TransactionSynchronizationManager
+                                        .unbindResourceIfPossible(ADMISSION_GATE_KEY);
+                                TransactionSynchronizationManager
+                                        .bindResource(ADMISSION_GATE_KEY, gate);
+                            }
                             @Override
                             public void afterCompletion(int status) {
                                 TransactionSynchronizationManager
