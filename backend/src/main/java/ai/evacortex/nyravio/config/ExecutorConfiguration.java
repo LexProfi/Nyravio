@@ -67,9 +67,12 @@ class ExecutorConfiguration implements AsyncConfigurer {
      */
     @Bean("tenantTaskExecutor")
     public SimpleAsyncTaskExecutor tenantTaskExecutor() {
-        BoundedTaskExecutor executor =
-                new BoundedTaskExecutor("tenant-async-", 256);
+        SimpleAsyncTaskExecutor executor =
+                new SimpleAsyncTaskExecutor("tenant-async-");
         executor.setVirtualThreads(true);
+        executor.setConcurrencyLimit(256);
+        executor.setRejectTasksWhenLimitReached(true);
+        executor.setCancelRemainingTasksOnClose(true);
         executor.setTaskDecorator(
                 new ContextPropagatingTaskDecorator(true));
         executor.setTaskTerminationTimeout(10_000L);
@@ -83,9 +86,12 @@ class ExecutorConfiguration implements AsyncConfigurer {
      */
     @Bean("infrastructureTaskExecutor")
     public SimpleAsyncTaskExecutor infrastructureTaskExecutor() {
-        BoundedTaskExecutor executor =
-                new BoundedTaskExecutor("infra-async-", 128);
+        SimpleAsyncTaskExecutor executor =
+                new SimpleAsyncTaskExecutor("infra-async-");
         executor.setVirtualThreads(true);
+        executor.setConcurrencyLimit(128);
+        executor.setRejectTasksWhenLimitReached(true);
+        executor.setCancelRemainingTasksOnClose(true);
         executor.setTaskDecorator(
                 new ContextPropagatingTaskDecorator(false));
         executor.setTaskTerminationTimeout(10_000L);

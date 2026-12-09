@@ -19,21 +19,27 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import org.springframework.core.task.TaskRejectedException;
 
 /**
- * Verifies bounded admission, permit lifecycle, and shutdown behavior
- * of the non-blocking bounded executor.
+ * Verifies bounded admission across all dispatch paths (execute, submit),
+ * shutdown behavior, and the semaphore permit pattern used by search services.
+ *
+ * <p>Uses the same {@link SimpleAsyncTaskExecutor} configuration as
+ * {@link ExecutorConfiguration} — built-in concurrency throttle with
+ * non-blocking rejection covers execute(), submit(Runnable), and
+ * submit(Callable) uniformly.
  */
 class BoundedTaskExecutorTest {
 
     @Test
-    void rejectsWhenCapacityExhausted() throws Exception {
-        BoundedTaskExecutor executor = createExecutor(2);
+    void executeRejectsWhenConcurrencyLimitReached() throws Exception {
+        SimpleAsyncTaskExecutor executor = createExecutor(2);
 
         CountDownLatch block = new CountDownLatch(1);
         CountDownLatch started = new CountDownLatch(2);
@@ -47,50 +53,61 @@ class BoundedTaskExecutorTest {
         assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
 
         assertThatThrownBy(() -> executor.execute(() -> {}))
-                .isInstanceOf(RejectedExecutionException.class)
-                .hasMessageContaining("capacity exhausted");
+                .isInstanceOf(TaskRejectedException.class);
 
         block.countDown();
         executor.close();
     }
 
     @Test
-    void releasesPermitOnNormalCompletion() throws Exception {
-        BoundedTaskExecutor executor = createExecutor(1);
+    void submitRunnableRejectsWhenConcurrencyLimitReached() throws Exception {
+        SimpleAsyncTaskExecutor executor = createExecutor(2);
 
-        CountDownLatch done = new CountDownLatch(1);
-        executor.execute(done::countDown);
-        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        CountDownLatch block = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(2);
 
-        // Allow virtual thread cleanup
-        awaitPermitAvailable(executor, 1, 2000);
-        assertThat(executor.availablePermits()).isEqualTo(1);
+        for (int i = 0; i < 2; i++) {
+            executor.submit((Runnable) () -> {
+                started.countDown();
+                awaitQuietly(block, 5);
+            });
+        }
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+        assertThatThrownBy(() -> executor.submit((Runnable) () -> {}))
+                .isInstanceOf(TaskRejectedException.class);
+
+        block.countDown();
         executor.close();
     }
 
     @Test
-    void releasesPermitOnTaskException() throws Exception {
-        BoundedTaskExecutor executor = createExecutor(1);
+    void submitCallableRejectsWhenConcurrencyLimitReached() throws Exception {
+        SimpleAsyncTaskExecutor executor = createExecutor(2);
 
-        CountDownLatch done = new CountDownLatch(1);
-        executor.execute(() -> {
-            try {
-                throw new RuntimeException("intentional");
-            } finally {
-                done.countDown();
-            }
-        });
-        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        CountDownLatch block = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(2);
 
-        awaitPermitAvailable(executor, 1, 2000);
-        assertThat(executor.availablePermits()).isEqualTo(1);
+        for (int i = 0; i < 2; i++) {
+            executor.submit(() -> {
+                started.countDown();
+                awaitQuietly(block, 5);
+                return null;
+            });
+        }
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+        assertThatThrownBy(() -> executor.submit(() -> "rejected"))
+                .isInstanceOf(TaskRejectedException.class);
+
+        block.countDown();
         executor.close();
     }
 
     @Test
-    void saturationReleasesPermitsAsTasksComplete() throws Exception {
+    void saturationRecoveryAfterTaskCompletion() throws Exception {
         int capacity = 4;
-        BoundedTaskExecutor executor = createExecutor(capacity);
+        SimpleAsyncTaskExecutor executor = createExecutor(capacity);
 
         CountDownLatch allStarted = new CountDownLatch(capacity);
         CountDownLatch release = new CountDownLatch(1);
@@ -102,16 +119,18 @@ class BoundedTaskExecutorTest {
             });
         }
         assertThat(allStarted.await(5, TimeUnit.SECONDS)).isTrue();
-        assertThat(executor.availablePermits()).isEqualTo(0);
 
-        // Saturated — next submission rejected
+        // Saturated — next submission rejected via execute and submit
         assertThatThrownBy(() -> executor.execute(() -> {}))
-                .isInstanceOf(RejectedExecutionException.class);
+                .isInstanceOf(TaskRejectedException.class);
+        assertThatThrownBy(() -> executor.submit((Runnable) () -> {}))
+                .isInstanceOf(TaskRejectedException.class);
 
         // Release all tasks
         release.countDown();
-        awaitPermitAvailable(executor, capacity, 2000);
-        assertThat(executor.availablePermits()).isEqualTo(capacity);
+
+        // Wait for concurrency slots to free up
+        awaitConcurrencyAvailable(executor, capacity, 2000);
 
         // Now submission succeeds again
         CountDownLatch recovery = new CountDownLatch(1);
@@ -122,18 +141,18 @@ class BoundedTaskExecutorTest {
 
     @Test
     void shutdownRejectsNewSubmissions() {
-        BoundedTaskExecutor executor = createExecutor(2);
-        executor.setTaskTerminationTimeout(1_000L);
+        SimpleAsyncTaskExecutor executor = createExecutor(2);
         executor.close();
 
         assertThatThrownBy(() -> executor.execute(() -> {}))
+                .isInstanceOf(Exception.class);
+        assertThatThrownBy(() -> executor.submit((Runnable) () -> {}))
                 .isInstanceOf(Exception.class);
     }
 
     @Test
     void shutdownInterruptsActiveTasks() throws Exception {
-        BoundedTaskExecutor executor = createExecutor(2);
-        executor.setTaskTerminationTimeout(5_000L);
+        SimpleAsyncTaskExecutor executor = createExecutor(2);
 
         AtomicBoolean interrupted = new AtomicBoolean(false);
         CountDownLatch started = new CountDownLatch(1);
@@ -152,8 +171,8 @@ class BoundedTaskExecutorTest {
 
         assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
         executor.close();
-        // close() interrupts and waits for thread termination; latch
-        // guards against any residual scheduling race.
+        // close() with cancelRemainingTasksOnClose interrupts immediately,
+        // then waits for termination; latch guards residual scheduling race.
         assertThat(finished.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(interrupted.get()).isTrue();
     }
@@ -200,7 +219,7 @@ class BoundedTaskExecutorTest {
             return "never";
         });
 
-        Thread runner = Thread.ofVirtual().start(() -> {
+        Thread.ofVirtual().start(() -> {
             try {
                 futureTask.run();
             } finally {
@@ -217,9 +236,14 @@ class BoundedTaskExecutorTest {
 
     // --- helpers ---
 
-    private static BoundedTaskExecutor createExecutor(int capacity) {
-        BoundedTaskExecutor executor = new BoundedTaskExecutor("test-", capacity);
+    private static SimpleAsyncTaskExecutor createExecutor(int concurrencyLimit) {
+        SimpleAsyncTaskExecutor executor =
+                new SimpleAsyncTaskExecutor("test-");
         executor.setVirtualThreads(true);
+        executor.setConcurrencyLimit(concurrencyLimit);
+        executor.setRejectTasksWhenLimitReached(true);
+        executor.setCancelRemainingTasksOnClose(true);
+        executor.setTaskTerminationTimeout(5_000L);
         return executor;
     }
 
@@ -231,12 +255,24 @@ class BoundedTaskExecutorTest {
         }
     }
 
-    private static void awaitPermitAvailable(BoundedTaskExecutor executor,
-                                              int expected, long maxWaitMs) throws Exception {
-        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(maxWaitMs);
-        while (executor.availablePermits() < expected
-                && System.nanoTime() < deadline) {
-            Thread.sleep(10);
+    private static void awaitConcurrencyAvailable(
+            SimpleAsyncTaskExecutor executor, int expectedFree,
+            long maxWaitMs) throws Exception {
+        // The concurrency limit is tracked internally by the throttle;
+        // we poll by attempting a probe submit until it succeeds.
+        long deadline = System.nanoTime()
+                + TimeUnit.MILLISECONDS.toNanos(maxWaitMs);
+        while (System.nanoTime() < deadline) {
+            try {
+                CountDownLatch probe = new CountDownLatch(1);
+                executor.execute(probe::countDown);
+                probe.await(1, TimeUnit.SECONDS);
+                return; // slot available
+            } catch (TaskRejectedException e) {
+                Thread.sleep(10);
+            }
         }
+        throw new AssertionError(
+                "Concurrency did not free up within " + maxWaitMs + "ms");
     }
 }
