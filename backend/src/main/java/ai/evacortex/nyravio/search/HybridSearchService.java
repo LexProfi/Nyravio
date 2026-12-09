@@ -29,8 +29,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -38,12 +37,12 @@ import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class HybridSearchService implements DisposableBean {
+public class HybridSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(HybridSearchService.class);
 
@@ -52,7 +51,7 @@ public class HybridSearchService implements DisposableBean {
      *  pressure under high load. Each search request acquires 2 permits. */
     private static final int MAX_CONCURRENT_SEARCH_TASKS = 32;
 
-    private final ExecutorService searchExecutor;
+    private final Executor taskExecutor;
     private final Semaphore searchPermits;
     private final KeywordSearchStrategy keywordStrategy;
     private final VectorSearchService vectorSearchService;
@@ -64,7 +63,8 @@ public class HybridSearchService implements DisposableBean {
     private final boolean pgvectorNativeQueryEnabled;
 
     @Autowired
-    HybridSearchService(KeywordSearchStrategy keywordStrategy,
+    HybridSearchService(@Qualifier("infrastructureTaskExecutor") Executor taskExecutor,
+                        KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
                         EmbeddingAdapterResolver embeddingAdapterResolver,
                         MessageRepository messageRepository,
@@ -72,12 +72,14 @@ public class HybridSearchService implements DisposableBean {
                         SnippetGenerator snippetGenerator,
                         ThreadRepository threadRepository,
                         MetadataDataSourceProvider metadataDs) {
-        this(keywordStrategy, vectorSearchService, embeddingAdapterResolver,
-                messageRepository, properties, snippetGenerator, threadRepository,
+        this(taskExecutor, keywordStrategy, vectorSearchService,
+                embeddingAdapterResolver, messageRepository, properties,
+                snippetGenerator, threadRepository,
                 detectPgvector(metadataDs.get()));
     }
 
-    HybridSearchService(KeywordSearchStrategy keywordStrategy,
+    HybridSearchService(Executor taskExecutor,
+                        KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
                         EmbeddingAdapterResolver embeddingAdapterResolver,
                         MessageRepository messageRepository,
@@ -85,6 +87,7 @@ public class HybridSearchService implements DisposableBean {
                         SnippetGenerator snippetGenerator,
                         ThreadRepository threadRepository,
                         boolean pgvectorNativeQueryEnabled) {
+        this.taskExecutor = taskExecutor;
         this.keywordStrategy = keywordStrategy;
         this.vectorSearchService = vectorSearchService;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
@@ -93,22 +96,7 @@ public class HybridSearchService implements DisposableBean {
         this.snippetGenerator = snippetGenerator;
         this.threadRepository = threadRepository;
         this.pgvectorNativeQueryEnabled = pgvectorNativeQueryEnabled;
-        this.searchExecutor = Executors.newVirtualThreadPerTaskExecutor();
         this.searchPermits = new Semaphore(MAX_CONCURRENT_SEARCH_TASKS);
-    }
-
-    @Override
-    public void destroy() {
-        searchExecutor.shutdown();
-        try {
-            if (!searchExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
-                log.warn("Search executor did not terminate in 10s, forcing shutdown");
-                searchExecutor.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            searchExecutor.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
     }
 
     public List<ConversationSearchResult> searchConversations(String tenantId,
@@ -313,7 +301,7 @@ public class HybridSearchService implements DisposableBean {
                     searchPermits.release();
                 }
             }
-        }, searchExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS);
+        }, taskExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS);
     }
 
     private static boolean detectPgvector(DataSource dataSource) {

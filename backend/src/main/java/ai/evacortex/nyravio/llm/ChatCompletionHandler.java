@@ -40,14 +40,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
@@ -64,12 +64,8 @@ public class ChatCompletionHandler {
 
     private static final Logger log =
             LoggerFactory.getLogger(ChatCompletionHandler.class);
-    private static final ExecutorService VIRTUAL_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
 
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
-
+    private final Executor tenantExecutor;
     private final MessageService messageService;
     private final MessageRepository messageRepository;
     private final MessageAttachmentRepository attachmentRepository;
@@ -101,16 +97,19 @@ public class ChatCompletionHandler {
         this.persistenceTransaction = new TransactionTemplate(manager);
     }
 
-    public ChatCompletionHandler(MessageService messageService,
-                                 MessageRepository messageRepository,
-                                 MessageAttachmentRepository attachmentRepository,
-                                 FileUploadRepository fileUploadRepository,
-                                 BackgroundTaskService backgroundTaskService,
-                                 ThreadService threadService,
-                                 ArtifactService artifactService,
-                                 ArtifactDetectionOperator artifactDetector,
-                                 EventPublisher eventPublisher,
-                                 ToolExecutionProperties toolExecutionProperties) {
+    public ChatCompletionHandler(
+            @Qualifier("tenantTaskExecutor") Executor tenantExecutor,
+            MessageService messageService,
+            MessageRepository messageRepository,
+            MessageAttachmentRepository attachmentRepository,
+            FileUploadRepository fileUploadRepository,
+            BackgroundTaskService backgroundTaskService,
+            ThreadService threadService,
+            ArtifactService artifactService,
+            ArtifactDetectionOperator artifactDetector,
+            EventPublisher eventPublisher,
+            ToolExecutionProperties toolExecutionProperties) {
+        this.tenantExecutor = tenantExecutor;
         this.messageService = messageService;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
@@ -272,13 +271,12 @@ public class ChatCompletionHandler {
 
                         // Title and suggestions are not part of the durability gate.
                         try {
-                            VIRTUAL_EXECUTOR.submit(() -> {
-                                TenantContext.set(tenantId);
+                            tenantExecutor.execute(() -> {
                                 try {
                                     triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
                                     triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
-                                } finally {
-                                    TenantContext.clear();
+                                } catch (Exception e) {
+                                    log.warn("Post-completion enrichment failed: {}", e.getMessage());
                                 }
                             });
                         } catch (RuntimeException e) {
@@ -290,7 +288,7 @@ public class ChatCompletionHandler {
                     } finally {
                         TenantContext.clear();
                     }
-                }).subscribeOn(Schedulers.fromExecutor(VIRTUAL_EXECUTOR))
+                }).subscribeOn(Schedulers.fromExecutor(tenantExecutor))
                         .then(Mono.<StreamEvent>empty()));
     }
 

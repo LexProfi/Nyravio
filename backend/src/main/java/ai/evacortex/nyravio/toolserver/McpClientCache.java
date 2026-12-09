@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.toolserver;
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -25,6 +26,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -53,22 +56,30 @@ public class McpClientCache {
             new ConcurrentHashMap<>();
     private final ReentrantLock capacityLock = new ReentrantLock();
     private static final long IDLE_NANOS = TimeUnit.MINUTES.toNanos(10);
+    private final Executor infraExecutor;
+    private final ScheduledExecutorService deadlineScheduler;
     private final ToolServerProperties properties;
     private final ObjectMapper objectMapper;
     private final McpOAuthService oauthService;
 
     @Autowired
-    public McpClientCache(ToolServerProperties properties,
+    public McpClientCache(@Qualifier("infrastructureTaskExecutor") Executor infraExecutor,
+                          ScheduledExecutorService deadlineScheduler,
+                          ToolServerProperties properties,
                           ObjectMapper objectMapper,
                           McpOAuthService oauthService) {
+        this.infraExecutor = infraExecutor;
+        this.deadlineScheduler = deadlineScheduler;
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.oauthService = oauthService;
     }
 
-    public McpClientCache(ToolServerProperties properties,
+    public McpClientCache(Executor infraExecutor,
+                          ScheduledExecutorService deadlineScheduler,
+                          ToolServerProperties properties,
                           ObjectMapper objectMapper) {
-        this(properties, objectMapper, null);
+        this(infraExecutor, deadlineScheduler, properties, objectMapper, null);
     }
 
     public McpClient getOrCreate(String tenantId,
@@ -287,9 +298,11 @@ public class McpClientCache {
                 connection.auth(),
                 objectMapper,
                 Duration.ofSeconds(properties.callTimeoutSeconds()),
-                properties.allowPrivateNetworks());
+                properties.allowPrivateNetworks(),
+                infraExecutor,
+                deadlineScheduler);
 
-        return new McpClient(transport, objectMapper,
+        return new McpClient(infraExecutor, transport, objectMapper,
                 Duration.ofSeconds(properties.initTimeoutSeconds()),
                 Duration.ofSeconds(
                         properties.discoveryTimeoutSeconds()),

@@ -70,6 +70,7 @@ class ChatCompletionHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new ChatCompletionHandler(
+                Runnable::run,
                 messageService, messageRepository,
                 attachmentRepository, fileUploadRepository,
                 backgroundTaskService, threadService,

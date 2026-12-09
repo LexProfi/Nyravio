@@ -67,6 +67,7 @@ class VectorSearchServiceTest {
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
                 null, 0, -1.0, 0, 0, null, 0);
         service = new VectorSearchService(
+                java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor(),
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
                 corpusBindingRepository, projectAccessPolicy, corpusAccessPolicy,
                 fileUploadRepository, retrievalProps);

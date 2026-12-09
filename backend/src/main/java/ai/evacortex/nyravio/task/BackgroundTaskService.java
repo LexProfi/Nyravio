@@ -28,18 +28,17 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.SamplingParameters;
 import ai.evacortex.nyravio.llm.StreamEvent;
-import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -56,12 +55,8 @@ public class BackgroundTaskService {
 
     private static final Logger log =
             LoggerFactory.getLogger(BackgroundTaskService.class);
-    private static final ExecutorService VIRTUAL_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
 
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
-
+    private final Executor tenantExecutor;
     private final CompletionService completionService;
     private final AdminConfigService adminConfigService;
     private final ThreadService threadService;
@@ -69,12 +64,15 @@ public class BackgroundTaskService {
     private final ObjectMapper objectMapper;
     private final EventPublisher eventPublisher;
 
-    public BackgroundTaskService(CompletionService completionService,
-                                 AdminConfigService adminConfigService,
-                                 ThreadService threadService,
-                                 MessageRepository messageRepository,
-                                 ObjectMapper objectMapper,
-                                 EventPublisher eventPublisher) {
+    public BackgroundTaskService(
+            @Qualifier("tenantTaskExecutor") Executor tenantExecutor,
+            CompletionService completionService,
+            AdminConfigService adminConfigService,
+            ThreadService threadService,
+            MessageRepository messageRepository,
+            ObjectMapper objectMapper,
+            EventPublisher eventPublisher) {
+        this.tenantExecutor = tenantExecutor;
         this.completionService = completionService;
         this.adminConfigService = adminConfigService;
         this.threadService = threadService;
@@ -147,8 +145,7 @@ public class BackgroundTaskService {
                     "tenantId must not be null or blank");
         }
 
-        VIRTUAL_EXECUTOR.submit(() -> {
-            TenantContext.set(tenantId);
+        tenantExecutor.execute(() -> {
             try {
                 ChatThread thread = threadService.getThread(
                         threadId, tenantId, ownerId);
@@ -160,8 +157,6 @@ public class BackgroundTaskService {
             } catch (Exception e) {
                 log.warn("Async title generation failed (threadId={}): {}",
                         threadId, e.getMessage());
-            } finally {
-                TenantContext.clear();
             }
         });
     }

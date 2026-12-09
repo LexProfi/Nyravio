@@ -52,7 +52,7 @@ class McpClientTest {
     void setUp() {
         transport = mock(McpTransport.class);
         objectMapper = new ObjectMapper();
-        client = new McpClient(transport, objectMapper,
+        client = new McpClient(Runnable::run, transport, objectMapper,
                 INIT_TIMEOUT, DISCOVERY_TIMEOUT, CALL_TIMEOUT);
     }
 

@@ -25,15 +25,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,15 +55,10 @@ public class VectorSearchService {
 
     static final int MAX_RESULTS_CAP = 50;
 
-    private static final ExecutorService SEARCH_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
-
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return SEARCH_EXECUTOR; }
-
     // Limits real in-flight retrieval even if providers disregard interruption.
     private static final Semaphore SEARCH_PERMITS = new Semaphore(64);
 
+    private final Executor taskExecutor;
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final VectorIndex vectorIndex;
     private final CorpusRepository corpusRepository;
@@ -73,14 +68,17 @@ public class VectorSearchService {
     private final FileUploadRepository fileUploadRepository;
     private final KnowledgeRetrievalProperties retrievalProperties;
 
-    public VectorSearchService(EmbeddingAdapterResolver embeddingAdapterResolver,
-                               VectorIndex vectorIndex,
-                               CorpusRepository corpusRepository,
-                               CorpusBindingRepository corpusBindingRepository,
-                               ProjectAccessPolicy projectAccessPolicy,
-                               CorpusAccessPolicy corpusAccessPolicy,
-                               FileUploadRepository fileUploadRepository,
-                               KnowledgeRetrievalProperties retrievalProperties) {
+    public VectorSearchService(
+            @Qualifier("infrastructureTaskExecutor") Executor taskExecutor,
+            EmbeddingAdapterResolver embeddingAdapterResolver,
+            VectorIndex vectorIndex,
+            CorpusRepository corpusRepository,
+            CorpusBindingRepository corpusBindingRepository,
+            ProjectAccessPolicy projectAccessPolicy,
+            CorpusAccessPolicy corpusAccessPolicy,
+            FileUploadRepository fileUploadRepository,
+            KnowledgeRetrievalProperties retrievalProperties) {
+        this.taskExecutor = taskExecutor;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
         this.corpusRepository = corpusRepository;
@@ -184,7 +182,8 @@ public class VectorSearchService {
         // Fetch one extra to detect truncation
         int querySize = effectiveMax + 1;
 
-        Future<List<VectorSearchResult>> pending = SEARCH_EXECUTOR.submit(() -> {
+        CompletableFuture<List<VectorSearchResult>> pending =
+                CompletableFuture.supplyAsync(() -> {
             if (!SEARCH_PERMITS.tryAcquire()) {
                 log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
                 throw new CapacityExhaustedException();
@@ -201,7 +200,7 @@ public class VectorSearchService {
             } finally {
                 SEARCH_PERMITS.release();
             }
-        });
+        }, taskExecutor);
         try {
             List<VectorSearchResult> rawResults = pending.get(timeoutSeconds, TimeUnit.SECONDS);
             boolean truncated = rawResults.size() > effectiveMax;
