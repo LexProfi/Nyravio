@@ -61,6 +61,23 @@ public class MemoryModuleConfigResolver {
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
 
+    /**
+     * Restrictive config returned when the config store is unreachable or
+     * stored JSON is unparseable. Safety-critical fields are closed:
+     * module disabled, tool exposure off, zero fact capacity.
+     */
+    static final MemoryModuleConfig FAIL_CLOSED = new MemoryModuleConfig(
+            false,
+            false,
+            false,
+            0,
+            DEFAULT_TOP_K,
+            DEFAULT_MIN_RELEVANCE_SCORE,
+            false,
+            DEFAULT_MEMORY_TOOL_INSTRUCTION,
+            DEFAULT_USER_PROFILE_OPENING_LINE,
+            DEFAULT_USER_PROFILE_TRAILING_LINE);
+
     private final AdminConfigRepository adminConfigRepository;
     private final ObjectMapper objectMapper;
 
@@ -81,9 +98,10 @@ public class MemoryModuleConfigResolver {
                     .map(this::parseConfig)
                     .orElse(DEFAULTS);
         } catch (Exception e) {
-            log.debug("Failed to read personal-memory config for tenant={}: {}",
+            log.warn("Config store unavailable for personal-memory, "
+                    + "tenant={}: {} — applying fail-closed defaults",
                     tenantId, e.getMessage());
-            return DEFAULTS;
+            return FAIL_CLOSED;
         }
     }
 
@@ -94,10 +112,10 @@ public class MemoryModuleConfigResolver {
         try {
             JsonNode node = objectMapper.readTree(configValue);
             return new MemoryModuleConfig(
-                    booleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
+                    safeBooleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
                     booleanField(node, "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED),
-                    booleanField(node, "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED),
-                    intField(node, "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER),
+                    safeBooleanField(node, "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED),
+                    safePositiveIntField(node, "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER),
                     intField(node, "topKRetrieval", DEFAULT_TOP_K),
                     doubleField(node, "minRelevanceScore", DEFAULT_MIN_RELEVANCE_SCORE),
                     booleanField(node, "perConversationMemoryExtractionDefault",
@@ -108,14 +126,30 @@ public class MemoryModuleConfigResolver {
                     stringField(node, "userProfileTrailingLine",
                             DEFAULT_USER_PROFILE_TRAILING_LINE));
         } catch (Exception e) {
-            log.debug("Failed to parse personal-memory config JSON: {}", e.getMessage());
-            return DEFAULTS;
+            log.warn("Failed to parse personal-memory config JSON: {} "
+                    + "— applying fail-closed defaults", e.getMessage());
+            return FAIL_CLOSED;
         }
     }
 
     private static boolean booleanField(JsonNode node, String field, boolean defaultValue) {
         JsonNode child = node.get(field);
         return child != null && child.isBoolean() ? child.booleanValue() : defaultValue;
+    }
+
+    /**
+     * Safety-critical boolean: returns {@code false} when the field is
+     * present but not a boolean (fail-closed on type mismatch).
+     */
+    private static boolean safeBooleanField(JsonNode node, String field, boolean defaultValue) {
+        JsonNode child = node.get(field);
+        if (child == null) {
+            return defaultValue;
+        }
+        if (!child.isBoolean()) {
+            return false;
+        }
+        return child.booleanValue();
     }
 
     private static int intField(JsonNode node, String field, int defaultValue) {
@@ -125,6 +159,22 @@ public class MemoryModuleConfigResolver {
             return value > 0 ? value : defaultValue;
         }
         return defaultValue;
+    }
+
+    /**
+     * Safety-critical positive int: returns {@code 0} when the field is
+     * present but not a number (fail-closed on type mismatch).
+     */
+    private static int safePositiveIntField(JsonNode node, String field, int defaultValue) {
+        JsonNode child = node.get(field);
+        if (child == null) {
+            return defaultValue;
+        }
+        if (!child.isNumber()) {
+            return 0;
+        }
+        int value = child.intValue();
+        return value > 0 ? value : defaultValue;
     }
 
     private static double doubleField(JsonNode node, String field, double defaultValue) {

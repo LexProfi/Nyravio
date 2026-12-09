@@ -19,6 +19,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.secret.SecretResolutionService;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -29,169 +30,304 @@ class AdminConfigEncryptionTest {
 
     @Mock private SecretResolutionService secretService;
 
-    private AdminConfigEncryption encryption;
-
-    private static final String TEST_ENCRYPTION_KEY =
+    private static final String TEST_SIGNING_SECRET =
+            "test-signing-secret-must-be-at-least-32-characters-long";
+    private static final String TEST_DEDICATED_KEY =
             "this-is-a-test-encryption-key-with-enough-length-for-testing-purposes";
 
-    @BeforeEach
-    void setUp() {
-        encryption = new AdminConfigEncryption(secretService, TEST_ENCRYPTION_KEY);
+    @Nested
+    class SigningSecretDerived {
+
+        private AdminConfigEncryption encryption;
+
+        @BeforeEach
+        void setUp() {
+            encryption = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, "");
+        }
+
+        @Test
+        void encryptDecryptRoundTrip() {
+            String plaintext = "super-secret-api-key-12345";
+            String encrypted = encryption.encrypt(plaintext);
+
+            assertThat(encrypted).startsWith("enc:");
+            assertThat(encrypted).isNotEqualTo(plaintext);
+
+            String decrypted = encryption.decrypt(encrypted);
+            assertThat(decrypted).isEqualTo(plaintext);
+        }
+
+        @Test
+        void encryptProducesDifferentCiphertextEachTime() {
+            String plaintext = "same-plaintext";
+            String enc1 = encryption.encrypt(plaintext);
+            String enc2 = encryption.encrypt(plaintext);
+
+            assertThat(enc1).isNotEqualTo(enc2);
+            assertThat(encryption.decrypt(enc1)).isEqualTo(plaintext);
+            assertThat(encryption.decrypt(enc2)).isEqualTo(plaintext);
+        }
+
+        @Test
+        void enabledWhenSigningSecretProvided() {
+            assertThat(encryption.isEnabled()).isTrue();
+        }
+
+        @Test
+        void cannotDecryptWithDifferentSigningSecret() {
+            String encrypted = encryption.encrypt("test-secret");
+            var other = new AdminConfigEncryption(
+                    secretService,
+                    "a-completely-different-signing-secret-of-sufficient-length",
+                    "");
+            assertThatThrownBy(() -> other.decrypt(encrypted))
+                    .isInstanceOf(Exception.class);
+        }
     }
 
-    @Test
-    void encryptDecryptRoundTrip() {
-        String plaintext = "super-secret-api-key-12345";
-        String encrypted = encryption.encrypt(plaintext);
+    @Nested
+    class DedicatedKeyOnly {
 
-        assertThat(encrypted).startsWith("enc:");
-        assertThat(encrypted).isNotEqualTo(plaintext);
+        private AdminConfigEncryption encryption;
 
-        String decrypted = encryption.decrypt(encrypted);
-        assertThat(decrypted).isEqualTo(plaintext);
+        @BeforeEach
+        void setUp() {
+            encryption = new AdminConfigEncryption(
+                    secretService, "", TEST_DEDICATED_KEY);
+        }
+
+        @Test
+        void encryptDecryptRoundTrip() {
+            String plaintext = "legacy-secret-value";
+            String encrypted = encryption.encrypt(plaintext);
+
+            assertThat(encrypted).startsWith("enc:");
+            String decrypted = encryption.decrypt(encrypted);
+            assertThat(decrypted).isEqualTo(plaintext);
+        }
+
+        @Test
+        void enabledWithDedicatedKeyOnly() {
+            assertThat(encryption.isEnabled()).isTrue();
+        }
+
+        @Test
+        void rejectsShortDedicatedKey() {
+            assertThatThrownBy(() -> new AdminConfigEncryption(
+                    secretService, "", "short"))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("at least 32");
+        }
     }
 
-    @Test
-    void encryptProducesDifferentCiphertextEachTime() {
-        String plaintext = "same-plaintext";
-        String enc1 = encryption.encrypt(plaintext);
-        String enc2 = encryption.encrypt(plaintext);
+    @Nested
+    class LegacyKeyFallback {
 
-        assertThat(enc1).isNotEqualTo(enc2);
+        @Test
+        void decryptsLegacyCiphertextWhenBothKeysPresent() {
+            // Encrypt with dedicated key only (simulates legacy ciphertext)
+            var legacyEnc = new AdminConfigEncryption(
+                    secretService, "", TEST_DEDICATED_KEY);
+            String legacyCiphertext = legacyEnc.encrypt("legacy-secret");
 
-        assertThat(encryption.decrypt(enc1)).isEqualTo(plaintext);
-        assertThat(encryption.decrypt(enc2)).isEqualTo(plaintext);
+            // New instance with both keys — primary is signing-derived
+            var dualKey = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, TEST_DEDICATED_KEY);
+
+            // Legacy ciphertext decrypts via fallback
+            assertThat(dualKey.decrypt(legacyCiphertext))
+                    .isEqualTo("legacy-secret");
+        }
+
+        @Test
+        void newEncryptionUsesSigningDerivedKey() {
+            var dualKey = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, TEST_DEDICATED_KEY);
+            String encrypted = dualKey.encrypt("new-secret");
+
+            // Signing-secret-only instance can decrypt (proves primary key
+            // was used, not the dedicated key)
+            var signingOnly = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, "");
+            assertThat(signingOnly.decrypt(encrypted))
+                    .isEqualTo("new-secret");
+
+            // Dedicated-key-only instance cannot decrypt new ciphertext
+            var dedicatedOnly = new AdminConfigEncryption(
+                    secretService, "", TEST_DEDICATED_KEY);
+            assertThatThrownBy(() -> dedicatedOnly.decrypt(encrypted))
+                    .isInstanceOf(Exception.class);
+        }
+
+        @Test
+        void failsWhenBothKeysMismatch() {
+            var enc = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, "");
+            String encrypted = enc.encrypt("test");
+
+            // Different signing secret + different dedicated key
+            var other = new AdminConfigEncryption(
+                    secretService,
+                    "other-signing-secret-at-least-32-chars-long-here",
+                    "other-dedicated-key-also-at-least-32-chars-long-here");
+            assertThatThrownBy(() -> other.decrypt(encrypted))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("primary and legacy keys exhausted");
+        }
     }
 
-    @Test
-    void encryptReturnsNullForNull() {
-        assertThat(encryption.encrypt(null)).isNull();
+    @Nested
+    class DomainSeparation {
+
+        @Test
+        void signingAndDedicatedKeysDeriveDistinctKeys() {
+            // Same raw material used as both signing secret and dedicated key
+            String sameKey = "shared-key-material-at-least-32-characters-long-xx";
+            var signingEnc = new AdminConfigEncryption(
+                    secretService, sameKey, "");
+            var dedicatedEnc = new AdminConfigEncryption(
+                    secretService, "", sameKey);
+
+            String encrypted = signingEnc.encrypt("domain-test");
+
+            // Dedicated-key instance cannot decrypt because HKDF info
+            // tags differ, producing different derived keys
+            assertThatThrownBy(() -> dedicatedEnc.decrypt(encrypted))
+                    .isInstanceOf(Exception.class);
+        }
+
+        @Test
+        void hkdfProducesDifferentOutputForDifferentInfo() {
+            byte[] key = "test-key".getBytes();
+            byte[] out1 = AdminConfigEncryption.hkdfSha256(
+                    key, "info-a".getBytes(), 32);
+            byte[] out2 = AdminConfigEncryption.hkdfSha256(
+                    key, "info-b".getBytes(), 32);
+
+            assertThat(out1).isNotEqualTo(out2);
+        }
+
+        @Test
+        void hkdfProducesDeterministicOutput() {
+            byte[] key = "test-key".getBytes();
+            byte[] info = "test-info".getBytes();
+
+            byte[] out1 = AdminConfigEncryption.hkdfSha256(key, info, 32);
+            byte[] out2 = AdminConfigEncryption.hkdfSha256(key, info, 32);
+
+            assertThat(out1).isEqualTo(out2);
+            assertThat(out1).hasSize(32);
+        }
     }
 
-    @Test
-    void encryptReturnsEmptyForEmpty() {
-        assertThat(encryption.encrypt("")).isEmpty();
+    @Nested
+    class DisabledMode {
+
+        private AdminConfigEncryption disabled;
+
+        @BeforeEach
+        void setUp() {
+            disabled = new AdminConfigEncryption(secretService, "", "");
+        }
+
+        @Test
+        void disabledWhenNoKeysConfigured() {
+            assertThat(disabled.isEnabled()).isFalse();
+        }
+
+        @Test
+        void disabledWhenNullKeys() {
+            var d = new AdminConfigEncryption(secretService, null, null);
+            assertThat(d.isEnabled()).isFalse();
+        }
+
+        @Test
+        void encryptRejectsSecrets() {
+            assertThatThrownBy(() -> disabled.encrypt("my-secret"))
+                    .isInstanceOf(
+                            ai.evacortex.nyravio.error
+                                    .ConfigurationRequiredException.class)
+                    .hasMessageContaining("no encryption key available");
+        }
+
+        @Test
+        void encryptAllowsNullAndEmpty() {
+            assertThat(disabled.encrypt(null)).isNull();
+            assertThat(disabled.encrypt("")).isEmpty();
+        }
+
+        @Test
+        void decryptRejectsEncryptedValues() {
+            var enc = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, "");
+            String encrypted = enc.encrypt("test");
+            assertThatThrownBy(() -> disabled.decrypt(encrypted))
+                    .isInstanceOf(
+                            ai.evacortex.nyravio.error
+                                    .ConfigurationRequiredException.class)
+                    .hasMessageContaining("encryption key not configured");
+        }
+
+        @Test
+        void decryptPassesThroughPlaintext() {
+            assertThat(disabled.decrypt("plain-value"))
+                    .isEqualTo("plain-value");
+            assertThat(disabled.decrypt(null)).isNull();
+        }
     }
 
-    @Test
-    void decryptReturnsUnencryptedValueAsIs() {
-        assertThat(encryption.decrypt("plain-value")).isEqualTo("plain-value");
-        assertThat(encryption.decrypt(null)).isNull();
-    }
+    @Nested
+    class CommonBehavior {
 
-    @Test
-    void isEncryptedDetectsPrefix() {
-        assertThat(encryption.isEncrypted("enc:abc123")).isTrue();
-        assertThat(encryption.isEncrypted("plain-value")).isFalse();
-        assertThat(encryption.isEncrypted(null)).isFalse();
-    }
+        private AdminConfigEncryption encryption;
 
-    @Test
-    void decryptRejectsCorruptedData() {
-        assertThatThrownBy(() -> encryption.decrypt("enc:not-valid-base64!@#"))
-                .isInstanceOf(Exception.class);
-    }
+        @BeforeEach
+        void setUp() {
+            encryption = new AdminConfigEncryption(
+                    secretService, TEST_SIGNING_SECRET, "");
+        }
 
-    @Test
-    void secretFieldRegistration() {
-        assertThat(encryption.isSecretField("llm.apiKey")).isFalse();
+        @Test
+        void encryptReturnsNullForNull() {
+            assertThat(encryption.encrypt(null)).isNull();
+        }
 
-        encryption.registerSecretField("llm.apiKey");
-        assertThat(encryption.isSecretField("llm.apiKey")).isTrue();
+        @Test
+        void encryptReturnsEmptyForEmpty() {
+            assertThat(encryption.encrypt("")).isEmpty();
+        }
 
-        assertThat(encryption.getSecretFieldPaths()).contains("llm.apiKey");
-    }
+        @Test
+        void decryptReturnsUnencryptedValueAsIs() {
+            assertThat(encryption.decrypt("plain-value"))
+                    .isEqualTo("plain-value");
+            assertThat(encryption.decrypt(null)).isNull();
+        }
 
-    @Test
-    void hkdfProducesDeterministicOutput() {
-        byte[] key = "test-key".getBytes();
-        byte[] info = "test-info".getBytes();
+        @Test
+        void isEncryptedDetectsPrefix() {
+            assertThat(encryption.isEncrypted("enc:abc123")).isTrue();
+            assertThat(encryption.isEncrypted("plain-value")).isFalse();
+            assertThat(encryption.isEncrypted(null)).isFalse();
+        }
 
-        byte[] out1 = AdminConfigEncryption.hkdfSha256(key, info, 32);
-        byte[] out2 = AdminConfigEncryption.hkdfSha256(key, info, 32);
+        @Test
+        void decryptRejectsCorruptedData() {
+            assertThatThrownBy(
+                    () -> encryption.decrypt("enc:not-valid-base64!@#"))
+                    .isInstanceOf(Exception.class);
+        }
 
-        assertThat(out1).isEqualTo(out2);
-        assertThat(out1).hasSize(32);
-    }
+        @Test
+        void secretFieldRegistration() {
+            assertThat(encryption.isSecretField("llm.apiKey")).isFalse();
 
-    @Test
-    void differentKeyProducesDifferentEncryption() {
-        String otherKey = "a-different-encryption-key-that-is-at-least-32-characters-long";
-        var other = new AdminConfigEncryption(secretService, otherKey);
+            encryption.registerSecretField("llm.apiKey");
+            assertThat(encryption.isSecretField("llm.apiKey")).isTrue();
 
-        String plaintext = "test-secret-value";
-        String encDefault = encryption.encrypt(plaintext);
-        String encOther = other.encrypt(plaintext);
-
-        // Both decrypt correctly with their own key
-        assertThat(encryption.decrypt(encDefault)).isEqualTo(plaintext);
-        assertThat(other.decrypt(encOther)).isEqualTo(plaintext);
-
-        // Cross-decryption fails (different derived keys)
-        assertThatThrownBy(() -> other.decrypt(encDefault)).isInstanceOf(Exception.class);
-    }
-
-    @Test
-    void rejectsShortKey() {
-        assertThatThrownBy(() -> new AdminConfigEncryption(secretService, "short"))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("at least 32");
-    }
-
-    @Test
-    void hkdfProducesDifferentOutputForDifferentInfo() {
-        byte[] key = "test-key".getBytes();
-        byte[] out1 = AdminConfigEncryption.hkdfSha256(key, "info-a".getBytes(), 32);
-        byte[] out2 = AdminConfigEncryption.hkdfSha256(key, "info-b".getBytes(), 32);
-
-        assertThat(out1).isNotEqualTo(out2);
-    }
-
-    @Test
-    void disabledModeWhenKeyBlank() {
-        var disabled = new AdminConfigEncryption(secretService, "");
-        assertThat(disabled.isEnabled()).isFalse();
-    }
-
-    @Test
-    void disabledModeWhenKeyNull() {
-        var disabled = new AdminConfigEncryption(secretService, null);
-        assertThat(disabled.isEnabled()).isFalse();
-    }
-
-    @Test
-    void disabledModeEncryptRejectsSecrets() {
-        var disabled = new AdminConfigEncryption(secretService, "");
-        assertThatThrownBy(() -> disabled.encrypt("my-secret"))
-                .isInstanceOf(ai.evacortex.nyravio.error.ConfigurationRequiredException.class)
-                .hasMessageContaining("NYRAVIO_ADMIN_ENCRYPTION_KEY");
-    }
-
-    @Test
-    void disabledModeEncryptAllowsNullAndEmpty() {
-        var disabled = new AdminConfigEncryption(secretService, "");
-        assertThat(disabled.encrypt(null)).isNull();
-        assertThat(disabled.encrypt("")).isEmpty();
-    }
-
-    @Test
-    void disabledModeDecryptRejectsEncryptedValues() {
-        var disabled = new AdminConfigEncryption(secretService, "");
-        String encrypted = encryption.encrypt("test");
-        assertThatThrownBy(() -> disabled.decrypt(encrypted))
-                .isInstanceOf(ai.evacortex.nyravio.error.ConfigurationRequiredException.class)
-                .hasMessageContaining("encryption key not configured");
-    }
-
-    @Test
-    void disabledModeDecryptPassesThroughPlaintext() {
-        var disabled = new AdminConfigEncryption(secretService, "");
-        assertThat(disabled.decrypt("plain-value")).isEqualTo("plain-value");
-        assertThat(disabled.decrypt(null)).isNull();
-    }
-
-    @Test
-    void enabledWhenValidKey() {
-        assertThat(encryption.isEnabled()).isTrue();
+            assertThat(encryption.getSecretFieldPaths())
+                    .contains("llm.apiKey");
+        }
     }
 }

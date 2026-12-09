@@ -130,8 +130,10 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
-        assertThat(config.enabled()).isTrue();
-        assertThat(config.topK()).isEqualTo(10);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isZero();
     }
 
     @Test
@@ -170,7 +172,50 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve(TENANT);
 
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        assertThat(config.maxFactsPerUser()).isZero();
+    }
+
+    @Test
+    void malformedBooleanSafetyFieldFailsClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {
+                    "memoryModuleEnabled": "yes",
+                    "toolExposureEnabled": 1,
+                    "autoInjectionEnabled": "yes"
+                }
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        // Safety-critical booleans: present but non-boolean → false
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.toolExposureEnabled()).isFalse();
+        // Non-safety-critical boolean: present but non-boolean → default
+        assertThat(config.autoInjectionEnabled()).isTrue();
+    }
+
+    @Test
+    void malformedIntSafetyFieldFailsClosed() {
+        AdminConfigEntry entry = mock(AdminConfigEntry.class);
+        when(entry.getConfigValue()).thenReturn("""
+                {"maxFactsPerUser": "unlimited"}
+                """);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+
+        MemoryModuleConfig config = resolver.resolve(TENANT);
+
+        // Safety-critical int: present but non-number → 0
+        assertThat(config.maxFactsPerUser()).isZero();
+        // Other fields remain at permissive defaults
         assertThat(config.enabled()).isTrue();
-        assertThat(config.topK()).isEqualTo(10);
     }
 }

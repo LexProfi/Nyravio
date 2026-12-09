@@ -97,6 +97,57 @@ public class AdminConfigService {
     }
 
     /**
+     * Tri-state read: distinguishes a present value ({@link ConfigResult.Loaded}),
+     * a genuinely absent key ({@link ConfigResult.Absent}), and an infrastructure
+     * failure ({@link ConfigResult.Unavailable}).
+     *
+     * <p>Callers governing safety-critical policy decisions must use this method
+     * instead of {@link #read} to avoid collapsing Unavailable into Absent.
+     */
+    @Transactional(readOnly = true)
+    public ConfigResult<JsonNode> readSafe(String configKey) {
+        try {
+            String tenantId = TenantContext.require();
+            Optional<AdminConfigEntry> entry =
+                    repository.findByTenantIdAndConfigKey(tenantId, configKey);
+            if (entry.isEmpty()) {
+                return new ConfigResult.Absent<>();
+            }
+            return new ConfigResult.Loaded<>(parseJson(entry.get().getConfigValue()));
+        } catch (Exception e) {
+            log.warn("Config store unavailable for key '{}': {}", configKey, e.getMessage());
+            return new ConfigResult.Unavailable<>(e.getMessage());
+        }
+    }
+
+    /**
+     * Tri-state read with defaults merged. On {@link ConfigResult.Loaded}, the
+     * stored value is merged on top of registered defaults. On
+     * {@link ConfigResult.Absent}, registered defaults are returned as Loaded.
+     * {@link ConfigResult.Unavailable} is passed through without conversion —
+     * the caller must handle it explicitly.
+     */
+    @Transactional(readOnly = true)
+    public ConfigResult<JsonNode> readWithDefaultsSafe(String configKey) {
+        ConfigResult<JsonNode> stored = readSafe(configKey);
+        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
+
+        return switch (stored) {
+            case ConfigResult.Loaded<JsonNode> loaded -> {
+                JsonNode base = defaults.orElseGet(objectMapper::createObjectNode);
+                yield new ConfigResult.Loaded<>(deepMerge(base, loaded.value()));
+            }
+            case ConfigResult.Absent<JsonNode> absent -> {
+                if (defaults.isPresent()) {
+                    yield new ConfigResult.Loaded<>(defaults.get());
+                }
+                yield absent;
+            }
+            case ConfigResult.Unavailable<JsonNode> unavailable -> unavailable;
+        };
+    }
+
+    /**
      * Returns the raw {@link AdminConfigEntry} for a config key in the
      * current tenant, or empty if the key does not exist.
      */

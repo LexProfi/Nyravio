@@ -1038,6 +1038,96 @@ class AdminConfigServiceTest {
         assertThat(result.get("label").get("$secret").asString()).isEqualTo("clear");
     }
 
+    // ---- readSafe / readWithDefaultsSafe ----
+
+    @Test
+    void readSafeReturnsLoadedForExistingKey() {
+        ObjectNode value = objectMapper.createObjectNode();
+        value.put("flag", true);
+        configService.write("safe.test", value, "admin");
+
+        ConfigResult<JsonNode> result = configService.readSafe("safe.test");
+        assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
+        assertThat(((ConfigResult.Loaded<JsonNode>) result).value().get("flag").asBoolean())
+                .isTrue();
+    }
+
+    @Test
+    void readSafeReturnsAbsentForMissingKey() {
+        ConfigResult<JsonNode> result = configService.readSafe("no.such.key");
+        assertThat(result).isInstanceOf(ConfigResult.Absent.class);
+    }
+
+    @Test
+    void readSafeReturnsUnavailableOnInfrastructureFailure() {
+        // Clearing tenant context forces TenantContext.require() to throw,
+        // which readSafe catches and wraps as Unavailable.
+        TenantContext.clear();
+        ConfigResult<JsonNode> result = configService.readSafe("any.key");
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason()).isNotBlank();
+    }
+
+    @Test
+    void readWithDefaultsSafeMergesDefaultsOnLoaded() {
+        defaultsRegistry.register("defaults.merge",
+                () -> {
+                    ObjectNode d = objectMapper.createObjectNode();
+                    d.put("alpha", 1);
+                    d.put("beta", 2);
+                    return d;
+                });
+
+        ObjectNode stored = objectMapper.createObjectNode();
+        stored.put("beta", 99);
+        stored.put("gamma", 3);
+        configService.write("defaults.merge", stored, "admin");
+
+        ConfigResult<JsonNode> result =
+                configService.readWithDefaultsSafe("defaults.merge");
+        assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
+
+        JsonNode merged = ((ConfigResult.Loaded<JsonNode>) result).value();
+        assertThat(merged.get("alpha").asInt()).isEqualTo(1);   // from defaults
+        assertThat(merged.get("beta").asInt()).isEqualTo(99);    // stored overrides
+        assertThat(merged.get("gamma").asInt()).isEqualTo(3);    // from stored
+    }
+
+    @Test
+    void readWithDefaultsSafeReturnsDefaultsOnAbsent() {
+        defaultsRegistry.register("defaults.absent",
+                () -> {
+                    ObjectNode d = objectMapper.createObjectNode();
+                    d.put("x", 42);
+                    return d;
+                });
+
+        ConfigResult<JsonNode> result =
+                configService.readWithDefaultsSafe("defaults.absent");
+        assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
+        assertThat(((ConfigResult.Loaded<JsonNode>) result).value().get("x").asInt())
+                .isEqualTo(42);
+    }
+
+    @Test
+    void readWithDefaultsSafePreservesUnavailable() {
+        defaultsRegistry.register("defaults.unavailable",
+                () -> {
+                    ObjectNode d = objectMapper.createObjectNode();
+                    d.put("safe", true);
+                    return d;
+                });
+
+        // Force infrastructure failure via missing tenant context
+        TenantContext.clear();
+
+        ConfigResult<JsonNode> result =
+                configService.readWithDefaultsSafe("defaults.unavailable");
+
+        // Unavailable must NOT be silently converted to Absent/Loaded
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+    }
+
     private ObjectNode keepSentinel() {
         ObjectNode s = objectMapper.createObjectNode();
         s.put("$secret", "keep");
