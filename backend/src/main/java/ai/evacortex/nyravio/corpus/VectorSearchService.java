@@ -190,22 +190,26 @@ public class VectorSearchService {
         // FutureTask.cancel(true) interrupts the executing virtual thread,
         // unlike CompletableFuture which cannot interrupt.
         FutureTask<List<VectorSearchResult>> task = new FutureTask<>(() -> {
-            try {
-                float[] queryVector = adapter.encode(query);
-                int expected = adapter.dimensions();
-                if (queryVector.length != expected) {
-                    log.warn("Query vector dimension mismatch: expected={}, actual={}, tenant={}",
-                            expected, queryVector.length, tenantId);
-                    return List.of();
-                }
-                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
-            } finally {
-                SEARCH_PERMITS.release();
+            float[] queryVector = adapter.encode(query);
+            int expected = adapter.dimensions();
+            if (queryVector.length != expected) {
+                log.warn("Query vector dimension mismatch: expected={}, actual={}, tenant={}",
+                        expected, queryVector.length, tenantId);
+                return List.of();
             }
+            return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
         });
 
+        // Permit released in outer Runnable so cancellation before start
+        // (FutureTask.run() becomes a no-op) still releases the permit.
         try {
-            taskExecutor.execute(task);
+            taskExecutor.execute(() -> {
+                try {
+                    task.run();
+                } finally {
+                    SEARCH_PERMITS.release();
+                }
+            });
         } catch (Exception e) {
             // Executor rejected — task never started, release the permit.
             SEARCH_PERMITS.release();

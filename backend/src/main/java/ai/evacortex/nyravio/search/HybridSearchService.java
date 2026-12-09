@@ -288,15 +288,17 @@ public class HybridSearchService {
                     MAX_CONCURRENT_SEARCH_TASKS);
             return CompletableFuture.completedFuture(null);
         }
-        FutureTask<T> futureTask = new FutureTask<>(() -> {
-            try {
-                return task.get();
-            } finally {
-                searchPermits.release();
-            }
-        });
+        FutureTask<T> futureTask = new FutureTask<>(task::get);
+        // Permit released in outer Runnable so cancellation before start
+        // (FutureTask.run() becomes a no-op) still releases the permit.
         try {
-            taskExecutor.execute(futureTask);
+            taskExecutor.execute(() -> {
+                try {
+                    futureTask.run();
+                } finally {
+                    searchPermits.release();
+                }
+            });
         } catch (Exception e) {
             // Executor rejected — task never started, release the permit.
             searchPermits.release();

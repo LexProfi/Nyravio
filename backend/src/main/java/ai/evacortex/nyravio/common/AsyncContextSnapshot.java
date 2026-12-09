@@ -120,6 +120,9 @@ public final class AsyncContextSnapshot {
     private void install() {
         if (tenantId != null) {
             TenantContext.set(tenantId);
+        } else if (TenantContext.get() != null) {
+            // Snapshot captured without tenant — enforce that state on target.
+            TenantContext.clear();
         }
         if (mdcContext != null) {
             MDC.setContextMap(mdcContext);
@@ -142,8 +145,8 @@ public final class AsyncContextSnapshot {
         // is a programming error — the exception is intentional.
         if (prevTenant != null) {
             TenantContext.set(prevTenant);
-        } else if (tenantId != null) {
-            // We installed a tenant that wasn't there before — undo it.
+        } else if (TenantContext.get() != null) {
+            // No previous tenant — clear whatever install() or the task set.
             TenantContext.clear();
         }
 

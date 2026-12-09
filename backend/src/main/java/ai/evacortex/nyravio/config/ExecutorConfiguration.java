@@ -63,11 +63,12 @@ class ExecutorConfiguration implements AsyncConfigurer {
     /**
      * Virtual-thread executor for tenant-scoped async operations.
      * Submission without an active {@code TenantContext} fails immediately.
+     * Non-blocking admission rejects when 256 concurrent tasks are active.
      */
     @Bean("tenantTaskExecutor")
     public SimpleAsyncTaskExecutor tenantTaskExecutor() {
-        SimpleAsyncTaskExecutor executor =
-                new SimpleAsyncTaskExecutor("tenant-async-");
+        BoundedTaskExecutor executor =
+                new BoundedTaskExecutor("tenant-async-", 256);
         executor.setVirtualThreads(true);
         executor.setTaskDecorator(
                 new ContextPropagatingTaskDecorator(true));
@@ -78,11 +79,12 @@ class ExecutorConfiguration implements AsyncConfigurer {
     /**
      * Virtual-thread executor for infrastructure operations where
      * tenant context is optional. Context is propagated when available.
+     * Non-blocking admission rejects when 128 concurrent tasks are active.
      */
     @Bean("infrastructureTaskExecutor")
     public SimpleAsyncTaskExecutor infrastructureTaskExecutor() {
-        SimpleAsyncTaskExecutor executor =
-                new SimpleAsyncTaskExecutor("infra-async-");
+        BoundedTaskExecutor executor =
+                new BoundedTaskExecutor("infra-async-", 128);
         executor.setVirtualThreads(true);
         executor.setTaskDecorator(
                 new ContextPropagatingTaskDecorator(false));

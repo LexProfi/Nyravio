@@ -18,6 +18,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +30,8 @@ import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 /**
  * Verifies context propagation and cleanup across async boundaries.
@@ -356,5 +359,59 @@ class AsyncContextSnapshotTest {
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(observedTenant.get()).isNull();
         assertThat(observedCorrelation.get()).isEqualTo("req-99");
+    }
+
+    @Test
+    void emptySnapshotClearsPreExistingTenantAndRestores() throws Exception {
+        // Snapshot captured without tenant
+        AsyncContextSnapshot emptySnapshot = AsyncContextSnapshot.capture();
+
+        AtomicReference<String> tenantDuringTask = new AtomicReference<>();
+        AtomicReference<String> tenantAfterTask = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+
+        Thread.ofVirtual().start(() -> {
+            // Target thread already has a tenant from prior work
+            TenantContext.set("pre-existing");
+
+            emptySnapshot.wrap((Runnable) () -> {
+                // Empty snapshot should have cleared the tenant
+                tenantDuringTask.set(TenantContext.get());
+            }).run();
+
+            // After wrapped task, pre-existing tenant must be restored
+            tenantAfterTask.set(TenantContext.get());
+            done.countDown();
+        });
+
+        assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(tenantDuringTask.get()).isNull();
+        assertThat(tenantAfterTask.get()).isEqualTo("pre-existing");
+    }
+
+    @Test
+    void reactorPersistencePreservesContextAfterThreadSwitch() {
+        TenantContext.set("reactor-tenant");
+        MDC.put("correlationId", "reactor-req");
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+
+        AtomicReference<String> observedTenant = new AtomicReference<>();
+        AtomicReference<String> observedCorrelation = new AtomicReference<>();
+        AtomicReference<String> executingThread = new AtomicReference<>();
+
+        // Simulate the persistence pattern: Mono.fromRunnable(snapshot.wrap(...))
+        // subscribed on a different scheduler, verifying context survives the hop.
+        Mono.fromRunnable(snapshot.wrap(() -> {
+            observedTenant.set(TenantContext.get());
+            observedCorrelation.set(MDC.get("correlationId"));
+            executingThread.set(Thread.currentThread().getName());
+        }))
+        .subscribeOn(Schedulers.boundedElastic())
+        .block(Duration.ofSeconds(5));
+
+        assertThat(observedTenant.get()).isEqualTo("reactor-tenant");
+        assertThat(observedCorrelation.get()).isEqualTo("reactor-req");
+        // Verify it actually ran on a different thread
+        assertThat(executingThread.get()).isNotEqualTo(Thread.currentThread().getName());
     }
 }
