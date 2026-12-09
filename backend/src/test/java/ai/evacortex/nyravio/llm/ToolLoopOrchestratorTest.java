@@ -25,6 +25,7 @@ import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -246,7 +247,9 @@ class ToolLoopOrchestratorTest {
                 null, null, minimalContext(), (req, rt, adapter) -> {
                     int turn = providerCalls.getAndIncrement();
                     if (turn == 0) {
-                        return Flux.just(new StreamEvent.ToolCallDelta(
+                        return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("read")),
+                                new StreamEvent.ToolCallDelta(
                                 0, "c1", "read", "{}"),
                                 new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
                     }
@@ -277,7 +280,9 @@ class ToolLoopOrchestratorTest {
         Flux<StreamEvent> once = orchestrator.execute(minimalRequest(),
                 null, null, minimalContext(), (req, rt, adapter) -> {
                     if (providerCalls.getAndIncrement() == 0) {
-                        return Flux.just(new StreamEvent.ToolCallDelta(
+                        return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("write")),
+                                new StreamEvent.ToolCallDelta(
                                 0, "side-effect", "write", "{}"),
                                 new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
                     }
@@ -310,7 +315,9 @@ class ToolLoopOrchestratorTest {
             List<StreamEvent> events = orchestrator.execute(minimalRequest(),
                     null, null, minimalContext(), (req, rt, adapter) -> {
                         if (turn.getAndIncrement() == 0) {
-                            return Flux.just(new StreamEvent.ToolCallDelta(
+                            return Flux.just(
+                                    new StreamEvent.ValidatedToolsEvent(Set.of("lookup")),
+                                    new StreamEvent.ToolCallDelta(
                                     0, "tool", "lookup", "{}"),
                                     new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
                         }
@@ -524,6 +531,7 @@ class ToolLoopOrchestratorTest {
         List<StreamEvent> events = orchestrator.execute(minimalRequest(),
                 null, null, minimalContext(),
                 (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ValidatedToolsEvent(Set.of("first", "second")),
                         new StreamEvent.ToolCallDelta(0, "c1", "first", "{}"),
                         new StreamEvent.ToolCallDelta(1, "c2", "second", "{}"),
                         new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
@@ -577,6 +585,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -597,8 +606,10 @@ class ToolLoopOrchestratorTest {
         assertThat(turn.get()).isEqualTo(2);
 
         assertThat(events.get(0))
-                .isInstanceOf(StreamEvent.ToolCallDelta.class);
+                .isInstanceOf(StreamEvent.ValidatedToolsEvent.class);
         assertThat(events.get(1))
+                .isInstanceOf(StreamEvent.ToolCallDelta.class);
+        assertThat(events.get(2))
                 .isInstanceOf(StreamEvent.FinishEvent.class);
 
         assertThat(events).anyMatch(e ->
@@ -640,6 +651,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn_a", "fn_b")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn_a", "{}"),
                                 new StreamEvent.ToolCallDelta(
@@ -684,6 +696,7 @@ class ToolLoopOrchestratorTest {
                     int t = turn.getAndIncrement();
                     if (t < 2) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn0", "fn1")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c" + t, "fn" + t, "{}"),
                                 new StreamEvent.FinishEvent(
@@ -778,6 +791,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     turn.getAndIncrement();
                     return Flux.just(
+                            new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                             new StreamEvent.ToolCallDelta(
                                     0, "c1", "fn", "{}"),
                             new StreamEvent.FinishEvent(
@@ -818,6 +832,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -858,6 +873,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -899,6 +915,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -937,6 +954,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -976,6 +994,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn_a", "fn_b")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn_a", "{}"),
                                 new StreamEvent.ToolCallDelta(
@@ -1051,6 +1070,7 @@ class ToolLoopOrchestratorTest {
                     int t = turn.getAndIncrement();
                     if (t == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -1096,6 +1116,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ContentDelta(
                                         "Thinking..."),
                                 new StreamEvent.ToolCallDelta(
@@ -1115,6 +1136,8 @@ class ToolLoopOrchestratorTest {
                 .block(BLOCK_TIMEOUT);
 
         assertThat(events.get(0))
+                .isInstanceOf(StreamEvent.ValidatedToolsEvent.class);
+        assertThat(events.get(1))
                 .isInstanceOf(StreamEvent.ContentDelta.class);
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent);
@@ -1146,6 +1169,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("get_weather")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "get_weather",
                                         "{\"city\":\"NYC\"}"),
@@ -1193,6 +1217,7 @@ class ToolLoopOrchestratorTest {
                 (req, rt, adp) -> {
                     if (turn.getAndIncrement() == 0) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -1238,6 +1263,7 @@ class ToolLoopOrchestratorTest {
                     int t = turn.getAndIncrement();
                     if (t < 2) {
                         return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn0", "fn1")),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c" + t, "fn" + t, "{}"),
                                 new StreamEvent.FinishEvent(
@@ -1309,6 +1335,32 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(finish.errorDetail())
                 .contains("Iteration limit reached (1)");
+    }
+
+    @Test
+    void missingValidatedToolsEventBlocksDispatch() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "ok"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        List<StreamEvent> events = orchestrator.execute(minimalRequest(),
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ToolCallDelta(0, "c1", "effect", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR
+                && finish.errorDetail() != null
+                && finish.errorDetail().contains("tool authorization"));
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
     }
 
     private static ToolLoopOrchestrator defaultOrchestrator() {

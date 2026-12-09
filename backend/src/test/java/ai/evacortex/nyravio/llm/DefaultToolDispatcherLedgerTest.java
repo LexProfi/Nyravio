@@ -7,6 +7,7 @@ package ai.evacortex.nyravio.llm;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.atLeast;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -23,6 +24,8 @@ import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
 import ai.evacortex.nyravio.toolserver.SharedToolPolicy;
 import ai.evacortex.nyravio.toolserver.ToolApprovalService;
 import ai.evacortex.nyravio.toolserver.ToolTrustService;
+import ai.evacortex.nyravio.toolserver.ApprovalDecision;
+import ai.evacortex.nyravio.toolserver.ApprovalRequest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -339,5 +342,111 @@ class DefaultToolDispatcherLedgerTest {
         assertThat(((ToolCallResult.Denied) result).reason())
                 .contains("not authorized");
         verify(ledger).markDeniedBeforeDispatch(context, call, reservation);
+    }
+
+    @Test
+    void approvalFutureExceptionClosesReservation() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var policy = mock(SharedToolPolicy.class);
+        var approvals = mock(ToolApprovalService.class);
+        var call = new AccumulatedToolCall(0, "exc-call", "server::write", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-exc", "conversation",
+                null, Set.of(call.name()), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-exc", true, ToolExecutionLedger.State.RESERVED);
+
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(policy.decide("tenant", "alice", "server"))
+                .thenReturn(SharedToolPolicy.Decision.REQUIRE_APPROVAL);
+        when(policy.fingerprint("tenant", "alice", "server"))
+                .thenReturn(Optional.of("fp-1"));
+        CompletableFuture<ApprovalDecision> failingFuture =
+                CompletableFuture.failedFuture(
+                        new RuntimeException("approval service crashed"));
+        when(approvals.requestApproval(any()))
+                .thenReturn(new ToolApprovalService.PendingApprovalHandle(
+                        "approval-1", failingFuture));
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class),
+                mock(ToolTrustService.class), approvals,
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                policy, ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.ApprovalPending.class);
+        ToolCallResult.ApprovalPending pending = (ToolCallResult.ApprovalPending) result;
+        ToolCallResult resolved = pending.resolvedFuture().join();
+
+        assertThat(resolved).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) resolved).errorMessage())
+                .startsWith("UNKNOWN:");
+        verify(ledger, never()).markStarted(any(), any(), any());
+    }
+
+    @Test
+    void successAfterCancellationReturnsUnknownNotSuccess() {
+        var control = new ExecutionControl(
+                Instant.now().plusSeconds(30), 2, 4096, 4);
+        ai.evacortex.nyravio.tool.BuiltInToolHandler handler =
+                new ai.evacortex.nyravio.tool.BuiltInToolHandler() {
+                    @Override
+                    public String toolName() { return "mutate"; }
+
+                    @Override
+                    public ToolDefinition toolDefinition() {
+                        return new ToolDefinition("mutate", "test", "{}");
+                    }
+
+                    @Override
+                    public ai.evacortex.nyravio.tool.ToolExecutionType executionType() {
+                        return ai.evacortex.nyravio.tool.ToolExecutionType.SIDE_EFFECT;
+                    }
+
+                    @Override
+                    public CompletableFuture<ToolCallResult> execute(
+                            AccumulatedToolCall call, ToolDispatchContext ctx) {
+                        control.cancel();
+                        return CompletableFuture.completedFuture(
+                                new ToolCallResult.Success(
+                                        call.toolCallId(), call.name(), "done"));
+                    }
+                };
+        var ledger = mock(ToolExecutionLedger.class);
+        var registry = new BuiltInToolRegistry(List.of(handler));
+        var call = new AccumulatedToolCall(0, "post-cancel", "mutate", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-post-cancel", "conversation",
+                null, Set.of(call.name()), control);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-post-cancel", true, ToolExecutionLedger.State.RESERVED);
+
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markStarted(context, call, reservation)).thenReturn(true);
+
+        var dispatcher = new DefaultToolDispatcher(
+                registry, mock(ExternalToolRegistry.class),
+                mock(PersonalToolRegistry.class), mock(ToolTrustService.class),
+                mock(ToolApprovalService.class),
+                mock(PersonalToolServerConfigService.class),
+                mock(AuditService.class), new ObjectMapper(),
+                mock(SharedToolPolicy.class), ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) result).errorMessage())
+                .startsWith("UNKNOWN:")
+                .contains("cancellation");
+        // markUnknown is called by both the onCancel callback and the
+        // post-cancellation handler — both paths are correct.
+        verify(ledger, atLeast(1)).markUnknown(context, call, reservation);
+        verify(ledger, never()).markFailed(any(), any(), any());
+        verify(ledger, never()).markSucceeded(any(), any(), any());
     }
 }

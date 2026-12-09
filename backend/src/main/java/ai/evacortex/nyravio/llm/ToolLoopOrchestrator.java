@@ -212,9 +212,15 @@ public class ToolLoopOrchestrator {
                 accumulator.getAccumulatedCalls();
 
         java.util.Set<String> validatedTools = accumulator.validatedToolNames();
-        ToolDispatchContext iterationContext = validatedTools != null
-                ? context.withAllowedToolNames(validatedTools)
-                : context;
+        if (validatedTools == null) {
+            log.warn("No validated tool set for iteration {} "
+                    + "(correlationId={})", iteration, context.correlationId());
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.ERROR,
+                    "Pipeline did not confirm tool authorization for this iteration"));
+        }
+        ToolDispatchContext iterationContext =
+                context.withAllowedToolNames(validatedTools);
 
         AtomicInteger cumulative = iterationContext.toolInvocationCounters()
                 .computeIfAbsent(TOTAL_CALLS_KEY, ignored -> new AtomicInteger());
