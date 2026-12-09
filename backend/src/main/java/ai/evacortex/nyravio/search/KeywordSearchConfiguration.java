@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.search;
 
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import jakarta.persistence.EntityManager;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -27,9 +28,9 @@ class KeywordSearchConfiguration {
     private static final Logger log = LoggerFactory.getLogger(KeywordSearchConfiguration.class);
 
     @Bean
-    KeywordSearchStrategy keywordSearchStrategy(DataSource dataSource,
+    KeywordSearchStrategy keywordSearchStrategy(MetadataDataSourceProvider metadataDs,
                                                 EntityManager entityManager) {
-        if (isPostgresql(dataSource)) {
+        if (isPostgresql(metadataDs.get())) {
             log.info("Keyword search: PostgreSQL full-text search (tsvector + GIN)");
             return new PostgresKeywordSearchStrategy(entityManager);
         }

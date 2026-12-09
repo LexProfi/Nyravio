@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.llm.AuthStrategy;
+import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import java.util.Base64;
 import java.util.List;
@@ -21,7 +22,9 @@ class McpCredentialMigrationJobTest {
             mock(ToolServerCatalogueService.class);
 
     private McpCredentialMigrationJob job(McpCredentialCipher cipher) {
-        when(tenants.findAll()).thenReturn(List.of());
+        Tenant tenant = mock(Tenant.class);
+        when(tenant.getId()).thenReturn("test-tenant");
+        when(tenants.findAll()).thenReturn(List.of(tenant));
         return new McpCredentialMigrationJob(
                 cipher, tenants, personal, personalService, config, catalogue);
     }

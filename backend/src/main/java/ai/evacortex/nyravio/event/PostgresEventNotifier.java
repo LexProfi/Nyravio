@@ -29,6 +29,7 @@ import org.postgresql.PGNotification;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.ApplicationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -50,7 +51,7 @@ public class PostgresEventNotifier {
     private static final long POLL_INTERVAL_MS = 500;
     private static final long RECONNECT_DELAY_MS = 5_000;
 
-    private final DataSource dataSource;
+    private final DataSource notifyDataSource;
     private final EventRouter router;
     private final EventLogRepository eventLogRepository;
     private final ConnectionRegistry connectionRegistry;
@@ -59,12 +60,27 @@ public class PostgresEventNotifier {
     private final ScheduledExecutorService executor;
     private volatile Connection listenConnection;
 
+    /**
+     * @param dataSource the primary (possibly routing) DataSource — used as
+     *                   fallback in single-tenant mode
+     * @param applicationContext used to detect multi-tenant mode and resolve
+     *                          the control-plane DataSource for LISTEN/NOTIFY
+     */
     public PostgresEventNotifier(DataSource dataSource,
+                                 ApplicationContext applicationContext,
                                  EventRouter router,
                                  EventLogRepository eventLogRepository,
                                  ConnectionRegistry connectionRegistry,
                                  tools.jackson.databind.ObjectMapper objectMapper) {
-        this.dataSource = dataSource;
+        // In multi-tenant mode, LISTEN/NOTIFY must use the control-plane
+        // DataSource — the routing DataSource requires TenantContext which
+        // is not available on the listener thread.
+        if (applicationContext.containsBean("controlPlaneDataSource")) {
+            this.notifyDataSource = applicationContext.getBean(
+                    "controlPlaneDataSource", DataSource.class);
+        } else {
+            this.notifyDataSource = dataSource;
+        }
         this.router = router;
         this.eventLogRepository = eventLogRepository;
         this.connectionRegistry = connectionRegistry;
@@ -99,7 +115,7 @@ public class PostgresEventNotifier {
     }
 
     private void sendNotify(String payload) {
-        try (Connection conn = dataSource.getConnection();
+        try (Connection conn = notifyDataSource.getConnection();
              Statement stmt = conn.createStatement()) {
             stmt.execute("NOTIFY " + CHANNEL + ", '" + payload.replace("'", "''") + "'");
         } catch (SQLException e) {
@@ -205,7 +221,7 @@ public class PostgresEventNotifier {
         if (listenConnection != null && !listenConnection.isClosed()) {
             return;
         }
-        listenConnection = dataSource.getConnection();
+        listenConnection = notifyDataSource.getConnection();
         listenConnection.setAutoCommit(true);
         try (Statement stmt = listenConnection.createStatement()) {
             stmt.execute("LISTEN " + CHANNEL);

@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.identity;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -35,8 +36,8 @@ public class BulkRevocationOperationsImpl implements BulkRevocationOperations {
 
     private final boolean postgres;
 
-    public BulkRevocationOperationsImpl(DataSource dataSource) {
-        try (var conn = dataSource.getConnection()) {
+    public BulkRevocationOperationsImpl(MetadataDataSourceProvider metadataDs) {
+        try (var conn = metadataDs.get().getConnection()) {
             this.postgres = "PostgreSQL".equalsIgnoreCase(
                     conn.getMetaData().getDatabaseProductName());
         } catch (SQLException e) {

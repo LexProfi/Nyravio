@@ -121,58 +121,85 @@ class EmbeddedVectorIndex implements VectorIndex {
     void initialize() {
         indexLock.writeLock().lock();
         try {
-            vectors.clear();
-            metaByOrdinal.clear();
-            ordinalByChunkId.clear();
-            nextOrdinal.set(0);
-            deletedNodeCount.set(0);
-
-            // Create an empty RAVV for the builder — dimensions are fixed
-            MapRandomAccessVectorValues ravv =
-                    new MapRandomAccessVectorValues(vectors, dimensions);
-            graphBuilder = GraphIndexBuilder
-                    .builder(ravv, VectorSimilarityFunction.COSINE, DEFAULT_MAX_CONNECTIONS)
-                    .withBeamWidth(DEFAULT_BEAM_WIDTH)
-                    .withNeighborOverflow(1.2f)
-                    .withAlpha(1.2f)
-                    .build();
-
-            // Load all chunks with non-null embeddings in pages
-            int loaded = 0;
-            int page = 0;
-            while (true) {
-                Pageable pageable = PageRequest.of(page, INIT_PAGE_SIZE);
-                var chunkPage = documentChunkRepository.findAll(pageable);
-                if (chunkPage.isEmpty()) {
-                    break;
-                }
-
-                for (DocumentChunk chunk : chunkPage) {
-                    if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
-                        continue;
-                    }
-                    float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
-                    if (vec == null || vec.length != dimensions) {
-                        continue;
-                    }
-                    addToIndex(chunk.getId(), chunk.getTenantId(),
-                            chunk.getCorpusId(), chunk.getFileId(),
-                            chunk.getChunkIndex(), chunk.getTextContent(), vec);
-                    loaded++;
-                }
-
-                if (!chunkPage.hasNext()) {
-                    break;
-                }
-                page++;
-            }
-
+            resetGraph();
+            int loaded = loadChunksFromRepository();
             initialized = true;
             log.info("Embedded vector index initialized: {} vectors, {} dimensions",
                     loaded, dimensions);
         } finally {
             indexLock.writeLock().unlock();
         }
+    }
+
+    /**
+     * Prepare an empty graph structure without loading data. Used in
+     * multi-tenant mode where chunk loading happens per-tenant.
+     */
+    void initializeEmpty() {
+        indexLock.writeLock().lock();
+        try {
+            resetGraph();
+            initialized = true;
+            log.info("Embedded vector index initialized empty ({} dimensions)", dimensions);
+        } finally {
+            indexLock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Load chunks from the repository into the existing index (additive).
+     * Caller must set appropriate TenantContext before calling. Must be
+     * called after {@link #initializeEmpty()} or {@link #initialize()}.
+     *
+     * @return number of vectors loaded
+     */
+    int loadChunksFromRepository() {
+        int loaded = 0;
+        int page = 0;
+        while (true) {
+            Pageable pageable = PageRequest.of(page, INIT_PAGE_SIZE);
+            var chunkPage = documentChunkRepository.findAll(pageable);
+            if (chunkPage.isEmpty()) {
+                break;
+            }
+
+            for (DocumentChunk chunk : chunkPage) {
+                if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
+                    continue;
+                }
+                float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
+                if (vec == null || vec.length != dimensions) {
+                    continue;
+                }
+                addToIndex(chunk.getId(), chunk.getTenantId(),
+                        chunk.getCorpusId(), chunk.getFileId(),
+                        chunk.getChunkIndex(), chunk.getTextContent(), vec);
+                loaded++;
+            }
+
+            if (!chunkPage.hasNext()) {
+                break;
+            }
+            page++;
+        }
+        return loaded;
+    }
+
+    private void resetGraph() {
+        vectors.clear();
+        metaByOrdinal.clear();
+        ordinalByChunkId.clear();
+        nextOrdinal.set(0);
+        deletedNodeCount.set(0);
+
+        MapRandomAccessVectorValues ravv =
+                new MapRandomAccessVectorValues(vectors, dimensions);
+        graphBuilder = GraphIndexBuilder
+                .builder(ravv, VectorSimilarityFunction.COSINE, DEFAULT_MAX_CONNECTIONS)
+                .withBeamWidth(DEFAULT_BEAM_WIDTH)
+                .withNeighborOverflow(1.2f)
+                .withAlpha(1.2f)
+                .build();
     }
 
     @Override

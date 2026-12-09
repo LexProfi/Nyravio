@@ -20,6 +20,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -46,8 +47,8 @@ public class SessionLockService {
 
     private final boolean postgres;
 
-    public SessionLockService(DataSource dataSource) {
-        try (var conn = dataSource.getConnection()) {
+    public SessionLockService(MetadataDataSourceProvider metadataDs) {
+        try (var conn = metadataDs.get().getConnection()) {
             this.postgres = "PostgreSQL".equalsIgnoreCase(
                     conn.getMetaData().getDatabaseProductName());
         } catch (SQLException e) {

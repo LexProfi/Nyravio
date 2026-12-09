@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.event;
 
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import java.sql.SQLException;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -39,8 +40,8 @@ public class EventLogSequenceService {
 
     private final boolean postgres;
 
-    public EventLogSequenceService(DataSource dataSource) {
-        try (var conn = dataSource.getConnection()) {
+    public EventLogSequenceService(MetadataDataSourceProvider metadataDs) {
+        try (var conn = metadataDs.get().getConnection()) {
             this.postgres = "PostgreSQL".equalsIgnoreCase(
                     conn.getMetaData().getDatabaseProductName());
         } catch (SQLException e) {

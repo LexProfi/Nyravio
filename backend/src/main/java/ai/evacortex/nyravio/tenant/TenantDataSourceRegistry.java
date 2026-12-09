@@ -31,14 +31,14 @@ import org.slf4j.LoggerFactory;
 /**
  * Manages per-tenant {@link HikariDataSource} pools in multi-tenant mode.
  *
- * <p>Tenant connection metadata (URL, username, password reference) is read
- * from the control-plane database via plain JDBC to avoid a circular
- * dependency on the routing DataSource. DataSource instances are created
- * lazily on first access and cached for the application lifetime.
+ * <p>Every active tenant must have a dedicated database ({@code db_url} column).
+ * There is no colocation fallback — a tenant without a configured database URL
+ * cannot be resolved and is rejected at routing time.
  *
- * <p>When a tenant's {@code db_url} is null the tenant's data is collocated
- * in the control-plane database — the control-plane DataSource is returned
- * without creating a separate pool.
+ * <p>Tenant connection metadata is read from the control-plane database via
+ * plain JDBC to avoid a circular dependency on the routing DataSource.
+ * DataSource instances are created lazily on first access and cached for the
+ * application lifetime.
  */
 public class TenantDataSourceRegistry {
 
@@ -62,30 +62,41 @@ public class TenantDataSourceRegistry {
     }
 
     /**
-     * Returns the DataSource for the given tenant.  Fails if the tenant
-     * does not exist, is not active, or its database is unreachable.
+     * Returns the DataSource for the given tenant. Fails if the tenant does
+     * not exist, is not active, has no dedicated database, or its database
+     * is unreachable.
      */
     public DataSource resolve(String tenantId) {
         DataSource cached = pools.get(tenantId);
         if (cached != null) {
             return cached;
         }
-        return pools.computeIfAbsent(tenantId, this::createOrReuse);
+        // Avoid computeIfAbsent — the mapping function performs I/O (JDBC +
+        // HikariCP pool creation) which can block the CHM segment and cause
+        // deadlocks under contention.
+        DataSource created = buildPool(tenantId);
+        DataSource existing = pools.putIfAbsent(tenantId, created);
+        if (existing != null) {
+            closeQuietly(created);
+            return existing;
+        }
+        return created;
     }
 
     /**
-     * Removes and closes the pool for a tenant (e.g. on deprovision or suspend).
+     * Removes and closes the pool for a tenant (e.g. on suspend or deprovision).
      */
     public void evict(String tenantId) {
         DataSource removed = pools.remove(tenantId);
         closeQuietly(removed);
     }
 
-    private DataSource createOrReuse(String tenantId) {
+    private DataSource buildPool(String tenantId) {
         TenantDbConfig cfg = loadConfig(tenantId);
         if (cfg.dbUrl() == null || cfg.dbUrl().isBlank()) {
-            log.debug("Tenant '{}' uses the control-plane database (no dedicated db_url)", tenantId);
-            return controlPlaneDataSource;
+            throw new TenantResolutionException(
+                    "Tenant '" + tenantId + "' has no dedicated database URL configured. "
+                            + "Every active tenant requires a dedicated database in multi-tenant mode.");
         }
         return buildHikariDataSource(tenantId, cfg);
     }

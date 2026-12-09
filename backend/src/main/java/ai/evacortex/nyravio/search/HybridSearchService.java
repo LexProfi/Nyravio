@@ -23,6 +23,7 @@ import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
 import ai.evacortex.nyravio.search.RankFusion.FusedResult;
 import ai.evacortex.nyravio.search.RankFusion.SemanticHit;
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -70,10 +71,10 @@ public class HybridSearchService implements DisposableBean {
                         HybridSearchProperties properties,
                         SnippetGenerator snippetGenerator,
                         ThreadRepository threadRepository,
-                        DataSource dataSource) {
+                        MetadataDataSourceProvider metadataDs) {
         this(keywordStrategy, vectorSearchService, embeddingAdapterResolver,
                 messageRepository, properties, snippetGenerator, threadRepository,
-                detectPgvector(dataSource));
+                detectPgvector(metadataDs.get()));
     }
 
     HybridSearchService(KeywordSearchStrategy keywordStrategy,

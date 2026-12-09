@@ -50,14 +50,24 @@ public class TenantFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String path = request.getServletPath();
-        return path.startsWith("/actuator/")
+        // Infrastructure paths are always tenant-agnostic.
+        if (path.startsWith("/actuator/")
                 || path.startsWith("/health/")
-                || path.equals("/favicon.ico")
-                || path.equals("/api/auth/login")
-                || path.equals("/api/auth/refresh")
-                || path.equals("/api/setup")
-                || path.equals("/api/setup/status")
-                || path.startsWith("/api/shared/");
+                || path.equals("/favicon.ico")) {
+            return true;
+        }
+        // In single-tenant mode, auth and setup paths are exempt because
+        // the tenant is implicit. In multi-tenant mode every request
+        // (including login, refresh, setup, shared links) must carry a
+        // tenant header so the system knows which database to route to.
+        if (properties.singleTenant()) {
+            return path.equals("/api/auth/login")
+                    || path.equals("/api/auth/refresh")
+                    || path.equals("/api/setup")
+                    || path.equals("/api/setup/status")
+                    || path.startsWith("/api/shared/");
+        }
+        return false;
     }
 
     @Override

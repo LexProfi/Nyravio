@@ -73,7 +73,7 @@ public class TenantProvisioningService {
      * @param dbPasswordRef secret reference for database password (nullable)
      * @return the provisioned Tenant (status ACTIVE on success, MIGRATION_FAILED on failure)
      */
-    @Transactional
+    @Transactional("controlPlaneTransactionManager")
     public Tenant provision(String tenantId, String displayName,
                             String dbUrl, String dbUsername, String dbPasswordRef) {
         if (!TenantProperties.TENANT_ID_PATTERN.matcher(tenantId).matches()) {
@@ -115,7 +115,7 @@ public class TenantProvisioningService {
     /**
      * Suspends a tenant, closing its connection pool and preventing routing.
      */
-    @Transactional
+    @Transactional("controlPlaneTransactionManager")
     public void suspend(String tenantId) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new IllegalArgumentException("Tenant not found: " + tenantId));
@@ -129,7 +129,7 @@ public class TenantProvisioningService {
      * Deprovisions a tenant, closing its connection pool and archiving the record.
      * Does not drop the tenant database — that is an operator-level action.
      */
-    @Transactional
+    @Transactional("controlPlaneTransactionManager")
     public void deprovision(String tenantId) {
         Tenant tenant = tenantRepository.findById(tenantId)
                 .orElseThrow(() -> new IllegalArgumentException("Tenant not found: " + tenantId));
