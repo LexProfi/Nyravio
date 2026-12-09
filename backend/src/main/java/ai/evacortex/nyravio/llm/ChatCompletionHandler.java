@@ -140,6 +140,10 @@ public class ChatCompletionHandler {
         // ambient context of the thread that completed streaming.
         AsyncContextSnapshot persistenceContext =
                 AsyncContextSnapshot.captureRequiringTenant();
+        if (!tenantId.equals(persistenceContext.tenantId())) {
+            throw new IllegalStateException(
+                    "Captured tenant context does not match request tenant");
+        }
 
         String userContent = extractLastUserContent(request.messages());
         boolean priorUserPersisted = request.auxiliaryFields() != null

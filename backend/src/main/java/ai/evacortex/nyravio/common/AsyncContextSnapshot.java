@@ -90,8 +90,8 @@ public final class AsyncContextSnapshot {
             String prevTenant = TenantContext.get();
             Map<String, String> prevMdc = MDC.getCopyOfContextMap();
             SecurityContext prevSecurity = SecurityContextHolder.getContext();
-            install();
             try {
+                install();
                 task.run();
             } finally {
                 restore(prevTenant, prevMdc, prevSecurity);
@@ -108,8 +108,8 @@ public final class AsyncContextSnapshot {
             String prevTenant = TenantContext.get();
             Map<String, String> prevMdc = MDC.getCopyOfContextMap();
             SecurityContext prevSecurity = SecurityContextHolder.getContext();
-            install();
             try {
+                install();
                 return task.call();
             } finally {
                 restore(prevTenant, prevMdc, prevSecurity);
@@ -126,8 +126,10 @@ public final class AsyncContextSnapshot {
         } else {
             MDC.clear();
         }
+        // Fresh copy per execution so concurrent wrap() invocations on
+        // the same snapshot do not share a mutable SecurityContext instance.
         SecurityContextHolder.setContext(securityContext != null
-                ? securityContext
+                ? copySecurityContext(securityContext)
                 : SecurityContextHolder.createEmptyContext());
     }
 
@@ -173,7 +175,9 @@ public final class AsyncContextSnapshot {
         return copy;
     }
 
+    /** Returns the captured tenant identifier, or null if none was set. */
+    public String tenantId() { return tenantId; }
+
     // Visible for testing
-    String tenantId() { return tenantId; }
     Map<String, String> mdcContext() { return mdcContext; }
 }

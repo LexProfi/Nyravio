@@ -30,9 +30,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
@@ -120,26 +121,24 @@ public class HybridSearchService {
                 + TimeUnit.SECONDS.toNanos(perPathTimeout * 2L);
 
         // Launch both paths in parallel with bounded concurrency.
-        var keywordFuture = submitBounded(
+        Future<List<KeywordHit>> keywordFuture = submitBounded(
                 () -> runKeywordPath(tenantId, userId, trimmed, projectId,
-                        fetchLimit),
-                perPathTimeout);
-        var semanticFuture = submitBounded(
+                        fetchLimit));
+        Future<List<SemanticHit>> semanticFuture = submitBounded(
                 () -> runSemanticPath(tenantId, userId, trimmed, projectId,
-                        fetchLimit),
-                perPathTimeout);
+                        fetchLimit));
 
         List<KeywordHit> keywordHits;
         List<SemanticHit> semanticHits;
         try {
-            keywordHits = keywordFuture.join();
+            keywordHits = keywordFuture.get(perPathTimeout, TimeUnit.SECONDS);
         } catch (Exception e) {
             keywordFuture.cancel(true);
             log.warn("Keyword search failed: {}", e.getMessage());
             keywordHits = null;
         }
         try {
-            semanticHits = semanticFuture.join();
+            semanticHits = semanticFuture.get(perPathTimeout, TimeUnit.SECONDS);
         } catch (Exception e) {
             semanticFuture.cancel(true);
             log.warn("Semantic search failed: {}", e.getMessage());
@@ -278,33 +277,33 @@ public class HybridSearchService {
 
     /**
      * Submits a task with bounded concurrency. The semaphore is checked before
-     * virtual thread creation to prevent unbounded thread and connection-pool
-     * pressure under high load. Returns a completed future with null on
-     * capacity exhaustion.
+     * virtual thread creation to prevent unbounded thread pressure under load.
+     * Returns a completed future with null on capacity exhaustion or executor
+     * rejection. Uses {@link FutureTask} so {@code cancel(true)} interrupts
+     * the executing virtual thread.
      */
-    private <T> CompletableFuture<T> submitBounded(Supplier<T> task,
-                                                    int timeoutSeconds) {
+    private <T> Future<T> submitBounded(Supplier<T> task) {
         if (!searchPermits.tryAcquire()) {
             log.warn("Search concurrency limit reached ({} permits)",
                     MAX_CONCURRENT_SEARCH_TASKS);
             return CompletableFuture.completedFuture(null);
         }
-        AtomicReference<Thread> executingThread = new AtomicReference<>();
-        return CompletableFuture.supplyAsync(() -> {
-            executingThread.set(Thread.currentThread());
+        FutureTask<T> futureTask = new FutureTask<>(() -> {
             try {
                 return task.get();
             } finally {
-                executingThread.set(null);
                 searchPermits.release();
             }
-        }, taskExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS)
-                .whenComplete((result, ex) -> {
-                    if (ex != null) {
-                        Thread t = executingThread.getAndSet(null);
-                        if (t != null) t.interrupt();
-                    }
-                });
+        });
+        try {
+            taskExecutor.execute(futureTask);
+        } catch (Exception e) {
+            // Executor rejected — task never started, release the permit.
+            searchPermits.release();
+            log.warn("Search task rejected: {}", e.getMessage());
+            return CompletableFuture.completedFuture(null);
+        }
+        return futureTask;
     }
 
     private static boolean detectPgvector(DataSource dataSource) {

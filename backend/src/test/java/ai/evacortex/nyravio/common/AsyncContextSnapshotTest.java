@@ -26,6 +26,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.MDC;
 import org.springframework.security.authentication.TestingAuthenticationToken;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.context.SecurityContextImpl;
 
@@ -299,6 +300,41 @@ class AsyncContextSnapshotTest {
         assertThat(done.await(5, TimeUnit.SECONDS)).isTrue();
         // The snapshot captured a defensive copy — the mutation should not propagate
         assertThat(observedPrincipal.get()).isEqualTo("original-user");
+    }
+
+    @Test
+    void concurrentWrapsOfSameSnapshotGetIsolatedSecurityContexts() throws Exception {
+        var auth = new TestingAuthenticationToken("shared-user", "pass", "ROLE_USER");
+        SecurityContextHolder.setContext(new SecurityContextImpl(auth));
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+        SecurityContextHolder.clearContext();
+
+        CountDownLatch bothInstalled = new CountDownLatch(2);
+        CountDownLatch proceed = new CountDownLatch(1);
+        AtomicReference<SecurityContext> ctxA = new AtomicReference<>();
+        AtomicReference<SecurityContext> ctxB = new AtomicReference<>();
+
+        Runnable taskA = snapshot.wrap(() -> {
+            ctxA.set(SecurityContextHolder.getContext());
+            bothInstalled.countDown();
+            try { proceed.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        });
+        Runnable taskB = snapshot.wrap(() -> {
+            ctxB.set(SecurityContextHolder.getContext());
+            bothInstalled.countDown();
+            try { proceed.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
+        });
+
+        Thread.ofVirtual().start(taskA);
+        Thread.ofVirtual().start(taskB);
+        assertThat(bothInstalled.await(5, TimeUnit.SECONDS)).isTrue();
+
+        // Both should have the same Authentication but different SecurityContext instances
+        assertThat(ctxA.get().getAuthentication().getName()).isEqualTo("shared-user");
+        assertThat(ctxB.get().getAuthentication().getName()).isEqualTo("shared-user");
+        assertThat(ctxA.get()).isNotSameAs(ctxB.get());
+
+        proceed.countDown();
     }
 
     @Test
