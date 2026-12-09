@@ -42,23 +42,26 @@ class TenantPropertiesTest {
         assertThat(props.pool().minimumIdle()).isEqualTo(2);
         assertThat(props.pool().connectionTimeoutMs()).isEqualTo(30_000L);
         assertThat(props.pool().maxLifetimeMs()).isEqualTo(1_800_000L);
+        assertThat(props.pool().revalidationIntervalMs()).isEqualTo(30_000L);
     }
 
     @Test
     void poolConfigClampsInvalidValues() {
-        var pool = new TenantProperties.PoolConfig(0, -1, 500, 100);
+        var pool = new TenantProperties.PoolConfig(0, -1, 500, 100, 1000);
         assertThat(pool.maximumPoolSize()).isEqualTo(10);
         assertThat(pool.minimumIdle()).isEqualTo(2);
         assertThat(pool.connectionTimeoutMs()).isEqualTo(30_000L);
         assertThat(pool.maxLifetimeMs()).isEqualTo(1_800_000L);
+        assertThat(pool.revalidationIntervalMs()).isEqualTo(30_000L);
     }
 
     @Test
     void poolConfigAcceptsValidValues() {
-        var pool = new TenantProperties.PoolConfig(5, 1, 10_000, 600_000);
+        var pool = new TenantProperties.PoolConfig(5, 1, 10_000, 600_000, 15_000);
         assertThat(pool.maximumPoolSize()).isEqualTo(5);
         assertThat(pool.minimumIdle()).isEqualTo(1);
         assertThat(pool.connectionTimeoutMs()).isEqualTo(10_000L);
         assertThat(pool.maxLifetimeMs()).isEqualTo(600_000L);
+        assertThat(pool.revalidationIntervalMs()).isEqualTo(15_000L);
     }
 }

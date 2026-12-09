@@ -219,6 +219,55 @@ class TenantRoutingDataSourceTest {
         assertThat(routingDs.getConnection()).isSameAs(otherConn);
     }
 
+    // ── Eager binding tests ───────────────────────────────────────────
+
+    @Test
+    void eagerBindingOnSetDuringActiveTransaction() {
+        beginTransaction();
+        TenantContext.set("acme");
+
+        // TX_TENANT_KEY must be bound immediately at set() time — not
+        // deferred to getConnection(). This closes the window where
+        // context could be changed between tx start and first connection.
+        String bound = (String) TransactionSynchronizationManager
+                .getResource(TenantRoutingDataSource.TX_TENANT_KEY);
+        assertThat(bound).isEqualTo("acme");
+    }
+
+    @Test
+    void rejectsTenantSwitchDuringTransactionBeforeAnyConnection() {
+        beginTransaction();
+        TenantContext.set("acme");
+
+        // Even without calling getConnection(), switching tenant is rejected
+        // because the eager binding is already in place.
+        assertThatThrownBy(() -> TenantContext.set("other"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot switch tenant context")
+                .hasMessageContaining("acme");
+    }
+
+    @Test
+    void rejectsClearDuringTransactionBeforeAnyConnection() {
+        beginTransaction();
+        TenantContext.set("acme");
+
+        // Clearing context must also fail — the eager binding prevents it
+        assertThatThrownBy(() -> TenantContext.clear())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Cannot clear tenant context")
+                .hasMessageContaining("acme");
+    }
+
+    @Test
+    void noEagerBindingOutsideTransaction() {
+        // Without a transaction, set() does not create a binding
+        TenantContext.set("acme");
+
+        assertThat(TransactionSynchronizationManager
+                .hasResource(TenantRoutingDataSource.TX_TENANT_KEY)).isFalse();
+    }
+
     // ── Helpers ────────────────────────────────────────────────────────
 
     private void beginTransaction() {

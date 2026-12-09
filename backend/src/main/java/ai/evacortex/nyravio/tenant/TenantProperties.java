@@ -36,25 +36,34 @@ public record TenantProperties(
                             + TENANT_ID_PATTERN.pattern() + ": " + defaultId);
         }
         if (pool == null) {
-            pool = new PoolConfig(10, 2, 30_000L, 1_800_000L);
+            pool = new PoolConfig(10, 2, 30_000L, 1_800_000L, 30_000L);
         }
     }
 
     /**
      * Per-tenant HikariCP pool configuration used in multi-tenant mode.
      * Ignored in single-tenant mode.
+     *
+     * @param revalidationIntervalMs how often (ms) to re-check a cached
+     *        pool's tenant status against the control-plane. Prevents
+     *        serving requests for suspended/archived tenants from stale
+     *        cache entries. Applies per-tenant, so the total control-plane
+     *        load is bounded by {@code activeTenants / interval}. Default
+     *        30 000 ms (30 s).
      */
     public record PoolConfig(
             int maximumPoolSize,
             int minimumIdle,
             long connectionTimeoutMs,
-            long maxLifetimeMs) {
+            long maxLifetimeMs,
+            long revalidationIntervalMs) {
 
         public PoolConfig {
             if (maximumPoolSize < 1) maximumPoolSize = 10;
             if (minimumIdle < 0) minimumIdle = 2;
             if (connectionTimeoutMs < 1000) connectionTimeoutMs = 30_000L;
             if (maxLifetimeMs < 60_000) maxLifetimeMs = 1_800_000L;
+            if (revalidationIntervalMs < 5_000) revalidationIntervalMs = 30_000L;
         }
     }
 }

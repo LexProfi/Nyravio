@@ -18,7 +18,6 @@ import ai.evacortex.nyravio.error.TenantResolutionException;
 import java.util.Map;
 import javax.sql.DataSource;
 import org.springframework.jdbc.datasource.lookup.AbstractRoutingDataSource;
-import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 /**
@@ -30,10 +29,20 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  * (tenant registry, admin config) use the {@code controlPlaneDataSource}
  * directly via their own persistence unit.
  *
- * <p><b>Transaction guard:</b> once a DataSource is resolved within an
- * active transaction, the routing key is pinned. Any attempt to route to
- * a different tenant within the same transaction is rejected — this
- * prevents accidental cross-tenant data leaks through connection reuse.
+ * <p><b>Transaction guard:</b> the tenant identity is immutably bound to
+ * each transaction scope. Binding is layered for defense-in-depth:
+ * <ol>
+ *   <li>{@link TenantContext#set} binds eagerly when called during an
+ *       active transaction (covers tenant set inside @Transactional).</li>
+ *   <li>{@link TenantAwareTransactionManager} binds at transaction start
+ *       when TenantContext is already set (covers the common filter→tx
+ *       flow).</li>
+ *   <li>{@link #enforceTransactionGuard} binds as a safety net on the
+ *       first {@code getConnection()} call if neither prior path fired
+ *       (e.g., manual transaction management in tests).</li>
+ * </ol>
+ * A mismatch between the bound key and the current TenantContext at any
+ * point within the transaction is rejected immediately.
  */
 public class TenantRoutingDataSource extends AbstractRoutingDataSource {
 
@@ -76,26 +85,22 @@ public class TenantRoutingDataSource extends AbstractRoutingDataSource {
     }
 
     /**
-     * Pins the tenant key for the duration of the current transaction.
-     * A mismatch between the pinned key and the current TenantContext
-     * within the same transaction indicates a programming error that
-     * could lead to cross-tenant data access.
+     * Verifies the transaction-scoped tenant binding on each connection
+     * acquisition. If neither {@link TenantContext#set} nor
+     * {@link TenantAwareTransactionManager} bound eagerly (e.g., manual
+     * transaction management in tests), this method acts as a safety net
+     * and creates the binding here.
      */
-    private void enforceTransactionGuard(String tenantId) {
+    void enforceTransactionGuard(String tenantId) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             return;
         }
 
         String bound = (String) TransactionSynchronizationManager.getResource(TX_TENANT_KEY);
         if (bound == null) {
-            TransactionSynchronizationManager.bindResource(TX_TENANT_KEY, tenantId);
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCompletion(int status) {
-                            TransactionSynchronizationManager.unbindResourceIfPossible(TX_TENANT_KEY);
-                        }
-                    });
+            // Safety-net binding — primary binding is in TenantContext.set()
+            // and TenantAwareTransactionManager.
+            TenantContext.bindToTransactionIfActive(tenantId);
         } else if (!bound.equals(tenantId)) {
             throw new TenantResolutionException(
                     "Tenant context changed within an active transaction: "

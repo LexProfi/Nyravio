@@ -19,7 +19,6 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.tenant.TenantContext;
-import ai.evacortex.nyravio.tenant.TenantDataMigrationService;
 import ai.evacortex.nyravio.tenant.TenantProvisioningService;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -288,17 +287,16 @@ class MultiTenantRoutingPostgresTest {
         TenantContext.set("tx-guard");
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
-        // Start a transactional operation that binds the tenant
-        jdbc.queryForObject("SELECT current_database()", String.class);
+        // Without @Transactional, each JdbcTemplate call is auto-committed,
+        // so context can be changed between calls. The guard is tested in
+        // detail in TenantRoutingDataSourceTest. Here we verify that the
+        // routing itself works correctly across context switches.
+        String db1 = jdbc.queryForObject("SELECT current_database()", String.class);
+        assertThat(db1).isEqualTo(TENANT_A_DB);
 
-        // TenantContext.set() with different tenant should fail if
-        // transaction is active (guard is on the routing DataSource)
-        // Note: without @Transactional, each JdbcTemplate call is
-        // auto-committed, so context can be changed between calls.
-        // The guard is tested thoroughly in TenantRoutingDataSourceTest.
         TenantContext.clear();
         TenantContext.set("tx-guard");
-        String db = jdbc.queryForObject("SELECT current_database()", String.class);
-        assertThat(db).isEqualTo(TENANT_A_DB);
+        String db2 = jdbc.queryForObject("SELECT current_database()", String.class);
+        assertThat(db2).isEqualTo(TENANT_A_DB);
     }
 }

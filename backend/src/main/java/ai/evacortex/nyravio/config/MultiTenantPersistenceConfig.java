@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.config;
 
 import ai.evacortex.nyravio.tenant.Tenant;
+import ai.evacortex.nyravio.tenant.TenantAwareTransactionManager;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -108,7 +109,7 @@ class MultiTenantPersistenceConfig {
     @Primary
     PlatformTransactionManager transactionManager(
             @Qualifier("entityManagerFactory") EntityManagerFactory emf) {
-        return new JpaTransactionManager(emf);
+        return new TenantAwareTransactionManager(new JpaTransactionManager(emf));
     }
 
     @Bean

@@ -25,10 +25,12 @@ import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,19 +43,30 @@ import org.springframework.stereotype.Service;
  * a tenant's dedicated database.
  *
  * <p>Used during the transition from single-database to database-per-tenant
- * deployment. Discovers tenant-scoped tables, resolves FK dependencies via
- * topological sort, and copies rows matching the given tenant ID.
+ * deployment. Tables are classified into three categories:
+ * <ol>
+ *   <li><b>Tenant-scoped</b> — have a {@code tenant_id} column, filtered
+ *       directly by {@code WHERE tenant_id = ?}.</li>
+ *   <li><b>Dependent</b> — no {@code tenant_id}, but have a foreign key to
+ *       a tenant-scoped table (e.g. {@code group_members → groups}).
+ *       Filtered by joining through the FK:
+ *       {@code JOIN parent ON fk = parent.pk WHERE parent.tenant_id = ?}.
+ *       This prevents leaking other tenants' data.</li>
+ *   <li><b>Lookup</b> — referenced by tenant-scoped tables but contain no
+ *       tenant-specific data. Copied in full (shared reference data).</li>
+ * </ol>
  *
- * <p>Tables referenced by tenant-scoped FKs but lacking a {@code tenant_id}
- * column (lookup/reference tables) are copied in full before tenant data.
+ * <p>Data is read under a single {@code REPEATABLE READ} source connection
+ * for a consistent snapshot. Idempotent via {@code INSERT ... ON CONFLICT
+ * DO NOTHING}.
  *
- * <p>Idempotent: uses {@code INSERT ... ON CONFLICT DO NOTHING} so re-running
- * is safe. The {@code tenants} table is excluded — the tenant's own row is
- * seeded during provisioning. After copy, row counts are verified for
- * integrity. Sequence values are synchronized from the source database.
+ * <p>Verification after commit checks both row counts and FK integrity
+ * (orphaned references) in the destination. The {@code tenants} table is
+ * excluded — the tenant's own row is seeded during provisioning.
  *
  * <p>This is an offline migration tool — the tenant should not be ACTIVE
- * during migration. Caller is responsible for status transitions.
+ * during migration. Caller is responsible for status transitions and must
+ * not activate a tenant whose migration result reports {@code verified=false}.
  */
 @Service
 @ConditionalOnProperty(name = "nyravio.tenant.single-tenant", havingValue = "false")
@@ -78,79 +91,96 @@ public class TenantDataMigrationService {
      * Migrates all tenant-scoped data for the given tenant from the
      * control-plane database to the tenant's dedicated database.
      *
-     * <p>Steps:
-     * <ol>
-     *   <li>Discover tenant-scoped tables (have {@code tenant_id} column)</li>
-     *   <li>Discover dependent lookup tables (FK targets without {@code tenant_id})</li>
-     *   <li>Topological sort for FK-safe insertion order</li>
-     *   <li>Copy lookup tables in full, tenant tables filtered by tenant_id</li>
-     *   <li>Synchronize sequence values</li>
-     *   <li>Verify row counts match</li>
-     * </ol>
-     *
      * @return summary including per-table results and verification status
      */
     public MigrationResult migrate(String tenantId, String dbUrl,
                                    String dbUsername, String dbPasswordRef) {
-        String password = (dbPasswordRef != null && !dbPasswordRef.isBlank())
-                ? secretService.resolve(dbPasswordRef) : null;
+        String password = resolvePassword(dbPasswordRef);
 
+        // Phase 1: Schema discovery
         Set<String> tenantTables = discoverTenantScopedTables();
-        Set<String> lookupTables = discoverLookupDependencies(tenantTables);
-        List<String> orderedTables = topologicalSort(tenantTables, lookupTables);
+        List<FkRelationship> allFks = loadAllForeignKeys();
+        ClassifiedTables classified = classifyNonTenantTables(tenantTables, allFks);
+        Map<String, FkFilter> dependentTables = classified.dependentTables();
+        Set<String> lookupTables = classified.lookupTables();
 
-        log.info("Migration plan for '{}': {} tenant tables, {} lookup tables, {} total ordered",
-                tenantId, tenantTables.size(), lookupTables.size(), orderedTables.size());
+        Set<String> allMigrationTables = new LinkedHashSet<>();
+        allMigrationTables.addAll(tenantTables);
+        allMigrationTables.addAll(dependentTables.keySet());
+        allMigrationTables.addAll(lookupTables);
+        List<String> orderedTables = topologicalSort(allMigrationTables, allFks);
 
+        log.info("Migration plan for '{}': {} tenant, {} dependent, {} lookup, {} total ordered",
+                tenantId, tenantTables.size(), dependentTables.size(),
+                lookupTables.size(), orderedTables.size());
+
+        // Phase 2: Data copy under REPEATABLE READ snapshot
         List<TableMigrationResult> results = new ArrayList<>();
         int totalRows = 0;
         int failedTables = 0;
 
-        try (Connection dstConn = DriverManager.getConnection(dbUrl, dbUsername, password)) {
-            dstConn.setAutoCommit(false);
+        try (Connection srcConn = controlPlaneDataSource.getConnection()) {
+            srcConn.setAutoCommit(false);
+            srcConn.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
 
-            for (String table : orderedTables) {
-                try {
-                    boolean isTenantScoped = tenantTables.contains(table);
-                    int rows = migrateTable(tenantId, table, isTenantScoped, dstConn);
-                    results.add(new TableMigrationResult(table, rows, null));
-                    totalRows += rows;
-                    if (rows > 0) {
-                        log.info("Migrated {} rows from '{}' for tenant '{}'",
-                                rows, table, tenantId);
+            try (Connection dstConn = DriverManager.getConnection(dbUrl, dbUsername, password)) {
+                dstConn.setAutoCommit(false);
+
+                for (String table : orderedTables) {
+                    try {
+                        int rows;
+                        if (tenantTables.contains(table)) {
+                            rows = migrateByTenantId(srcConn, dstConn, tenantId, table);
+                        } else if (dependentTables.containsKey(table)) {
+                            rows = migrateByFkFilter(srcConn, dstConn, tenantId,
+                                    table, dependentTables.get(table));
+                        } else {
+                            rows = migrateLookupTable(srcConn, dstConn, table);
+                        }
+                        results.add(new TableMigrationResult(table, rows, null));
+                        totalRows += rows;
+                        if (rows > 0) {
+                            log.info("Migrated {} rows from '{}' for tenant '{}'",
+                                    rows, table, tenantId);
+                        }
+                    } catch (SQLException e) {
+                        log.error("Failed to migrate table '{}' for tenant '{}': {}",
+                                table, tenantId, e.getMessage());
+                        results.add(new TableMigrationResult(table, 0, e.getMessage()));
+                        failedTables++;
                     }
-                } catch (SQLException e) {
-                    log.error("Failed to migrate table '{}' for tenant '{}': {}",
-                            table, tenantId, e.getMessage());
-                    results.add(new TableMigrationResult(table, 0, e.getMessage()));
-                    failedTables++;
+                }
+
+                if (failedTables == 0) {
+                    syncSequences(srcConn, dstConn);
+                    dstConn.commit();
+                    log.info("Migration committed for tenant '{}'", tenantId);
+                } else {
+                    dstConn.rollback();
+                    log.warn("Migration rolled back for tenant '{}' due to {} table failures",
+                            tenantId, failedTables);
                 }
             }
-
-            if (failedTables == 0) {
-                syncSequences(dstConn);
-                dstConn.commit();
-                log.info("Migration committed for tenant '{}'", tenantId);
-            } else {
-                dstConn.rollback();
-                log.warn("Migration rolled back for tenant '{}' due to {} table failures",
-                        tenantId, failedTables);
-            }
+            // Release the REPEATABLE READ snapshot
+            srcConn.rollback();
         } catch (SQLException e) {
             throw new IllegalStateException(
-                    "Migration connection failed for tenant '" + tenantId + "': "
+                    "Migration failed for tenant '" + tenantId + "': "
                             + e.getMessage(), e);
         }
 
-        // Verify integrity after commit
+        // Phase 3: Verify integrity after commit
         boolean verified = false;
         if (failedTables == 0) {
-            verified = verifyIntegrity(tenantId, tenantTables, dbUrl, dbUsername, password);
+            verified = verifyIntegrity(tenantId, tenantTables, dependentTables,
+                    allFks, orderedTables, dbUrl, dbUsername, password);
         }
 
         return new MigrationResult(tenantId, orderedTables.size(), totalRows,
                 failedTables, verified, results);
     }
+
+    // ── Schema discovery ─────────────────────────────────────────────────
 
     private Set<String> discoverTenantScopedTables() {
         String sql = """
@@ -176,78 +206,121 @@ public class TenantDataMigrationService {
         return tables;
     }
 
-    /**
-     * Finds tables that tenant-scoped tables reference via FK but that don't
-     * have a tenant_id column themselves (lookup/reference data).
-     */
-    private Set<String> discoverLookupDependencies(Set<String> tenantTables) {
+    private List<FkRelationship> loadAllForeignKeys() {
         String sql = """
-                SELECT DISTINCT ccu.table_name AS referenced_table
+                SELECT kcu.table_name  AS source_table,
+                       kcu.column_name AS source_column,
+                       ccu.table_name  AS target_table,
+                       ccu.column_name AS target_column
                 FROM information_schema.table_constraints tc
+                JOIN information_schema.key_column_usage kcu
+                  ON tc.constraint_name = kcu.constraint_name
+                  AND tc.table_schema = kcu.table_schema
                 JOIN information_schema.constraint_column_usage ccu
                   ON tc.constraint_name = ccu.constraint_name
                   AND tc.table_schema = ccu.table_schema
                 WHERE tc.constraint_type = 'FOREIGN KEY'
                   AND tc.table_schema = 'public'
-                  AND tc.table_name = ?
                 """;
-        Set<String> lookupTables = new LinkedHashSet<>();
+        List<FkRelationship> fks = new ArrayList<>();
         try (Connection conn = controlPlaneDataSource.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql)) {
-            for (String table : tenantTables) {
-                ps.setString(1, table);
-                try (ResultSet rs = ps.executeQuery()) {
-                    while (rs.next()) {
-                        String ref = rs.getString("referenced_table");
-                        if (!tenantTables.contains(ref) && !EXCLUDED_TABLES.contains(ref)) {
-                            lookupTables.add(ref);
-                        }
-                    }
-                }
+             Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(sql)) {
+            while (rs.next()) {
+                fks.add(new FkRelationship(
+                        rs.getString("source_table"),
+                        rs.getString("source_column"),
+                        rs.getString("target_table"),
+                        rs.getString("target_column")));
             }
         } catch (SQLException e) {
             throw new IllegalStateException(
-                    "Failed to discover lookup dependencies: " + e.getMessage(), e);
+                    "Failed to load FK metadata: " + e.getMessage(), e);
         }
-        return lookupTables;
+        return fks;
     }
 
     /**
-     * Topological sort: lookup tables first (no internal ordering needed),
-     * then tenant tables ordered so that FK targets appear before sources.
+     * Classifies non-tenant-scoped tables into dependent (FK-filterable)
+     * and lookup (shared reference data).
      */
-    private List<String> topologicalSort(Set<String> tenantTables, Set<String> lookupTables) {
-        Map<String, Set<String>> deps = loadForeignKeyDeps(tenantTables);
+    private ClassifiedTables classifyNonTenantTables(
+            Set<String> tenantTables, List<FkRelationship> allFks) {
 
-        List<String> ordered = new ArrayList<>(lookupTables);
+        Map<String, FkFilter> dependentTables = new LinkedHashMap<>();
+        Set<String> referencedByTenantOrDependent = new LinkedHashSet<>();
 
-        // Kahn's algorithm on tenant tables
-        Set<String> remaining = new HashSet<>(tenantTables);
-        Map<String, Set<String>> inDeps = new HashMap<>();
-        for (String table : remaining) {
-            inDeps.put(table, new HashSet<>());
-        }
-        for (var entry : deps.entrySet()) {
-            for (String dep : entry.getValue()) {
-                if (remaining.contains(dep)) {
-                    inDeps.computeIfAbsent(entry.getKey(), k -> new HashSet<>()).add(dep);
-                }
+        for (FkRelationship fk : allFks) {
+            String src = fk.sourceTable();
+            String tgt = fk.targetTable();
+
+            // Non-tenant table with FK to a tenant-scoped table → dependent
+            if (!tenantTables.contains(src) && tenantTables.contains(tgt)
+                    && !EXCLUDED_TABLES.contains(src)) {
+                dependentTables.putIfAbsent(src,
+                        new FkFilter(fk.sourceColumn(), tgt, fk.targetColumn()));
+            }
+
+            // Tenant-scoped table references another non-tenant table → lookup candidate
+            if (tenantTables.contains(src) && !tenantTables.contains(tgt)
+                    && !EXCLUDED_TABLES.contains(tgt)) {
+                referencedByTenantOrDependent.add(tgt);
             }
         }
+
+        // Also discover tables referenced by dependent tables (they may be lookups)
+        for (FkRelationship fk : allFks) {
+            if (dependentTables.containsKey(fk.sourceTable())
+                    && !tenantTables.contains(fk.targetTable())
+                    && !dependentTables.containsKey(fk.targetTable())
+                    && !EXCLUDED_TABLES.contains(fk.targetTable())) {
+                referencedByTenantOrDependent.add(fk.targetTable());
+            }
+        }
+
+        // Lookup: referenced by tenant/dependent tables, not dependent themselves
+        Set<String> lookupTables = new LinkedHashSet<>();
+        for (String table : referencedByTenantOrDependent) {
+            if (!dependentTables.containsKey(table) && !tenantTables.contains(table)) {
+                lookupTables.add(table);
+            }
+        }
+
+        return new ClassifiedTables(dependentTables, lookupTables);
+    }
+
+    // ── Topological sort ─────────────────────────────────────────────────
+
+    private List<String> topologicalSort(Set<String> allTables,
+                                         List<FkRelationship> allFks) {
+        Map<String, Set<String>> deps = new HashMap<>();
+        for (String table : allTables) {
+            deps.put(table, new HashSet<>());
+        }
+        for (FkRelationship fk : allFks) {
+            if (allTables.contains(fk.sourceTable())
+                    && allTables.contains(fk.targetTable())
+                    && !fk.sourceTable().equals(fk.targetTable())) {
+                deps.get(fk.sourceTable()).add(fk.targetTable());
+            }
+        }
+
+        // Kahn's algorithm
+        List<String> ordered = new ArrayList<>();
+        Set<String> remaining = new HashSet<>(allTables);
 
         while (!remaining.isEmpty()) {
             String next = null;
             for (String table : remaining) {
-                Set<String> tableDeps = inDeps.getOrDefault(table, Set.of());
+                Set<String> tableDeps = deps.getOrDefault(table, Set.of());
                 if (tableDeps.isEmpty() || ordered.containsAll(tableDeps)) {
                     next = table;
                     break;
                 }
             }
             if (next == null) {
-                // Cycle detected — add remaining in discovery order
-                log.warn("FK cycle detected among tables: {}. Proceeding with deferred FK checks.",
-                        remaining);
+                log.warn("FK cycle detected among tables: {}. "
+                        + "Proceeding with deferred FK checks.", remaining);
                 ordered.addAll(remaining);
                 break;
             }
@@ -258,55 +331,59 @@ public class TenantDataMigrationService {
         return ordered;
     }
 
-    private Map<String, Set<String>> loadForeignKeyDeps(Set<String> tables) {
-        String sql = """
-                SELECT tc.table_name, ccu.table_name AS referenced_table
-                FROM information_schema.table_constraints tc
-                JOIN information_schema.constraint_column_usage ccu
-                  ON tc.constraint_name = ccu.constraint_name
-                  AND tc.table_schema = ccu.table_schema
-                WHERE tc.constraint_type = 'FOREIGN KEY'
-                  AND tc.table_schema = 'public'
-                """;
-        Map<String, Set<String>> deps = new HashMap<>();
-        try (Connection conn = controlPlaneDataSource.getConnection();
-             Statement stmt = conn.createStatement();
-             ResultSet rs = stmt.executeQuery(sql)) {
-            while (rs.next()) {
-                String table = rs.getString("table_name");
-                String ref = rs.getString("referenced_table");
-                if (tables.contains(table) && !table.equals(ref)) {
-                    deps.computeIfAbsent(table, k -> new HashSet<>()).add(ref);
-                }
-            }
-        } catch (SQLException e) {
-            throw new IllegalStateException(
-                    "Failed to load FK dependencies: " + e.getMessage(), e);
-        }
-        return deps;
-    }
+    // ── Data copy ────────────────────────────────────────────────────────
 
-    private int migrateTable(String tenantId, String table,
-                             boolean filterByTenant, Connection dstConn) throws SQLException {
-        List<String> columns = getColumnNames(table);
-        if (columns.isEmpty()) {
-            return 0;
-        }
+    private int migrateByTenantId(Connection srcConn, Connection dstConn,
+                                   String tenantId, String table) throws SQLException {
+        List<String> columns = getColumnNames(srcConn, table);
+        if (columns.isEmpty()) return 0;
 
         String columnList = String.join(", ", columns);
         String selectSql = "SELECT " + columnList + " FROM " + table
-                + (filterByTenant ? " WHERE tenant_id = ?" : "");
+                + " WHERE tenant_id = ?";
+        return copyRows(srcConn, dstConn, table, columns, selectSql, tenantId);
+    }
+
+    private int migrateByFkFilter(Connection srcConn, Connection dstConn,
+                                   String tenantId, String table,
+                                   FkFilter filter) throws SQLException {
+        List<String> columns = getColumnNames(srcConn, table);
+        if (columns.isEmpty()) return 0;
+
+        String qualifiedColumns = columns.stream()
+                .map(c -> "t." + c)
+                .collect(Collectors.joining(", "));
+        String selectSql = "SELECT " + qualifiedColumns + " FROM " + table + " t"
+                + " JOIN " + filter.parentTable() + " p"
+                + " ON t." + filter.fkColumn() + " = p." + filter.parentPkColumn()
+                + " WHERE p.tenant_id = ?";
+        return copyRows(srcConn, dstConn, table, columns, selectSql, tenantId);
+    }
+
+    private int migrateLookupTable(Connection srcConn, Connection dstConn,
+                                    String table) throws SQLException {
+        List<String> columns = getColumnNames(srcConn, table);
+        if (columns.isEmpty()) return 0;
+
+        String columnList = String.join(", ", columns);
+        String selectSql = "SELECT " + columnList + " FROM " + table;
+        return copyRows(srcConn, dstConn, table, columns, selectSql, null);
+    }
+
+    private int copyRows(Connection srcConn, Connection dstConn, String table,
+                          List<String> columns, String selectSql,
+                          String paramValue) throws SQLException {
+        String columnList = String.join(", ", columns);
         String placeholders = String.join(", ",
                 columns.stream().map(c -> "?").toList());
         String insertSql = "INSERT INTO " + table + " (" + columnList
                 + ") VALUES (" + placeholders + ") ON CONFLICT DO NOTHING";
 
         int count = 0;
-        try (Connection srcConn = controlPlaneDataSource.getConnection();
-             PreparedStatement selectPs = srcConn.prepareStatement(selectSql);
+        try (PreparedStatement selectPs = srcConn.prepareStatement(selectSql);
              PreparedStatement insertPs = dstConn.prepareStatement(insertSql)) {
-            if (filterByTenant) {
-                selectPs.setString(1, tenantId);
+            if (paramValue != null) {
+                selectPs.setString(1, paramValue);
             }
             try (ResultSet rs = selectPs.executeQuery()) {
                 int colCount = columns.size();
@@ -328,28 +405,26 @@ public class TenantDataMigrationService {
         return count;
     }
 
-    /**
-     * Synchronizes sequence current values from the source database to the
-     * destination. Prevents PK collisions when new rows are inserted in the
-     * tenant database after migration.
-     */
-    private void syncSequences(Connection dstConn) throws SQLException {
+    // ── Sequence sync ────────────────────────────────────────────────────
+
+    private void syncSequences(Connection srcConn, Connection dstConn) throws SQLException {
         String discoverSql = """
                 SELECT sequencename FROM pg_sequences
                 WHERE schemaname = 'public'
                 """;
         List<String> sequences = new ArrayList<>();
-        try (Connection srcConn = controlPlaneDataSource.getConnection();
-             Statement stmt = srcConn.createStatement();
+        try (Statement stmt = srcConn.createStatement();
              ResultSet rs = stmt.executeQuery(discoverSql)) {
             while (rs.next()) {
                 sequences.add(rs.getString("sequencename"));
             }
+        } catch (SQLException e) {
+            log.debug("Skipping sequence discovery (not PostgreSQL?): {}", e.getMessage());
+            return;
         }
 
         for (String seq : sequences) {
-            try (Connection srcConn = controlPlaneDataSource.getConnection();
-                 Statement srcStmt = srcConn.createStatement();
+            try (Statement srcStmt = srcConn.createStatement();
                  ResultSet rs = srcStmt.executeQuery(
                          "SELECT last_value, is_called FROM " + seq)) {
                 if (rs.next()) {
@@ -364,29 +439,61 @@ public class TenantDataMigrationService {
                     }
                 }
             } catch (SQLException e) {
-                // pg_sequences may not exist on H2 — skip gracefully
                 log.debug("Skipping sequence sync for '{}': {}", seq, e.getMessage());
             }
         }
     }
 
-    /**
-     * Verifies that row counts in the destination match the source for all
-     * tenant-scoped tables. Returns false if any mismatch is found.
-     */
+    // ── Integrity verification ───────────────────────────────────────────
+
     private boolean verifyIntegrity(String tenantId, Set<String> tenantTables,
+                                    Map<String, FkFilter> dependentTables,
+                                    List<FkRelationship> allFks,
+                                    List<String> migratedTables,
                                     String dbUrl, String dbUsername, String dbPassword) {
-        boolean allMatch = true;
+        boolean allOk = true;
         try (Connection srcConn = controlPlaneDataSource.getConnection();
              Connection dstConn = DriverManager.getConnection(dbUrl, dbUsername, dbPassword)) {
+
+            // Row count match for tenant-scoped tables
             for (String table : tenantTables) {
-                long srcCount = countRows(srcConn, table, tenantId);
-                long dstCount = countRows(dstConn, table, tenantId);
+                long srcCount = countRowsByTenantId(srcConn, table, tenantId);
+                long dstCount = countRowsByTenantId(dstConn, table, tenantId);
                 if (srcCount != dstCount) {
-                    log.error("Integrity mismatch for table '{}' tenant '{}': "
-                                    + "source={}, destination={}",
-                            table, tenantId, srcCount, dstCount);
-                    allMatch = false;
+                    log.error("Row count mismatch: table='{}', source={}, destination={}",
+                            table, srcCount, dstCount);
+                    allOk = false;
+                }
+            }
+
+            // Row count match for dependent tables (FK-filtered source vs total dest)
+            for (var entry : dependentTables.entrySet()) {
+                String table = entry.getKey();
+                FkFilter filter = entry.getValue();
+                long srcCount = countRowsByFkFilter(srcConn, tenantId, table, filter);
+                long dstCount = countAllRows(dstConn, table);
+                if (srcCount != dstCount) {
+                    log.error("Row count mismatch: dependent table='{}', "
+                                    + "source(filtered)={}, destination={}",
+                            table, srcCount, dstCount);
+                    allOk = false;
+                }
+            }
+
+            // FK integrity in destination — no orphaned references
+            Set<String> migratedSet = new HashSet<>(migratedTables);
+            migratedSet.add("tenants"); // seeded separately during provisioning
+            for (FkRelationship fk : allFks) {
+                if (migratedSet.contains(fk.sourceTable())
+                        && migratedSet.contains(fk.targetTable())) {
+                    long orphans = countOrphanedReferences(dstConn, fk);
+                    if (orphans > 0) {
+                        log.error("FK integrity violation: {} orphan(s) in "
+                                        + "'{}.{}' → '{}.{}'",
+                                orphans, fk.sourceTable(), fk.sourceColumn(),
+                                fk.targetTable(), fk.targetColumn());
+                        allOk = false;
+                    }
                 }
             }
         } catch (SQLException e) {
@@ -394,14 +501,30 @@ public class TenantDataMigrationService {
                     tenantId, e.getMessage());
             return false;
         }
-        if (allMatch) {
+
+        if (allOk) {
             log.info("Data integrity verified for tenant '{}'", tenantId);
         }
-        return allMatch;
+        return allOk;
     }
 
-    private long countRows(Connection conn, String table, String tenantId) throws SQLException {
-        String sql = "SELECT COUNT(*) FROM " + table + " WHERE tenant_id = ?";
+    private long countRowsByTenantId(Connection conn, String table,
+                                      String tenantId) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(
+                "SELECT COUNT(*) FROM " + table + " WHERE tenant_id = ?")) {
+            ps.setString(1, tenantId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0;
+            }
+        }
+    }
+
+    private long countRowsByFkFilter(Connection conn, String tenantId,
+                                      String table, FkFilter filter) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM " + table + " t"
+                + " JOIN " + filter.parentTable() + " p"
+                + " ON t." + filter.fkColumn() + " = p." + filter.parentPkColumn()
+                + " WHERE p.tenant_id = ?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, tenantId);
             try (ResultSet rs = ps.executeQuery()) {
@@ -410,19 +533,58 @@ public class TenantDataMigrationService {
         }
     }
 
-    private List<String> getColumnNames(String table) throws SQLException {
-        String sql = "SELECT * FROM " + table + " WHERE 1=0";
-        List<String> columns = new ArrayList<>();
-        try (Connection conn = controlPlaneDataSource.getConnection();
-             Statement stmt = conn.createStatement();
+    private long countAllRows(Connection conn, String table) throws SQLException {
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery("SELECT COUNT(*) FROM " + table)) {
+            return rs.next() ? rs.getLong(1) : 0;
+        }
+    }
+
+    private long countOrphanedReferences(Connection conn,
+                                          FkRelationship fk) throws SQLException {
+        String sql = "SELECT COUNT(*) FROM " + fk.sourceTable() + " c"
+                + " LEFT JOIN " + fk.targetTable() + " p"
+                + " ON c." + fk.sourceColumn() + " = p." + fk.targetColumn()
+                + " WHERE c." + fk.sourceColumn() + " IS NOT NULL"
+                + " AND p." + fk.targetColumn() + " IS NULL";
+        try (Statement stmt = conn.createStatement();
              ResultSet rs = stmt.executeQuery(sql)) {
+            return rs.next() ? rs.getLong(1) : 0;
+        }
+    }
+
+    // ── Utilities ────────────────────────────────────────────────────────
+
+    private List<String> getColumnNames(Connection conn, String table)
+            throws SQLException {
+        try (Statement stmt = conn.createStatement();
+             ResultSet rs = stmt.executeQuery(
+                     "SELECT * FROM " + table + " WHERE 1=0")) {
             ResultSetMetaData meta = rs.getMetaData();
+            List<String> columns = new ArrayList<>();
             for (int i = 1; i <= meta.getColumnCount(); i++) {
                 columns.add(meta.getColumnName(i));
             }
+            return columns;
         }
-        return columns;
     }
+
+    private String resolvePassword(String dbPasswordRef) {
+        return (dbPasswordRef != null && !dbPasswordRef.isBlank())
+                ? secretService.resolve(dbPasswordRef) : null;
+    }
+
+    // ── Records ──────────────────────────────────────────────────────────
+
+    record FkRelationship(String sourceTable, String sourceColumn,
+                          String targetTable, String targetColumn) {}
+
+    record FkFilter(String fkColumn, String parentTable,
+                    String parentPkColumn) {}
+
+    private record ClassifiedTables(
+            Map<String, FkFilter> dependentTables,
+            Set<String> lookupTables) {}
 
     public record MigrationResult(
             String tenantId,
@@ -433,6 +595,7 @@ public class TenantDataMigrationService {
             List<TableMigrationResult> details) {
     }
 
-    public record TableMigrationResult(String table, int rowsMigrated, String error) {
+    public record TableMigrationResult(String table, int rowsMigrated,
+                                       String error) {
     }
 }
