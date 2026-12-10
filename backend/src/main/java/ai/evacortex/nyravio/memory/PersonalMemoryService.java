@@ -67,19 +67,25 @@ public class PersonalMemoryService {
     private final AdvisoryLockService advisoryLockService;
     private final MemoryModuleConfigResolver configResolver;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final MemoryOperationPolicy operationPolicy;
+    private final MemoryGroundingService groundingService;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
                                  AuditService auditService,
                                  AdvisoryLockService advisoryLockService,
                                  MemoryModuleConfigResolver configResolver,
-                                 ProjectAccessPolicy projectAccessPolicy) {
+                                 ProjectAccessPolicy projectAccessPolicy,
+                                 MemoryOperationPolicy operationPolicy,
+                                 MemoryGroundingService groundingService) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
         this.advisoryLockService = advisoryLockService;
         this.configResolver = configResolver;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.operationPolicy = operationPolicy;
+        this.groundingService = groundingService;
     }
 
     // ---- Structured store operations ----
@@ -97,7 +103,45 @@ public class PersonalMemoryService {
             return validation;
         }
 
+        // Policy gate: checked before advisory lock and relation handling
+        MemoryOperationResult policyResult = checkStorePolicy(command);
+        if (policyResult != null) {
+            return policyResult;
+        }
+
+        // Project authorization: verify caller has access to the target project
+        if (command.projectId() != null
+                && !projectAccessPolicy.canAccess(
+                        command.tenantId(), command.userId(), command.projectId())) {
+            return new MemoryOperationResult.PolicyDenied(
+                    "No access to target project");
+        }
+
         advisoryLockService.acquireLock("memory_mutation", command.tenantId(), command.userId());
+
+        // Operation identity replay detection (tool-dispatched only)
+        if (command instanceof StoreFactCommand.ToolRemember tool
+                && tool.operationId() != null) {
+            Optional<UserFact> existing = repository.findByOperationId(
+                    tool.tenantId(), tool.userId(), tool.operationId());
+            if (existing.isPresent()) {
+                return new MemoryOperationResult.NoChange();
+            }
+        }
+
+        // Re-verify grounding inside the domain mutation for tool-dispatched
+        // commands: the source message must still be valid at mutation time.
+        if (command instanceof StoreFactCommand.ToolRemember tool
+                && tool.sourceMessageId() != null) {
+            MemoryGroundingService.GroundingResult recheck =
+                    groundingService.verifySource(
+                            tool.sourceMessageId(), tool.tenantId(),
+                            tool.userId(), tool.conversationId(),
+                            null, tool.sourceMessageRevision());
+            if (!recheck.valid()) {
+                return new MemoryOperationResult.GroundingFailed(recheck.reason());
+            }
+        }
 
         MemoryModuleConfig config = configResolver.resolve();
         int maxFacts = config.maxFactsPerUser();
@@ -132,6 +176,8 @@ public class PersonalMemoryService {
                 ? tool.sourceMessageId() : null;
         Integer sourceMessageRevision = command instanceof StoreFactCommand.ToolRemember tool
                 ? tool.sourceMessageRevision() : null;
+        String operationId = command instanceof StoreFactCommand.ToolRemember tool
+                ? tool.operationId() : null;
 
         UserFact fact = UserFact.withProvenance(
                 command.tenantId(), command.userId(),
@@ -142,6 +188,7 @@ public class PersonalMemoryService {
                 command.extractionMethod() == ExtractionMethod.USER_DIRECT
                         ? ActorType.USER : ActorType.ASSISTANT,
                 sourceConversationId, sourceMessageId, sourceMessageRevision);
+        fact.setOperationId(operationId);
 
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
@@ -172,7 +219,7 @@ public class PersonalMemoryService {
             command = new StoreFactCommand.ToolRemember(
                     tenantId, userId, content, category,
                     conversationId, projectId, confidence,
-                    OriginAuthor.UNKNOWN, null, null, null, null);
+                    OriginAuthor.UNKNOWN, null, null, null, null, null);
         } else {
             command = new StoreFactCommand.UserDirect(
                     tenantId, userId, content, category,
@@ -195,7 +242,8 @@ public class PersonalMemoryService {
 
         advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
 
-        List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
+        List<UserFact> activeFacts = filterAccessible(
+                loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
 
         String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
         List<String> keywords = new ArrayList<>();
@@ -294,6 +342,13 @@ public class PersonalMemoryService {
         }
         UserFact fact = found.get();
         if (fact.isForgotten()) {
+            return new MemoryOperationResult.NotFound();
+        }
+        // Project authorization: reject edit on project-scoped facts
+        // where the user lost access
+        if (fact.getProjectId() != null
+                && !projectAccessPolicy.canAccess(tenantId, userId,
+                        fact.getProjectId())) {
             return new MemoryOperationResult.NotFound();
         }
         if (expectedVersion != null && expectedVersion != fact.getVersion()) {
@@ -439,7 +494,6 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
-        long totalCount = repository.countByTenantIdAndUserIdAndForgottenFalse(tenantId, userId);
         List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
                 tenantId, userId, FACT_LIMIT).getContent();
 
@@ -450,7 +504,7 @@ public class PersonalMemoryService {
                 .map(MemoryExportEntry::from)
                 .toList();
         return new MemoryExportResponse(1, tenantId, Instant.now(),
-                (int) totalCount, entries);
+                accessibleFacts.size(), entries);
     }
 
     @Transactional
@@ -625,26 +679,26 @@ public class PersonalMemoryService {
                                                  Pageable pageable) {
         pageable = capPageSize(pageable);
 
-        // Filter corrections to only those referencing accessible facts
-        Set<String> accessibleFactIds = resolveAccessibleFactIds(tenantId, userId);
-
-        Page<FactCorrection> page = correctionRepository
-                .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
-                        tenantId, userId, pageable);
-        List<FactCorrection> filtered = page.getContent().stream()
-                .filter(c -> accessibleFactIds.contains(c.getOriginalFactId()))
-                .toList();
-        return new org.springframework.data.domain.PageImpl<>(
-                filtered, pageable, page.getTotalElements());
+        // Filter corrections to project-accessible facts before pagination,
+        // including corrections for forgotten predecessors.
+        List<String> accessibleProjectIds =
+                resolveAccessibleProjectIdsIncludingForgotten(tenantId, userId);
+        return correctionRepository.findAccessibleCorrections(
+                tenantId, userId, accessibleProjectIds, pageable);
     }
 
     @Transactional(readOnly = true)
     public List<FactCorrection> listCorrectionsForFact(String tenantId, String userId,
                                                         String factId) {
-        // Verify the target fact is accessible before returning corrections
+        // Verify the target fact exists and is project-accessible.
+        // Forgotten predecessors are included — corrections remain
+        // visible after the original fact is forgotten.
         Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
                 factId, tenantId, userId);
-        if (fact.isPresent() && fact.get().getProjectId() != null
+        if (fact.isEmpty()) {
+            return List.of();
+        }
+        if (fact.get().getProjectId() != null
                 && !projectAccessPolicy.canAccess(tenantId, userId,
                         fact.get().getProjectId())) {
             return List.of();
@@ -692,6 +746,17 @@ public class PersonalMemoryService {
                     yield new MemoryOperationResult.InvalidInput(
                             "supersession_target_required");
                 }
+
+                // Operation-id dedup: reject supersession replay
+                if (command.operationId() != null) {
+                    Optional<UserFact> replay = repository.findByOperationId(
+                            command.tenantId(), command.userId(),
+                            command.operationId());
+                    if (replay.isPresent()) {
+                        yield new MemoryOperationResult.NoChange();
+                    }
+                }
+
                 List<UserFact> targets = repository.findActiveByContentAndScope(
                         command.tenantId(), command.userId(),
                         command.relationTarget(), command.projectId());
@@ -725,6 +790,7 @@ public class PersonalMemoryService {
                         command.conversationId(),
                         command.sourceMessageId(),
                         command.sourceMessageRevision());
+                successor.setOperationId(command.operationId());
                 repository.save(successor);
 
                 correctionRepository.save(new FactCorrection(
@@ -756,6 +822,8 @@ public class PersonalMemoryService {
                 ? tool.sourceMessageId() : null;
         Integer sourceMessageRevision = command instanceof StoreFactCommand.ToolRemember tool
                 ? tool.sourceMessageRevision() : null;
+        String operationId = command instanceof StoreFactCommand.ToolRemember tool
+                ? tool.operationId() : null;
 
         UserFact fact = UserFact.withProvenance(
                 command.tenantId(), command.userId(),
@@ -766,6 +834,7 @@ public class PersonalMemoryService {
                 command.extractionMethod() == ExtractionMethod.USER_DIRECT
                         ? ActorType.USER : ActorType.ASSISTANT,
                 sourceConversationId, sourceMessageId, sourceMessageRevision);
+        fact.setOperationId(operationId);
 
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
@@ -865,6 +934,45 @@ public class PersonalMemoryService {
         return projectIds.stream()
                 .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
                 .toList();
+    }
+
+    /**
+     * Accessible project IDs including forgotten facts, for correction
+     * history that must surface corrections of forgotten predecessors.
+     */
+    private List<String> resolveAccessibleProjectIdsIncludingForgotten(
+            String tenantId, String userId) {
+        List<String> projectIds = repository.findDistinctProjectIdsIncludingForgotten(
+                tenantId, userId);
+        if (projectIds.isEmpty()) {
+            return List.of();
+        }
+        return projectIds.stream()
+                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
+                .toList();
+    }
+
+    /**
+     * Policy gate for store operations. Tool-dispatched commands require
+     * active auto-extraction policy; direct user input requires active
+     * manual-create policy.
+     */
+    private MemoryOperationResult checkStorePolicy(StoreFactCommand command) {
+        if (command instanceof StoreFactCommand.ToolRemember tool) {
+            MemoryOperationPolicy.PolicyDecision decision =
+                    operationPolicy.checkAutoExtraction(
+                            tool.tenantId(), tool.conversationId());
+            if (!decision.allowed()) {
+                return new MemoryOperationResult.PolicyDenied(decision.reason());
+            }
+        } else {
+            MemoryOperationPolicy.PolicyDecision decision =
+                    operationPolicy.checkManualCreate(command.tenantId());
+            if (!decision.allowed()) {
+                return new MemoryOperationResult.PolicyDenied(decision.reason());
+            }
+        }
+        return null;
     }
 
     private List<UserFact> filterAccessible(List<UserFact> facts,

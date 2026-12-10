@@ -47,7 +47,8 @@ public sealed interface StoreFactCommand {
             String sourceMessageId,
             Integer sourceMessageRevision,
             FactRelation relation,
-            String relationTarget
+            String relationTarget,
+            String operationId
     ) implements StoreFactCommand {
         @Override
         public ExtractionMethod extractionMethod() {

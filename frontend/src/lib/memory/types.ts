@@ -25,6 +25,9 @@ export interface MemoryFact {
 	lastAccessedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
+	version: number;
+	originAuthor: string;
+	lastModifiedBy: string;
 }
 
 export interface CreateMemoryFactRequest {
@@ -36,6 +39,7 @@ export interface CreateMemoryFactRequest {
 export interface UpdateMemoryFactRequest {
 	content: string;
 	category?: string;
+	version: number;
 }
 
 export interface MemoryStats {

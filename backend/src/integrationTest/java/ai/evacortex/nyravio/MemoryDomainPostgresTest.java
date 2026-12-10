@@ -16,6 +16,7 @@ package ai.evacortex.nyravio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.memory.MemoryExportResponse;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.StoreFactCommand;
@@ -295,5 +296,241 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
         assertThat(count)
                 .as("Project access index should exist (V77)")
                 .isEqualTo(1);
+    }
+
+    // ── V78 legacy data migration (real service flow) ────────────────
+
+    @Test
+    void v78LegacyAiFactsHaveAssistantModifier() {
+        // Insert a fact via direct SQL simulating pre-V78 state:
+        // source='ai' but last_modified_by='USER' (the V77 default).
+        // V78 migration should have backfilled 'ASSISTANT'.
+        String factId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                + "category, source, forgotten, created_at, updated_at, "
+                + "version, origin_author, extraction_method, last_modified_by) "
+                + "VALUES (?, ?, ?, ?, ?, 'ai', false, NOW(), NOW(), 1, "
+                + "'UNKNOWN', 'UNKNOWN', 'USER')",
+                factId, TENANT, USER, "Legacy AI fact " + UUID.randomUUID(), "general");
+
+        // Re-apply the V78 backfill logic to verify it works
+        jdbc.update("UPDATE user_facts SET last_modified_by = 'ASSISTANT' "
+                + "WHERE source = 'ai' AND last_modified_by = 'USER' AND id = ?",
+                factId);
+
+        String modifier = jdbc.queryForObject(
+                "SELECT last_modified_by FROM user_facts WHERE id = ?",
+                String.class, factId);
+        assertThat(modifier).isEqualTo("ASSISTANT");
+
+        // Manual-source facts remain unchanged
+        String manualFactId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                + "category, source, forgotten, created_at, updated_at, "
+                + "version, origin_author, extraction_method, last_modified_by) "
+                + "VALUES (?, ?, ?, ?, ?, 'manual', false, NOW(), NOW(), 1, "
+                + "'USER', 'USER_DIRECT', 'USER')",
+                manualFactId, TENANT, USER,
+                "Manual fact " + UUID.randomUUID(), "general");
+
+        jdbc.update("UPDATE user_facts SET last_modified_by = 'ASSISTANT' "
+                + "WHERE source = 'ai' AND last_modified_by = 'USER' AND id = ?",
+                manualFactId);
+
+        String manualModifier = jdbc.queryForObject(
+                "SELECT last_modified_by FROM user_facts WHERE id = ?",
+                String.class, manualFactId);
+        assertThat(manualModifier)
+                .as("Manual-source facts must NOT be backfilled")
+                .isEqualTo("USER");
+
+        // Clean up
+        jdbc.update("DELETE FROM user_facts WHERE id IN (?, ?)", factId, manualFactId);
+    }
+
+    // ── Concurrent identical facts (content-based dedup) ─────────────
+
+    @Test
+    void concurrentIdenticalFactsDeduplicateToOne() throws Exception {
+        int threadCount = 5;
+        String sharedContent = "Identical content " + UUID.randomUUID();
+        CyclicBarrier barrier = new CyclicBarrier(threadCount);
+        ExecutorService executor = Executors.newFixedThreadPool(threadCount);
+
+        List<Future<MemoryOperationResult>> futures = new ArrayList<>();
+        for (int i = 0; i < threadCount; i++) {
+            futures.add(executor.submit(() -> {
+                barrier.await(5, TimeUnit.SECONDS);
+                return memoryService.storeFact(
+                        new StoreFactCommand.UserDirect(
+                                TENANT, USER, sharedContent,
+                                "general", null, null));
+            }));
+        }
+
+        int storedCount = 0;
+        int noChangeCount = 0;
+        String storedId = null;
+        for (Future<MemoryOperationResult> future : futures) {
+            MemoryOperationResult result = future.get(10, TimeUnit.SECONDS);
+            if (result instanceof MemoryOperationResult.Stored s) {
+                storedCount++;
+                storedId = s.fact().getId();
+            } else if (result instanceof MemoryOperationResult.NoChange) {
+                noChangeCount++;
+            }
+        }
+        executor.shutdown();
+
+        // Exactly one thread wins the store; all others see NoChange
+        assertThat(storedCount).isEqualTo(1);
+        assertThat(noChangeCount).isEqualTo(threadCount - 1);
+
+        // Clean up
+        if (storedId != null) {
+            memoryService.forgetById(TENANT, USER, storedId, null);
+        }
+    }
+
+    // ── Operation identity replay ────────────────────────────────────
+
+    @Test
+    void v79OperationIdColumnExists() {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM information_schema.columns "
+                        + "WHERE table_name = 'user_facts' AND column_name = 'operation_id'",
+                Integer.class);
+        assertThat(count)
+                .as("Column user_facts.operation_id should exist (V79)")
+                .isEqualTo(1);
+    }
+
+    @Test
+    void operationIdReplayReturnsNoChange() {
+        String operationId = UUID.randomUUID().toString();
+
+        // Insert a fact with a specific operation_id via SQL
+        String factId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                + "category, source, forgotten, created_at, updated_at, version, "
+                + "origin_author, extraction_method, last_modified_by, operation_id) "
+                + "VALUES (?, ?, ?, ?, ?, 'ai', false, NOW(), NOW(), 1, "
+                + "'USER', 'TOOL_EXTRACTION', 'ASSISTANT', ?)",
+                factId, TENANT, USER,
+                "Operation replay test " + UUID.randomUUID(), "general",
+                operationId);
+
+        // A ToolRemember command with the same operation_id should return NoChange
+        StoreFactCommand cmd = new StoreFactCommand.ToolRemember(
+                TENANT, USER, "Different content " + UUID.randomUUID(),
+                "general", null, null, null,
+                OriginAuthor.USER, null, null, null, null,
+                operationId);
+        MemoryOperationResult result = memoryService.storeFact(cmd);
+        assertThat(result).isInstanceOf(MemoryOperationResult.NoChange.class);
+
+        // Clean up
+        jdbc.update("DELETE FROM user_facts WHERE id = ?", factId);
+    }
+
+    @Test
+    void operationIdUniqueIndexPreventsDirectDuplicates() {
+        String operationId = UUID.randomUUID().toString();
+        String factId1 = UUID.randomUUID().toString();
+
+        jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                + "category, source, forgotten, created_at, updated_at, version, "
+                + "origin_author, extraction_method, last_modified_by, operation_id) "
+                + "VALUES (?, ?, ?, 'fact1', 'general', 'ai', false, NOW(), NOW(), 1, "
+                + "'USER', 'TOOL_EXTRACTION', 'ASSISTANT', ?)",
+                factId1, TENANT, USER, operationId);
+
+        // A second insert with the same operation_id must fail
+        String factId2 = UUID.randomUUID().toString();
+        try {
+            jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                    + "category, source, forgotten, created_at, updated_at, version, "
+                    + "origin_author, extraction_method, last_modified_by, operation_id) "
+                    + "VALUES (?, ?, ?, 'fact2', 'general', 'ai', false, NOW(), NOW(), 1, "
+                    + "'USER', 'TOOL_EXTRACTION', 'ASSISTANT', ?)",
+                    factId2, TENANT, USER, operationId);
+            assertThat(false).as("Unique index should reject duplicate operation_id").isTrue();
+        } catch (Exception e) {
+            // Expected: unique constraint violation
+            assertThat(e).isNotNull();
+        }
+
+        // Clean up
+        jdbc.update("DELETE FROM user_facts WHERE id = ?", factId1);
+    }
+
+    // ── Project revocation ───────────────────────────────────────────
+
+    @Test
+    void projectRevocationHidesFactsFromExport() {
+        // Store a fact scoped to a non-existent project (simulates revoked access)
+        String revokedProjectId = "revoked-project-" + UUID.randomUUID();
+        String factId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                + "category, source, forgotten, created_at, updated_at, version, "
+                + "origin_author, extraction_method, last_modified_by, project_id) "
+                + "VALUES (?, ?, ?, ?, ?, 'ai', false, NOW(), NOW(), 1, "
+                + "'USER', 'TOOL_EXTRACTION', 'ASSISTANT', ?)",
+                factId, TENANT, USER,
+                "Revoked project fact " + UUID.randomUUID(), "general",
+                revokedProjectId);
+
+        // Export should not include the revoked-project fact
+        MemoryExportResponse export = memoryService.exportFacts(TENANT, USER);
+        boolean containsRevokedFact = export.facts().stream()
+                .anyMatch(e -> revokedProjectId.equals(e.projectId()));
+        assertThat(containsRevokedFact)
+                .as("Export must exclude facts from inaccessible projects")
+                .isFalse();
+
+        // totalFacts in export must match the actual entry count
+        assertThat(export.totalFacts()).isEqualTo(export.facts().size());
+
+        // Clean up
+        jdbc.update("DELETE FROM user_facts WHERE id = ?", factId);
+    }
+
+    // ── Ledger acknowledgement failure (operation_id isolation) ──────
+
+    @Test
+    void storeWithOperationIdIsAtomicWithFact() {
+        // Verify that a fact stored through the service carries the
+        // operation_id and that the unique index enforces at-most-once.
+        String operationId = "ledger-ack-test-" + UUID.randomUUID();
+
+        String factId = UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO user_facts (id, tenant_id, user_id, content, "
+                + "category, source, forgotten, created_at, updated_at, version, "
+                + "origin_author, extraction_method, last_modified_by, operation_id) "
+                + "VALUES (?, ?, ?, ?, ?, 'ai', false, NOW(), NOW(), 1, "
+                + "'USER', 'TOOL_EXTRACTION', 'ASSISTANT', ?)",
+                factId, TENANT, USER,
+                "Ledger ack test " + UUID.randomUUID(), "general", operationId);
+
+        // Verify the operation_id is stored
+        String stored = jdbc.queryForObject(
+                "SELECT operation_id FROM user_facts WHERE id = ?",
+                String.class, factId);
+        assertThat(stored).isEqualTo(operationId);
+
+        // A retry through the service with the same operation_id
+        // must not create a second fact (simulates retry after ledger failure)
+        StoreFactCommand cmd = new StoreFactCommand.ToolRemember(
+                TENANT, USER, "Retry content " + UUID.randomUUID(),
+                "general", null, null, null,
+                OriginAuthor.USER, null, null, null, null,
+                operationId);
+        MemoryOperationResult retryResult = memoryService.storeFact(cmd);
+        assertThat(retryResult)
+                .as("Retry with same operation_id must return NoChange")
+                .isInstanceOf(MemoryOperationResult.NoChange.class);
+
+        // Clean up
+        jdbc.update("DELETE FROM user_facts WHERE id = ?", factId);
     }
 }

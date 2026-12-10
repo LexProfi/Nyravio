@@ -130,4 +130,20 @@ public interface UserFactRepository
     List<String> findDistinctProjectIds(
             @Param("tenantId") String tenantId,
             @Param("userId") String userId);
+
+    /** Distinct project IDs including forgotten facts (for correction history). */
+    @Query("SELECT DISTINCT f.projectId FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.projectId IS NOT NULL")
+    List<String> findDistinctProjectIdsIncludingForgotten(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    /** Find an existing fact by operation identity (replay detection). */
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.operationId = :operationId")
+    Optional<UserFact> findByOperationId(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("operationId") String operationId);
 }

@@ -51,6 +51,8 @@ class PersonalMemoryServiceTest {
     private AdvisoryLockService advisoryLockService;
     private MemoryModuleConfigResolver configResolver;
     private ProjectAccessPolicy projectAccessPolicy;
+    private MemoryOperationPolicy operationPolicy;
+    private MemoryGroundingService groundingService;
     private PersonalMemoryService service;
 
     private static final MemoryModuleConfig DEFAULT_CONFIG = new MemoryModuleConfig(
@@ -65,10 +67,21 @@ class PersonalMemoryServiceTest {
         advisoryLockService = mock(AdvisoryLockService.class);
         configResolver = mock(MemoryModuleConfigResolver.class);
         projectAccessPolicy = mock(ProjectAccessPolicy.class);
+        operationPolicy = mock(MemoryOperationPolicy.class);
+        groundingService = mock(MemoryGroundingService.class);
         when(configResolver.resolve()).thenReturn(DEFAULT_CONFIG);
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
+        when(operationPolicy.checkManualCreate(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkAutoExtraction(any(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkManualEdit(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkManualForget(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         service = new PersonalMemoryService(repository, correctionRepository, auditService,
-                advisoryLockService, configResolver, projectAccessPolicy);
+                advisoryLockService, configResolver, projectAccessPolicy,
+                operationPolicy, groundingService);
     }
 
     @Test

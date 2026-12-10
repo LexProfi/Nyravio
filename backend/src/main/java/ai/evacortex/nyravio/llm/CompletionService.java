@@ -465,6 +465,18 @@ public class CompletionService {
         String preparedMessageId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("nyravio.prepared_user_message_id")
                 : null;
+        Integer preparedMessageRevision = null;
+        if (request.auxiliaryFields() != null
+                && request.auxiliaryFields().containsKey(
+                        "nyravio.prepared_user_message_revision")) {
+            try {
+                preparedMessageRevision = Integer.parseInt(
+                        request.auxiliaryFields().get(
+                                "nyravio.prepared_user_message_revision"));
+            } catch (NumberFormatException ignored) {
+                // Malformed revision — leave null; grounding will not enforce
+            }
+        }
         return new ToolDispatchContext(
                 route.tenantId(),
                 userId,
@@ -481,7 +493,8 @@ public class CompletionService {
                         && request.auxiliaryFields().containsKey("nyravio.request_id")
                         ? request.auxiliaryFields().get("nyravio.request_id")
                         : route.correlationId(),
-                preparedMessageId);
+                preparedMessageId,
+                preparedMessageRevision);
     }
 
     /** Headers that custom provider configuration must never override. */

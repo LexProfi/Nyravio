@@ -123,6 +123,11 @@ public class MemoryController {
                     .body(Map.of("error", policy.reason()));
         }
 
+        if (body.version() == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "version_required"));
+        }
+
         MemoryOperationResult result = memoryService.updateFact(
                 claims.tenantId(), claims.subject(),
                 factId, body.content(), body.category(),
@@ -161,6 +166,11 @@ public class MemoryController {
         if (!policy.allowed()) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN)
                     .body(Map.of("error", policy.reason()));
+        }
+
+        if (version == null) {
+            return ResponseEntity.badRequest()
+                    .body(Map.of("error", "version_required"));
         }
 
         MemoryOperationResult result = memoryService.forgetById(

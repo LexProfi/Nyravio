@@ -283,11 +283,23 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (h.executionType() == ToolExecutionType.SIDE_EFFECT) {
                 return executeWithLedger(call, context, reservation, snapshot, () ->
                         h.execute(call, context)
-                        .thenApply(result -> result instanceof ToolCallResult.Success success
-                                ? new ToolCallResult.SideEffectAck(
-                                        call.toolCallId(), call.name(),
-                                        success.content())
-                                : result));
+                        .thenApply(result -> {
+                            if (!(result instanceof ToolCallResult.Success success)) {
+                                return result;
+                            }
+                            // SideEffectAck content counts against the result
+                            // byte budget — strip when the budget is exhausted.
+                            if (success.content() != null
+                                    && context.executionControl() != null
+                                    && !context.executionControl().reserveResultBytes(
+                                            estimateResultBytes(success))) {
+                                return new ToolCallResult.SideEffectAck(
+                                        call.toolCallId(), call.name());
+                            }
+                            return new ToolCallResult.SideEffectAck(
+                                    call.toolCallId(), call.name(),
+                                    success.content());
+                        }));
             }
             return executeWithLedger(call, context, reservation, snapshot,
                     () -> h.execute(call, context));

@@ -109,6 +109,9 @@ public class UserFact {
     @Column(name = "source_message_revision")
     private Integer sourceMessageRevision;
 
+    @Column(name = "operation_id", length = 128)
+    private String operationId;
+
     protected UserFact() {}
 
     public UserFact(String tenantId, String userId, String content,
@@ -215,6 +218,7 @@ public class UserFact {
     public String getSourceConversationId() { return sourceConversationId; }
     public String getSourceMessageId() { return sourceMessageId; }
     public Integer getSourceMessageRevision() { return sourceMessageRevision; }
+    public String getOperationId() { return operationId; }
 
     // --- Setters ---
 
@@ -233,6 +237,7 @@ public class UserFact {
 
     public void setLastModifiedBy(ActorType lastModifiedBy) { this.lastModifiedBy = lastModifiedBy; }
     public void setProjectId(String projectId) { this.projectId = projectId; }
+    public void setOperationId(String operationId) { this.operationId = operationId; }
 
     @Override
     public boolean equals(Object o) {

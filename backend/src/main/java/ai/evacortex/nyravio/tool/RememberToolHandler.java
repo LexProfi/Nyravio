@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolExecutionLedger;
 import ai.evacortex.nyravio.memory.FactRelation;
 import ai.evacortex.nyravio.memory.MemoryGroundingService;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
@@ -161,7 +162,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     groundingService.verifySource(
                             preparedMessageId, context.tenantId(),
                             context.userId(), context.conversationId(),
-                            originHint, null);
+                            originHint,
+                            context.preparedUserMessageRevision());
 
             if (!grounding.valid()) {
                 return CompletableFuture.completedFuture(
@@ -184,6 +186,12 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     : ("inferred".equalsIgnoreCase(originHint)
                     ? OriginAuthor.ASSISTANT : OriginAuthor.USER);
 
+            // Derive operation identity from the ToolExecutionLedger
+            // reservation to enable replay detection in the domain service.
+            String operationId = ToolExecutionLedger.computeReservationId(
+                    context.tenantId(), context.userId(),
+                    context.executionId(), call.toolCallId());
+
             StoreFactCommand command = new StoreFactCommand.ToolRemember(
                     context.tenantId(), context.userId(),
                     fact, category,
@@ -191,7 +199,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     null, origin,
                     grounding.sourceMessageId(),
                     grounding.sourceMessageRevision(),
-                    relation, relationTarget);
+                    relation, relationTarget,
+                    operationId);
 
             MemoryOperationResult result = memoryService.storeFact(command);
 

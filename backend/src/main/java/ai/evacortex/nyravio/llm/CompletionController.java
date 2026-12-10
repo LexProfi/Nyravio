@@ -376,6 +376,11 @@ public class CompletionController {
                 if (preparedUserMessageId != null) {
                     auxiliaryFields.put("nyravio.prepared_user_message_id",
                             preparedUserMessageId);
+                    // Newly persisted message has revision 0; grounding will
+                    // reject tool extraction if the message is edited before
+                    // the tool dispatch completes.
+                    auxiliaryFields.put("nyravio.prepared_user_message_revision",
+                            "0");
                 }
             }
             if (body.chatId() != null) {
