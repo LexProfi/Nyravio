@@ -197,7 +197,8 @@ class ContextLifetimePostgresTest {
      * </ul>
      */
     @Test
-    void snapshotPropagatesContextAcrossApprovalContinuationWithPhysicalIsolation() {
+    void snapshotPropagatesContextAcrossApprovalContinuationWithPhysicalIsolation()
+            throws InterruptedException {
         String tenantId = "tenant-a";
         String executionId = UUID.randomUUID().toString();
         String approvalId = "approval-" + UUID.randomUUID();
@@ -226,13 +227,16 @@ class ContextLifetimePostgresTest {
         doReturn(new ExternalToolDispatchPort.PendingApproval(
                 approvalId, approvalFuture))
                 .when(toolPort).requestApproval(any());
+        // Tool execution future — completed asynchronously on a thread
+        // without TenantContext, after executeWithLedger has started the
+        // tool. Exercises the 3-arg callTool(name, args, ExecutionControl)
+        // path that the orchestrator always takes.
+        CompletableFuture<RichToolOutput> toolFuture =
+                new CompletableFuture<>();
         ExternalToolDispatchPort.ToolClient mockClient =
                 mock(ExternalToolDispatchPort.ToolClient.class);
-        doReturn(CompletableFuture.completedFuture(
-                new RichToolOutput(
-                        List.of(new RichToolContent("text", "result")),
-                        false)))
-                .when(mockClient).callTool(anyString(), any());
+        doReturn(toolFuture)
+                .when(mockClient).callTool(anyString(), any(), any());
         doReturn(Optional.of(mockClient))
                 .when(toolPort)
                 .resolveSharedClient(tenantId, "alice",
@@ -303,6 +307,19 @@ class ContextLifetimePostgresTest {
             approvalFuture.complete(
                     ExternalToolDispatchPort.ApprovalOutcome.APPROVED);
         }, 200, TimeUnit.MILLISECONDS);
+
+        // Complete the tool execution future on a separate thread that
+        // has no ambient TenantContext — exercises the production path
+        // where MCP server responses arrive on transport threads.
+        scheduler.schedule(() -> {
+            assertThat(TenantContext.get())
+                    .as("Tool completion thread must NOT have "
+                            + "TenantContext")
+                    .isNull();
+            toolFuture.complete(new RichToolOutput(
+                    List.of(new RichToolContent("text", "tool result")),
+                    false));
+        }, 500, TimeUnit.MILLISECONDS);
 
         try {
             List<StreamEvent> events = testOrchestrator.execute(
@@ -388,6 +405,35 @@ class ContextLifetimePostgresTest {
                     Integer.class, executionId, tenantId);
             assertThat(wrongTenantRows)
                     .as("No ledger entries with incorrect tenant")
+                    .isZero();
+
+            // ── audit_log persistence (async AuditService worker) ──
+            // AuditService drains a LinkedBlockingQueue via a virtual-
+            // thread worker with 1-second poll timeout. Poll with a
+            // generous deadline to allow the worker to persist.
+
+            int auditLogRows = 0;
+            long auditDeadline = System.currentTimeMillis() + 5_000;
+            while (System.currentTimeMillis() < auditDeadline) {
+                auditLogRows = tenantAJdbc.queryForObject(
+                        "SELECT count(*) FROM audit_log "
+                                + "WHERE tenant_id = ?",
+                        Integer.class, tenantId);
+                if (auditLogRows > 0) break;
+                Thread.sleep(100);
+            }
+            assertThat(auditLogRows)
+                    .as("Audit log entries must be persisted in "
+                            + "tenant-a's physical database")
+                    .isGreaterThanOrEqualTo(1);
+
+            int tenantBAuditRows = tenantBJdbc.queryForObject(
+                    "SELECT count(*) FROM audit_log "
+                            + "WHERE tenant_id = ?",
+                    Integer.class, "tenant-b");
+            assertThat(tenantBAuditRows)
+                    .as("Tenant B must have zero audit_log entries "
+                            + "for this execution")
                     .isZero();
         } finally {
             scheduler.shutdownNow();
