@@ -204,6 +204,24 @@ public class ToolExecutionLedger {
                 String.class, executionId));
     }
 
+    /**
+     * Read the confirmed reservation state with tenant and user identity
+     * verification. Returns empty when the reservation does not exist or
+     * does not belong to the given tenant/user pair.
+     */
+    public java.util.Optional<State> confirmedState(
+            String id, ToolDispatchContext context) {
+        List<String> rows = jdbc.query(
+                "SELECT state FROM tool_execution_ledger "
+                        + "WHERE id = ? AND tenant_id = ? AND actor_id = ?",
+                (rs, row) -> rs.getString(1),
+                id, context.tenantId(), context.userId());
+        if (rows.size() != 1) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(State.valueOf(rows.getFirst()));
+    }
+
     private boolean transition(ToolDispatchContext context, AccumulatedToolCall call,
                                String id, State next, String event, State prior) {
         return Boolean.TRUE.equals(transactions.execute(status -> {

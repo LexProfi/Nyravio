@@ -171,12 +171,35 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                 return new ToolCallResult.Failure(call.toolCallId(), call.name(),
                         "UNKNOWN: tool may have executed; verify external state before retrying");
             }
+            ToolExecutionLedger.State confirmed = executionLedger
+                    .confirmedState(reservation.id(), context).orElse(null);
+            if (confirmed != null) {
+                return resultForConfirmedState(call, confirmed);
+            }
         } catch (RuntimeException ledgerFailure) {
             log.warn("Ledger transition failed during approval failure recovery "
                     + "(correlationId={})", context.correlationId());
         }
         return new ToolCallResult.Failure(call.toolCallId(), call.name(),
                 "UNKNOWN: tool outcome cannot be determined");
+    }
+
+    private ToolCallResult resultForConfirmedState(
+            AccumulatedToolCall call, ToolExecutionLedger.State confirmed) {
+        return switch (confirmed) {
+            case SUCCEEDED -> new ToolCallResult.Success(call.toolCallId(), call.name(),
+                    "Tool completed successfully");
+            case FAILED -> new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                    "Tool execution failed");
+            case DENIED -> new ToolCallResult.Denied(call.toolCallId(), call.name(),
+                    "Tool execution was denied");
+            case CANCELLED -> new ToolCallResult.Denied(call.toolCallId(), call.name(),
+                    "Tool execution was cancelled");
+            case UNKNOWN -> new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                    "UNKNOWN: tool may have executed; verify external state before retrying");
+            case RESERVED, STARTED -> new ToolCallResult.Failure(call.toolCallId(),
+                    call.name(), "UNKNOWN: tool outcome cannot be determined");
+        };
     }
 
     private void recordOutcomeSafely(

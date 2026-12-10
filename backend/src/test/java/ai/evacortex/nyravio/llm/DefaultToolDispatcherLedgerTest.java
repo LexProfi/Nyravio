@@ -22,6 +22,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -445,5 +447,66 @@ class DefaultToolDispatcherLedgerTest {
         verify(ledger, atLeast(1)).markUnknown(context, call, reservation);
         verify(ledger, never()).markFailed(any(), any(), any());
         verify(ledger, never()).markSucceeded(any(), any(), any());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "CANCELLED, Denied,  Tool execution was cancelled",
+            "DENIED,    Denied,  Tool execution was denied",
+            "SUCCEEDED, Success, Tool completed successfully",
+            "FAILED,    Failure, Tool execution failed",
+            "UNKNOWN,   Failure, UNKNOWN: tool may have executed"
+    })
+    void lostCasFallbackReadsConfirmedStateAndReturnsMatchingResult(
+            ToolExecutionLedger.State terminalState,
+            String expectedType,
+            String expectedMessagePrefix) {
+        var ledger = mock(ToolExecutionLedger.class);
+        var toolPort = mock(ExternalToolDispatchPort.class);
+        var call = new AccumulatedToolCall(
+                0, "lost-cas-call", "server::write", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-lost-cas", "conversation",
+                null, Set.of(call.name()), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-lost-cas", true, ToolExecutionLedger.State.RESERVED);
+
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .thenReturn(false);
+        when(ledger.markUnknown(context, call, reservation))
+                .thenReturn(false);
+        when(ledger.confirmedState("res-lost-cas", context))
+                .thenReturn(Optional.of(terminalState));
+        when(toolPort.evaluateSharedPolicy("tenant", "alice", "server"))
+                .thenReturn(ExternalToolDispatchPort.PolicyDecision.REQUIRE_APPROVAL);
+        when(toolPort.sharedFingerprint("tenant", "alice", "server"))
+                .thenReturn(Optional.of("fp-cas"));
+        when(toolPort.requestApproval(any()))
+                .thenReturn(new ExternalToolDispatchPort.PendingApproval(
+                        "approval-cas",
+                        CompletableFuture.failedFuture(
+                                new RuntimeException("approval crashed"))));
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                toolPort, mock(AuditService.class), new ObjectMapper(),
+                ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+        assertThat(result).isInstanceOf(ToolCallResult.ApprovalPending.class);
+        ToolCallResult resolved =
+                ((ToolCallResult.ApprovalPending) result).resolvedFuture().join();
+
+        assertThat(resolved.getClass().getSimpleName()).isEqualTo(expectedType);
+        String message = switch (resolved) {
+            case ToolCallResult.Success s -> s.content();
+            case ToolCallResult.Failure f -> f.errorMessage();
+            case ToolCallResult.Denied d -> d.reason();
+            default -> throw new AssertionError("Unexpected type: " + resolved);
+        };
+        assertThat(message).startsWith(expectedMessagePrefix);
+        verify(ledger).confirmedState("res-lost-cas", context);
+        verify(ledger, never()).markStarted(any(), any(), any());
     }
 }
