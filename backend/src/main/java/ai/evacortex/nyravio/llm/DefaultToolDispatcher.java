@@ -313,9 +313,9 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             + "(correlationId={})", call.name(),
                             context.correlationId(), approvalFailure);
                     closeReservation(context, call, reservation,
-                            ToolExecutionLedger.State.UNKNOWN);
+                            ToolExecutionLedger.State.FAILED);
                     return new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "UNKNOWN: tool approval resolution failed");
+                            "Tool approval resolution failed");
                 });
 
         ToolApprovalInfo enriched = new ToolApprovalInfo(
@@ -563,9 +563,9 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             + "(correlationId={})", call.name(),
                             context.correlationId(), approvalFailure);
                     closeReservation(context, call, reservation,
-                            ToolExecutionLedger.State.UNKNOWN);
+                            ToolExecutionLedger.State.FAILED);
                     return new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "UNKNOWN: personal tool approval resolution failed");
+                            "Personal tool approval resolution failed");
                 });
 
         return CompletableFuture.completedFuture(

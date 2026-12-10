@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.MessageInsertion;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
 import java.util.Set;
@@ -49,6 +50,11 @@ public class MemoryToolInstructionStage implements PipelineStage {
     @Override
     public int priority() {
         return PRIORITY;
+    }
+
+    @Override
+    public StageCategory category() {
+        return StageCategory.REQUIRED;
     }
 
     @Override

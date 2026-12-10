@@ -332,8 +332,58 @@ class DefaultToolDispatcherLedgerTest {
 
         assertThat(resolved).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) resolved).errorMessage())
-                .startsWith("UNKNOWN:");
+                .doesNotStartWith("UNKNOWN:");
         verify(ledger, never()).markStarted(any(), any(), any());
+        verify(ledger).markFailedBeforeDispatch(context, call, reservation);
+    }
+
+    @Test
+    void personalApprovalExceptionRecordsFailedNotUnknown() {
+        var ledger = mock(ToolExecutionLedger.class);
+        var toolPort = mock(ExternalToolDispatchPort.class);
+        var call = new AccumulatedToolCall(
+                0, "personal-exc", "personal::myserver::tool", "{}");
+        var context = new ToolDispatchContext(
+                "tenant", "alice", null, "corr-personal-exc", "conversation",
+                null, Set.of(call.name()), null);
+        var reservation = new ToolExecutionLedger.Reservation(
+                "res-personal-exc", true, ToolExecutionLedger.State.RESERVED);
+
+        when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(toolPort.isPersonalTool(call.name())).thenReturn(true);
+        when(toolPort.extractPersonalServerName("personal::myserver"))
+                .thenReturn("myserver");
+        when(toolPort.personalFingerprint("tenant", "alice", "myserver"))
+                .thenReturn(Optional.of("fp-p1"));
+        when(toolPort.evaluateTrust(any(), any(), any(), any(), any()))
+                .thenReturn(ExternalToolDispatchPort.TrustDecision.ASK);
+        when(toolPort.isBlanketApprovalRequired()).thenReturn(false);
+
+        CompletableFuture<ExternalToolDispatchPort.ApprovalOutcome> failingFuture =
+                CompletableFuture.failedFuture(
+                        new RuntimeException("personal approval service crashed"));
+        when(toolPort.requestApproval(any()))
+                .thenReturn(new ExternalToolDispatchPort.PendingApproval(
+                        "personal-approval-1", failingFuture));
+
+        var dispatcher = new DefaultToolDispatcher(
+                new BuiltInToolRegistry(List.of()),
+                toolPort, mock(AuditService.class), new ObjectMapper(),
+                ledger);
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.ApprovalPending.class);
+        ToolCallResult.ApprovalPending pending =
+                (ToolCallResult.ApprovalPending) result;
+        ToolCallResult resolved = pending.resolvedFuture().join();
+
+        assertThat(resolved).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(((ToolCallResult.Failure) resolved).errorMessage())
+                .doesNotStartWith("UNKNOWN:");
+        verify(ledger, never()).markStarted(any(), any(), any());
+        verify(ledger, never()).markUnknown(any(), any(), any());
+        verify(ledger).markFailedBeforeDispatch(context, call, reservation);
     }
 
     @Test

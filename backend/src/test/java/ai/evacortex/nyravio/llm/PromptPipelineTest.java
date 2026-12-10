@@ -1064,6 +1064,59 @@ class PromptPipelineTest {
                 .isTrue();
     }
 
+    @Test
+    void requiredCategoryStageExceptionBlocksValidateFinalRequest() {
+        PipelineStage failClosedStage = new PipelineStage() {
+            @Override
+            public int priority() { return 11; }
+
+            @Override
+            public StageCategory category() { return StageCategory.REQUIRED; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                throw new RuntimeException("policy lookup failed");
+            }
+        };
+
+        PipelineStage downstream = new PipelineStage() {
+            @Override
+            public int priority() { return 20; }
+
+            @Override
+            public ChatCompletionRequest preDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return request;
+            }
+
+            @Override
+            public ChatCompletionRequest beforeModelDispatch(
+                    ChatCompletionRequest request, ProviderRoute route) {
+                return new ChatCompletionRequest(
+                        "should-not-reach",
+                        request.messages(), request.streaming(),
+                        request.samplingParameters(), request.maxOutputTokens(),
+                        request.tools(), request.responseFormat(),
+                        request.thinkingBudget(), request.routingHints(),
+                        request.metadata(), request.auxiliaryFields());
+            }
+        };
+
+        PromptPipeline pipeline = new PromptPipeline(
+                List.of(failClosedStage, downstream));
+        assertThatThrownBy(() ->
+                pipeline.validateFinalRequest(minimalRequest("m"), testRoute()))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("Required validation stage failed");
+    }
+
     private static ProviderRoute testRoute() {
         return new ProviderRoute(
                 new ProviderConnection(
