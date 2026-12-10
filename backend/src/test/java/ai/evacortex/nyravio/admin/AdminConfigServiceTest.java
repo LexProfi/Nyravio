@@ -16,7 +16,11 @@ package ai.evacortex.nyravio.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,12 +28,16 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -75,6 +83,12 @@ class AdminConfigServiceTest {
 
     @Autowired
     private AdminConfigEncryption encryption;
+
+    @Autowired
+    private MemoryModuleConfigResolver memoryConfigResolver;
+
+    @MockitoSpyBean
+    private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void setUp() {
@@ -1036,6 +1050,234 @@ class AdminConfigServiceTest {
         // label should contain the sentinel object as-is (not cleared)
         assertThat(result.get("label").isObject()).isTrue();
         assertThat(result.get("label").get("$secret").asString()).isEqualTo("clear");
+    }
+
+    // ---- readSafe / readWithDefaultsSafe ----
+
+    @Test
+    void readSafeReturnsLoadedForExistingKey() {
+        ObjectNode value = objectMapper.createObjectNode();
+        value.put("flag", true);
+        configService.write("safe.test", value, "admin");
+
+        ConfigResult<JsonNode> result = configService.readSafe("safe.test");
+        assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
+        assertThat(((ConfigResult.Loaded<JsonNode>) result).value()
+                .get("flag").asBoolean()).isTrue();
+    }
+
+    @Test
+    void readSafeReturnsAbsentForMissingKey() {
+        ConfigResult<JsonNode> result = configService.readSafe("no.such.key");
+        assertThat(result).isInstanceOf(ConfigResult.Absent.class);
+    }
+
+    @Test
+    void readSafeReturnsUnavailableOnInfrastructureFailure() {
+        TenantContext.clear();
+        ConfigResult<JsonNode> result = configService.readSafe("any.key");
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isNotBlank();
+    }
+
+    @Test
+    void readSafeReturnsUnavailableForMalformedStoredJson() {
+        // Insert malformed JSON directly via repository
+        AdminConfigEntry entry = new AdminConfigEntry(
+                "test-tenant", "malformed.key");
+        entry.setConfigValue("not valid json {{{");
+        entry.setUpdatedBy("test");
+        configRepository.save(entry);
+
+        ConfigResult<JsonNode> result =
+                configService.readSafe("malformed.key");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isEqualTo("malformed stored configuration");
+    }
+
+    @Test
+    void readSafeReturnsUnavailableForEmptyStoredValue() {
+        AdminConfigEntry entry = new AdminConfigEntry(
+                "test-tenant", "empty.value.key");
+        entry.setConfigValue("");
+        entry.setUpdatedBy("test");
+        configRepository.save(entry);
+
+        ConfigResult<JsonNode> result =
+                configService.readSafe("empty.value.key");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isEqualTo("empty stored configuration");
+    }
+
+    @Test
+    void readSafeReturnsUnavailableForBlankStoredValue() {
+        AdminConfigEntry entry = new AdminConfigEntry(
+                "test-tenant", "blank.value.key");
+        entry.setConfigValue("   ");
+        entry.setUpdatedBy("test");
+        configRepository.save(entry);
+
+        ConfigResult<JsonNode> result =
+                configService.readSafe("blank.value.key");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        assertThat(((ConfigResult.Unavailable<JsonNode>) result).reason())
+                .isEqualTo("empty stored configuration");
+    }
+
+    @Test
+    void readThrowsOnUnavailableInsteadOfReturningEmpty() {
+        TenantContext.clear();
+        assertThatThrownBy(() -> configService.read("any.key"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+    }
+
+    @Test
+    void readWithDefaultsThrowsOnUnavailable() {
+        defaultsRegistry.register("defaults.throw",
+                () -> objectMapper.createObjectNode().put("x", 1));
+        TenantContext.clear();
+        assertThatThrownBy(() -> configService.readWithDefaults("defaults.throw"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+    }
+
+    @Test
+    void readLayeredThrowsWhenLayerUnavailable() {
+        TenantContext.clear();
+        assertThatThrownBy(
+                () -> configService.readLayered("llm.params", "gpt-4o"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("unavailable");
+    }
+
+    @Test
+    void readWithDefaultsSafeMergesDefaultsOnLoaded() {
+        defaultsRegistry.register("defaults.merge",
+                () -> {
+                    ObjectNode d = objectMapper.createObjectNode();
+                    d.put("alpha", 1);
+                    d.put("beta", 2);
+                    return d;
+                });
+
+        ObjectNode stored = objectMapper.createObjectNode();
+        stored.put("beta", 99);
+        stored.put("gamma", 3);
+        configService.write("defaults.merge", stored, "admin");
+
+        ConfigResult<JsonNode> result =
+                configService.readWithDefaultsSafe("defaults.merge");
+        assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
+
+        JsonNode merged = ((ConfigResult.Loaded<JsonNode>) result).value();
+        assertThat(merged.get("alpha").asInt()).isEqualTo(1);
+        assertThat(merged.get("beta").asInt()).isEqualTo(99);
+        assertThat(merged.get("gamma").asInt()).isEqualTo(3);
+    }
+
+    @Test
+    void readWithDefaultsSafeReturnsDefaultsOnAbsent() {
+        defaultsRegistry.register("defaults.absent",
+                () -> {
+                    ObjectNode d = objectMapper.createObjectNode();
+                    d.put("x", 42);
+                    return d;
+                });
+
+        ConfigResult<JsonNode> result =
+                configService.readWithDefaultsSafe("defaults.absent");
+        assertThat(result).isInstanceOf(ConfigResult.Loaded.class);
+        assertThat(((ConfigResult.Loaded<JsonNode>) result).value()
+                .get("x").asInt()).isEqualTo(42);
+    }
+
+    @Test
+    void readWithDefaultsSafePreservesUnavailable() {
+        defaultsRegistry.register("defaults.unavailable",
+                () -> {
+                    ObjectNode d = objectMapper.createObjectNode();
+                    d.put("safe", true);
+                    return d;
+                });
+
+        TenantContext.clear();
+
+        ConfigResult<JsonNode> result =
+                configService.readWithDefaultsSafe("defaults.unavailable");
+
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+    }
+
+    // ---- diagnostics ----
+
+    @Test
+    void unavailableReasonDoesNotContainRawExceptionMessage() {
+        TenantContext.clear();
+        ConfigResult<JsonNode> result = configService.readSafe("any.key");
+        assertThat(result).isInstanceOf(ConfigResult.Unavailable.class);
+        String reason = ((ConfigResult.Unavailable<JsonNode>) result).reason();
+        // Reason should be a sanitized classification, not raw exception text
+        assertThat(reason).doesNotContain("Exception")
+                .doesNotContain("at ")
+                .doesNotContain("java.");
+    }
+
+    @Autowired
+    private AdminConfigValidationRegistry validationRegistry;
+
+    @Test
+    void transactionRollbackOnValidationFailurePreventsPartialPersistence() {
+        ObjectNode seed = objectMapper.createObjectNode();
+        seed.put("existing", true);
+        configService.write("rollback.guard", seed, "admin");
+        assertThat(configService.read("rollback.guard")).isPresent();
+
+        validationRegistry.register("rollback.target",
+                (key, value) -> value.has("reject")
+                        ? java.util.Optional.of("rejected by policy")
+                        : java.util.Optional.empty());
+
+        ObjectNode rejected = objectMapper.createObjectNode();
+        rejected.put("reject", true);
+        assertThatThrownBy(() ->
+                configService.write("rollback.target", rejected, "admin"))
+                .isInstanceOf(ConfigValidationException.class);
+
+        assertThat(configService.read("rollback.target")).isEmpty();
+        assertThat(configService.read("rollback.guard")).isPresent();
+        assertThat(configService.read("rollback.guard").get()
+                .get("existing").asBoolean()).isTrue();
+    }
+
+    @Test
+    void memoryConfigResolverFailsClosedWhenTransactionalReadFails() {
+        // Force the Spring @Transactional proxy to throw BEFORE entering
+        // readSafe's method body. This reproduces a real infrastructure
+        // failure (e.g. connection pool exhaustion) where
+        // PlatformTransactionManager.getTransaction() fails.
+        // The TransactionException escapes the proxy and is caught by
+        // MemoryModuleConfigResolver.resolve()'s outer catch block.
+        doThrow(new CannotCreateTransactionException(
+                "simulated connection pool exhaustion"))
+                .when(transactionManager).getTransaction(any());
+        try {
+            MemoryModuleConfig config = memoryConfigResolver.resolve();
+
+            assertThat(config.enabled()).isFalse();
+            assertThat(config.autoInjectionEnabled()).isFalse();
+            assertThat(config.toolExposureEnabled()).isFalse();
+            assertThat(config.maxFactsPerUser()).isEqualTo(0);
+        } finally {
+            // Reset spy before @AfterEach so configRepository.deleteAll() works
+            Mockito.reset(transactionManager);
+        }
     }
 
     private ObjectNode keepSentinel() {

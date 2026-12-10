@@ -23,13 +23,15 @@ import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
 import ai.evacortex.nyravio.search.RankFusion.FusedResult;
 import ai.evacortex.nyravio.search.RankFusion.SemanticHit;
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -37,12 +39,12 @@ import javax.sql.DataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class HybridSearchService implements DisposableBean {
+public class HybridSearchService {
 
     private static final Logger log = LoggerFactory.getLogger(HybridSearchService.class);
 
@@ -51,7 +53,7 @@ public class HybridSearchService implements DisposableBean {
      *  pressure under high load. Each search request acquires 2 permits. */
     private static final int MAX_CONCURRENT_SEARCH_TASKS = 32;
 
-    private final ExecutorService searchExecutor;
+    private final Executor taskExecutor;
     private final Semaphore searchPermits;
     private final KeywordSearchStrategy keywordStrategy;
     private final VectorSearchService vectorSearchService;
@@ -63,20 +65,23 @@ public class HybridSearchService implements DisposableBean {
     private final boolean pgvectorNativeQueryEnabled;
 
     @Autowired
-    HybridSearchService(KeywordSearchStrategy keywordStrategy,
+    HybridSearchService(@Qualifier("tenantTaskExecutor") Executor taskExecutor,
+                        KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
                         EmbeddingAdapterResolver embeddingAdapterResolver,
                         MessageRepository messageRepository,
                         HybridSearchProperties properties,
                         SnippetGenerator snippetGenerator,
                         ThreadRepository threadRepository,
-                        DataSource dataSource) {
-        this(keywordStrategy, vectorSearchService, embeddingAdapterResolver,
-                messageRepository, properties, snippetGenerator, threadRepository,
-                detectPgvector(dataSource));
+                        MetadataDataSourceProvider metadataDs) {
+        this(taskExecutor, keywordStrategy, vectorSearchService,
+                embeddingAdapterResolver, messageRepository, properties,
+                snippetGenerator, threadRepository,
+                detectPgvector(metadataDs.get()));
     }
 
-    HybridSearchService(KeywordSearchStrategy keywordStrategy,
+    HybridSearchService(Executor taskExecutor,
+                        KeywordSearchStrategy keywordStrategy,
                         VectorSearchService vectorSearchService,
                         EmbeddingAdapterResolver embeddingAdapterResolver,
                         MessageRepository messageRepository,
@@ -84,6 +89,7 @@ public class HybridSearchService implements DisposableBean {
                         SnippetGenerator snippetGenerator,
                         ThreadRepository threadRepository,
                         boolean pgvectorNativeQueryEnabled) {
+        this.taskExecutor = taskExecutor;
         this.keywordStrategy = keywordStrategy;
         this.vectorSearchService = vectorSearchService;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
@@ -92,22 +98,7 @@ public class HybridSearchService implements DisposableBean {
         this.snippetGenerator = snippetGenerator;
         this.threadRepository = threadRepository;
         this.pgvectorNativeQueryEnabled = pgvectorNativeQueryEnabled;
-        this.searchExecutor = Executors.newVirtualThreadPerTaskExecutor();
         this.searchPermits = new Semaphore(MAX_CONCURRENT_SEARCH_TASKS);
-    }
-
-    @Override
-    public void destroy() {
-        searchExecutor.shutdown();
-        try {
-            if (!searchExecutor.awaitTermination(10, TimeUnit.SECONDS)) {
-                log.warn("Search executor did not terminate in 10s, forcing shutdown");
-                searchExecutor.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            searchExecutor.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
     }
 
     public List<ConversationSearchResult> searchConversations(String tenantId,
@@ -130,26 +121,24 @@ public class HybridSearchService implements DisposableBean {
                 + TimeUnit.SECONDS.toNanos(perPathTimeout * 2L);
 
         // Launch both paths in parallel with bounded concurrency.
-        var keywordFuture = submitBounded(
+        Future<List<KeywordHit>> keywordFuture = submitBounded(
                 () -> runKeywordPath(tenantId, userId, trimmed, projectId,
-                        fetchLimit),
-                perPathTimeout);
-        var semanticFuture = submitBounded(
+                        fetchLimit));
+        Future<List<SemanticHit>> semanticFuture = submitBounded(
                 () -> runSemanticPath(tenantId, userId, trimmed, projectId,
-                        fetchLimit),
-                perPathTimeout);
+                        fetchLimit));
 
         List<KeywordHit> keywordHits;
         List<SemanticHit> semanticHits;
         try {
-            keywordHits = keywordFuture.join();
+            keywordHits = keywordFuture.get(perPathTimeout, TimeUnit.SECONDS);
         } catch (Exception e) {
             keywordFuture.cancel(true);
             log.warn("Keyword search failed: {}", e.getMessage());
             keywordHits = null;
         }
         try {
-            semanticHits = semanticFuture.join();
+            semanticHits = semanticFuture.get(perPathTimeout, TimeUnit.SECONDS);
         } catch (Exception e) {
             semanticFuture.cancel(true);
             log.warn("Semantic search failed: {}", e.getMessage());
@@ -287,32 +276,36 @@ public class HybridSearchService implements DisposableBean {
     }
 
     /**
-     * Submits a task with bounded concurrency. The semaphore limits the total
-     * number of in-flight search tasks across all concurrent requests, preventing
-     * unbounded virtual-thread and connection-pool pressure under high load.
+     * Submits a task with bounded concurrency. The semaphore is checked before
+     * virtual thread creation to prevent unbounded thread pressure under load.
+     * Returns a completed future with null on capacity exhaustion or executor
+     * rejection. Uses {@link FutureTask} so {@code cancel(true)} interrupts
+     * the executing virtual thread.
      */
-    private <T> CompletableFuture<T> submitBounded(Supplier<T> task,
-                                                    int timeoutSeconds) {
-        return CompletableFuture.supplyAsync(() -> {
-            boolean acquired = false;
-            try {
-                acquired = searchPermits.tryAcquire(
-                        timeoutSeconds, TimeUnit.SECONDS);
-                if (!acquired) {
-                    log.warn("Search concurrency limit reached ({} permits)",
-                            MAX_CONCURRENT_SEARCH_TASKS);
-                    return null;
-                }
-                return task.get();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return null;
-            } finally {
-                if (acquired) {
+    private <T> Future<T> submitBounded(Supplier<T> task) {
+        if (!searchPermits.tryAcquire()) {
+            log.warn("Search concurrency limit reached ({} permits)",
+                    MAX_CONCURRENT_SEARCH_TASKS);
+            return CompletableFuture.completedFuture(null);
+        }
+        FutureTask<T> futureTask = new FutureTask<>(task::get);
+        // Permit released in outer Runnable so cancellation before start
+        // (FutureTask.run() becomes a no-op) still releases the permit.
+        try {
+            taskExecutor.execute(() -> {
+                try {
+                    futureTask.run();
+                } finally {
                     searchPermits.release();
                 }
-            }
-        }, searchExecutor).orTimeout(timeoutSeconds, TimeUnit.SECONDS);
+            });
+        } catch (Exception e) {
+            // Executor rejected — task never started, release the permit.
+            searchPermits.release();
+            log.warn("Search task rejected: {}", e.getMessage());
+            return CompletableFuture.completedFuture(null);
+        }
+        return futureTask;
     }
 
     private static boolean detectPgvector(DataSource dataSource) {

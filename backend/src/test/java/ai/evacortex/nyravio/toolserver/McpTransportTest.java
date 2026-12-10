@@ -35,7 +35,9 @@ import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.Optional;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Flow;
+import java.util.concurrent.ScheduledExecutorService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -47,11 +49,13 @@ class McpTransportTest {
 
     private HttpClient httpClient;
     private ObjectMapper objectMapper;
+    private ScheduledExecutorService testWatchdog;
 
     @BeforeEach
     void setUp() {
         httpClient = mock(HttpClient.class);
         objectMapper = new ObjectMapper();
+        testWatchdog = Executors.newSingleThreadScheduledExecutor();
     }
 
     private McpTransport createTransport(ToolServerAuth auth) {
@@ -60,7 +64,9 @@ class McpTransportTest {
                 "http://localhost:9090/mcp",
                 auth,
                 objectMapper,
-                Duration.ofSeconds(30));
+                Duration.ofSeconds(30),
+                Runnable::run,
+                testWatchdog);
     }
 
     @SuppressWarnings("unchecked")

@@ -87,13 +87,71 @@ public class AdminConfigService {
 
     /**
      * Returns the parsed JSON value for a config key in the current tenant,
-     * or empty if the key does not exist.
+     * or empty if the key does not exist. Throws on infrastructure failure —
+     * callers that need to distinguish Absent from Unavailable should use
+     * {@link #readSafe} instead.
      */
     @Transactional(readOnly = true)
     public Optional<JsonNode> read(String configKey) {
-        String tenantId = TenantContext.require();
-        return repository.findByTenantIdAndConfigKey(tenantId, configKey)
-                .map(entry -> parseJson(entry.getConfigValue()));
+        return switch (readSafe(configKey)) {
+            case ConfigResult.Loaded<JsonNode> loaded -> Optional.of(loaded.value());
+            case ConfigResult.Absent<JsonNode> a -> Optional.empty();
+            case ConfigResult.Unavailable<JsonNode> u ->
+                    throw new IllegalStateException(
+                            "Configuration unavailable: " + u.reason());
+        };
+    }
+
+    /**
+     * Tri-state read: distinguishes a present value ({@link ConfigResult.Loaded}),
+     * a genuinely absent key ({@link ConfigResult.Absent}), and an infrastructure
+     * failure ({@link ConfigResult.Unavailable}) including malformed stored JSON.
+     *
+     * <p>This is the single internal read mechanism — all other read methods
+     * delegate through it.
+     */
+    @Transactional(readOnly = true)
+    public ConfigResult<JsonNode> readSafe(String configKey) {
+        Optional<AdminConfigEntry> entry;
+        try {
+            String tenantId = TenantContext.require();
+            entry = repository.findByTenantIdAndConfigKey(tenantId, configKey);
+        } catch (Exception e) {
+            log.warn("Config store unavailable for key '{}': [{}]",
+                    configKey, e.getClass().getSimpleName());
+            return new ConfigResult.Unavailable<>("configuration store unavailable");
+        }
+        if (entry.isEmpty()) {
+            return new ConfigResult.Absent<>();
+        }
+        return parseJsonSafe(entry.get().getConfigValue());
+    }
+
+    /**
+     * Tri-state read with defaults merged. On {@link ConfigResult.Loaded}, the
+     * stored value is merged on top of registered defaults. On
+     * {@link ConfigResult.Absent}, registered defaults are returned as Loaded.
+     * {@link ConfigResult.Unavailable} is passed through without conversion —
+     * the caller must handle it explicitly.
+     */
+    @Transactional(readOnly = true)
+    public ConfigResult<JsonNode> readWithDefaultsSafe(String configKey) {
+        ConfigResult<JsonNode> stored = readSafe(configKey);
+        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
+
+        return switch (stored) {
+            case ConfigResult.Loaded<JsonNode> loaded -> {
+                JsonNode base = defaults.orElseGet(objectMapper::createObjectNode);
+                yield new ConfigResult.Loaded<>(deepMerge(base, loaded.value()));
+            }
+            case ConfigResult.Absent<JsonNode> absent -> {
+                if (defaults.isPresent()) {
+                    yield new ConfigResult.Loaded<>(defaults.get());
+                }
+                yield absent;
+            }
+            case ConfigResult.Unavailable<JsonNode> unavailable -> unavailable;
+        };
     }
 
     /**
@@ -117,29 +175,26 @@ public class AdminConfigService {
 
     /**
      * Returns the parsed JSON value for a config key, merged with registered
-     * defaults. If no stored value exists, returns the defaults alone.
-     * If no defaults are registered, returns the stored value alone.
-     * If neither exists, returns empty.
+     * defaults. Delegates to {@link #readWithDefaultsSafe} and throws on
+     * infrastructure failure.
      */
     @Transactional(readOnly = true)
     public Optional<JsonNode> readWithDefaults(String configKey) {
-        Optional<JsonNode> stored = read(configKey);
-        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
-        if (stored.isEmpty() && defaults.isEmpty()) {
-            return Optional.empty();
-        }
-        JsonNode base = defaults.orElseGet(objectMapper::createObjectNode);
-        JsonNode override = stored.orElseGet(objectMapper::createObjectNode);
-        return Optional.of(deepMerge(base, override));
+        return switch (readWithDefaultsSafe(configKey)) {
+            case ConfigResult.Loaded<JsonNode> loaded -> Optional.of(loaded.value());
+            case ConfigResult.Absent<JsonNode> a -> Optional.empty();
+            case ConfigResult.Unavailable<JsonNode> u ->
+                    throw new IllegalStateException(
+                            "Configuration unavailable: " + u.reason());
+        };
     }
 
     /**
      * Returns a layered configuration value for a specific model, merged as:
      * defaults → global stored value → per-model stored value.
      *
-     * <p>The per-model key is derived as {@code configKey + ".model." + normalizedModelId},
-     * where the model ID is lowercased and trimmed. This allows operators to set
-     * model-specific overrides on top of global config.
+     * <p>Uses tri-state reads internally — throws on infrastructure failure
+     * rather than silently returning empty for an unavailable layer.
      *
      * @param configKey the base configuration key (e.g., "llm.parameters")
      * @param modelId   the model identifier to resolve per-model overrides for
@@ -150,11 +205,28 @@ public class AdminConfigService {
         String normalizedModelId = normalizeModelId(modelId);
         String perModelKey = configKey + ".model." + normalizedModelId;
 
-        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
-        Optional<JsonNode> globalStored = read(configKey);
-        Optional<JsonNode> modelStored = read(perModelKey);
+        ConfigResult<JsonNode> globalResult = readSafe(configKey);
+        ConfigResult<JsonNode> modelResult = readSafe(perModelKey);
 
-        if (defaults.isEmpty() && globalStored.isEmpty() && modelStored.isEmpty()) {
+        if (globalResult instanceof ConfigResult.Unavailable<JsonNode> u) {
+            throw new IllegalStateException(
+                    "Configuration unavailable: " + u.reason());
+        }
+        if (modelResult instanceof ConfigResult.Unavailable<JsonNode> u) {
+            throw new IllegalStateException(
+                    "Configuration unavailable: " + u.reason());
+        }
+
+        Optional<JsonNode> defaults = defaultsRegistry.getDefault(configKey);
+        Optional<JsonNode> globalStored =
+                globalResult instanceof ConfigResult.Loaded<JsonNode> l
+                        ? Optional.of(l.value()) : Optional.empty();
+        Optional<JsonNode> modelStored =
+                modelResult instanceof ConfigResult.Loaded<JsonNode> l
+                        ? Optional.of(l.value()) : Optional.empty();
+
+        if (defaults.isEmpty() && globalStored.isEmpty()
+                && modelStored.isEmpty()) {
             return Optional.empty();
         }
 
@@ -575,6 +647,31 @@ public class AdminConfigService {
         return sentinel != null && sentinel.isString();
     }
 
+    /**
+     * Parses stored JSON for read operations, returning a tri-state result.
+     * Malformed JSON yields {@link ConfigResult.Unavailable} rather than
+     * silently producing an empty object.
+     */
+    private ConfigResult<JsonNode> parseJsonSafe(String json) {
+        if (json == null || json.isBlank()) {
+            log.warn("Empty or blank config value in store");
+            return new ConfigResult.Unavailable<>(
+                    "empty stored configuration");
+        }
+        try {
+            return new ConfigResult.Loaded<>(objectMapper.readTree(json));
+        } catch (Exception e) {
+            log.warn("Malformed config JSON detected: [{}]",
+                    e.getClass().getSimpleName());
+            return new ConfigResult.Unavailable<>(
+                    "malformed stored configuration");
+        }
+    }
+
+    /**
+     * Parses JSON for write/merge operations. Returns an empty object on
+     * null, blank, or malformed input so the merge base is always valid.
+     */
     JsonNode parseJson(String json) {
         if (json == null || json.isBlank()) {
             return objectMapper.createObjectNode();
@@ -582,7 +679,8 @@ public class AdminConfigService {
         try {
             return objectMapper.readTree(json);
         } catch (Exception e) {
-            log.warn("Malformed config JSON, falling back to empty object: {}", e.getMessage());
+            log.warn("Malformed config JSON during write merge: [{}]",
+                    e.getClass().getSimpleName());
             return objectMapper.createObjectNode();
         }
     }

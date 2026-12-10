@@ -421,4 +421,28 @@ class ToolCallAccumulatorTest {
         assertThat(calls).isEmpty();
         assertThat(acc.hasMalformedToolCalls()).isTrue();
     }
+
+    @Test
+    void validatedToolsEventCaptured() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
+        assertThat(acc.validatedToolNames()).isNull();
+
+        acc.observe(new StreamEvent.ValidatedToolsEvent(
+                java.util.Set.of("search_knowledge", "remember")));
+
+        assertThat(acc.validatedToolNames())
+                .containsExactlyInAnyOrder("search_knowledge", "remember");
+    }
+
+    @Test
+    void validatedToolsEventUpdatedBySubsequentEvents() {
+        ToolCallAccumulator acc = new ToolCallAccumulator(DEFAULT_MAX_CALLS);
+        acc.observe(new StreamEvent.ValidatedToolsEvent(
+                java.util.Set.of("remember", "forget")));
+        acc.observe(new StreamEvent.ValidatedToolsEvent(
+                java.util.Set.of("search_knowledge")));
+
+        assertThat(acc.validatedToolNames())
+                .containsExactly("search_knowledge");
+    }
 }

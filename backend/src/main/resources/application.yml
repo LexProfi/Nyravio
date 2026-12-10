@@ -123,6 +123,11 @@ nyravio:
   tenant:
     single-tenant: true
     default-id: default
+    pool:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout-ms: 30000
+      max-lifetime-ms: 1800000
   secret:
     plain-allowed: false
   identity:

@@ -27,6 +27,7 @@ public final class ToolCallAccumulator {
     private final List<MutableSlot> slots;
     private FinishReason finishReason;
     private boolean invalidToolCallSeen;
+    private Set<String> validatedToolNames;
     private static final int MAX_TOOL_ARGUMENT_CHARS = 262_144;
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -42,9 +43,6 @@ public final class ToolCallAccumulator {
     public void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ToolCallDelta delta -> {
-                // A function-call envelope is immutable after its terminal
-                // provider event. Late argument fragments are an invalid
-                // provider sequence, not a second executable instruction.
                 if (finishReason != null) {
                     invalidToolCallSeen = true;
                 } else {
@@ -52,13 +50,14 @@ public final class ToolCallAccumulator {
                 }
             }
             case StreamEvent.FinishEvent finish -> {
-                // A second finish event must never replace STOP/ERROR with
-                // TOOL_CALL and trigger an external side-effect action.
                 if (finishReason != null || finish.reason() == null) {
                     invalidToolCallSeen = true;
                 } else {
                     finishReason = finish.reason();
                 }
+            }
+            case StreamEvent.ValidatedToolsEvent vte -> {
+                validatedToolNames = vte.toolNames();
             }
             default -> {}
         }
@@ -129,6 +128,10 @@ public final class ToolCallAccumulator {
         return finishReason == FinishReason.TOOL_CALL
                 && !hasMalformedToolCalls()
                 && !getAccumulatedCalls().isEmpty();
+    }
+
+    public Set<String> validatedToolNames() {
+        return validatedToolNames;
     }
 
     private void accumulate(StreamEvent.ToolCallDelta delta) {

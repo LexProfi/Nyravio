@@ -32,8 +32,7 @@ import java.util.Map;
 import java.util.HashMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -60,20 +59,8 @@ class McpTransport {
     private static final String DEFAULT_CUSTOM_HEADER = "X-Api-Key";
     private static final int UNKNOWN_ERROR_CODE = -1;
 
-    private static final ExecutorService VIRTUAL_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
-    private static final ScheduledExecutorService RESPONSE_WATCHDOG =
-            Executors.newSingleThreadScheduledExecutor(r ->
-                    Thread.ofPlatform().daemon(true)
-                            .name("mcp-response-deadline").unstarted(r));
-
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
-
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ScheduledExecutorService staticWatchdog() { return RESPONSE_WATCHDOG; }
-
-
+    private final Executor taskExecutor;
+    private final ScheduledExecutorService responseWatchdog;
     private final HttpClient httpClient;
     private final McpPinnedHttpClient pinnedClient;
     private final String endpoint;
@@ -90,13 +77,20 @@ class McpTransport {
 
     McpTransport(HttpClient httpClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
-                 Duration callTimeout) {
-        this(httpClient, endpoint, auth, objectMapper, callTimeout, true);
+                 Duration callTimeout,
+                 Executor taskExecutor,
+                 ScheduledExecutorService responseWatchdog) {
+        this(httpClient, endpoint, auth, objectMapper, callTimeout, true,
+                taskExecutor, responseWatchdog);
     }
 
     McpTransport(HttpClient httpClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
-                 Duration callTimeout, boolean allowPrivateNetworks) {
+                 Duration callTimeout, boolean allowPrivateNetworks,
+                 Executor taskExecutor,
+                 ScheduledExecutorService responseWatchdog) {
+        this.taskExecutor = taskExecutor;
+        this.responseWatchdog = responseWatchdog;
         this.allowPrivateNetworks = allowPrivateNetworks;
         this.httpClient = httpClient;
         this.pinnedClient = null;
@@ -108,7 +102,11 @@ class McpTransport {
 
     McpTransport(McpPinnedHttpClient pinnedClient, String endpoint,
                  ToolServerAuth auth, ObjectMapper objectMapper,
-                 Duration callTimeout, boolean allowPrivateNetworks) {
+                 Duration callTimeout, boolean allowPrivateNetworks,
+                 Executor taskExecutor,
+                 ScheduledExecutorService responseWatchdog) {
+        this.taskExecutor = taskExecutor;
+        this.responseWatchdog = responseWatchdog;
         this.pinnedClient = java.util.Objects.requireNonNull(pinnedClient);
         this.httpClient = null;
         this.endpoint = endpoint;
@@ -146,7 +144,7 @@ class McpTransport {
                         "Transport error for method '"
                                 + method + "'", e);
             }
-        }, VIRTUAL_EXECUTOR);
+        }, taskExecutor);
     }
 
     /**
@@ -175,7 +173,7 @@ class McpTransport {
                     throw failure instanceof RuntimeException re ? re
                             : new McpTransportException("Pinned MCP call failed", failure);
                 }
-            }, VIRTUAL_EXECUTOR);
+            }, taskExecutor);
         }
         try {
             String requestId = UUID.randomUUID().toString();
@@ -194,7 +192,7 @@ class McpTransport {
                             "MCP execution cancelled before response processing");
                 }
                 return handleResponse(response, requestId, method, timeout);
-            }, VIRTUAL_EXECUTOR);
+            }, taskExecutor);
             control.onCancel(() -> {
                 network.cancel(true);
                 closeQuietly(activeBody.getAndSet(null));
@@ -452,7 +450,7 @@ class McpTransport {
         // JDK BodyHandlers.ofInputStream completes at headers. Enforce a
         // second deadline over body consumption, including SSE streams.
         long millis = Math.max(1, timeout.toMillis());
-        ScheduledFuture<?> watchdog = RESPONSE_WATCHDOG.schedule(() -> {
+        ScheduledFuture<?> watchdog = responseWatchdog.schedule(() -> {
             try {
                 if (body != null) {
                     body.close();

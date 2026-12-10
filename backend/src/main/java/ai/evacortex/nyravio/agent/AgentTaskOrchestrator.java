@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.agent;
 
 import ai.evacortex.nyravio.chat.MessageService;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmAdapter;
@@ -29,6 +30,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -91,6 +93,12 @@ public class AgentTaskOrchestrator {
         String parentMessageId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("parent_message_id") : null;
 
+        // Authoritative context snapshot captured at entry — propagated to
+        // lease heartbeat, Reactor callbacks and terminal persistence where
+        // the executing thread may lack ambient TenantContext.
+        AsyncContextSnapshot snapshot =
+                AsyncContextSnapshot.captureRequiringTenant();
+
         int maxIterations = config.getMaxIterations();
         long wallClockSeconds = config.getWallClockSeconds();
         int maxToolCalls = config.getMaxToolCalls();
@@ -105,15 +113,17 @@ public class AgentTaskOrchestrator {
 
         // Independent lease heartbeat: fires regardless of stream event flow,
         // ensuring the lease stays alive during long tool executions.
-        ScheduledFuture<?> heartbeatFuture = leaseScheduler.scheduleAtFixedRate(() -> {
-            try {
-                Instant newExpiry = Instant.now().plusSeconds(LEASE_DURATION_SECONDS);
-                taskService.renewLease(task.getId(),
-                        instanceIdentity.getInstanceId(), newExpiry);
-            } catch (Exception e) {
-                log.warn("Independent lease heartbeat failed for task {}", task.getId());
-            }
-        }, LEASE_RENEWAL_INTERVAL_SECONDS, LEASE_RENEWAL_INTERVAL_SECONDS, TimeUnit.SECONDS);
+        ScheduledFuture<?> heartbeatFuture = leaseScheduler.scheduleAtFixedRate(
+                snapshot.wrap(() -> {
+                    try {
+                        Instant newExpiry = Instant.now().plusSeconds(LEASE_DURATION_SECONDS);
+                        taskService.renewLease(task.getId(),
+                                instanceIdentity.getInstanceId(), newExpiry);
+                    } catch (Exception e) {
+                        log.warn("Independent lease heartbeat failed for task {}", task.getId());
+                    }
+                }),
+                LEASE_RENEWAL_INTERVAL_SECONDS, LEASE_RENEWAL_INTERVAL_SECONDS, TimeUnit.SECONDS);
 
         AtomicInteger stepCounter = new AtomicInteger(0);
         AtomicInteger transcriptSeq = new AtomicInteger(0);
@@ -152,7 +162,7 @@ public class AgentTaskOrchestrator {
                 dispatchFn, limits);
 
         Flux<StreamEvent> intercepted = innerStream
-                .doOnNext(event -> {
+                .doOnNext(event -> snapshot.wrap((Runnable) () -> {
                     handleEvent(task, stepCounter, messageProducer, event);
                     recordTranscript(task, transcriptSeq, event);
                     maybeRenewLease(task, lastLeaseRenewal);
@@ -162,8 +172,8 @@ public class AgentTaskOrchestrator {
                                 || finish.reason() == FinishReason.CONTENT_FILTER)) {
                         terminalFailure.set(finish.reason());
                     }
-                })
-                .concatWith(Flux.defer(() -> {
+                }).run())
+                .concatWith(Flux.defer(() -> withContext(snapshot, () -> {
                     heartbeatFuture.cancel(false);
                     flushRemainingMessages(messageProducer);
                     // Publish the last parent ID so the final assistant message
@@ -224,8 +234,8 @@ public class AgentTaskOrchestrator {
                                     task.getId(), "finalizing",
                                     "natural_completion",
                                     stepCounter.get(), totalDuration));
-                }))
-                .doOnCancel(() -> {
+                })))
+                .doOnCancel(snapshot.wrap(() -> {
                     heartbeatFuture.cancel(false);
                     flushRemainingMessages(messageProducer);
                     if (!task.getState().isTerminal()) {
@@ -244,8 +254,8 @@ public class AgentTaskOrchestrator {
                                 messageProducer, stepCounter.get(),
                                 reason);
                     }
-                })
-                .onErrorResume(error -> {
+                }))
+                .onErrorResume(error -> withContext(snapshot, () -> {
                     heartbeatFuture.cancel(false);
                     // Exception messages can contain untrusted MCP/provider
                     // responses. Neither persist them nor expose them in SSE.
@@ -265,7 +275,7 @@ public class AgentTaskOrchestrator {
                     return Flux.just(new StreamEvent.TaskStateChange(
                             task.getId(), "failed", safeFailure,
                             stepCounter.get(), totalDuration));
-                });
+                }));
 
         return Flux.concat(Flux.just(startedEvent), intercepted);
     }
@@ -483,6 +493,17 @@ public class AgentTaskOrchestrator {
             } catch (Exception e) {
                 log.warn("Failed to renew lease for task {}", task.getId());
             }
+        }
+    }
+
+    private <T> T withContext(AsyncContextSnapshot snapshot,
+                              Callable<T> task) {
+        try {
+            return snapshot.wrap(task).call();
+        } catch (RuntimeException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new RuntimeException(e);
         }
     }
 

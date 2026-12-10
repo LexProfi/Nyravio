@@ -36,9 +36,11 @@ import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.task.BackgroundTaskService;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -69,13 +71,20 @@ class ChatCompletionHandlerTest {
 
     @BeforeEach
     void setUp() {
+        TenantContext.set(TENANT_ID);
         handler = new ChatCompletionHandler(
+                Runnable::run, Runnable::run,
                 messageService, messageRepository,
                 attachmentRepository, fileUploadRepository,
                 backgroundTaskService, threadService,
                 artifactService, new ArtifactDetectionOperator(),
                 eventPublisher,
                 new ToolExecutionProperties(64, 10, 30, 120));
+    }
+
+    @AfterEach
+    void tearDown() {
+        try { TenantContext.clear(); } catch (Exception ignored) {}
     }
 
     @Test

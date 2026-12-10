@@ -78,6 +78,7 @@ class MessageEmbeddingQueryCompatibilityTest {
                 30, 50, 200, 5, true, 500, 2, 20, 200, 60, 0.0, 2);
         // pgvectorNativeQueryEnabled = true: forces the semantic path to execute
         service = new HybridSearchService(
+                java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor(),
                 keywordStrategy, vectorSearchService,
                 embeddingAdapterResolver, messageRepository,
                 props, snippetGenerator, threadRepository, true);

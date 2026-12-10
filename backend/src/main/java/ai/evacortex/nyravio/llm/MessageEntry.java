@@ -19,7 +19,7 @@ public record MessageEntry(
         String content,
         String toolCallId,
         String toolCalls,
-        ai.evacortex.nyravio.toolserver.McpJsonRpc.ToolCallResult richToolContent
+        RichToolOutput richToolContent
 ) {
     public MessageEntry(LlmRole role, String content,
                         String toolCallId, String toolCalls) {

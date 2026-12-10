@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.audit;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -117,11 +118,25 @@ public class AuditService {
     }
 
     private void persistSafe(AuditEntry entry) {
+        // The virtual-thread worker and @PreDestroy flush have no ambient
+        // TenantContext — install the entry's tenant for DataSource routing
+        // and restore the previous state afterward.
+        String prevTenant = TenantContext.get();
         try {
+            String tenantId = entry.getTenantId();
+            if (tenantId != null) {
+                TenantContext.set(tenantId);
+            }
             repository.save(entry);
         } catch (Exception ex) {
             log.error("Failed to persist audit entry [action={}, resource={}]",
                     entry.getAction(), entry.getResourceType(), ex);
+        } finally {
+            if (prevTenant != null) {
+                TenantContext.set(prevTenant);
+            } else if (TenantContext.get() != null) {
+                TenantContext.clear();
+            }
         }
     }
 

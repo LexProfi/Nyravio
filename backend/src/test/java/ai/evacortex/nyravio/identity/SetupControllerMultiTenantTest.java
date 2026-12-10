@@ -31,7 +31,10 @@ import org.springframework.web.context.WebApplicationContext;
 
 @SpringBootTest
 @ActiveProfiles("test")
-@TestPropertySource(properties = "nyravio.tenant.single-tenant=false")
+@TestPropertySource(properties = {
+        "nyravio.tenant.single-tenant=false",
+        "spring.datasource.url=jdbc:h2:mem:nyravio-multitenant;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH"
+})
 class SetupControllerMultiTenantTest {
 
     @Autowired

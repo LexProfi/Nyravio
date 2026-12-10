@@ -52,7 +52,7 @@ class MemoryToolInstructionStageTest {
         route = new ProviderRoute(
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
-        when(configResolver.resolve(TENANT)).thenReturn(enabledConfig());
+        when(configResolver.resolve()).thenReturn(enabledConfig());
     }
 
     @Test
@@ -104,7 +104,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void stripsMemoryToolsWhenModuleDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(disabledConfig());
+        when(configResolver.resolve()).thenReturn(disabledConfig());
 
         ChatCompletionRequest request = requestWithMemoryTools();
 
@@ -118,7 +118,7 @@ class MemoryToolInstructionStageTest {
 
     @Test
     void stripsMemoryToolsWhenToolExposureDisabled() {
-        when(configResolver.resolve(TENANT)).thenReturn(new MemoryModuleConfig(
+        when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
                 true, true, false, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", ""));
 
@@ -165,7 +165,7 @@ class MemoryToolInstructionStageTest {
     }
 
     @Test
-    void gracefulOnThreadLookupFailure() {
+    void stripsMemoryToolsOnThreadLookupFailure() {
         String chatId = "thread-err";
         when(threadRepository.findByIdAndTenantId(chatId, TENANT))
                 .thenThrow(new RuntimeException("DB error"));
@@ -174,7 +174,73 @@ class MemoryToolInstructionStageTest {
 
         ChatCompletionRequest result = stage.preDispatch(request, route);
 
-        assertThat(result.tools()).anyMatch(t -> t.name().equals("remember"));
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+    }
+
+    @Test
+    void beforeModelDispatchNoOpWithoutMemoryTools() {
+        ChatCompletionRequest request = requestWith(
+                List.of(new ToolDefinition("search_knowledge", "desc", "{}")));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void beforeModelDispatchStripsWhenModuleDisabled() {
+        when(configResolver.resolve()).thenReturn(disabledConfig());
+
+        ChatCompletionRequest request = requestWithMemoryTools();
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+    }
+
+    @Test
+    void beforeModelDispatchPassesThroughWhenEnabled() {
+        ChatCompletionRequest request = requestWithMemoryTools();
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void beforeModelDispatchStripsWhenConversationPolicyDisabled() {
+        String chatId = "thread-policy-change";
+        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
+        thread.setMemoryExtractionEnabled(false);
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
+                .thenReturn(Optional.of(thread));
+
+        ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
+    }
+
+    @Test
+    void beforeModelDispatchFailsClosedOnThreadLookupError() {
+        String chatId = "thread-fail";
+        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
+                .thenThrow(new RuntimeException("DB timeout"));
+
+        ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.tools()).noneMatch(
+                t -> t.name().equals("remember") || t.name().equals("forget"));
+        assertThat(result.tools()).hasSize(1);
     }
 
     @Test

@@ -46,7 +46,7 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("no user context");
         }
 
-        MemoryModuleConfig config = configResolver.resolve(context.tenantId());
+        MemoryModuleConfig config = configResolver.resolve();
         if (!config.enabled() || !config.autoInjectionEnabled()) {
             return emptyBlock("auto-injection disabled");
         }

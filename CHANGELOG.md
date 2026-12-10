@@ -54,12 +54,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Licensing**: Third-party notice inventory, license text bundle (`licenses/third-party/`).
 - **CI**: GitHub Actions workflow for backend, frontend, and repository safety checks.
 - **Documentation**: README with Quick Start, CONTRIBUTING.md, SECURITY.md, TRADEMARKS.md.
+- **Database-per-tenant infrastructure**: Physical database isolation with `TenantRoutingDataSource`, per-tenant HikariCP connection pool management (`TenantDataSourceRegistry`), tenant provisioning with Flyway migration (`TenantProvisioningService`), content migration service, transaction-level tenant identity enforcement (`TenantAwareTransactionManager`).
+- **Async context propagation**: `AsyncContextSnapshot` captures tenant context, MDC, and security context at call sites and restores them in continuations. `ContextPropagatingTaskDecorator` wraps executor-submitted tasks. Explicit snapshot instrumentation applied at `ToolLoopOrchestrator`, `DefaultToolDispatcher`, `ChatCompletionHandler`, `AgentTaskOrchestrator`, and both managed executor tiers.
+- **Tool execution ledger**: CAS-protected state machine (`ToolExecutionLedger`) tracking tool call lifecycle (RESERVED → STARTED → SUCCEEDED/FAILED/DENIED/UNKNOWN/CANCELLED) with durable per-tenant persistence.
+- **Tool dispatch port abstraction**: `ExternalToolDispatchPort` interface decouples LLM orchestration from MCP transport implementation, enabling independent evolution of tool dispatch and provider integration.
 
 ### Changed
 
 - **Auth tokens**: `refreshToken` and `trustedDeviceToken` are no longer returned in login/refresh JSON response bodies. They are now set as `HttpOnly`, `Secure`, `SameSite=Lax` cookies by the backend. Frontend clients should not store or manage these tokens — the browser handles them automatically.
 - **CSRF token**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend must send this as the `X-CSRF-Token` header on authenticated state-changing requests (the existing `X-Requested-With: Nyravio` header remains a valid fallback).
 - **Setup wizard**: Setup now creates a full session record and returns a CSRF token, enabling immediate authenticated use after initial setup without re-login.
+- **Admin configuration**: Tri-state config resolution (`ConfigResult` sealed interface: `Loaded`/`Absent`/`Unavailable`) with fail-closed policy — `Unavailable` (infrastructure failure) must not be silently treated as `Absent`, preventing infrastructure failures from producing permissive defaults.
+- **Tool dispatch lifecycle**: Approval chain failure recovery uses ordered CAS transitions (markFailedBeforeDispatch → markUnknown fallback) instead of unconditional state overwrites. Pipeline validation requires `ValidatedToolsEvent` before tool dispatch.
+- **Module boundaries**: Four dependency cycles eliminated via consumer-side interface extraction — `identity` no longer imports from `admin` or `event`, `llm` no longer imports from `task` or `toolserver`.
+- **Background task execution**: Spring-managed `SimpleAsyncTaskExecutor` with virtual threads, concurrency limits (256 tenant-scoped / 128 infrastructure), and task rejection policy (`setRejectTasksWhenLimitReached`) replaces static thread pools.
 
 ### Security
 
@@ -150,3 +158,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - Legacy logout intent ownership: raw intent snapshot captured before async server retry; compared after to prevent unconditional clear of newer intents set by other tabs during the server call. Applies to intents without `@revision` suffix from before the ownership mechanism was introduced.
 - Revision-based logout intent ownership: `clearLogoutIntent(ownerRevision?)` only clears the intent when its `@revision` suffix matches the caller's captured revision. Deterministic concurrent test proves newer intents survive old operations' clearLogoutIntent.
 - Production browser verification expanded: CSRF real API mutation test (POST `/api/threads` with/without X-CSRF-Token), cross-tab logout propagation, revoked credential replay rejection (stale JWT after logout returns 401), sandbox opaque-origin enforcement via localStorage access block, concurrent session refresh under real backend, unconditional Secure cookie flag assertion (backend `secure-cookies: true` regardless of transport protocol).
+- Tenant context propagation instrumented at key async call sites (`ToolLoopOrchestrator`, `DefaultToolDispatcher`, `ChatCompletionHandler`, `AgentTaskOrchestrator`, managed executor tiers) via `AsyncContextSnapshot` — prevents cross-tenant data routing when continuations execute on threads without ambient tenant context.
+- Audit log entries route through the correct tenant database via TenantContext restoration in the AuditService virtual-thread worker — prevents audit records from landing in the wrong physical database.
+- Transaction-level tenant identity enforcement (`TenantAwareTransactionManager`) rejects transactions without an active tenant context in multi-tenant mode.
+- Fail-closed admin config policy: `ConfigResult.Unavailable` (infrastructure failure) is never silently treated as `Absent` — configuration read failures result in denial rather than permissive defaults.
+- Connection pool isolation per tenant with health checking, eviction on suspension, and revalidation prevents connection leaks across tenant boundaries.

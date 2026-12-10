@@ -26,10 +26,9 @@ import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.MessageService;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
-import ai.evacortex.nyravio.task.BackgroundTaskService;
-import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
@@ -40,14 +39,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import reactor.core.publisher.Flux;
@@ -64,17 +63,14 @@ public class ChatCompletionHandler {
 
     private static final Logger log =
             LoggerFactory.getLogger(ChatCompletionHandler.class);
-    private static final ExecutorService VIRTUAL_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
 
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
-
+    private final Executor tenantExecutor;
+    private final Executor infraExecutor;
     private final MessageService messageService;
     private final MessageRepository messageRepository;
     private final MessageAttachmentRepository attachmentRepository;
     private final FileUploadRepository fileUploadRepository;
-    private final BackgroundTaskService backgroundTaskService;
+    private final PostStreamEnrichment postStreamEnrichment;
     private final ThreadService threadService;
     private final ArtifactService artifactService;
     private final ArtifactDetectionOperator artifactDetector;
@@ -101,21 +97,26 @@ public class ChatCompletionHandler {
         this.persistenceTransaction = new TransactionTemplate(manager);
     }
 
-    public ChatCompletionHandler(MessageService messageService,
-                                 MessageRepository messageRepository,
-                                 MessageAttachmentRepository attachmentRepository,
-                                 FileUploadRepository fileUploadRepository,
-                                 BackgroundTaskService backgroundTaskService,
-                                 ThreadService threadService,
-                                 ArtifactService artifactService,
-                                 ArtifactDetectionOperator artifactDetector,
-                                 EventPublisher eventPublisher,
-                                 ToolExecutionProperties toolExecutionProperties) {
+    public ChatCompletionHandler(
+            @Qualifier("tenantTaskExecutor") Executor tenantExecutor,
+            @Qualifier("infrastructureTaskExecutor") Executor infraExecutor,
+            MessageService messageService,
+            MessageRepository messageRepository,
+            MessageAttachmentRepository attachmentRepository,
+            FileUploadRepository fileUploadRepository,
+            PostStreamEnrichment postStreamEnrichment,
+            ThreadService threadService,
+            ArtifactService artifactService,
+            ArtifactDetectionOperator artifactDetector,
+            EventPublisher eventPublisher,
+            ToolExecutionProperties toolExecutionProperties) {
+        this.tenantExecutor = tenantExecutor;
+        this.infraExecutor = infraExecutor;
         this.messageService = messageService;
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
         this.fileUploadRepository = fileUploadRepository;
-        this.backgroundTaskService = backgroundTaskService;
+        this.postStreamEnrichment = postStreamEnrichment;
         this.threadService = threadService;
         this.artifactService = artifactService;
         this.artifactDetector = artifactDetector;
@@ -130,6 +131,17 @@ public class ChatCompletionHandler {
         String chatId = extractChatId(request);
         if (chatId == null) {
             return events;
+        }
+
+        // Capture authoritative identity on the HTTP request thread before
+        // any Reactor thread switch. The snapshot is installed inside the
+        // persistence Mono so that final persistence does not depend on the
+        // ambient context of the thread that completed streaming.
+        AsyncContextSnapshot persistenceContext =
+                AsyncContextSnapshot.captureRequiringTenant();
+        if (!tenantId.equals(persistenceContext.tenantId())) {
+            throw new IllegalStateException(
+                    "Captured tenant context does not match request tenant");
         }
 
         String userContent = extractLastUserContent(request.messages());
@@ -170,10 +182,8 @@ public class ChatCompletionHandler {
                     toolCollector.observe(event);
                 })
                 // Do not signal SSE completion before durable assistant persistence.
-                .concatWith(Mono.fromRunnable(() -> {
-                    TenantContext.set(tenantId);
-                    try {
-                        FinishReason finalReason = accumulator.getFinishReason();
+                .concatWith(Mono.fromRunnable(persistenceContext.wrap(() -> {
+                    FinishReason finalReason = accumulator.getFinishReason();
                         if (finalReason == FinishReason.ERROR
                                 || finalReason == FinishReason.LIMIT_REACHED
                                 || finalReason == FinishReason.CONTENT_FILTER
@@ -272,13 +282,12 @@ public class ChatCompletionHandler {
 
                         // Title and suggestions are not part of the durability gate.
                         try {
-                            VIRTUAL_EXECUTOR.submit(() -> {
-                                TenantContext.set(tenantId);
+                            tenantExecutor.execute(() -> {
                                 try {
                                     triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
                                     triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
-                                } finally {
-                                    TenantContext.clear();
+                                } catch (Exception e) {
+                                    log.warn("Post-completion enrichment failed: {}", e.getMessage());
                                 }
                             });
                         } catch (RuntimeException e) {
@@ -287,10 +296,7 @@ public class ChatCompletionHandler {
                             log.warn("Post-completion enrichment unavailable: {}",
                                     e.getMessage());
                         }
-                    } finally {
-                        TenantContext.clear();
-                    }
-                }).subscribeOn(Schedulers.fromExecutor(VIRTUAL_EXECUTOR))
+                })).subscribeOn(Schedulers.fromExecutor(infraExecutor))
                         .then(Mono.<StreamEvent>empty()));
     }
 
@@ -433,7 +439,7 @@ public class ChatCompletionHandler {
                     && !thread.getTitle().isBlank()) {
                 return;
             }
-            backgroundTaskService.generateTitleSync(
+            postStreamEnrichment.generateTitleSync(
                     chatId, tenantId, ownerId, modelId);
         } catch (Exception e) {
             log.warn("Auto-title trigger failed (chatId={}): {}",
@@ -446,7 +452,7 @@ public class ChatCompletionHandler {
                                                String ownerId,
                                                String modelId) {
         try {
-            List<String> suggestions = backgroundTaskService
+            List<String> suggestions = postStreamEnrichment
                     .generateFollowUpSuggestions(
                             chatId, tenantId, ownerId, modelId);
             if (!suggestions.isEmpty()) {

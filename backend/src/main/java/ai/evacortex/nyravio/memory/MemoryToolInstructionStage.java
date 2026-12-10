@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.MessageInsertion;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
 import java.util.Set;
@@ -52,13 +53,34 @@ public class MemoryToolInstructionStage implements PipelineStage {
     }
 
     @Override
+    public StageCategory category() {
+        return StageCategory.REQUIRED;
+    }
+
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(
+            ChatCompletionRequest request, ProviderRoute route) {
+        if (!hasMemoryTools(request.tools())) {
+            return request;
+        }
+        MemoryModuleConfig config = configResolver.resolve();
+        if (!config.enabled() || !config.toolExposureEnabled()) {
+            return stripMemoryTools(request);
+        }
+        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
+            return stripMemoryTools(request);
+        }
+        return request;
+    }
+
+    @Override
     public ChatCompletionRequest preDispatch(ChatCompletionRequest request,
                                               ProviderRoute route) {
         if (!hasMemoryTools(request.tools())) {
             return request;
         }
 
-        MemoryModuleConfig config = configResolver.resolve(route.tenantId());
+        MemoryModuleConfig config = configResolver.resolve();
 
         if (!config.enabled() || !config.toolExposureEnabled()) {
             return stripMemoryTools(request);
@@ -90,9 +112,9 @@ public class MemoryToolInstructionStage implements PipelineStage {
                     .map(thread -> !thread.isMemoryExtractionEnabled())
                     .orElse(false);
         } catch (Exception e) {
-            log.debug("Failed to check memory extraction for thread={}: {}",
-                    chatId, e.getMessage());
-            return false;
+            log.warn("Failed to check memory extraction for thread={}: [{}]",
+                    chatId, e.getClass().getSimpleName());
+            return true;
         }
     }
 
