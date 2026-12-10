@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.admin;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
@@ -26,12 +28,16 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.event.EventListener;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -80,6 +86,9 @@ class AdminConfigServiceTest {
 
     @Autowired
     private MemoryModuleConfigResolver memoryConfigResolver;
+
+    @MockitoSpyBean
+    private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void setUp() {
@@ -1249,10 +1258,15 @@ class AdminConfigServiceTest {
 
     @Test
     void memoryConfigResolverFailsClosedWhenTransactionalReadFails() {
-        // Clear tenant context so AdminConfigService.readSafe() fails
-        // during the @Transactional(readOnly=true) Spring proxy call:
-        // TenantContext.require() throws → caught → Unavailable → FAIL_CLOSED
-        TenantContext.clear();
+        // Force the Spring @Transactional proxy to throw BEFORE entering
+        // readSafe's method body. This reproduces a real infrastructure
+        // failure (e.g. connection pool exhaustion) where
+        // PlatformTransactionManager.getTransaction() fails.
+        // The TransactionException escapes the proxy and is caught by
+        // MemoryModuleConfigResolver.resolve()'s outer catch block.
+        doThrow(new CannotCreateTransactionException(
+                "simulated connection pool exhaustion"))
+                .when(transactionManager).getTransaction(any());
         try {
             MemoryModuleConfig config = memoryConfigResolver.resolve();
 
@@ -1261,7 +1275,8 @@ class AdminConfigServiceTest {
             assertThat(config.toolExposureEnabled()).isFalse();
             assertThat(config.maxFactsPerUser()).isEqualTo(0);
         } finally {
-            TenantContext.set("test-tenant");
+            // Reset spy before @AfterEach so configRepository.deleteAll() works
+            Mockito.reset(transactionManager);
         }
     }
 

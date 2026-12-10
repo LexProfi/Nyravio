@@ -24,6 +24,7 @@ import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,6 +44,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 @Service
@@ -215,7 +217,12 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
-        return Flux.<StreamEvent>defer(() -> {
+        // Capture authoritative tenant/MDC/security context on the calling
+        // thread before the Reactor scheduler switch. The snapshot is
+        // installed inside the callable so that pipeline validation,
+        // credential lookup and MDC logging run with the correct identity.
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+        return Mono.fromCallable(snapshot.wrap(() -> {
             try {
                 ChatCompletionRequest validated = pipeline.validateFinalRequest(request, route);
                 if (validated == null) {
@@ -319,7 +326,8 @@ public class CompletionService {
                         FinishReason.ERROR,
                         "Model provider is currently unavailable"));
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        })).<StreamEvent>flatMapMany(flux -> flux)
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     private ChatCompletionRequest resolveModel(

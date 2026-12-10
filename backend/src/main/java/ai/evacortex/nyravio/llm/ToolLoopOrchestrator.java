@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -324,6 +325,10 @@ public class ToolLoopOrchestrator {
             long perCallTimeout,
             Instant deadline) {
 
+        // Capture tenant/MDC/security context before the Reactor scheduler
+        // boundary so that each dispatch worker inherits the caller's identity.
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+
         // Limit the actual number of concurrent dispatches, not only a
         // semaphore guarding their arrival. flatMapSequential preserves the
         // provider's original tool-call order for continuation.
@@ -334,8 +339,9 @@ public class ToolLoopOrchestrator {
                             && !context.executionControl().isActive()) {
                         return Mono.error(new ToolLoopDeadlineExceeded());
                     }
-                    return Mono.fromFuture(() ->
-                            dispatchWithTimeout(call, context, perCallTimeout))
+                    return Mono.fromCallable(snapshot.wrap(() ->
+                            dispatchWithTimeout(call, context, perCallTimeout)))
+                            .flatMap(Mono::fromFuture)
                             .subscribeOn(Schedulers.boundedElastic());
                 }), properties.maxConcurrentCalls(), 1)
                 .collectList();
@@ -369,8 +375,9 @@ public class ToolLoopOrchestrator {
         if (!hasPending) {
             return Mono.just(initialResults);
         }
-        return Mono.fromCallable(() ->
-                resolveApprovals(initialResults, perCallTimeout, control, deadline))
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+        return Mono.fromCallable(snapshot.wrap(() ->
+                resolveApprovals(initialResults, perCallTimeout, control, deadline)))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 

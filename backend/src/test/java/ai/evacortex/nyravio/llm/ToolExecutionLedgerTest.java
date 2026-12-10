@@ -5,9 +5,12 @@ import static org.assertj.core.api.Assertions.*;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
+import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
+import reactor.core.publisher.Flux;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -22,6 +25,7 @@ class ToolExecutionLedgerTest {
     @Autowired ToolExecutionLedger ledger;
     @Autowired JdbcTemplate jdbc;
     @Autowired ToolDispatcher dispatcher;
+    @Autowired ToolLoopOrchestrator orchestrator;
 
     @Test
     void duplicateCommandNeverGetsSecondDispatchReservation() {
@@ -271,38 +275,60 @@ class ToolExecutionLedgerTest {
     }
 
     @Test
-    void productionDispatchPreservesTenantContextAcrossReactorScheduler() {
+    void productionOrchestratorPreservesTenantContextAcrossReactorScheduler() {
         String executionId = UUID.randomUUID().toString();
+        String toolCallId = "orch-dispatch-" + UUID.randomUUID();
+        String toolName = "search_knowledge";
+
         ToolDispatchContext context = new ToolDispatchContext(
                 "test-tenant", "alice", null,
                 executionId, "chat", null,
-                Set.of("search_knowledge"), null, executionId);
-        AccumulatedToolCall call = new AccumulatedToolCall(
-                0, "reactor-dispatch-" + UUID.randomUUID(),
-                "search_knowledge", "{\"query\":\"reactor\"}");
+                null, null, executionId);
 
         TenantContext.set("test-tenant");
         try {
-            AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+            // Simulate an LLM response that requests one tool call, then
+            // completes without further tool use on the follow-up turn.
+            AtomicInteger turn = new AtomicInteger();
+            ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                    (req, route, adapter) -> {
+                        if (turn.getAndIncrement() == 0) {
+                            return Flux.just(
+                                    new StreamEvent.ValidatedToolsEvent(
+                                            Set.of(toolName)),
+                                    new StreamEvent.ToolCallDelta(
+                                            0, toolCallId, toolName,
+                                            "{\"query\":\"test\"}"),
+                                    new StreamEvent.FinishEvent(
+                                            FinishReason.TOOL_CALL, null));
+                        }
+                        return Flux.just(new StreamEvent.FinishEvent(
+                                FinishReason.STOP, null));
+                    };
 
-            // Invoke production dispatch path through Reactor scheduler,
-            // mirroring ToolLoopOrchestrator.dispatchInitialCalls()
-            ToolCallResult result = Mono
-                    .fromCallable(snapshot.wrap(
-                            () -> dispatcher.dispatch(call, context)))
-                    .flatMap(cf -> Mono.fromFuture(cf))
-                    .subscribeOn(Schedulers.boundedElastic())
+            ChatCompletionRequest request = new ChatCompletionRequest(
+                    "test-model",
+                    List.of(new MessageEntry(
+                            LlmRole.USER, "test", null, null)),
+                    true, null, null, null, null, null, null, null, null);
+
+            // Execute through the REAL production orchestrator path.
+            // dispatchInitialCalls() captures AsyncContextSnapshot and
+            // propagates tenant context across the boundedElastic scheduler.
+            // No manual snapshot.wrap() in the test — context propagation
+            // is verified end-to-end through production code.
+            orchestrator.execute(request, null, null, context, dispatchFn)
+                    .collectList()
                     .block(Duration.ofSeconds(10));
 
-            assertThat(result).isNotNull();
-            assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
-
-            // Verify ledger persisted correctly despite thread hop
+            // The tool is not registered, so dispatch produces a Failure.
+            // Verify ledger persisted the correct state with correct tenant.
             String state = jdbc.queryForObject(
                     "SELECT state FROM tool_execution_ledger "
                             + "WHERE execution_id = ? AND tenant_id = ?",
                     String.class, executionId, "test-tenant");
-            assertThat(state).as("Failure result must correspond to FAILED ledger state")
+            assertThat(state)
+                    .as("Failure result must correspond to FAILED ledger state")
                     .isEqualTo("FAILED");
         } finally {
             TenantContext.clear();
