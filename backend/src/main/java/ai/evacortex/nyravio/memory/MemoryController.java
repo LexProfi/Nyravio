@@ -23,7 +23,6 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -39,9 +38,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class MemoryController {
 
     private final PersonalMemoryService memoryService;
+    private final MemoryOperationPolicy operationPolicy;
 
-    public MemoryController(PersonalMemoryService memoryService) {
+    public MemoryController(PersonalMemoryService memoryService,
+                            MemoryOperationPolicy operationPolicy) {
         this.memoryService = memoryService;
+        this.operationPolicy = operationPolicy;
     }
 
     @GetMapping("/facts")
@@ -54,6 +56,11 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         Page<MemoryFactResponse> page = memoryService
                 .listFacts(claims.tenantId(), claims.subject(), search, category, pageable)
                 .map(MemoryFactResponse::from);
@@ -61,27 +68,47 @@ public class MemoryController {
     }
 
     @PostMapping("/facts")
-    @Transactional
-    public ResponseEntity<MemoryFactResponse> createFact(
+    public ResponseEntity<?> createFact(
             @Valid @RequestBody CreateMemoryFactRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        UserFact fact = memoryService.storeFact(
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkManualCreate(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
+        }
+
+        StoreFactCommand command = new StoreFactCommand.UserDirect(
                 claims.tenantId(), claims.subject(),
                 body.content(), body.category(),
-                null, body.projectId(), null);
-        if (fact == null) {
-            return ResponseEntity.badRequest().build();
-        }
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(MemoryFactResponse.from(fact));
+                body.projectId(), null);
+        MemoryOperationResult result = memoryService.storeFact(command);
+
+        return switch (result) {
+            case MemoryOperationResult.Stored stored ->
+                    ResponseEntity.status(HttpStatus.CREATED)
+                            .body(MemoryFactResponse.from(stored.fact()));
+            case MemoryOperationResult.NoChange nc ->
+                    ResponseEntity.ok(Map.of("status", "no_change",
+                            "message", "Duplicate fact already exists"));
+            case MemoryOperationResult.QuotaExceeded qe ->
+                    ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body(Map.of("error", "quota_exceeded",
+                                    "current", qe.current(), "max", qe.max()));
+            case MemoryOperationResult.InvalidInput ii ->
+                    ResponseEntity.badRequest()
+                            .body(Map.of("error", ii.reason()));
+            default ->
+                    ResponseEntity.badRequest().build();
+        };
     }
 
     @PutMapping("/facts/{factId}")
-    public ResponseEntity<MemoryFactResponse> updateFact(
+    public ResponseEntity<?> updateFact(
             @PathVariable String factId,
             @Valid @RequestBody UpdateMemoryFactRequest body,
             HttpServletRequest request) {
@@ -89,62 +116,122 @@ public class MemoryController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        UserFact fact = memoryService.updateFact(
-                claims.tenantId(), claims.subject(),
-                factId, body.content(), body.category());
-        if (fact == null) {
-            return ResponseEntity.notFound().build();
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkManualEdit(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
-        return ResponseEntity.ok(MemoryFactResponse.from(fact));
+
+        MemoryOperationResult result = memoryService.updateFact(
+                claims.tenantId(), claims.subject(),
+                factId, body.content(), body.category(),
+                body.version());
+
+        return switch (result) {
+            case MemoryOperationResult.Edited edited ->
+                    ResponseEntity.ok(MemoryFactResponse.from(edited.fact()));
+            case MemoryOperationResult.NoChange nc ->
+                    ResponseEntity.ok(Map.of("status", "no_change"));
+            case MemoryOperationResult.NotFound nf ->
+                    ResponseEntity.notFound().build();
+            case MemoryOperationResult.VersionConflict vc ->
+                    ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body(Map.of("error", "version_conflict",
+                                    "currentVersion", vc.currentVersion()));
+            case MemoryOperationResult.InvalidInput ii ->
+                    ResponseEntity.badRequest()
+                            .body(Map.of("error", ii.reason()));
+            default ->
+                    ResponseEntity.badRequest().build();
+        };
     }
 
     @DeleteMapping("/facts/{factId}")
-    public ResponseEntity<Void> forgetFact(
+    public ResponseEntity<?> forgetFact(
             @PathVariable String factId,
+            @RequestParam(required = false) Integer version,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        boolean forgotten = memoryService.forgetById(
-                claims.tenantId(), claims.subject(), factId);
-        if (!forgotten) {
-            return ResponseEntity.notFound().build();
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkManualForget(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
-        return ResponseEntity.noContent().build();
+
+        MemoryOperationResult result = memoryService.forgetById(
+                claims.tenantId(), claims.subject(), factId, version);
+
+        return switch (result) {
+            case MemoryOperationResult.Forgotten f ->
+                    ResponseEntity.noContent().build();
+            case MemoryOperationResult.AlreadyForgotten af ->
+                    ResponseEntity.noContent().build();
+            case MemoryOperationResult.NotFound nf ->
+                    ResponseEntity.notFound().build();
+            case MemoryOperationResult.VersionConflict vc ->
+                    ResponseEntity.status(HttpStatus.CONFLICT)
+                            .body(Map.of("error", "version_conflict",
+                                    "currentVersion", vc.currentVersion()));
+            default ->
+                    ResponseEntity.badRequest().build();
+        };
     }
 
     @PostMapping("/facts/batch-forget")
-    public ResponseEntity<Map<String, Integer>> batchForget(
+    public ResponseEntity<?> batchForget(
             @RequestBody @jakarta.validation.constraints.Size(max = 500) List<String> factIds,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        int count = memoryService.batchForget(
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkManualForget(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
+        }
+
+        MemoryOperationResult result = memoryService.batchForget(
                 claims.tenantId(), claims.subject(), factIds);
+        int count = result instanceof MemoryOperationResult.BatchForgetResult bfr
+                ? bfr.count() : 0;
         return ResponseEntity.ok(Map.of("forgotten", count));
     }
 
     @GetMapping("/stats")
-    public ResponseEntity<MemoryStatsResponse> getStats(HttpServletRequest request) {
+    public ResponseEntity<?> getStats(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
         MemoryStatsResponse stats = memoryService.getStats(
                 claims.tenantId(), claims.subject());
         return ResponseEntity.ok(stats);
     }
 
-    // --- Import / Export ---
-
     @GetMapping("/export")
-    public ResponseEntity<MemoryExportResponse> exportFacts(HttpServletRequest request) {
+    public ResponseEntity<?> exportFacts(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkExport(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
         MemoryExportResponse export = memoryService.exportFacts(
                 claims.tenantId(), claims.subject());
@@ -152,12 +239,18 @@ public class MemoryController {
     }
 
     @PostMapping("/import")
-    public ResponseEntity<MemoryImportResponse> importFacts(
+    public ResponseEntity<?> importFacts(
             @RequestBody MemoryImportRequest body,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkImport(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
         MemoryImportResponse result = memoryService.importFacts(
                 claims.tenantId(), claims.subject(), body);
@@ -165,12 +258,18 @@ public class MemoryController {
     }
 
     @GetMapping("/corrections")
-    public ResponseEntity<Page<FactCorrectionResponse>> listCorrections(
+    public ResponseEntity<?> listCorrections(
             Pageable pageable,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
         Page<FactCorrectionResponse> page = memoryService
                 .listCorrections(claims.tenantId(), claims.subject(), pageable)
@@ -179,12 +278,18 @@ public class MemoryController {
     }
 
     @GetMapping("/facts/{factId}/corrections")
-    public ResponseEntity<List<FactCorrectionResponse>> listCorrectionsForFact(
+    public ResponseEntity<?> listCorrectionsForFact(
             @PathVariable String factId,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        MemoryOperationPolicy.PolicyDecision policy =
+                operationPolicy.checkListView(claims.tenantId());
+        if (!policy.allowed()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("error", policy.reason()));
         }
         List<FactCorrectionResponse> corrections = memoryService
                 .listCorrectionsForFact(claims.tenantId(), claims.subject(), factId)

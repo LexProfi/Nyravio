@@ -29,6 +29,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -48,7 +49,12 @@ class PersonalMemoryServiceTest {
     private FactCorrectionRepository correctionRepository;
     private AuditService auditService;
     private AdvisoryLockService advisoryLockService;
+    private MemoryModuleConfigResolver configResolver;
+    private ProjectAccessPolicy projectAccessPolicy;
     private PersonalMemoryService service;
+
+    private static final MemoryModuleConfig DEFAULT_CONFIG = new MemoryModuleConfig(
+            true, true, true, 500, 10, 0.0, true, "instruction", "opening", "");
 
     @BeforeEach
     void setUp() {
@@ -56,7 +62,12 @@ class PersonalMemoryServiceTest {
         correctionRepository = mock(FactCorrectionRepository.class);
         auditService = mock(AuditService.class);
         advisoryLockService = mock(AdvisoryLockService.class);
-        service = new PersonalMemoryService(repository, correctionRepository, auditService, advisoryLockService);
+        configResolver = mock(MemoryModuleConfigResolver.class);
+        projectAccessPolicy = mock(ProjectAccessPolicy.class);
+        when(configResolver.resolve()).thenReturn(DEFAULT_CONFIG);
+        when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
+        service = new PersonalMemoryService(repository, correctionRepository, auditService,
+                advisoryLockService, configResolver, projectAccessPolicy);
     }
 
     @Test
@@ -200,17 +211,32 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(match, noMatch));
 
-        int count = service.forgetByDescription(TENANT, USER, null, "Python");
+        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Python");
 
-        assertThat(count).isEqualTo(1);
+        assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
         assertThat(match.isForgotten()).isTrue();
         assertThat(match.getForgottenAt()).isNotNull();
         assertThat(noMatch.isForgotten()).isFalse();
-        verify(repository).saveAll(List.of(match));
+        verify(repository).save(match);
     }
 
     @Test
-    void forgetByDescriptionAuditsEachForgotten() {
+    void forgetByDescriptionAuditsForgotten() {
+        UserFact a = new UserFact(TENANT, USER, "Java dev", "profession", null, null, null);
+
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(a));
+
+        service.forgetByDescription(TENANT, USER, null, "Java dev");
+
+        verify(auditService, times(1)).record(
+                argThat(entry -> entry.getAction() == AuditAction.FACT_FORGOTTEN));
+    }
+
+    @Test
+    void forgetByDescriptionReturnsNeedsClarificationOnMultipleMatches() {
         UserFact a = new UserFact(TENANT, USER, "Java dev", "profession", null, null, null);
         UserFact b = new UserFact(TENANT, USER, "Java lover", "preference", null, null, null);
 
@@ -218,14 +244,16 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(a, b));
 
-        service.forgetByDescription(TENANT, USER, null, "Java");
+        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Java");
 
-        verify(auditService, times(2)).record(
-                argThat(entry -> entry.getAction() == AuditAction.FACT_FORGOTTEN));
+        assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+        assertThat(a.isForgotten()).isFalse();
+        assertThat(b.isForgotten()).isFalse();
+        verify(auditService, never()).record(any());
     }
 
     @Test
-    void forgetByDescriptionReturnsZeroOnNoMatches() {
+    void forgetByDescriptionReturnsNoMatchesOnNoMatches() {
         UserFact fact = new UserFact(
                 TENANT, USER, "Likes Rust", "preference", null, null, null);
 
@@ -233,16 +261,18 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        int count = service.forgetByDescription(TENANT, USER, null, "Python");
+        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Python");
 
-        assertThat(count).isZero();
+        assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
         assertThat(fact.isForgotten()).isFalse();
     }
 
     @Test
-    void forgetByDescriptionReturnsZeroOnBlankDescription() {
-        assertThat(service.forgetByDescription(TENANT, USER, null, "")).isZero();
-        assertThat(service.forgetByDescription(TENANT, USER, null, null)).isZero();
+    void forgetByDescriptionReturnsInvalidInputOnBlankDescription() {
+        assertThat(service.forgetByDescription(TENANT, USER, null, ""))
+                .isInstanceOf(MemoryOperationResult.InvalidInput.class);
+        assertThat(service.forgetByDescription(TENANT, USER, null, null))
+                .isInstanceOf(MemoryOperationResult.InvalidInput.class);
     }
 
     @Test
@@ -254,9 +284,10 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        int count = service.forgetByDescription(TENANT, USER, null, "python");
+        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "python");
 
-        assertThat(count).isEqualTo(1);
+        assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
         assertThat(fact.isForgotten()).isTrue();
     }
 
@@ -442,9 +473,11 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(partial, full));
 
-        int count = service.forgetByDescription(TENANT, USER, null, "Python programming");
+        MemoryOperationResult result = service.forgetByDescription(
+                TENANT, USER, null, "Python programming");
 
-        assertThat(count).isEqualTo(1);
+        assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
         assertThat(partial.isForgotten()).isFalse();
         assertThat(full.isForgotten()).isTrue();
     }
@@ -653,9 +686,9 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            int count = service.forgetByDescription(TENANT, USER, null, "Python");
+            MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Python");
 
-            assertThat(count).isEqualTo(1);
+            assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(globalFact.isForgotten()).isTrue();
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
@@ -668,16 +701,16 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            int count = service.forgetByDescription(TENANT, USER, null, "Python");
+            MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Python");
 
-            assertThat(count).isZero();
+            assertThat(result).isInstanceOf(MemoryOperationResult.NoMatches.class);
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
                             any(), any(), any(), any(Pageable.class));
         }
 
         @Test
-        void projectContextForgetsFromBothScopes() {
+        void projectContextReturnsNeedsClarificationWhenMultipleFactsMatch() {
             UserFact globalFact = new UserFact(TENANT, USER, "Likes Python globally", "preference", null, null, null);
             UserFact projectFact = new UserFact(TENANT, USER, "Python in project", "preference", null, PROJECT_A, null);
 
@@ -688,13 +721,11 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            int count = service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
+            MemoryOperationResult result = service.forgetByDescription(TENANT, USER, PROJECT_A, "Python");
 
-            assertThat(count).isEqualTo(2);
-            assertThat(globalFact.isForgotten()).isTrue();
-            assertThat(projectFact.isForgotten()).isTrue();
-            verify(repository).saveAll(argThat((List<UserFact> list) ->
-                    list.size() == 2 && list.contains(globalFact) && list.contains(projectFact)));
+            assertThat(result).isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+            assertThat(globalFact.isForgotten()).isFalse();
+            assertThat(projectFact.isForgotten()).isFalse();
         }
 
         @Test

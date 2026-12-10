@@ -19,5 +19,6 @@ import jakarta.validation.constraints.Size;
 
 public record UpdateMemoryFactRequest(
         @NotBlank @Size(max = 2000) String content,
-        String category
+        String category,
+        Integer version
 ) {}

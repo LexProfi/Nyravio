@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
@@ -25,7 +26,7 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
-import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.List;
@@ -41,15 +42,17 @@ class DurableUserFactsProviderTest {
     private static final String DEFAULT_OPENING = "Known facts about the current user:";
 
     private PersonalMemoryService memoryService;
-    private MemoryModuleConfigResolver configResolver;
+    private MemoryOperationPolicy operationPolicy;
     private DurableUserFactsProvider provider;
 
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
-        configResolver = mock(MemoryModuleConfigResolver.class);
-        when(configResolver.resolve()).thenReturn(defaultConfig());
-        provider = new DurableUserFactsProvider(memoryService, configResolver);
+        operationPolicy = mock(MemoryOperationPolicy.class);
+        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(operationPolicy.resolveConfig()).thenReturn(defaultConfig());
+        provider = new DurableUserFactsProvider(memoryService, operationPolicy);
     }
 
     @Test
@@ -72,7 +75,8 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenAutoInjectionDisabled() {
-        when(configResolver.resolve()).thenReturn(configWith(true, false));
+        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "auto-injection disabled"));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -83,7 +87,8 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideReturnsEmptyWhenModuleDisabled() {
-        when(configResolver.resolve()).thenReturn(configWith(false, true));
+        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "auto-injection disabled"));
 
         ContentBlock block = provider.provide(globalContext(), 500);
 
@@ -285,7 +290,9 @@ class DurableUserFactsProviderTest {
     @Test
     void provideUsesConfigTopK() {
         int customTopK = 5;
-        when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
+        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(operationPolicy.resolveConfig()).thenReturn(new MemoryModuleConfig(
                 true, true, true, 500, customTopK, 0.0, true,
                 "instruction", DEFAULT_OPENING, ""));
         when(memoryService.retrieveForContext(
@@ -300,7 +307,9 @@ class DurableUserFactsProviderTest {
 
     @Test
     void provideUsesConfigOpeningAndTrailingLines() {
-        when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
+        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(operationPolicy.resolveConfig()).thenReturn(new MemoryModuleConfig(
                 true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", "Custom opening:", "End of facts."));
 
@@ -330,12 +339,6 @@ class DurableUserFactsProviderTest {
     private static MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
                 true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
-                "instruction", DEFAULT_OPENING, "");
-    }
-
-    private static MemoryModuleConfig configWith(boolean enabled, boolean autoInjection) {
-        return new MemoryModuleConfig(
-                enabled, autoInjection, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", DEFAULT_OPENING, "");
     }
 }

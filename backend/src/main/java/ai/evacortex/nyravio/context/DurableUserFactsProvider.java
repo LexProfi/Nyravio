@@ -17,7 +17,7 @@ package ai.evacortex.nyravio.context;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
-import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFact;
 import java.util.List;
@@ -27,12 +27,12 @@ import org.springframework.stereotype.Service;
 public class DurableUserFactsProvider implements ContentProvider {
 
     private final PersonalMemoryService memoryService;
-    private final MemoryModuleConfigResolver configResolver;
+    private final MemoryOperationPolicy operationPolicy;
 
     public DurableUserFactsProvider(PersonalMemoryService memoryService,
-                                    MemoryModuleConfigResolver configResolver) {
+                                    MemoryOperationPolicy operationPolicy) {
         this.memoryService = memoryService;
-        this.configResolver = configResolver;
+        this.operationPolicy = operationPolicy;
     }
 
     @Override
@@ -46,10 +46,15 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("no user context");
         }
 
-        MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled() || !config.autoInjectionEnabled()) {
-            return emptyBlock("auto-injection disabled");
+        // Policy gate: check auto-recall permission
+        MemoryOperationPolicy.PolicyDecision decision =
+                operationPolicy.checkAutoRecall(
+                        context.tenantId(), context.chatId());
+        if (!decision.allowed()) {
+            return emptyBlock(decision.reason());
         }
+
+        MemoryModuleConfig config = operationPolicy.resolveConfig();
 
         List<UserFact> facts = memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),

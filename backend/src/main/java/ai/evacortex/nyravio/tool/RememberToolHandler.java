@@ -18,8 +18,13 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.FactRelation;
+import ai.evacortex.nyravio.memory.MemoryGroundingService;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
+import ai.evacortex.nyravio.memory.MemoryOperationResult;
+import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
-import ai.evacortex.nyravio.memory.UserFact;
+import ai.evacortex.nyravio.memory.StoreFactCommand;
 import java.util.concurrent.CompletableFuture;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -42,18 +47,30 @@ public class RememberToolHandler implements BuiltInToolHandler {
             "description":"A declarative sentence about the user"},\
             "category":{"type":"string","enum":["identity","profession",\
             "project","preference","relationship","location",\
-            "technical_skill","communication_style","uncategorized"]}},\
+            "technical_skill","communication_style","uncategorized"]},\
+            "origin_hint":{"type":"string","enum":["direct","inferred"],\
+            "description":"Whether the user stated this directly or it was inferred"},\
+            "relation":{"type":"object","properties":{\
+            "type":{"type":"string","enum":["independent","equivalent","supersedes"]},\
+            "target":{"type":"string","description":"Content of the existing fact"}},\
+            "required":["type"]}},\
             "required":["fact"]}""";
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
 
     private final PersonalMemoryService memoryService;
+    private final MemoryOperationPolicy operationPolicy;
+    private final MemoryGroundingService groundingService;
     private final ObjectMapper objectMapper;
 
     public RememberToolHandler(PersonalMemoryService memoryService,
+                               MemoryOperationPolicy operationPolicy,
+                               MemoryGroundingService groundingService,
                                ObjectMapper objectMapper) {
         this.memoryService = memoryService;
+        this.operationPolicy = operationPolicy;
+        this.groundingService = groundingService;
         this.objectMapper = objectMapper;
     }
 
@@ -77,6 +94,17 @@ public class RememberToolHandler implements BuiltInToolHandler {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
         try {
+            // Policy gate
+            MemoryOperationPolicy.PolicyDecision policy =
+                    operationPolicy.checkAutoExtraction(
+                            context.tenantId(), context.conversationId());
+            if (!policy.allowed()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Memory extraction denied: " + policy.reason()));
+            }
+
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode factNode = args.get("fact");
@@ -92,20 +120,64 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
-            UserFact stored = memoryService.storeFact(
-                    context.tenantId(), context.userId(), fact, category,
-                    context.conversationId(), context.projectId(), null);
+            // Parse origin hint
+            JsonNode originHintNode = args.get("origin_hint");
+            String originHint = originHintNode != null && !originHintNode.isNull()
+                    ? originHintNode.asString() : "direct";
 
-            if (stored == null) {
+            // Parse relation
+            FactRelation relation = null;
+            String relationTarget = null;
+            JsonNode relationNode = args.get("relation");
+            if (relationNode != null && relationNode.isObject()) {
+                JsonNode typeNode = relationNode.get("type");
+                if (typeNode != null && typeNode.isString()) {
+                    try {
+                        relation = FactRelation.valueOf(
+                                typeNode.asString().toUpperCase());
+                    } catch (IllegalArgumentException ignored) {
+                        // Unknown relation type — treat as no signal
+                    }
+                }
+                JsonNode targetNode = relationNode.get("target");
+                if (targetNode != null && targetNode.isString()) {
+                    relationTarget = targetNode.asString();
+                }
+            }
+
+            // Grounding: verify source message provenance via conversation
+            MemoryGroundingService.GroundingResult grounding =
+                    groundingService.verifyConversationSource(
+                            context.tenantId(), context.userId(),
+                            context.conversationId(), originHint);
+
+            if (!grounding.valid()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Memory storage limit reached or invalid content"));
+                                "Grounding verification failed: " + grounding.reason()));
             }
 
+            // Resolve origin author from grounding or hint
+            OriginAuthor origin = grounding.resolvedOriginAuthor() != null
+                    ? grounding.resolvedOriginAuthor()
+                    : ("inferred".equalsIgnoreCase(originHint)
+                    ? OriginAuthor.ASSISTANT : OriginAuthor.USER);
+
+            StoreFactCommand command = new StoreFactCommand.ToolRemember(
+                    context.tenantId(), context.userId(),
+                    fact, category,
+                    context.conversationId(), context.projectId(),
+                    null, origin,
+                    grounding.sourceMessageId(),
+                    grounding.sourceMessageRevision() > 0
+                            ? grounding.sourceMessageRevision() : null,
+                    relation, relationTarget);
+
+            MemoryOperationResult result = memoryService.storeFact(command);
+
             return CompletableFuture.completedFuture(
-                    new ToolCallResult.Success(
-                            call.toolCallId(), call.name(), "ok"));
+                    mapResult(call, result));
         } catch (Exception ex) {
             log.error("Failed to execute remember tool", ex);
             return CompletableFuture.completedFuture(
@@ -113,5 +185,37 @@ public class RememberToolHandler implements BuiltInToolHandler {
                             call.toolCallId(), call.name(),
                             "Internal error processing remember request"));
         }
+    }
+
+    private ToolCallResult mapResult(AccumulatedToolCall call,
+                                      MemoryOperationResult result) {
+        return switch (result) {
+            case MemoryOperationResult.Stored s ->
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "stored");
+            case MemoryOperationResult.Superseded s ->
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "superseded");
+            case MemoryOperationResult.NoChange nc ->
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "no_change");
+            case MemoryOperationResult.ConservativeSkip cs ->
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "no_change");
+            case MemoryOperationResult.QuotaExceeded qe ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Memory storage limit reached");
+            case MemoryOperationResult.UserCorrectionProtected ucp ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Cannot override user-corrected fact");
+            case MemoryOperationResult.PolicyDenied pd ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Operation denied: " + pd.reason());
+            case MemoryOperationResult.InvalidInput ii ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Invalid input: " + ii.reason());
+            case MemoryOperationResult.GroundingFailed gf ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Grounding failed: " + gf.reason());
+            default ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Unexpected result");
+        };
     }
 }

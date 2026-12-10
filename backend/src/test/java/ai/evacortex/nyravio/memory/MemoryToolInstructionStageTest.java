@@ -16,11 +16,10 @@ package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -30,7 +29,6 @@ import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -40,19 +38,21 @@ class MemoryToolInstructionStageTest {
     private static final String INSTRUCTION = "Memory tool instruction text";
 
     private MemoryModuleConfigResolver configResolver;
-    private ThreadRepository threadRepository;
+    private MemoryOperationPolicy operationPolicy;
     private MemoryToolInstructionStage stage;
     private ProviderRoute route;
 
     @BeforeEach
     void setUp() {
         configResolver = mock(MemoryModuleConfigResolver.class);
-        threadRepository = mock(ThreadRepository.class);
-        stage = new MemoryToolInstructionStage(configResolver, threadRepository);
+        operationPolicy = mock(MemoryOperationPolicy.class);
+        stage = new MemoryToolInstructionStage(operationPolicy, configResolver);
         route = new ProviderRoute(
                 mock(ProviderConnection.class), TENANT, "corr-1");
 
         when(configResolver.resolve()).thenReturn(enabledConfig());
+        when(operationPolicy.checkAutoExtraction(anyString(), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
     }
 
     @Test
@@ -105,6 +105,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void stripsMemoryToolsWhenModuleDisabled() {
         when(configResolver.resolve()).thenReturn(disabledConfig());
+        when(operationPolicy.checkAutoExtraction(anyString(), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "memory_module_disabled"));
 
         ChatCompletionRequest request = requestWithMemoryTools();
 
@@ -121,6 +123,8 @@ class MemoryToolInstructionStageTest {
         when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
                 true, true, false, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", ""));
+        when(operationPolicy.checkAutoExtraction(anyString(), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "tool_exposure_disabled"));
 
         ChatCompletionRequest request = requestWithMemoryTools();
 
@@ -133,10 +137,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void stripsMemoryToolsWhenPerConversationDisabled() {
         String chatId = "thread-123";
-        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
-        thread.setMemoryExtractionEnabled(false);
-
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
+        when(operationPolicy.checkAutoExtraction(TENANT, chatId))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "conversation_extraction_disabled"));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -149,10 +151,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void injectsInstructionWhenPerConversationEnabled() {
         String chatId = "thread-456";
-        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
-        thread.setMemoryExtractionEnabled(true);
-
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
+        when(operationPolicy.checkAutoExtraction(TENANT, chatId))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -167,8 +167,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void stripsMemoryToolsOnThreadLookupFailure() {
         String chatId = "thread-err";
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
-                .thenThrow(new RuntimeException("DB error"));
+        when(operationPolicy.checkAutoExtraction(TENANT, chatId))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "conversation_toggle_unreadable"));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -192,6 +192,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatchStripsWhenModuleDisabled() {
         when(configResolver.resolve()).thenReturn(disabledConfig());
+        when(operationPolicy.checkAutoExtraction(anyString(), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "memory_module_disabled"));
 
         ChatCompletionRequest request = requestWithMemoryTools();
 
@@ -214,10 +216,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatchStripsWhenConversationPolicyDisabled() {
         String chatId = "thread-policy-change";
-        ChatThread thread = new ChatThread(TENANT, "user-1", "title", null, null, null);
-        thread.setMemoryExtractionEnabled(false);
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
-                .thenReturn(Optional.of(thread));
+        when(operationPolicy.checkAutoExtraction(TENANT, chatId))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "conversation_extraction_disabled"));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 
@@ -231,8 +231,8 @@ class MemoryToolInstructionStageTest {
     @Test
     void beforeModelDispatchFailsClosedOnThreadLookupError() {
         String chatId = "thread-fail";
-        when(threadRepository.findByIdAndTenantId(chatId, TENANT))
-                .thenThrow(new RuntimeException("DB timeout"));
+        when(operationPolicy.checkAutoExtraction(TENANT, chatId))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "conversation_toggle_unreadable"));
 
         ChatCompletionRequest request = requestWithMemoryToolsAndChatId(chatId);
 

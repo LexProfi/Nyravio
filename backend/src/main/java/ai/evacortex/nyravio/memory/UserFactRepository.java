@@ -92,4 +92,39 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW() "
             + "WHERE project_id = :projectId AND forgotten = false", nativeQuery = true)
     int forgetByProjectId(@Param("projectId") String projectId);
+
+    /**
+     * Content-based dedup: finds active facts with identical content
+     * (case-insensitive) in the same scope.
+     */
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND LOWER(f.content) = LOWER(:content) "
+            + "AND ((:projectId IS NULL AND f.projectId IS NULL) "
+            + "OR f.projectId = :projectId)")
+    List<UserFact> findActiveByContentAndScope(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("content") String content,
+            @Param("projectId") String projectId);
+
+    /**
+     * Listing with project access filtering: returns facts that are
+     * either global (no project) or belong to one of the accessible projects.
+     */
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false "
+            + "AND (f.projectId IS NULL OR f.projectId IN :accessibleProjectIds)")
+    Page<UserFact> findAccessibleFacts(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("accessibleProjectIds") List<String> accessibleProjectIds,
+            Pageable pageable);
+
+    /** Distinct project IDs referenced by a user's active facts. */
+    @Query("SELECT DISTINCT f.projectId FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.projectId IS NOT NULL AND f.forgotten = false")
+    List<String> findDistinctProjectIds(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
 }

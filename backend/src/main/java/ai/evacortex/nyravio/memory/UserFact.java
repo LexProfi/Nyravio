@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.memory;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.PreUpdate;
@@ -77,6 +79,36 @@ public class UserFact {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    // --- Provenance and versioning fields (V77) ---
+
+    @Column(nullable = false)
+    private int version;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "origin_author", nullable = false, length = 16)
+    private OriginAuthor originAuthor;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "extraction_method", nullable = false, length = 32)
+    private ExtractionMethod extractionMethod;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "last_modified_by", nullable = false, length = 16)
+    private ActorType lastModifiedBy;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "forgotten_by", length = 16)
+    private ActorType forgottenBy;
+
+    @Column(name = "source_conversation_id", length = 255)
+    private String sourceConversationId;
+
+    @Column(name = "source_message_id", length = 255)
+    private String sourceMessageId;
+
+    @Column(name = "source_message_revision")
+    private Integer sourceMessageRevision;
+
     protected UserFact() {}
 
     public UserFact(String tenantId, String userId, String content,
@@ -93,6 +125,10 @@ public class UserFact {
         this.forgotten = false;
         this.source = "ai";
         this.accessCount = 0;
+        this.version = 1;
+        this.originAuthor = OriginAuthor.UNKNOWN;
+        this.extractionMethod = ExtractionMethod.UNKNOWN;
+        this.lastModifiedBy = ActorType.USER;
         Instant now = Instant.now();
         this.createdAt = now;
         this.updatedAt = now;
@@ -113,101 +149,90 @@ public class UserFact {
         updatedAt = Instant.now();
     }
 
-    public String getId() {
-        return id;
+    // --- Provenance-aware factory ---
+
+    /** Creates a fact with full provenance. */
+    public static UserFact withProvenance(String tenantId, String userId,
+                                           String content, String category,
+                                           String conversationId, String projectId,
+                                           Double confidence,
+                                           OriginAuthor originAuthor,
+                                           ExtractionMethod extractionMethod,
+                                           ActorType lastModifiedBy,
+                                           String sourceConversationId,
+                                           String sourceMessageId,
+                                           Integer sourceMessageRevision) {
+        UserFact fact = new UserFact(tenantId, userId, content, category,
+                conversationId, projectId, confidence);
+        fact.originAuthor = originAuthor;
+        fact.extractionMethod = extractionMethod;
+        fact.lastModifiedBy = lastModifiedBy;
+        fact.sourceConversationId = sourceConversationId;
+        fact.sourceMessageId = sourceMessageId;
+        fact.sourceMessageRevision = sourceMessageRevision;
+        // Derive source from provenance for backward compatibility
+        fact.source = deriveSource(extractionMethod, lastModifiedBy);
+        return fact;
     }
 
-    public String getTenantId() {
-        return tenantId;
+    private static String deriveSource(ExtractionMethod method, ActorType modifier) {
+        return switch (method) {
+            case TOOL_EXTRACTION -> "ai";
+            case USER_DIRECT -> "manual";
+            case IMPORT -> "import";
+            case CORRECTION -> "ai";
+            case UNKNOWN -> "ai";
+        };
     }
 
-    public String getUserId() {
-        return userId;
+    public void incrementVersion() {
+        this.version++;
     }
 
-    public String getContent() {
-        return content;
-    }
+    // --- Getters ---
 
-    public void setContent(String content) {
-        this.content = content;
-    }
+    public String getId() { return id; }
+    public String getTenantId() { return tenantId; }
+    public String getUserId() { return userId; }
+    public String getContent() { return content; }
+    public String getCategory() { return category; }
+    public String getConversationId() { return conversationId; }
+    public String getProjectId() { return projectId; }
+    public Double getConfidence() { return confidence; }
+    public boolean isForgotten() { return forgotten; }
+    public Instant getForgottenAt() { return forgottenAt; }
+    public Instant getCreatedAt() { return createdAt; }
+    public Instant getUpdatedAt() { return updatedAt; }
+    public String getSource() { return source; }
+    public Instant getLastAccessedAt() { return lastAccessedAt; }
+    public int getAccessCount() { return accessCount; }
+    public String getMetadata() { return metadata; }
+    public int getVersion() { return version; }
+    public OriginAuthor getOriginAuthor() { return originAuthor; }
+    public ExtractionMethod getExtractionMethod() { return extractionMethod; }
+    public ActorType getLastModifiedBy() { return lastModifiedBy; }
+    public ActorType getForgottenBy() { return forgottenBy; }
+    public String getSourceConversationId() { return sourceConversationId; }
+    public String getSourceMessageId() { return sourceMessageId; }
+    public Integer getSourceMessageRevision() { return sourceMessageRevision; }
 
-    public String getCategory() {
-        return category;
-    }
+    // --- Setters ---
 
-    public void setCategory(String category) {
-        this.category = category;
-    }
+    public void setContent(String content) { this.content = content; }
+    public void setCategory(String category) { this.category = category; }
 
-    public String getConversationId() {
-        return conversationId;
-    }
+    public void setForgotten(boolean forgotten) { this.forgotten = forgotten; }
+    public void setForgottenAt(Instant forgottenAt) { this.forgottenAt = forgottenAt; }
+    public void setForgottenBy(ActorType forgottenBy) { this.forgottenBy = forgottenBy; }
 
-    public String getProjectId() {
-        return projectId;
-    }
+    public void setSource(String source) { this.source = source != null ? source : "ai"; }
 
-    public Double getConfidence() {
-        return confidence;
-    }
+    public void setLastAccessedAt(Instant lastAccessedAt) { this.lastAccessedAt = lastAccessedAt; }
+    public void setAccessCount(int accessCount) { this.accessCount = accessCount; }
+    public void setMetadata(String metadata) { this.metadata = metadata; }
 
-    public boolean isForgotten() {
-        return forgotten;
-    }
-
-    public void setForgotten(boolean forgotten) {
-        this.forgotten = forgotten;
-    }
-
-    public Instant getForgottenAt() {
-        return forgottenAt;
-    }
-
-    public void setForgottenAt(Instant forgottenAt) {
-        this.forgottenAt = forgottenAt;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public String getSource() {
-        return source;
-    }
-
-    public void setSource(String source) {
-        this.source = source != null ? source : "ai";
-    }
-
-    public Instant getLastAccessedAt() {
-        return lastAccessedAt;
-    }
-
-    public void setLastAccessedAt(Instant lastAccessedAt) {
-        this.lastAccessedAt = lastAccessedAt;
-    }
-
-    public int getAccessCount() {
-        return accessCount;
-    }
-
-    public void setAccessCount(int accessCount) {
-        this.accessCount = accessCount;
-    }
-
-    public String getMetadata() {
-        return metadata;
-    }
-
-    public void setMetadata(String metadata) {
-        this.metadata = metadata;
-    }
+    public void setLastModifiedBy(ActorType lastModifiedBy) { this.lastModifiedBy = lastModifiedBy; }
+    public void setProjectId(String projectId) { this.projectId = projectId; }
 
     @Override
     public boolean equals(Object o) {

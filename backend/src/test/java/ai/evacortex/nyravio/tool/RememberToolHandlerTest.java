@@ -16,8 +16,7 @@ package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -26,7 +25,12 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.MemoryGroundingService;
+import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
+import ai.evacortex.nyravio.memory.MemoryOperationResult;
+import ai.evacortex.nyravio.memory.OriginAuthor;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
+import ai.evacortex.nyravio.memory.StoreFactCommand;
 import ai.evacortex.nyravio.memory.UserFact;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -35,17 +39,20 @@ import tools.jackson.databind.ObjectMapper;
 class RememberToolHandlerTest {
 
     private PersonalMemoryService memoryService;
+    private MemoryOperationPolicy operationPolicy;
+    private MemoryGroundingService groundingService;
     private RememberToolHandler handler;
 
     private final ToolDispatchContext context =
-            new ToolDispatchContext(
-                    "tenant", "user", "proj", "corr", "conv");
+            new ToolDispatchContext("t1", "u1", "proj", "corr-1", "conv-1");
 
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
+        operationPolicy = mock(MemoryOperationPolicy.class);
+        groundingService = mock(MemoryGroundingService.class);
         handler = new RememberToolHandler(
-                memoryService, new ObjectMapper());
+                memoryService, operationPolicy, groundingService, new ObjectMapper());
     }
 
     @Test
@@ -75,13 +82,15 @@ class RememberToolHandlerTest {
 
     @Test
     void executeStoresFactSuccessfully() {
-        UserFact stored = new UserFact(
-                "tenant", "user", "Prefers Rust", "preference",
-                "conv", "proj", null);
-        when(memoryService.storeFact(
-                eq("tenant"), eq("user"), eq("Prefers Rust"),
-                eq("preference"), eq("conv"), eq("proj"), isNull()))
-                .thenReturn(stored);
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new MemoryGroundingService.GroundingResult(
+                        true, null, "msg-1", OriginAuthor.USER, 0));
+
+        UserFact stored = mock(UserFact.class);
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
                 0, "c1", "remember",
@@ -90,18 +99,20 @@ class RememberToolHandlerTest {
         ToolCallResult result = handler.execute(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        assertThat(((ToolCallResult.Success) result).content()).isEqualTo("ok");
+        assertThat(((ToolCallResult.Success) result).content()).isEqualTo("stored");
     }
 
     @Test
     void executeWithoutCategoryPassesNull() {
-        UserFact stored = new UserFact(
-                "tenant", "user", "Likes dogs", "uncategorized",
-                "conv", "proj", null);
-        when(memoryService.storeFact(
-                eq("tenant"), eq("user"), eq("Likes dogs"),
-                isNull(), eq("conv"), eq("proj"), isNull()))
-                .thenReturn(stored);
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new MemoryGroundingService.GroundingResult(
+                        true, null, "msg-1", OriginAuthor.USER, 0));
+
+        UserFact stored = mock(UserFact.class);
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.Stored(stored));
 
         var call = new AccumulatedToolCall(
                 0, "c2", "remember",
@@ -114,6 +125,9 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenFactMissing() {
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+
         var call = new AccumulatedToolCall(
                 0, "c3", "remember", "{}");
 
@@ -122,12 +136,14 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("fact");
-        verify(memoryService, never()).storeFact(
-                any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFact(any(StoreFactCommand.class));
     }
 
     @Test
     void executeReturnsFailureWhenFactBlank() {
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+
         var call = new AccumulatedToolCall(
                 0, "c4", "remember",
                 "{\"fact\":\"  \"}");
@@ -139,9 +155,13 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenAtCapacity() {
-        when(memoryService.storeFact(
-                any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(null);
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new MemoryGroundingService.GroundingResult(
+                        true, null, "msg-1", OriginAuthor.USER, 0));
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
                 0, "c5", "remember",
@@ -156,6 +176,9 @@ class RememberToolHandlerTest {
 
     @Test
     void executeReturnsFailureWhenFactIsJsonNull() {
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+
         var call = new AccumulatedToolCall(
                 0, "c7", "remember",
                 "{\"fact\":null}");
@@ -165,12 +188,14 @@ class RememberToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("fact");
-        verify(memoryService, never()).storeFact(
-                any(), any(), any(), any(), any(), any(), any());
+        verify(memoryService, never()).storeFact(any(StoreFactCommand.class));
     }
 
     @Test
     void executeReturnsFailureOnMalformedJson() {
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+
         var call = new AccumulatedToolCall(
                 0, "c6", "remember", "not-json");
 
@@ -181,9 +206,13 @@ class RememberToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(memoryService.storeFact(
-                any(), any(), any(), any(), any(), any(), any()))
-                .thenReturn(null);
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new MemoryGroundingService.GroundingResult(
+                        true, null, "msg-1", OriginAuthor.USER, 0));
+        when(memoryService.storeFact(any(StoreFactCommand.class)))
+                .thenReturn(new MemoryOperationResult.QuotaExceeded(500, 500));
 
         var call = new AccumulatedToolCall(
                 0, "call_42", "remember",

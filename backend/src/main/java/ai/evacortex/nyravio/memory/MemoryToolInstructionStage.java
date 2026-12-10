@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.memory;
 
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -38,13 +37,13 @@ public class MemoryToolInstructionStage implements PipelineStage {
     static final int PRIORITY = 11;
     static final Set<String> MEMORY_TOOL_NAMES = Set.of("remember", "forget");
 
+    private final MemoryOperationPolicy operationPolicy;
     private final MemoryModuleConfigResolver configResolver;
-    private final ThreadRepository threadRepository;
 
-    public MemoryToolInstructionStage(MemoryModuleConfigResolver configResolver,
-                                      ThreadRepository threadRepository) {
+    public MemoryToolInstructionStage(MemoryOperationPolicy operationPolicy,
+                                      MemoryModuleConfigResolver configResolver) {
+        this.operationPolicy = operationPolicy;
         this.configResolver = configResolver;
-        this.threadRepository = threadRepository;
     }
 
     @Override
@@ -63,11 +62,10 @@ public class MemoryToolInstructionStage implements PipelineStage {
         if (!hasMemoryTools(request.tools())) {
             return request;
         }
-        MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled() || !config.toolExposureEnabled()) {
-            return stripMemoryTools(request);
-        }
-        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
+        String conversationId = extractChatId(request);
+        MemoryOperationPolicy.PolicyDecision decision =
+                operationPolicy.checkAutoExtraction(route.tenantId(), conversationId);
+        if (!decision.allowed()) {
             return stripMemoryTools(request);
         }
         return request;
@@ -80,16 +78,14 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
+        String conversationId = extractChatId(request);
+        MemoryOperationPolicy.PolicyDecision decision =
+                operationPolicy.checkAutoExtraction(route.tenantId(), conversationId);
+        if (!decision.allowed()) {
+            return stripMemoryTools(request);
+        }
+
         MemoryModuleConfig config = configResolver.resolve();
-
-        if (!config.enabled() || !config.toolExposureEnabled()) {
-            return stripMemoryTools(request);
-        }
-
-        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
-            return stripMemoryTools(request);
-        }
-
         List<MessageEntry> messages = MessageInsertion.insertAfterLastSystem(
                 request.messages(),
                 new MessageEntry(LlmRole.DEVELOPER,
@@ -98,24 +94,11 @@ public class MemoryToolInstructionStage implements PipelineStage {
         return rebuild(request, messages, request.tools());
     }
 
-    private boolean isMemoryExtractionDisabledForThread(ChatCompletionRequest request,
-                                                         String tenantId) {
+    private String extractChatId(ChatCompletionRequest request) {
         if (request.auxiliaryFields() == null) {
-            return false;
+            return null;
         }
-        String chatId = request.auxiliaryFields().get("chat_id");
-        if (chatId == null || chatId.isBlank()) {
-            return false;
-        }
-        try {
-            return threadRepository.findByIdAndTenantId(chatId, tenantId)
-                    .map(thread -> !thread.isMemoryExtractionEnabled())
-                    .orElse(false);
-        } catch (Exception e) {
-            log.warn("Failed to check memory extraction for thread={}: [{}]",
-                    chatId, e.getClass().getSimpleName());
-            return true;
-        }
+        return request.auxiliaryFields().get("chat_id");
     }
 
     private ChatCompletionRequest stripMemoryTools(ChatCompletionRequest request) {
