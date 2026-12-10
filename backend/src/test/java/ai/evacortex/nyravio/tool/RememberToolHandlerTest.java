@@ -44,7 +44,8 @@ class RememberToolHandlerTest {
     private RememberToolHandler handler;
 
     private final ToolDispatchContext context =
-            new ToolDispatchContext("t1", "u1", "proj", "corr-1", "conv-1");
+            new ToolDispatchContext("t1", "u1", "proj", "corr-1", "conv-1")
+                    .withPreparedUserMessageId("prepared-msg-1");
 
     @BeforeEach
     void setUp() {
@@ -84,7 +85,7 @@ class RememberToolHandlerTest {
     void executeStoresFactSuccessfully() {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
-        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+        when(groundingService.verifySource(anyString(), anyString(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(new MemoryGroundingService.GroundingResult(
                         true, null, "msg-1", OriginAuthor.USER, 0));
 
@@ -106,7 +107,7 @@ class RememberToolHandlerTest {
     void executeWithoutCategoryPassesNull() {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
-        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+        when(groundingService.verifySource(anyString(), anyString(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(new MemoryGroundingService.GroundingResult(
                         true, null, "msg-1", OriginAuthor.USER, 0));
 
@@ -157,7 +158,7 @@ class RememberToolHandlerTest {
     void executeReturnsFailureWhenAtCapacity() {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
-        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+        when(groundingService.verifySource(anyString(), anyString(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(new MemoryGroundingService.GroundingResult(
                         true, null, "msg-1", OriginAuthor.USER, 0));
         when(memoryService.storeFact(any(StoreFactCommand.class)))
@@ -208,7 +209,7 @@ class RememberToolHandlerTest {
     void executePreservesCallId() {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
-        when(groundingService.verifyConversationSource(anyString(), anyString(), anyString(), anyString()))
+        when(groundingService.verifySource(anyString(), anyString(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(new MemoryGroundingService.GroundingResult(
                         true, null, "msg-1", OriginAuthor.USER, 0));
         when(memoryService.storeFact(any(StoreFactCommand.class)))

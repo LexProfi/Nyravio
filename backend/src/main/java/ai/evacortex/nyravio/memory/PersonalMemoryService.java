@@ -100,7 +100,7 @@ public class PersonalMemoryService {
         advisoryLockService.acquireLock("memory_mutation", command.tenantId(), command.userId());
 
         MemoryModuleConfig config = configResolver.resolve();
-        int maxFacts = config.maxFactsPerUser() > 0 ? config.maxFactsPerUser() : MAX_FACTS_PER_USER;
+        int maxFacts = config.maxFactsPerUser();
 
         // Handle relation-based operations
         if (command instanceof StoreFactCommand.ToolRemember tool && tool.relation() != null) {
@@ -362,7 +362,8 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public List<UserFact> retrieveForContext(String tenantId, String userId,
                                              String projectId, String query, int topK) {
-        List<UserFact> activeFacts = loadVisibleFacts(tenantId, userId, projectId);
+        List<UserFact> activeFacts = filterAccessible(
+                loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
 
         if (activeFacts.isEmpty()) {
             return List.of();
@@ -470,8 +471,7 @@ public class PersonalMemoryService {
         advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
 
         MemoryModuleConfig config = configResolver.resolve();
-        int maxFacts = config.maxFactsPerUser() > 0
-                ? config.maxFactsPerUser() : MAX_FACTS_PER_USER;
+        int maxFacts = config.maxFactsPerUser();
         long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
                 tenantId, userId);
 
@@ -539,24 +539,29 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryStatsResponse getStats(String tenantId, String userId) {
-        long totalFacts = repository.countByTenantIdAndUserIdAndForgottenFalse(
-                tenantId, userId);
-        List<Object[]> rawCounts = repository.countByCategory(tenantId, userId);
-        Map<String, Long> categoryCounts = new LinkedHashMap<>();
-        for (Object[] row : rawCounts) {
-            categoryCounts.put((String) row[0], (Long) row[1]);
-        }
+        // Project access filtering applied to all stat counts
+        Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
+                .and(UserFactSpecifications.accessibleProjects(
+                        resolveAccessibleProjectIds(tenantId, userId)));
+
+        List<UserFact> accessibleFacts = repository.findAll(spec);
+        long totalFacts = accessibleFacts.size();
+
+        Map<String, Long> categoryCounts = accessibleFacts.stream()
+                .collect(Collectors.groupingBy(
+                        UserFact::getCategory, LinkedHashMap::new, Collectors.counting()));
 
         MemoryModuleConfig config = configResolver.resolve();
-        int maxFacts = config.maxFactsPerUser() > 0
-                ? config.maxFactsPerUser() : MAX_FACTS_PER_USER;
+        int maxFacts = config.maxFactsPerUser();
 
         Instant sevenDaysAgo = Instant.now().minus(7, ChronoUnit.DAYS);
-        long recentlyAdded = repository
-                .countByTenantIdAndUserIdAndForgottenFalseAndCreatedAtAfter(
-                        tenantId, userId, sevenDaysAgo);
-        long recentlyAccessed = repository.countRecentlyAccessed(
-                tenantId, userId, sevenDaysAgo);
+        long recentlyAdded = accessibleFacts.stream()
+                .filter(f -> f.getCreatedAt().isAfter(sevenDaysAgo))
+                .count();
+        long recentlyAccessed = accessibleFacts.stream()
+                .filter(f -> f.getLastAccessedAt() != null
+                        && f.getLastAccessedAt().isAfter(sevenDaysAgo))
+                .count();
 
         return new MemoryStatsResponse(
                 totalFacts, maxFacts, categoryCounts,
@@ -619,14 +624,32 @@ public class PersonalMemoryService {
     public Page<FactCorrection> listCorrections(String tenantId, String userId,
                                                  Pageable pageable) {
         pageable = capPageSize(pageable);
-        return correctionRepository
+
+        // Filter corrections to only those referencing accessible facts
+        Set<String> accessibleFactIds = resolveAccessibleFactIds(tenantId, userId);
+
+        Page<FactCorrection> page = correctionRepository
                 .findAllByTenantIdAndUserIdOrderByCorrectedAtDesc(
                         tenantId, userId, pageable);
+        List<FactCorrection> filtered = page.getContent().stream()
+                .filter(c -> accessibleFactIds.contains(c.getOriginalFactId()))
+                .toList();
+        return new org.springframework.data.domain.PageImpl<>(
+                filtered, pageable, page.getTotalElements());
     }
 
     @Transactional(readOnly = true)
     public List<FactCorrection> listCorrectionsForFact(String tenantId, String userId,
                                                         String factId) {
+        // Verify the target fact is accessible before returning corrections
+        Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                factId, tenantId, userId);
+        if (fact.isPresent() && fact.get().getProjectId() != null
+                && !projectAccessPolicy.canAccess(tenantId, userId,
+                        fact.get().getProjectId())) {
+            return List.of();
+        }
+
         return correctionRepository
                 .findAllByOriginalFactIdAndTenantIdAndUserId(
                         factId, tenantId, userId, PageRequest.of(0, 200));
@@ -823,6 +846,15 @@ public class PersonalMemoryService {
             merged.add(projectFacts.get(pi++));
         }
         return merged;
+    }
+
+    private Set<String> resolveAccessibleFactIds(String tenantId, String userId) {
+        Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
+                .and(UserFactSpecifications.accessibleProjects(
+                        resolveAccessibleProjectIds(tenantId, userId)));
+        return repository.findAll(spec).stream()
+                .map(UserFact::getId)
+                .collect(Collectors.toCollection(HashSet::new));
     }
 
     private List<String> resolveAccessibleProjectIds(String tenantId, String userId) {

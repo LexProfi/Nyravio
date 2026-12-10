@@ -840,9 +840,11 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                         && context.executionControl() != null
                         && !context.executionControl().reserveResultBytes(
                                 estimateResultBytes(success))) {
+                    // Budget overflow: strip content to enforce the byte limit.
+                    // Side-effect tools set content via SIDE_EFFECT wrapping
+                    // in dispatchBuiltIn, which is budget-exempt by design.
                     return new ToolCallResult.SideEffectAck(
-                            call.toolCallId(), call.name(),
-                            success.content());
+                            call.toolCallId(), call.name());
                 }
                 return result;
             }

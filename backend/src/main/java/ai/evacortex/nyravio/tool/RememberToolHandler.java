@@ -145,27 +145,37 @@ public class RememberToolHandler implements BuiltInToolHandler {
                 }
             }
 
-            // Grounding: verify source message provenance — prefer
-            // authoritative message ID from dispatch context over
-            // conversation-based search when available.
-            MemoryGroundingService.GroundingResult grounding;
+            // Grounding: verify source message provenance from the
+            // authoritative prepared message ID. No fallback to
+            // conversation search — automatic extraction requires a
+            // verifiable message reference from managed request preparation.
             String preparedMessageId = context.preparedUserMessageId();
-            if (preparedMessageId != null && !preparedMessageId.isBlank()) {
-                grounding = groundingService.verifySource(
-                        preparedMessageId, context.tenantId(),
-                        context.userId(), context.conversationId(),
-                        originHint, null);
-            } else {
-                grounding = groundingService.verifyConversationSource(
-                        context.tenantId(), context.userId(),
-                        context.conversationId(), originHint);
+            if (preparedMessageId == null || preparedMessageId.isBlank()) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Grounding failed: no authoritative message reference"));
             }
+
+            MemoryGroundingService.GroundingResult grounding =
+                    groundingService.verifySource(
+                            preparedMessageId, context.tenantId(),
+                            context.userId(), context.conversationId(),
+                            originHint, null);
 
             if (!grounding.valid()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
                                 "Grounding verification failed: " + grounding.reason()));
+            }
+            // SKIPPED is not valid for automatic extraction — the source
+            // must be positively verified with a resolved message ID.
+            if (grounding.sourceMessageId() == null) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(
+                                call.toolCallId(), call.name(),
+                                "Grounding failed: source message not resolved"));
             }
 
             // Resolve origin author from grounding or hint
@@ -180,8 +190,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     context.conversationId(), context.projectId(),
                     null, origin,
                     grounding.sourceMessageId(),
-                    grounding.sourceMessageRevision() > 0
-                            ? grounding.sourceMessageRevision() : null,
+                    grounding.sourceMessageRevision(),
                     relation, relationTarget);
 
             MemoryOperationResult result = memoryService.storeFact(command);

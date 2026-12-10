@@ -344,6 +344,9 @@ public class ToolLoopOrchestrator {
         }
     }
 
+    private static final java.util.Set<String> MEMORY_TOOL_NAMES =
+            java.util.Set.of("remember", "forget");
+
     private Mono<List<ToolCallResult>> dispatchInitialCalls(
             List<AccumulatedToolCall> calls,
             ToolDispatchContext context,
@@ -351,9 +354,13 @@ public class ToolLoopOrchestrator {
             Instant deadline,
             AsyncContextSnapshot snapshot) {
 
-        // Limit the actual number of concurrent dispatches, not only a
-        // semaphore guarding their arrival. flatMapSequential preserves the
-        // provider's original tool-call order for continuation.
+        // Memory tools must execute strictly in declaration order to
+        // maintain causal consistency (e.g., supersession after remember).
+        // When memory tools are present, reduce concurrency to 1.
+        boolean hasMemoryTools = calls.stream()
+                .anyMatch(c -> MEMORY_TOOL_NAMES.contains(c.name()));
+        int concurrency = hasMemoryTools ? 1 : properties.maxConcurrentCalls();
+
         return Flux.fromIterable(calls)
                 .flatMapSequential(call -> Mono.defer(() -> {
                     if (!Instant.now().isBefore(deadline)
@@ -365,7 +372,7 @@ public class ToolLoopOrchestrator {
                             dispatchWithTimeout(call, context, perCallTimeout)))
                             .flatMap(Mono::fromFuture)
                             .subscribeOn(Schedulers.boundedElastic());
-                }), properties.maxConcurrentCalls(), 1)
+                }), concurrency, 1)
                 .collectList();
     }
 
@@ -547,7 +554,8 @@ public class ToolLoopOrchestrator {
                 case ToolCallResult.Denied d ->
                         "Denied: " + d.reason();
                 case ToolCallResult.SideEffectAck a ->
-                        "Action dispatched";
+                        a.content() != null ? a.content()
+                                : "Action dispatched";
                 case ToolCallResult.ApprovalPending ap ->
                         "Tool approval pending";
             };

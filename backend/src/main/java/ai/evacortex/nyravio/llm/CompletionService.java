@@ -462,6 +462,9 @@ public class CompletionService {
         }
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
+        String preparedMessageId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("nyravio.prepared_user_message_id")
+                : null;
         return new ToolDispatchContext(
                 route.tenantId(),
                 userId,
@@ -477,7 +480,8 @@ public class CompletionService {
                 request.auxiliaryFields() != null
                         && request.auxiliaryFields().containsKey("nyravio.request_id")
                         ? request.auxiliaryFields().get("nyravio.request_id")
-                        : route.correlationId());
+                        : route.correlationId(),
+                preparedMessageId);
     }
 
     /** Headers that custom provider configuration must never override. */
