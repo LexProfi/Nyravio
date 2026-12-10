@@ -16,13 +16,17 @@ package ai.evacortex.nyravio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.ExternalToolDispatchPort;
 import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.RichToolContent;
+import ai.evacortex.nyravio.llm.RichToolOutput;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import ai.evacortex.nyravio.llm.ToolDispatcher;
@@ -222,7 +226,14 @@ class ContextLifetimePostgresTest {
         doReturn(new ExternalToolDispatchPort.PendingApproval(
                 approvalId, approvalFuture))
                 .when(toolPort).requestApproval(any());
-        doReturn(Optional.empty())
+        ExternalToolDispatchPort.ToolClient mockClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        doReturn(CompletableFuture.completedFuture(
+                new RichToolOutput(
+                        List.of(new RichToolContent("text", "result")),
+                        false)))
+                .when(mockClient).callTool(anyString(), any());
+        doReturn(Optional.of(mockClient))
                 .when(toolPort)
                 .resolveSharedClient(tenantId, "alice",
                         "shared::testserver");
@@ -323,9 +334,9 @@ class ContextLifetimePostgresTest {
                             + "AND tool_call_id = ?",
                     String.class, executionId, "tool-call-0");
             assertThat(sharedToolState)
-                    .as("Shared tool (approval→client unavailable) "
-                            + "must end in FAILED")
-                    .isEqualTo("FAILED");
+                    .as("Shared tool (approval→execution→success) "
+                            + "must end in SUCCEEDED")
+                    .isEqualTo("SUCCEEDED");
 
             String builtInToolState = tenantAJdbc.queryForObject(
                     "SELECT state FROM tool_execution_ledger "
