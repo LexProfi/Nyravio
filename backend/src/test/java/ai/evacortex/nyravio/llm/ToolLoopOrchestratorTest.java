@@ -21,6 +21,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 
 import java.time.Duration;
@@ -30,6 +31,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 
@@ -40,6 +43,16 @@ class ToolLoopOrchestratorTest {
 
     private static final Duration EXTENDED_BLOCK_TIMEOUT =
             Duration.ofSeconds(10);
+
+    @BeforeEach
+    void setTenantContext() {
+        TenantContext.set("test-tenant");
+    }
+
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clear();
+    }
 
     @Test
     void serializeToolCallsForHistory_singleCall() {
