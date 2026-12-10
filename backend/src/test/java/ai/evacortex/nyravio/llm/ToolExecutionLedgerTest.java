@@ -4,6 +4,7 @@ package ai.evacortex.nyravio.llm;
 import static org.assertj.core.api.Assertions.*;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import java.time.Duration;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -270,6 +271,45 @@ class ToolExecutionLedgerTest {
     }
 
     @Test
+    void productionDispatchPreservesTenantContextAcrossReactorScheduler() {
+        String executionId = UUID.randomUUID().toString();
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                executionId, "chat", null,
+                Set.of("search_knowledge"), null, executionId);
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "reactor-dispatch-" + UUID.randomUUID(),
+                "search_knowledge", "{\"query\":\"reactor\"}");
+
+        TenantContext.set("test-tenant");
+        try {
+            AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+
+            // Invoke production dispatch path through Reactor scheduler,
+            // mirroring ToolLoopOrchestrator.dispatchInitialCalls()
+            ToolCallResult result = Mono
+                    .fromCallable(snapshot.wrap(
+                            () -> dispatcher.dispatch(call, context)))
+                    .flatMap(cf -> Mono.fromFuture(cf))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .block(Duration.ofSeconds(10));
+
+            assertThat(result).isNotNull();
+            assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+
+            // Verify ledger persisted correctly despite thread hop
+            String state = jdbc.queryForObject(
+                    "SELECT state FROM tool_execution_ledger "
+                            + "WHERE execution_id = ? AND tenant_id = ?",
+                    String.class, executionId, "test-tenant");
+            assertThat(state).as("Failure result must correspond to FAILED ledger state")
+                    .isEqualTo("FAILED");
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
     void dispatcherLifecycleReflectsInRealLedger() {
         String executionId = UUID.randomUUID().toString();
         ToolDispatchContext context = new ToolDispatchContext(
@@ -294,6 +334,7 @@ class ToolExecutionLedgerTest {
                 "SELECT state FROM tool_execution_ledger "
                         + "WHERE execution_id = ? AND tenant_id = ?",
                 String.class, executionId, "test-tenant");
-        assertThat(state).isIn("FAILED", "SUCCEEDED");
+        assertThat(state).as("Failure result must correspond to FAILED ledger state")
+                .isEqualTo("FAILED");
     }
 }

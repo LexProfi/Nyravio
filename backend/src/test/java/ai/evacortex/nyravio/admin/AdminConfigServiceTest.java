@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.admin;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,6 +77,9 @@ class AdminConfigServiceTest {
 
     @Autowired
     private AdminConfigEncryption encryption;
+
+    @Autowired
+    private MemoryModuleConfigResolver memoryConfigResolver;
 
     @BeforeEach
     void setUp() {
@@ -1240,6 +1245,24 @@ class AdminConfigServiceTest {
         assertThat(configService.read("rollback.guard")).isPresent();
         assertThat(configService.read("rollback.guard").get()
                 .get("existing").asBoolean()).isTrue();
+    }
+
+    @Test
+    void memoryConfigResolverFailsClosedWhenTransactionalReadFails() {
+        // Clear tenant context so AdminConfigService.readSafe() fails
+        // during the @Transactional(readOnly=true) Spring proxy call:
+        // TenantContext.require() throws → caught → Unavailable → FAIL_CLOSED
+        TenantContext.clear();
+        try {
+            MemoryModuleConfig config = memoryConfigResolver.resolve();
+
+            assertThat(config.enabled()).isFalse();
+            assertThat(config.autoInjectionEnabled()).isFalse();
+            assertThat(config.toolExposureEnabled()).isFalse();
+            assertThat(config.maxFactsPerUser()).isEqualTo(0);
+        } finally {
+            TenantContext.set("test-tenant");
+        }
     }
 
     private ObjectNode keepSentinel() {
