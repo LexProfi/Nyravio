@@ -136,9 +136,9 @@ public class ToolExecutionLedger {
                 State.STARTED);
     }
 
-    public void markUnknown(ToolDispatchContext context, AccumulatedToolCall call,
-                            Reservation reservation) {
-        transition(context, call, reservation.id(), State.UNKNOWN, "UNDETERMINED",
+    public boolean markUnknown(ToolDispatchContext context, AccumulatedToolCall call,
+                               Reservation reservation) {
+        return transition(context, call, reservation.id(), State.UNKNOWN, "UNDETERMINED",
                 State.STARTED);
     }
 

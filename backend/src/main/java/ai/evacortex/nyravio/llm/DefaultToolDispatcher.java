@@ -156,6 +156,29 @@ public class DefaultToolDispatcher implements ToolDispatcher {
         }
     }
 
+    private ToolCallResult resolveApprovalFailure(
+            ToolDispatchContext context, AccumulatedToolCall call,
+            ToolExecutionLedger.Reservation reservation,
+            Throwable cause) {
+        log.error("Tool approval chain failed for '{}' (correlationId={})",
+                call.name(), context.correlationId(), cause);
+        try {
+            if (executionLedger.markFailedBeforeDispatch(context, call, reservation)) {
+                return new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                        "Tool approval resolution failed");
+            }
+            if (executionLedger.markUnknown(context, call, reservation)) {
+                return new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                        "UNKNOWN: tool may have executed; verify external state before retrying");
+            }
+        } catch (RuntimeException ledgerFailure) {
+            log.warn("Ledger transition failed during approval failure recovery "
+                    + "(correlationId={})", context.correlationId());
+        }
+        return new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                "UNKNOWN: tool outcome cannot be determined");
+    }
+
     private void recordOutcomeSafely(
             ToolDispatchContext context, AccumulatedToolCall call,
             ToolExecutionLedger.State state, String event) {
@@ -308,15 +331,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             call, context, parsed, true, expectedFingerprint,
                             reservation);
                 })
-                .exceptionally(approvalFailure -> {
-                    log.error("Shared tool approval resolution failed for '{}' "
-                            + "(correlationId={})", call.name(),
-                            context.correlationId(), approvalFailure);
-                    closeReservation(context, call, reservation,
-                            ToolExecutionLedger.State.FAILED);
-                    return new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Tool approval resolution failed");
-                });
+                .exceptionally(failure ->
+                        resolveApprovalFailure(context, call, reservation, failure));
 
         ToolApprovalInfo enriched = new ToolApprovalInfo(
                 handle.approvalId(), context.conversationId(),
@@ -558,15 +574,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                                     call.toolCallId(), call.name(),
                                     msg));
                 })
-                .exceptionally(approvalFailure -> {
-                    log.error("Personal tool approval resolution failed for '{}' "
-                            + "(correlationId={})", call.name(),
-                            context.correlationId(), approvalFailure);
-                    closeReservation(context, call, reservation,
-                            ToolExecutionLedger.State.FAILED);
-                    return new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Personal tool approval resolution failed");
-                });
+                .exceptionally(failure ->
+                        resolveApprovalFailure(context, call, reservation, failure));
 
         return CompletableFuture.completedFuture(
                 new ToolCallResult.ApprovalPending(

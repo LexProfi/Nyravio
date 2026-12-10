@@ -159,4 +159,54 @@ class ToolExecutionLedgerTest {
                 .isEqualTo(ToolExecutionLedger.State.FAILED);
         assertThat(ledger.markStarted(context, call, reservation)).isFalse();
     }
+
+    @Test
+    void approvalFailureBeforeExecutionRecordsFailed() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "pre-exec-fail", "server::write", "{}");
+        var reservation = ledger.reserve(context, call);
+
+        assertThat(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .isTrue();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.FAILED);
+        assertThat(ledger.markUnknown(context, call, reservation)).isFalse();
+    }
+
+    @Test
+    void approvalFailureAfterStartRecordsUnknown() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "post-start-fail", "server::mutate", "{}");
+        var reservation = ledger.reserve(context, call);
+        assertThat(ledger.markStarted(context, call, reservation)).isTrue();
+
+        assertThat(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .isFalse();
+        assertThat(ledger.markUnknown(context, call, reservation)).isTrue();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.UNKNOWN);
+    }
+
+    @Test
+    void lostCasOnTerminalStatePreservesExistingOutcome() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "lost-cas", "server::mutate", "{}");
+        var reservation = ledger.reserve(context, call);
+        ledger.markCancelledBeforeDispatch(context, call, reservation);
+
+        assertThat(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .isFalse();
+        assertThat(ledger.markUnknown(context, call, reservation)).isFalse();
+        assertThat(ledger.currentState(reservation.id()))
+                .isEqualTo(ToolExecutionLedger.State.CANCELLED);
+    }
 }

@@ -308,6 +308,8 @@ class DefaultToolDispatcherLedgerTest {
                 "res-exc", true, ToolExecutionLedger.State.RESERVED);
 
         when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .thenReturn(true);
         when(toolPort.evaluateSharedPolicy("tenant", "alice", "server"))
                 .thenReturn(ExternalToolDispatchPort.PolicyDecision.REQUIRE_APPROVAL);
         when(toolPort.sharedFingerprint("tenant", "alice", "server"))
@@ -350,6 +352,8 @@ class DefaultToolDispatcherLedgerTest {
                 "res-personal-exc", true, ToolExecutionLedger.State.RESERVED);
 
         when(ledger.reserve(context, call)).thenReturn(reservation);
+        when(ledger.markFailedBeforeDispatch(context, call, reservation))
+                .thenReturn(true);
         when(toolPort.isPersonalTool(call.name())).thenReturn(true);
         when(toolPort.extractPersonalServerName("personal::myserver"))
                 .thenReturn("myserver");
