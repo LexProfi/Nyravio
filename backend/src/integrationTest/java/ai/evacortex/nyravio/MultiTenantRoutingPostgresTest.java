@@ -19,12 +19,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantDataSourceRegistry;
 import ai.evacortex.nyravio.tenant.TenantProvisioningService;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -126,6 +128,18 @@ class MultiTenantRoutingPostgresTest {
     @Autowired
     private TenantProvisioningService provisioningService;
 
+    @Autowired
+    private TenantDataSourceRegistry dataSourceRegistry;
+
+    @BeforeEach
+    void resetTenantState() {
+        TenantContext.clear();
+        JdbcTemplate cpJdbc = new JdbcTemplate(controlPlaneDataSource);
+        cpJdbc.queryForList("SELECT id FROM tenants", String.class)
+                .forEach(dataSourceRegistry::evict);
+        cpJdbc.execute("DELETE FROM tenants");
+    }
+
     @AfterEach
     void clearTenantContext() {
         TenantContext.clear();
@@ -138,8 +152,7 @@ class MultiTenantRoutingPostgresTest {
         // Routing DataSource without TenantContext → TenantResolutionException
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         assertThatThrownBy(() -> jdbc.queryForObject("SELECT 1", Integer.class))
-                .hasRootCauseInstanceOf(TenantResolutionException.class)
-                .rootCause()
+                .isInstanceOf(TenantResolutionException.class)
                 .hasMessageContaining("TenantContext is not set");
     }
 
@@ -148,7 +161,8 @@ class MultiTenantRoutingPostgresTest {
         TenantContext.set("nonexistent-tenant");
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         assertThatThrownBy(() -> jdbc.queryForObject("SELECT 1", Integer.class))
-                .hasMessageContaining("Tenant not found");
+                .isInstanceOf(TenantResolutionException.class)
+                .hasMessageContaining("not active");
     }
 
     // ── Provisioning ──────────────────────────────────────────────────
@@ -228,29 +242,31 @@ class MultiTenantRoutingPostgresTest {
                 TENANT_B_PG.getUsername(),
                 "plain:" + TENANT_B_PG.getPassword());
 
-        // Insert a row via routing DataSource for tenant A
+        // Write data via routing DataSource for tenant A using a lightweight table
         TenantContext.set("iso-a");
         JdbcTemplate jdbcA = new JdbcTemplate(dataSource);
-        jdbcA.update(
-                "INSERT INTO user_preferences (id, tenant_id, user_id) VALUES (?, ?, ?)",
-                java.util.UUID.randomUUID().toString(), "iso-a", "user-1");
+        jdbcA.execute("CREATE TABLE IF NOT EXISTS _isolation_test (val TEXT)");
+        jdbcA.update("INSERT INTO _isolation_test (val) VALUES (?)", "from-a");
         TenantContext.clear();
 
         // Tenant B's DB must not see tenant A's data
         TenantContext.set("iso-b");
         JdbcTemplate jdbcB = new JdbcTemplate(dataSource);
+        jdbcB.execute("CREATE TABLE IF NOT EXISTS _isolation_test (val TEXT)");
         Integer count = jdbcB.queryForObject(
-                "SELECT COUNT(*) FROM user_preferences WHERE tenant_id = ?",
-                Integer.class, "iso-a");
+                "SELECT COUNT(*) FROM _isolation_test WHERE val = ?",
+                Integer.class, "from-a");
         assertThat(count).as("Tenant B DB must not contain tenant A data").isEqualTo(0);
         TenantContext.clear();
 
-        // Control-plane DB also must not see tenant data
+        // Control-plane DB must not have tenant-specific tables
         JdbcTemplate cpJdbc = new JdbcTemplate(controlPlaneDataSource);
         Integer cpCount = cpJdbc.queryForObject(
-                "SELECT COUNT(*) FROM user_preferences WHERE tenant_id = ?",
-                Integer.class, "iso-a");
-        assertThat(cpCount).as("Control-plane DB must not contain tenant data").isEqualTo(0);
+                "SELECT COUNT(*) FROM information_schema.tables "
+                        + "WHERE table_schema = 'public' AND table_name = '_isolation_test'",
+                Integer.class);
+        assertThat(cpCount).as("Control-plane DB must not have tenant-specific tables")
+                .isEqualTo(0);
     }
 
     // ── Suspension ────────────────────────────────────────────────────
