@@ -76,19 +76,30 @@ class MultiTenantRoutingPostgresTest {
                 .asCompatibleSubstituteFor("postgres");
 
         CONTROL_PLANE_PG = new PostgreSQLContainer<>(pgImage)
-                .withDatabaseName(CONTROL_PLANE_DB)
-                .withInitScript("init-pgvector.sql");
+                .withDatabaseName(CONTROL_PLANE_DB);
         CONTROL_PLANE_PG.start();
+        initPgVector(CONTROL_PLANE_PG);
 
         TENANT_A_PG = new PostgreSQLContainer<>(pgImage)
-                .withDatabaseName(TENANT_A_DB)
-                .withInitScript("init-pgvector.sql");
+                .withDatabaseName(TENANT_A_DB);
         TENANT_A_PG.start();
+        initPgVector(TENANT_A_PG);
 
         TENANT_B_PG = new PostgreSQLContainer<>(pgImage)
-                .withDatabaseName(TENANT_B_DB)
-                .withInitScript("init-pgvector.sql");
+                .withDatabaseName(TENANT_B_DB);
         TENANT_B_PG.start();
+        initPgVector(TENANT_B_PG);
+    }
+
+    /** Install pgvector via JDBC to avoid Testcontainers withInitScript classpath issue. */
+    private static void initPgVector(PostgreSQLContainer<?> container) {
+        try (java.sql.Connection conn = java.sql.DriverManager.getConnection(
+                     container.getJdbcUrl(), container.getUsername(), container.getPassword());
+             java.sql.Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE EXTENSION IF NOT EXISTS vector");
+        } catch (java.sql.SQLException e) {
+            throw new RuntimeException("Failed to initialize pgvector extension", e);
+        }
     }
 
     @DynamicPropertySource
