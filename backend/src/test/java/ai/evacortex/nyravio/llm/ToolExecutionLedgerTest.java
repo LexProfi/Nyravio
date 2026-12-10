@@ -346,7 +346,13 @@ class ToolExecutionLedgerTest {
                 0, "dispatch-" + UUID.randomUUID(),
                 "search_knowledge", "{\"query\":\"test\"}");
 
-        ToolCallResult result = dispatcher.dispatch(call, context).join();
+        TenantContext.set("test-tenant");
+        ToolCallResult result;
+        try {
+            result = dispatcher.dispatch(call, context).join();
+        } finally {
+            TenantContext.clear();
+        }
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
 

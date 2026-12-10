@@ -23,12 +23,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tool.BuiltInToolHandler;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.tool.ToolExecutionType;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import tools.jackson.databind.ObjectMapper;
@@ -59,6 +62,16 @@ class DefaultToolDispatcherTest {
                 .thenReturn(Optional.empty());
         when(toolPort.evaluateSharedPolicy(any(), any(), any()))
                 .thenReturn(ExternalToolDispatchPort.PolicyDecision.ALLOW);
+    }
+
+    @BeforeEach
+    void setTenantContext() {
+        TenantContext.set("test-tenant");
+    }
+
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clear();
     }
 
     @Test
