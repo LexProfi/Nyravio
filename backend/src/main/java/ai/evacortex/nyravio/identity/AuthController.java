@@ -18,7 +18,6 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
-import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.tenant.TenantProperties;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -62,7 +61,7 @@ public class AuthController {
     private final TenantProperties tenantProperties;
     private final TenantRepository tenantRepository;
     private final IdentityProperties identityProperties;
-    private final AdminConfigRepository adminConfigRepository;
+    private final TenantPolicyProvider tenantPolicyProvider;
     private final AuthRateLimiter authRateLimiter;
     private final CsrfTokenService csrfTokenService;
     private final AuthCookieService authCookieService;
@@ -74,7 +73,7 @@ public class AuthController {
                           MfaPolicyService mfaPolicyService, AuditService auditService,
                           TenantProperties tenantProperties, TenantRepository tenantRepository,
                           IdentityProperties identityProperties,
-                          AdminConfigRepository adminConfigRepository,
+                          TenantPolicyProvider tenantPolicyProvider,
                           AuthRateLimiter authRateLimiter,
                           CsrfTokenService csrfTokenService,
                           AuthCookieService authCookieService) {
@@ -91,13 +90,12 @@ public class AuthController {
         this.tenantProperties = tenantProperties;
         this.tenantRepository = tenantRepository;
         this.identityProperties = identityProperties;
-        this.adminConfigRepository = adminConfigRepository;
+        this.tenantPolicyProvider = tenantPolicyProvider;
         this.authRateLimiter = authRateLimiter;
         this.csrfTokenService = csrfTokenService;
         this.authCookieService = authCookieService;
     }
 
-    private static final String SSO_ONLY_KEY = "identity.federation.sso-only";
 
     @PostMapping("/login")
     @Transactional
@@ -562,9 +560,7 @@ public class AuthController {
     }
 
     private boolean isSsoOnly(String tenantId) {
-        return adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SSO_ONLY_KEY)
-                .map(entry -> "true".equalsIgnoreCase(entry.getConfigValue()))
-                .orElse(false);
+        return tenantPolicyProvider.isSsoOnly(tenantId);
     }
 
     private String resolveTenant(String tenantHeader) {

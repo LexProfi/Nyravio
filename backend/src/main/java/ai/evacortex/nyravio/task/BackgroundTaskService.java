@@ -44,7 +44,7 @@ import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
-public class BackgroundTaskService {
+public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStreamEnrichment {
 
     static final double DEFAULT_TEMPERATURE = 0.3;
     static final int FIRST_MESSAGES_PAGE_SIZE = 2;

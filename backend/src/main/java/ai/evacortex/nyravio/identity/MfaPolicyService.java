@@ -14,23 +14,18 @@
  */
 package ai.evacortex.nyravio.identity;
 
-import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import org.springframework.stereotype.Service;
 
 @Service
 public class MfaPolicyService {
 
-    private static final String MFA_REQUIRED_KEY = "identity.mfa.required";
+    private final TenantPolicyProvider tenantPolicyProvider;
 
-    private final AdminConfigRepository adminConfigRepository;
-
-    public MfaPolicyService(AdminConfigRepository adminConfigRepository) {
-        this.adminConfigRepository = adminConfigRepository;
+    public MfaPolicyService(TenantPolicyProvider tenantPolicyProvider) {
+        this.tenantPolicyProvider = tenantPolicyProvider;
     }
 
     public boolean isMfaRequired(String tenantId) {
-        return adminConfigRepository.findByTenantIdAndConfigKey(tenantId, MFA_REQUIRED_KEY)
-                .map(entry -> "true".equalsIgnoreCase(entry.getConfigValue()))
-                .orElse(false);
+        return tenantPolicyProvider.isMfaRequired(tenantId);
     }
 }

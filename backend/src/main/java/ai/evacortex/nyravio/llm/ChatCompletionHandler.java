@@ -29,7 +29,6 @@ import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
-import ai.evacortex.nyravio.task.BackgroundTaskService;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
@@ -71,7 +70,7 @@ public class ChatCompletionHandler {
     private final MessageRepository messageRepository;
     private final MessageAttachmentRepository attachmentRepository;
     private final FileUploadRepository fileUploadRepository;
-    private final BackgroundTaskService backgroundTaskService;
+    private final PostStreamEnrichment postStreamEnrichment;
     private final ThreadService threadService;
     private final ArtifactService artifactService;
     private final ArtifactDetectionOperator artifactDetector;
@@ -105,7 +104,7 @@ public class ChatCompletionHandler {
             MessageRepository messageRepository,
             MessageAttachmentRepository attachmentRepository,
             FileUploadRepository fileUploadRepository,
-            BackgroundTaskService backgroundTaskService,
+            PostStreamEnrichment postStreamEnrichment,
             ThreadService threadService,
             ArtifactService artifactService,
             ArtifactDetectionOperator artifactDetector,
@@ -117,7 +116,7 @@ public class ChatCompletionHandler {
         this.messageRepository = messageRepository;
         this.attachmentRepository = attachmentRepository;
         this.fileUploadRepository = fileUploadRepository;
-        this.backgroundTaskService = backgroundTaskService;
+        this.postStreamEnrichment = postStreamEnrichment;
         this.threadService = threadService;
         this.artifactService = artifactService;
         this.artifactDetector = artifactDetector;
@@ -440,7 +439,7 @@ public class ChatCompletionHandler {
                     && !thread.getTitle().isBlank()) {
                 return;
             }
-            backgroundTaskService.generateTitleSync(
+            postStreamEnrichment.generateTitleSync(
                     chatId, tenantId, ownerId, modelId);
         } catch (Exception e) {
             log.warn("Auto-title trigger failed (chatId={}): {}",
@@ -453,7 +452,7 @@ public class ChatCompletionHandler {
                                                String ownerId,
                                                String modelId) {
         try {
-            List<String> suggestions = backgroundTaskService
+            List<String> suggestions = postStreamEnrichment
                     .generateFollowUpSuggestions(
                             chatId, tenantId, ownerId, modelId);
             if (!suggestions.isEmpty()) {

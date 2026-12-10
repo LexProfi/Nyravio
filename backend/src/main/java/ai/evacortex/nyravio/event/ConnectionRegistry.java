@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.event;
 
+import ai.evacortex.nyravio.identity.SessionInvalidationListener;
 import jakarta.annotation.PreDestroy;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -34,7 +35,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 @Service
-public class ConnectionRegistry {
+public class ConnectionRegistry implements SessionInvalidationListener {
 
     private static final Logger log = LoggerFactory.getLogger(ConnectionRegistry.class);
 

@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
-import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -1364,9 +1364,6 @@ class ToolLoopOrchestratorTest {
     }
 
     private static ToolLoopOrchestrator defaultOrchestrator() {
-        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.resolveClient(any(), any()))
-                .thenReturn(java.util.Optional.empty());
         var ledger = mock(ToolExecutionLedger.class);
         when(ledger.reserve(any(), any())).thenReturn(
                 new ToolExecutionLedger.Reservation(
@@ -1377,14 +1374,10 @@ class ToolLoopOrchestratorTest {
         return new ToolLoopOrchestrator(
                 new DefaultToolDispatcher(
                         new BuiltInToolRegistry(List.of()),
-                        extReg,
-                        mock(ai.evacortex.nyravio.toolserver.PersonalToolRegistry.class),
-                        mock(ai.evacortex.nyravio.toolserver.ToolTrustService.class),
-                        mock(ai.evacortex.nyravio.toolserver.ToolApprovalService.class),
-                        mock(ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService.class),
+                        mock(ExternalToolDispatchPort.class),
                         mock(AuditService.class),
                         new tools.jackson.databind.ObjectMapper(),
-                        null, ledger),
+                        ledger),
                 defaultProperties());
     }
 

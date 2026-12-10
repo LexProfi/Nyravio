@@ -16,16 +16,6 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
-import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
-import ai.evacortex.nyravio.toolserver.McpClient;
-import ai.evacortex.nyravio.toolserver.McpJsonRpc;
-import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
-import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
-import ai.evacortex.nyravio.toolserver.SharedToolPolicy;
-import ai.evacortex.nyravio.toolserver.ToolApprovalService;
-import ai.evacortex.nyravio.toolserver.ToolTrustService;
-import ai.evacortex.nyravio.toolserver.ApprovalDecision;
-import ai.evacortex.nyravio.toolserver.ApprovalRequest;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -40,15 +30,10 @@ class DefaultToolDispatcherLedgerTest {
     @Test
     void completedRemoteMutationWithOversizedResultStillAcknowledgesSuccess() {
         var registry = new BuiltInToolRegistry(List.of());
-        var external = mock(ExternalToolRegistry.class);
-        var personal = mock(PersonalToolRegistry.class);
-        var trust = mock(ToolTrustService.class);
-        var approvals = mock(ToolApprovalService.class);
-        var config = mock(PersonalToolServerConfigService.class);
+        var toolPort = mock(ExternalToolDispatchPort.class);
         var audit = mock(AuditService.class);
-        var policy = mock(SharedToolPolicy.class);
         var ledger = mock(ToolExecutionLedger.class);
-        var client = mock(McpClient.class);
+        var client = mock(ExternalToolDispatchPort.ToolClient.class);
 
         var control = new ExecutionControl(
                 Instant.now().plusSeconds(30), 2, 1, 4);
@@ -60,9 +45,9 @@ class DefaultToolDispatcherLedgerTest {
         var reservation = new ToolExecutionLedger.Reservation(
                 "reservation-1", true, ToolExecutionLedger.State.RESERVED);
 
-        when(policy.decide("test-tenant", "alice", "server"))
-                .thenReturn(SharedToolPolicy.Decision.ALLOW);
-        when(external.resolveClient("test-tenant", "alice", "server"))
+        when(toolPort.evaluateSharedPolicy("test-tenant", "alice", "server"))
+                .thenReturn(ExternalToolDispatchPort.PolicyDecision.ALLOW);
+        when(toolPort.resolveSharedClient("test-tenant", "alice", "server"))
                 .thenReturn(Optional.of(client));
         when(ledger.reserve(context, call)).thenReturn(reservation);
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
@@ -73,14 +58,13 @@ class DefaultToolDispatcherLedgerTest {
                         "DISPATCH_SUCCEEDED");
         when(client.callTool(eq("mutate"), any(JsonNode.class), eq(control)))
                 .thenReturn(CompletableFuture.completedFuture(
-                        new McpJsonRpc.ToolCallResult(
-                                List.of(new McpJsonRpc.ToolCallContent(
+                        new RichToolOutput(
+                                List.of(new RichToolContent(
                                         "text", "remote operation completed")),
                                 false)));
 
         var dispatcher = new DefaultToolDispatcher(
-                registry, external, personal, trust, approvals, config,
-                audit, new ObjectMapper(), policy, ledger);
+                registry, toolPort, audit, new ObjectMapper(), ledger);
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.SideEffectAck.class);
@@ -127,12 +111,8 @@ class DefaultToolDispatcherLedgerTest {
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
         when(ledger.markSucceeded(context, call, reservation)).thenReturn(false);
         var dispatcher = new DefaultToolDispatcher(
-                registry, mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class), mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                registry, mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -145,10 +125,9 @@ class DefaultToolDispatcherLedgerTest {
     @Test
     void completedRemoteCommandWithDatabaseAckFailureReturnsUnknown() {
         var registry = new BuiltInToolRegistry(List.of());
-        var external = mock(ExternalToolRegistry.class);
+        var toolPort = mock(ExternalToolDispatchPort.class);
         var ledger = mock(ToolExecutionLedger.class);
-        var client = mock(McpClient.class);
-        var policy = mock(SharedToolPolicy.class);
+        var client = mock(ExternalToolDispatchPort.ToolClient.class);
         var call = new AccumulatedToolCall(
                 0, "call-db-failure", "server::mutate", "{}");
         var context = new ToolDispatchContext(
@@ -157,9 +136,9 @@ class DefaultToolDispatcherLedgerTest {
         var reservation = new ToolExecutionLedger.Reservation(
                 "reservation-db", true, ToolExecutionLedger.State.RESERVED);
 
-        when(policy.decide("test-tenant", "alice", "server"))
-                .thenReturn(SharedToolPolicy.Decision.ALLOW);
-        when(external.resolveClient("test-tenant", "alice", "server"))
+        when(toolPort.evaluateSharedPolicy("test-tenant", "alice", "server"))
+                .thenReturn(ExternalToolDispatchPort.PolicyDecision.ALLOW);
+        when(toolPort.resolveSharedClient("test-tenant", "alice", "server"))
                 .thenReturn(Optional.of(client));
         when(ledger.reserve(context, call)).thenReturn(reservation);
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
@@ -171,15 +150,13 @@ class DefaultToolDispatcherLedgerTest {
                         "OUTCOME_UNDETERMINED");
         when(client.callTool(eq("mutate"), any(JsonNode.class)))
                 .thenReturn(CompletableFuture.completedFuture(
-                        new McpJsonRpc.ToolCallResult(
-                                List.of(new McpJsonRpc.ToolCallContent("text", "done")),
+                        new RichToolOutput(
+                                List.of(new RichToolContent("text", "done")),
                                 false)));
 
         var dispatcher = new DefaultToolDispatcher(
-                registry, external, mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class), mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(), policy, ledger);
+                registry, toolPort, mock(AuditService.class),
+                new ObjectMapper(), ledger);
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
@@ -204,13 +181,8 @@ class DefaultToolDispatcherLedgerTest {
 
         var dispatcher = new DefaultToolDispatcher(
                 new BuiltInToolRegistry(List.of()),
-                mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -233,13 +205,8 @@ class DefaultToolDispatcherLedgerTest {
 
         var dispatcher = new DefaultToolDispatcher(
                 new BuiltInToolRegistry(List.of()),
-                mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -264,13 +231,8 @@ class DefaultToolDispatcherLedgerTest {
 
         var dispatcher = new DefaultToolDispatcher(
                 new BuiltInToolRegistry(List.of()),
-                mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -297,13 +259,8 @@ class DefaultToolDispatcherLedgerTest {
 
         var dispatcher = new DefaultToolDispatcher(
                 new BuiltInToolRegistry(List.of()),
-                mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -328,13 +285,8 @@ class DefaultToolDispatcherLedgerTest {
 
         var dispatcher = new DefaultToolDispatcher(
                 new BuiltInToolRegistry(List.of()),
-                mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -347,8 +299,7 @@ class DefaultToolDispatcherLedgerTest {
     @Test
     void approvalFutureExceptionClosesReservation() {
         var ledger = mock(ToolExecutionLedger.class);
-        var policy = mock(SharedToolPolicy.class);
-        var approvals = mock(ToolApprovalService.class);
+        var toolPort = mock(ExternalToolDispatchPort.class);
         var call = new AccumulatedToolCall(0, "exc-call", "server::write", "{}");
         var context = new ToolDispatchContext(
                 "tenant", "alice", null, "corr-exc", "conversation",
@@ -357,25 +308,21 @@ class DefaultToolDispatcherLedgerTest {
                 "res-exc", true, ToolExecutionLedger.State.RESERVED);
 
         when(ledger.reserve(context, call)).thenReturn(reservation);
-        when(policy.decide("tenant", "alice", "server"))
-                .thenReturn(SharedToolPolicy.Decision.REQUIRE_APPROVAL);
-        when(policy.fingerprint("tenant", "alice", "server"))
+        when(toolPort.evaluateSharedPolicy("tenant", "alice", "server"))
+                .thenReturn(ExternalToolDispatchPort.PolicyDecision.REQUIRE_APPROVAL);
+        when(toolPort.sharedFingerprint("tenant", "alice", "server"))
                 .thenReturn(Optional.of("fp-1"));
-        CompletableFuture<ApprovalDecision> failingFuture =
+        CompletableFuture<ExternalToolDispatchPort.ApprovalOutcome> failingFuture =
                 CompletableFuture.failedFuture(
                         new RuntimeException("approval service crashed"));
-        when(approvals.requestApproval(any()))
-                .thenReturn(new ToolApprovalService.PendingApprovalHandle(
+        when(toolPort.requestApproval(any()))
+                .thenReturn(new ExternalToolDispatchPort.PendingApproval(
                         "approval-1", failingFuture));
 
         var dispatcher = new DefaultToolDispatcher(
                 new BuiltInToolRegistry(List.of()),
-                mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class),
-                mock(ToolTrustService.class), approvals,
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                policy, ledger);
+                toolPort, mock(AuditService.class), new ObjectMapper(),
+                ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 
@@ -430,12 +377,8 @@ class DefaultToolDispatcherLedgerTest {
         when(ledger.markStarted(context, call, reservation)).thenReturn(true);
 
         var dispatcher = new DefaultToolDispatcher(
-                registry, mock(ExternalToolRegistry.class),
-                mock(PersonalToolRegistry.class), mock(ToolTrustService.class),
-                mock(ToolApprovalService.class),
-                mock(PersonalToolServerConfigService.class),
-                mock(AuditService.class), new ObjectMapper(),
-                mock(SharedToolPolicy.class), ledger);
+                registry, mock(ExternalToolDispatchPort.class),
+                mock(AuditService.class), new ObjectMapper(), ledger);
 
         ToolCallResult result = dispatcher.dispatch(call, context).join();
 

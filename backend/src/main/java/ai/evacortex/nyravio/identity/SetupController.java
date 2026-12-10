@@ -14,8 +14,6 @@
  */
 package ai.evacortex.nyravio.identity;
 
-import ai.evacortex.nyravio.admin.AdminConfigEntry;
-import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.startup.NetworkAllowlistChecker;
 import ai.evacortex.nyravio.startup.SetupProperties;
 import ai.evacortex.nyravio.tenant.TenantProperties;
@@ -47,8 +45,6 @@ import org.springframework.web.bind.annotation.RestController;
 public class SetupController {
 
     private static final Logger log = LoggerFactory.getLogger(SetupController.class);
-    private static final String SETUP_COMPLETED_KEY = "setup.completed";
-
     private static final String SETUP_TOKEN_HEADER = "X-Setup-Token";
 
     private final UserRepository userRepository;
@@ -57,7 +53,7 @@ public class SetupController {
     private final SessionService sessionService;
     private final CsrfTokenService csrfTokenService;
     private final TenantProperties tenantProperties;
-    private final AdminConfigRepository adminConfigRepository;
+    private final TenantPolicyProvider tenantPolicyProvider;
     private final AuthCookieService authCookieService;
     private final NetworkAllowlistChecker networkAllowlistChecker;
     private final String setupToken;
@@ -66,7 +62,7 @@ public class SetupController {
                            TokenService tokenService, SessionService sessionService,
                            CsrfTokenService csrfTokenService,
                            TenantProperties tenantProperties,
-                           AdminConfigRepository adminConfigRepository,
+                           TenantPolicyProvider tenantPolicyProvider,
                            AuthCookieService authCookieService,
                            SetupProperties setupProperties) {
         this.userRepository = userRepository;
@@ -75,7 +71,7 @@ public class SetupController {
         this.sessionService = sessionService;
         this.csrfTokenService = csrfTokenService;
         this.tenantProperties = tenantProperties;
-        this.adminConfigRepository = adminConfigRepository;
+        this.tenantPolicyProvider = tenantPolicyProvider;
         this.authCookieService = authCookieService;
         this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
         this.setupToken = setupProperties.token();
@@ -87,8 +83,7 @@ public class SetupController {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).build();
         }
         String tenantId = tenantProperties.defaultId();
-        boolean completed = adminConfigRepository
-                .findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent();
+        boolean completed = tenantPolicyProvider.isSetupCompleted(tenantId);
         return ResponseEntity.ok(Map.of("setupRequired", !completed));
     }
 
@@ -145,7 +140,7 @@ public class SetupController {
     private ResponseEntity<?> doSetup(SetupRequest request, String tenantId,
                                       HttpServletRequest httpRequest,
                                       HttpServletResponse httpResponse) {
-        if (adminConfigRepository.findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY).isPresent()) {
+        if (tenantPolicyProvider.isSetupCompleted(tenantId)) {
             log.warn("Setup rejected: setup already completed for tenant {}", tenantId);
             return ResponseEntity.status(HttpStatus.CONFLICT).build();
         }
@@ -162,11 +157,7 @@ public class SetupController {
         userRepository.save(user);
 
         Instant now = Instant.now();
-        AdminConfigEntry completedFlag = new AdminConfigEntry(tenantId, SETUP_COMPLETED_KEY);
-        completedFlag.setConfigValue("{\"completedAt\":\"" + now + "\"}");
-        completedFlag.setUpdatedBy("setup-wizard");
-        completedFlag.setUpdatedAt(now);
-        adminConfigRepository.save(completedFlag);
+        tenantPolicyProvider.markSetupCompleted(tenantId, now);
 
         String sessionId = UUID.randomUUID().toString();
         TokenPair tokens = tokenService.issueTokens(user.getId(), tenantId, user.getRole(),
