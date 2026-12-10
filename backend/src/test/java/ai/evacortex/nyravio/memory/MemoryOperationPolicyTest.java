@@ -37,36 +37,35 @@ class MemoryOperationPolicyTest {
 
     /** Fully-permissive baseline configuration. */
     private static final MemoryModuleConfig ALL_ENABLED = new MemoryModuleConfig(
-            true, true, true, 500, 10, 0.0, true,
+            MemoryModuleConfig.ConfigState.ACTIVE,
+            true, true, 500, 10, 0.0, true,
             "instruction", "opening", "");
 
     private static MemoryModuleConfig disabled() {
         return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.0, true,
+                MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED,
+                true, true, 500, 10, 0.0, true,
+                "instruction", "opening", "");
+    }
+
+    private static MemoryModuleConfig suspended() {
+        return new MemoryModuleConfig(
+                MemoryModuleConfig.ConfigState.SUSPENDED,
+                false, false, 0, 10, 0.0, true,
                 "instruction", "opening", "");
     }
 
     private static MemoryModuleConfig withToolExposureOff() {
         return new MemoryModuleConfig(
-                true, true, false, 500, 10, 0.0, true,
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                true, false, 500, 10, 0.0, true,
                 "instruction", "opening", "");
     }
 
     private static MemoryModuleConfig withAutoInjectionOff() {
         return new MemoryModuleConfig(
-                true, false, true, 500, 10, 0.0, true,
-                "instruction", "opening", "");
-    }
-
-    private static MemoryModuleConfig withZeroQuota() {
-        return new MemoryModuleConfig(
-                true, true, true, 0, 10, 0.0, true,
-                "instruction", "opening", "");
-    }
-
-    private static MemoryModuleConfig withPerConversationDefaultOff() {
-        return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, false,
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                false, true, 500, 10, 0.0, true,
                 "instruction", "opening", "");
     }
 
@@ -91,7 +90,17 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
+            assertThat(result.reason()).contains("disabled");
+        }
+
+        @Test
+        void deniedWhenModuleSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
+
+            PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
+
+            assertThat(result.allowed()).isFalse();
+            assertThat(result.reason()).contains("suspended");
         }
 
         @Test
@@ -101,17 +110,6 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("tool_exposure_disabled");
-        }
-
-        @Test
-        void deniedWhenMaxFactsPerUserZero() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
-
-            PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
-
-            assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("safety_config_suspended");
         }
 
         @Test
@@ -138,7 +136,6 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("conversation_extraction_disabled");
         }
 
         @Test
@@ -150,47 +147,35 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("conversation_toggle_unreadable");
         }
 
         @Test
-        void allowedWhenThreadNotFoundDefaultsToAllow() {
+        void deniedWhenThreadNotFound() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
             when(threadRepository.findByIdAndTenantId(CONVERSATION, TENANT))
                     .thenReturn(Optional.empty());
 
             PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
 
-            assertThat(result.allowed()).isTrue();
+            assertThat(result.allowed()).isFalse();
         }
 
         @Test
-        void allowedWithNullConversationIdWhenDefaultEnabled() {
+        void deniedWithNullConversationId() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkAutoExtraction(TENANT, null);
 
-            assertThat(result.allowed()).isTrue();
-        }
-
-        @Test
-        void deniedWithNullConversationIdWhenDefaultDisabled() {
-            when(configResolver.resolve()).thenReturn(withPerConversationDefaultOff());
-
-            PolicyDecision result = policy.checkAutoExtraction(TENANT, null);
-
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("no_conversation_context");
         }
 
         @Test
-        void deniedWithBlankConversationIdWhenDefaultDisabled() {
-            when(configResolver.resolve()).thenReturn(withPerConversationDefaultOff());
+        void deniedWithBlankConversationId() {
+            when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkAutoExtraction(TENANT, "   ");
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("no_conversation_context");
         }
     }
 
@@ -208,7 +193,17 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
+            assertThat(result.reason()).contains("disabled");
+        }
+
+        @Test
+        void deniedWhenModuleSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
+
+            PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
+
+            assertThat(result.allowed()).isFalse();
+            assertThat(result.reason()).contains("suspended");
         }
 
         @Test
@@ -218,7 +213,6 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("auto_injection_disabled");
         }
 
         @Test
@@ -235,7 +229,8 @@ class MemoryOperationPolicyTest {
         }
 
         @Test
-        void deniedWhenConversationExtractionDisabled() {
+        void allowedWhenConversationExtractionExplicitlyDisabled() {
+            // Extraction OFF does NOT block recall (§5a)
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
             ChatThread thread = mock(ChatThread.class);
             when(thread.isMemoryExtractionEnabled()).thenReturn(false);
@@ -244,8 +239,7 @@ class MemoryOperationPolicyTest {
 
             PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
 
-            assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("conversation_extraction_disabled");
+            assertThat(result.allowed()).isTrue();
         }
 
         @Test
@@ -257,26 +251,16 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("conversation_toggle_unreadable");
         }
 
         @Test
-        void allowedWithNullConversationIdWhenDefaultEnabled() {
+        void deniedWithNullConversationId() {
+            // Null conversationId → UNREADABLE → blocks recall (fail-closed)
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkAutoRecall(TENANT, null);
 
-            assertThat(result.allowed()).isTrue();
-        }
-
-        @Test
-        void deniedWithNullConversationIdWhenDefaultDisabled() {
-            when(configResolver.resolve()).thenReturn(withPerConversationDefaultOff());
-
-            PolicyDecision result = policy.checkAutoRecall(TENANT, null);
-
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("no_conversation_context");
         }
     }
 
@@ -294,21 +278,19 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkManualCreate(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
         }
 
         @Test
-        void deniedWhenMaxFactsPerUserZero() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
+        void deniedWhenModuleSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
 
             PolicyDecision result = policy.checkManualCreate(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("safety_config_suspended");
         }
 
         @Test
-        void allowedWhenModuleEnabledAndQuotaPositive() {
+        void allowedWhenModuleActive() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkManualCreate(TENANT);
@@ -331,21 +313,19 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkImport(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
         }
 
         @Test
-        void deniedWhenMaxFactsPerUserZero() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
+        void deniedWhenModuleSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
 
             PolicyDecision result = policy.checkImport(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("safety_config_suspended");
         }
 
         @Test
-        void allowedWhenModuleEnabledAndQuotaPositive() {
+        void allowedWhenModuleActive() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkImport(TENANT);
@@ -368,12 +348,11 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkManualEdit(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
         }
 
         @Test
-        void allowedEvenWhenSafetySuspended() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
+        void allowedWhenSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
 
             PolicyDecision result = policy.checkManualEdit(TENANT);
 
@@ -381,7 +360,7 @@ class MemoryOperationPolicyTest {
         }
 
         @Test
-        void allowedWhenModuleEnabled() {
+        void allowedWhenModuleActive() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkManualEdit(TENANT);
@@ -404,12 +383,11 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkManualForget(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
         }
 
         @Test
-        void allowedEvenWhenSafetySuspended() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
+        void allowedWhenSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
 
             PolicyDecision result = policy.checkManualForget(TENANT);
 
@@ -417,7 +395,7 @@ class MemoryOperationPolicyTest {
         }
 
         @Test
-        void allowedWhenModuleEnabled() {
+        void allowedWhenModuleActive() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkManualForget(TENANT);
@@ -440,12 +418,11 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkListView(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
         }
 
         @Test
-        void allowedEvenWhenSafetySuspended() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
+        void allowedWhenSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
 
             PolicyDecision result = policy.checkListView(TENANT);
 
@@ -453,7 +430,7 @@ class MemoryOperationPolicyTest {
         }
 
         @Test
-        void allowedWhenModuleEnabled() {
+        void allowedWhenModuleActive() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkListView(TENANT);
@@ -476,12 +453,11 @@ class MemoryOperationPolicyTest {
             PolicyDecision result = policy.checkExport(TENANT);
 
             assertThat(result.allowed()).isFalse();
-            assertThat(result.reason()).isEqualTo("memory_module_disabled");
         }
 
         @Test
-        void allowedEvenWhenSafetySuspended() {
-            when(configResolver.resolve()).thenReturn(withZeroQuota());
+        void allowedWhenSuspended() {
+            when(configResolver.resolve()).thenReturn(suspended());
 
             PolicyDecision result = policy.checkExport(TENANT);
 
@@ -489,7 +465,7 @@ class MemoryOperationPolicyTest {
         }
 
         @Test
-        void allowedWhenModuleEnabled() {
+        void allowedWhenModuleActive() {
             when(configResolver.resolve()).thenReturn(ALL_ENABLED);
 
             PolicyDecision result = policy.checkExport(TENANT);

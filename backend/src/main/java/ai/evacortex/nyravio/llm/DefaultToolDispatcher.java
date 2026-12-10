@@ -283,8 +283,10 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (h.executionType() == ToolExecutionType.SIDE_EFFECT) {
                 return executeWithLedger(call, context, reservation, snapshot, () ->
                         h.execute(call, context)
-                        .thenApply(result -> result instanceof ToolCallResult.Success
-                                ? new ToolCallResult.SideEffectAck(call.toolCallId(), call.name())
+                        .thenApply(result -> result instanceof ToolCallResult.Success success
+                                ? new ToolCallResult.SideEffectAck(
+                                        call.toolCallId(), call.name(),
+                                        success.content())
                                 : result));
             }
             return executeWithLedger(call, context, reservation, snapshot,
@@ -839,7 +841,8 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                         && !context.executionControl().reserveResultBytes(
                                 estimateResultBytes(success))) {
                     return new ToolCallResult.SideEffectAck(
-                            call.toolCallId(), call.name());
+                            call.toolCallId(), call.name(),
+                            success.content());
                 }
                 return result;
             }

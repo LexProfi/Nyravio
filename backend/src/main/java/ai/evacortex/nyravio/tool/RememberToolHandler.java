@@ -145,11 +145,21 @@ public class RememberToolHandler implements BuiltInToolHandler {
                 }
             }
 
-            // Grounding: verify source message provenance via conversation
-            MemoryGroundingService.GroundingResult grounding =
-                    groundingService.verifyConversationSource(
-                            context.tenantId(), context.userId(),
-                            context.conversationId(), originHint);
+            // Grounding: verify source message provenance — prefer
+            // authoritative message ID from dispatch context over
+            // conversation-based search when available.
+            MemoryGroundingService.GroundingResult grounding;
+            String preparedMessageId = context.preparedUserMessageId();
+            if (preparedMessageId != null && !preparedMessageId.isBlank()) {
+                grounding = groundingService.verifySource(
+                        preparedMessageId, context.tenantId(),
+                        context.userId(), context.conversationId(),
+                        originHint, null);
+            } else {
+                grounding = groundingService.verifyConversationSource(
+                        context.tenantId(), context.userId(),
+                        context.conversationId(), originHint);
+            }
 
             if (!grounding.valid()) {
                 return CompletableFuture.completedFuture(

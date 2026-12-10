@@ -36,8 +36,13 @@ public sealed interface ToolCallResult {
     record Denied(String toolCallId, String toolName,
                   String reason) implements ToolCallResult {}
 
-    record SideEffectAck(String toolCallId, String toolName)
-            implements ToolCallResult {}
+    record SideEffectAck(String toolCallId, String toolName,
+                         String content)
+            implements ToolCallResult {
+        public SideEffectAck(String toolCallId, String toolName) {
+            this(toolCallId, toolName, null);
+        }
+    }
 
     record ApprovalPending(
             String toolCallId, String toolName,

@@ -34,6 +34,7 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -417,33 +418,20 @@ public class PersonalMemoryService {
     public Page<UserFact> listFacts(String tenantId, String userId,
                                      String search, String category, Pageable pageable) {
         pageable = capPageSize(pageable);
-        boolean hasSearch = search != null && !search.isBlank();
-        boolean hasCategory = category != null && !category.isBlank();
 
-        if (hasSearch && hasCategory) {
-            return repository.searchByContentAndCategory(
-                    tenantId, userId, search.strip(), category, pageable);
+        // Project access filtering applied consistently to all query paths
+        Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId);
+        List<String> accessibleProjectIds = resolveAccessibleProjectIds(tenantId, userId);
+        spec = spec.and(UserFactSpecifications.accessibleProjects(accessibleProjectIds));
+
+        if (search != null && !search.isBlank()) {
+            spec = spec.and(UserFactSpecifications.contentSearch(search));
         }
-        if (hasSearch) {
-            return repository.searchByContent(tenantId, userId, search.strip(), pageable);
-        }
-        if (hasCategory) {
-            return repository.findAllByTenantIdAndUserIdAndCategoryAndForgottenFalse(
-                    tenantId, userId, category, pageable);
+        if (category != null && !category.isBlank()) {
+            spec = spec.and(UserFactSpecifications.category(category));
         }
 
-        // Filter by accessible projects for unpaginated correctness
-        List<String> projectIds = repository.findDistinctProjectIds(tenantId, userId);
-        if (projectIds.isEmpty()) {
-            // No project-scoped facts — simple query
-            return repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                    tenantId, userId, pageable);
-        }
-        List<String> accessibleIds = projectIds.stream()
-                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
-                .toList();
-        return repository.findAccessibleFacts(
-                tenantId, userId, accessibleIds, pageable);
+        return repository.findAll(spec, pageable);
     }
 
     // ---- Import / Export ----
@@ -650,7 +638,13 @@ public class PersonalMemoryService {
                                                   int maxFacts) {
         return switch (command.relation()) {
             case INDEPENDENT -> {
-                // Skip dedup, proceed to store
+                // Exact deduplication applies regardless of relation
+                List<UserFact> duplicates = repository.findActiveByContentAndScope(
+                        command.tenantId(), command.userId(),
+                        command.content(), command.projectId());
+                if (!duplicates.isEmpty()) {
+                    yield new MemoryOperationResult.NoChange();
+                }
                 long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
                         command.tenantId(), command.userId());
                 if (activeCount >= maxFacts) {
@@ -829,6 +823,16 @@ public class PersonalMemoryService {
             merged.add(projectFacts.get(pi++));
         }
         return merged;
+    }
+
+    private List<String> resolveAccessibleProjectIds(String tenantId, String userId) {
+        List<String> projectIds = repository.findDistinctProjectIds(tenantId, userId);
+        if (projectIds.isEmpty()) {
+            return List.of();
+        }
+        return projectIds.stream()
+                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
+                .toList();
     }
 
     private List<UserFact> filterAccessible(List<UserFact> facts,

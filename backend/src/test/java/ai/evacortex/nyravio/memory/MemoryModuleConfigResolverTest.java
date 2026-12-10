@@ -62,9 +62,26 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void resolveOverridesFromLoadedConfig() {
+    void resolveExplicitlyDisabledShortCircuits() {
         ObjectNode node = objectMapper.createObjectNode();
         node.put("memoryModuleEnabled", false);
+        node.put("maxFactsPerUser", 200);
+        node.put("topKRetrieval", 5);
+
+        when(adminConfigService.readSafe(
+                MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        MemoryModuleConfig config = resolver.resolve();
+
+        assertThat(config.enabled()).isFalse();
+        assertThat(config.configState())
+                .isEqualTo(MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED);
+    }
+
+    @Test
+    void resolveOverridesFromActiveConfig() {
+        ObjectNode node = objectMapper.createObjectNode();
         node.put("autoInjectionEnabled", false);
         node.put("toolExposureEnabled", false);
         node.put("maxFactsPerUser", 200);
@@ -81,7 +98,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config.enabled()).isFalse();
+        assertThat(config.enabled()).isTrue();
         assertThat(config.autoInjectionEnabled()).isFalse();
         assertThat(config.toolExposureEnabled()).isFalse();
         assertThat(config.maxFactsPerUser()).isEqualTo(200);
@@ -121,7 +138,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SUSPENDED);
         assertThat(config.enabled()).isFalse();
         assertThat(config.toolExposureEnabled()).isFalse();
         assertThat(config.maxFactsPerUser()).isZero();
@@ -136,7 +153,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SUSPENDED);
     }
 
     @Test
@@ -187,7 +204,7 @@ class MemoryModuleConfigResolverTest {
     }
 
     @Test
-    void malformedIntSafetyFieldFailsClosed() {
+    void malformedIntSafetyFieldSuspendsModule() {
         ObjectNode node = objectMapper.createObjectNode();
         node.put("maxFactsPerUser", "unlimited");
 
@@ -197,10 +214,11 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        // Safety-critical int: present but non-number → 0
+        // Safety-critical int: mistyped → SUSPENDED
+        assertThat(config.configState())
+                .isEqualTo(MemoryModuleConfig.ConfigState.SUSPENDED);
         assertThat(config.maxFactsPerUser()).isZero();
-        // Other fields remain at permissive defaults
-        assertThat(config.enabled()).isTrue();
+        assertThat(config.enabled()).isFalse();
     }
 
     @Test
@@ -226,7 +244,7 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SUSPENDED);
     }
 
     @Test
@@ -237,6 +255,6 @@ class MemoryModuleConfigResolverTest {
 
         MemoryModuleConfig config = resolver.resolve();
 
-        assertThat(config).isEqualTo(MemoryModuleConfigResolver.FAIL_CLOSED);
+        assertThat(config).isEqualTo(MemoryModuleConfigResolver.SUSPENDED);
     }
 }

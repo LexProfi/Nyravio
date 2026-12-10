@@ -512,7 +512,8 @@ public class ToolLoopOrchestrator {
                         case ToolCallResult.Denied d ->
                                 "Denied: " + d.reason();
                         case ToolCallResult.SideEffectAck a ->
-                                "Action dispatched";
+                                a.content() != null ? a.content()
+                                        : "Action dispatched";
                         case ToolCallResult.ApprovalPending ap ->
                                 "Tool approval pending";
                     };

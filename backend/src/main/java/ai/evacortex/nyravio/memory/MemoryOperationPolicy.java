@@ -20,18 +20,14 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 /**
- * Evaluates whether a memory operation is permitted given the current
- * module configuration and per-conversation state. Each gate method
- * returns a {@link PolicyDecision} rather than throwing, so callers
- * can produce domain-specific result types.
+ * Unified server-side policy for all memory operations.
  *
- * <p>Evaluation priority (most restrictive wins):
- * Module OFF → Safety readability → Conversation toggle → Auto-injection
- * → Tool exposure → Quota → Project access.
+ * <p>Implements the full effective permission matrix, distinguishing three
+ * configuration states: ACTIVE, EXPLICITLY_DISABLED, and SUSPENDED.
  *
- * <p>When safety-critical parameters are unreadable (config store
- * unavailable or malformed), automatic operations are suspended but
- * manual management (edit, forget, list, view, export) remains available.
+ * <p>SUSPENDED state (safety-critical config unreadable or malformed) blocks
+ * automatic operations and new data creation, but preserves user access to
+ * manage existing data (edit, forget, list, view, export).
  */
 @Service
 public class MemoryOperationPolicy {
@@ -58,75 +54,109 @@ public class MemoryOperationPolicy {
         this.threadRepository = threadRepository;
     }
 
+    // ── Automatic operations (tool-dispatched) ─────────────────────────
+
     /**
-     * Gate for tool-dispatched remember and forget calls.
-     * Denied when: module OFF, tools OFF, safety unreadable,
-     * or per-conversation extraction disabled.
+     * Gate for tool-dispatched extraction (auto-remember, auto-forget).
+     * Requires ACTIVE + toolExposureEnabled + per-conversation toggle ENABLED.
+     * Blocked when toggle is explicitly OFF or unreadable (fail-closed).
      */
     public PolicyDecision checkAutoExtraction(String tenantId,
                                                String conversationId) {
         MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled()) {
-            return PolicyDecision.deny("memory_module_disabled");
+        if (config.configState() != MemoryModuleConfig.ConfigState.ACTIVE) {
+            return denyByState(config);
         }
         if (!config.toolExposureEnabled()) {
-            return PolicyDecision.deny("tool_exposure_disabled");
+            return PolicyDecision.deny("Memory tools are currently disabled");
         }
-        if (config.maxFactsPerUser() <= 0 && config.enabled()) {
-            // Safety-critical field unreadable or zero — fail-closed
-            return PolicyDecision.deny("safety_config_suspended");
+
+        ConversationToggleState toggle =
+                readConversationToggle(conversationId, tenantId);
+        if (toggle != ConversationToggleState.ENABLED) {
+            return PolicyDecision.deny(
+                    "Memory extraction is disabled for this conversation");
         }
-        return checkConversationToggle(tenantId, conversationId,
-                config.perConversationDefault());
+        return PolicyDecision.allow();
     }
 
     /**
-     * Gate for automatic fact injection into the prompt context.
-     * Denied when: module OFF, auto-injection OFF, safety unreadable.
-     * Per-conversation toggle also applies — when unreadable, recall
-     * is suspended for that conversation only.
+     * Gate for automatic recall (context injection).
+     * Requires ACTIVE + autoInjectionEnabled.
+     * Per §5a: extraction explicitly OFF does NOT block recall.
+     * Unreadable conversation toggle blocks both extraction and recall.
      */
     public PolicyDecision checkAutoRecall(String tenantId,
                                            String conversationId) {
         MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled()) {
-            return PolicyDecision.deny("memory_module_disabled");
+        if (config.configState() != MemoryModuleConfig.ConfigState.ACTIVE) {
+            return denyByState(config);
         }
         if (!config.autoInjectionEnabled()) {
-            return PolicyDecision.deny("auto_injection_disabled");
+            return PolicyDecision.deny("Memory auto-injection is disabled");
         }
-        return checkConversationToggle(tenantId, conversationId,
-                config.perConversationDefault());
+
+        ConversationToggleState toggle =
+                readConversationToggle(conversationId, tenantId);
+        if (toggle == ConversationToggleState.UNREADABLE) {
+            return PolicyDecision.deny(
+                    "Memory suspended for this conversation "
+                    + "(conversation toggle unreadable)");
+        }
+        // ENABLED or EXPLICITLY_DISABLED — recall is permitted in both cases
+        return PolicyDecision.allow();
     }
 
-    /** Gate for user-initiated fact creation via management API. */
+    // ── Manual operations (management UI / API) ────────────────────────
+
+    /**
+     * Gate for user-initiated fact creation. Denied when SUSPENDED (would
+     * record personal data without verified safety config) or DISABLED.
+     */
     public PolicyDecision checkManualCreate(String tenantId) {
-        return checkManualOperation(tenantId);
+        MemoryModuleConfig config = configResolver.resolve();
+        if (config.configState() != MemoryModuleConfig.ConfigState.ACTIVE) {
+            return denyByState(config);
+        }
+        return PolicyDecision.allow();
     }
 
-    /** Gate for user-initiated fact edit via management API. */
+    /**
+     * Gate for user-initiated edit. Allowed when SUSPENDED (user managing
+     * their own existing data).
+     */
     public PolicyDecision checkManualEdit(String tenantId) {
-        return checkSafeManual(tenantId);
+        return checkSafeManual();
     }
 
-    /** Gate for user-initiated forget via management API. */
+    /**
+     * Gate for user-initiated forget. Allowed when SUSPENDED (user managing
+     * their own existing data).
+     */
     public PolicyDecision checkManualForget(String tenantId) {
-        return checkSafeManual(tenantId);
+        return checkSafeManual();
     }
 
-    /** Gate for fact listing and viewing. */
+    /** Gate for listing and viewing facts. Allowed when SUSPENDED. */
     public PolicyDecision checkListView(String tenantId) {
-        return checkSafeManual(tenantId);
+        return checkSafeManual();
     }
 
-    /** Gate for fact export. */
+    /** Gate for export. Allowed when SUSPENDED (user accessing own data). */
     public PolicyDecision checkExport(String tenantId) {
-        return checkSafeManual(tenantId);
+        return checkSafeManual();
     }
 
-    /** Gate for fact import. */
+    /**
+     * Gate for import. Denied when SUSPENDED (would add new personal data
+     * without verified safety config).
+     */
     public PolicyDecision checkImport(String tenantId) {
-        return checkManualOperation(tenantId);
+        MemoryModuleConfig config = configResolver.resolve();
+        if (config.configState() != MemoryModuleConfig.ConfigState.ACTIVE) {
+            return denyByState(config);
+        }
+        return PolicyDecision.allow();
     }
 
     /** Resolve the effective configuration for use by callers. */
@@ -134,52 +164,62 @@ public class MemoryOperationPolicy {
         return configResolver.resolve();
     }
 
-    /**
-     * Manual data-creating operations (create, import) require module
-     * enabled and positive quota. When safety params are unreadable
-     * (maxFactsPerUser=0 from fail-closed), new data creation is denied.
-     */
-    private PolicyDecision checkManualOperation(String tenantId) {
-        MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled()) {
-            return PolicyDecision.deny("memory_module_disabled");
-        }
-        if (config.maxFactsPerUser() <= 0) {
-            return PolicyDecision.deny("safety_config_suspended");
-        }
-        return PolicyDecision.allow();
+    // ── Internal ───────────────────────────────────────────────────────
+
+    enum ConversationToggleState {
+        ENABLED,
+        EXPLICITLY_DISABLED,
+        UNREADABLE
     }
 
     /**
      * Safe manual operations (edit, forget, list, view, export) remain
-     * available even when safety-critical parameters are unreadable.
-     * Only denied when the module is explicitly disabled.
+     * available even when SUSPENDED. Only denied when EXPLICITLY_DISABLED.
      */
-    private PolicyDecision checkSafeManual(String tenantId) {
+    private PolicyDecision checkSafeManual() {
         MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled()) {
-            return PolicyDecision.deny("memory_module_disabled");
+        if (config.configState()
+                == MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED) {
+            return PolicyDecision.deny("Memory module is disabled");
         }
         return PolicyDecision.allow();
     }
 
-    private PolicyDecision checkConversationToggle(
-            String tenantId, String conversationId, boolean defaultEnabled) {
+    /**
+     * Reads the per-conversation extraction toggle, distinguishing three
+     * outcomes:
+     * - ENABLED: extraction is on for this conversation.
+     * - EXPLICITLY_DISABLED: user turned off extraction (recall still OK).
+     * - UNREADABLE: toggle cannot be read (both extraction and recall blocked).
+     *
+     * <p>Null or blank conversationId is treated as UNREADABLE (fail-closed):
+     * automatic operations require a verifiable conversation context.
+     */
+    ConversationToggleState readConversationToggle(String conversationId,
+                                                    String tenantId) {
         if (conversationId == null || conversationId.isBlank()) {
-            return defaultEnabled
-                    ? PolicyDecision.allow()
-                    : PolicyDecision.deny("no_conversation_context");
+            return ConversationToggleState.UNREADABLE;
         }
         try {
             return threadRepository.findByIdAndTenantId(conversationId, tenantId)
                     .map(thread -> thread.isMemoryExtractionEnabled()
-                            ? PolicyDecision.allow()
-                            : PolicyDecision.deny("conversation_extraction_disabled"))
-                    .orElse(PolicyDecision.allow());
+                            ? ConversationToggleState.ENABLED
+                            : ConversationToggleState.EXPLICITLY_DISABLED)
+                    .orElse(ConversationToggleState.UNREADABLE);
         } catch (Exception e) {
-            log.warn("Failed to read conversation toggle for thread={}: [{}]",
-                    conversationId, e.getClass().getSimpleName());
-            return PolicyDecision.deny("conversation_toggle_unreadable");
+            log.warn("Failed to read memory extraction toggle for thread={}, "
+                    + "suspending extraction and recall (fail-closed): {}",
+                    conversationId, e.getMessage());
+            return ConversationToggleState.UNREADABLE;
         }
+    }
+
+    private static PolicyDecision denyByState(MemoryModuleConfig config) {
+        if (config.configState()
+                == MemoryModuleConfig.ConfigState.SUSPENDED) {
+            return PolicyDecision.deny(
+                    "Memory module is suspended due to configuration issue");
+        }
+        return PolicyDecision.deny("Memory module is disabled");
     }
 }

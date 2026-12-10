@@ -54,7 +54,8 @@ class PersonalMemoryServiceTest {
     private PersonalMemoryService service;
 
     private static final MemoryModuleConfig DEFAULT_CONFIG = new MemoryModuleConfig(
-            true, true, true, 500, 10, 0.0, true, "instruction", "opening", "");
+            MemoryModuleConfig.ConfigState.ACTIVE,
+            true, true, 500, 10, 0.0, true, "instruction", "opening", "");
 
     @BeforeEach
     void setUp() {

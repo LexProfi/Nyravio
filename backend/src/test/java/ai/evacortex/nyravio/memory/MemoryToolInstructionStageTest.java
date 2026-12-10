@@ -121,7 +121,7 @@ class MemoryToolInstructionStageTest {
     @Test
     void stripsMemoryToolsWhenToolExposureDisabled() {
         when(configResolver.resolve()).thenReturn(new MemoryModuleConfig(
-                true, true, false, 500, 10, 0.0, true,
+                MemoryModuleConfig.ConfigState.ACTIVE, true, false, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", ""));
         when(operationPolicy.checkAutoExtraction(anyString(), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "tool_exposure_disabled"));
@@ -290,13 +290,15 @@ class MemoryToolInstructionStageTest {
 
     private MemoryModuleConfig enabledConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, 10, 0.0, true,
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                true, true, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", "");
     }
 
     private MemoryModuleConfig disabledConfig() {
         return new MemoryModuleConfig(
-                false, true, true, 500, 10, 0.0, true,
+                MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED,
+                true, true, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", "");
     }
 }

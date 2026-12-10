@@ -293,7 +293,8 @@ class DurableUserFactsProviderTest {
         when(operationPolicy.checkAutoRecall(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(operationPolicy.resolveConfig()).thenReturn(new MemoryModuleConfig(
-                true, true, true, 500, customTopK, 0.0, true,
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                true, true, 500, customTopK, 0.0, true,
                 "instruction", DEFAULT_OPENING, ""));
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK)))
@@ -310,7 +311,8 @@ class DurableUserFactsProviderTest {
         when(operationPolicy.checkAutoRecall(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(operationPolicy.resolveConfig()).thenReturn(new MemoryModuleConfig(
-                true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                true, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", "Custom opening:", "End of facts."));
 
         UserFact fact = new UserFact(TENANT, USER, "fact A", "general", null, null, null);
@@ -338,7 +340,8 @@ class DurableUserFactsProviderTest {
 
     private static MemoryModuleConfig defaultConfig() {
         return new MemoryModuleConfig(
-                true, true, true, 500, DEFAULT_TOP_K, 0.0, true,
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                true, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", DEFAULT_OPENING, "");
     }
 }
