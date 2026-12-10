@@ -2,18 +2,25 @@
 package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.*;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 @SpringBootTest
 @ActiveProfiles("test")
 class ToolExecutionLedgerTest {
     @Autowired ToolExecutionLedger ledger;
     @Autowired JdbcTemplate jdbc;
+    @Autowired ToolDispatcher dispatcher;
 
     @Test
     void duplicateCommandNeverGetsSecondDispatchReservation() {
@@ -208,5 +215,85 @@ class ToolExecutionLedgerTest {
         assertThat(ledger.markUnknown(context, call, reservation)).isFalse();
         assertThat(ledger.currentState(reservation.id()))
                 .isEqualTo(ToolExecutionLedger.State.CANCELLED);
+    }
+
+    @Test
+    void confirmedStateReturnsTerminalWithIdentityVerification() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "confirmed-" + UUID.randomUUID(), "server::mutate", "{}");
+        var reservation = ledger.reserve(context, call);
+        ledger.markCancelledBeforeDispatch(context, call, reservation);
+
+        assertThat(ledger.confirmedState(reservation.id(), context))
+                .isPresent()
+                .hasValue(ToolExecutionLedger.State.CANCELLED);
+
+        ToolDispatchContext wrongUser = new ToolDispatchContext(
+                "test-tenant", "eve", null,
+                context.executionId(), "chat");
+        assertThat(ledger.confirmedState(reservation.id(), wrongUser))
+                .isEmpty();
+
+        ToolDispatchContext wrongTenant = new ToolDispatchContext(
+                "other-tenant", "alice", null,
+                context.executionId(), "chat");
+        assertThat(ledger.confirmedState(reservation.id(), wrongTenant))
+                .isEmpty();
+    }
+
+    @Test
+    void reservationFromReactorSchedulerPreservesLedgerConsistency() {
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                UUID.randomUUID().toString(), "chat");
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "reactor-" + UUID.randomUUID(), "server::query", "{}");
+
+        TenantContext.set("test-tenant");
+        try {
+            AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+            ToolExecutionLedger.Reservation reservation = Mono
+                    .fromCallable(snapshot.wrap(() -> ledger.reserve(context, call)))
+                    .subscribeOn(Schedulers.boundedElastic())
+                    .block();
+
+            assertThat(reservation).isNotNull();
+            assertThat(reservation.created()).isTrue();
+            assertThat(ledger.currentState(reservation.id()))
+                    .isEqualTo(ToolExecutionLedger.State.RESERVED);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    void dispatcherLifecycleReflectsInRealLedger() {
+        String executionId = UUID.randomUUID().toString();
+        ToolDispatchContext context = new ToolDispatchContext(
+                "test-tenant", "alice", null,
+                executionId, "chat", null,
+                Set.of("search_knowledge"), null, executionId);
+        AccumulatedToolCall call = new AccumulatedToolCall(
+                0, "dispatch-" + UUID.randomUUID(),
+                "search_knowledge", "{\"query\":\"test\"}");
+
+        ToolCallResult result = dispatcher.dispatch(call, context).join();
+
+        assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
+
+        int rows = jdbc.queryForObject(
+                "SELECT count(*) FROM tool_execution_ledger "
+                        + "WHERE execution_id = ? AND tenant_id = ? AND actor_id = ?",
+                Integer.class, executionId, "test-tenant", "alice");
+        assertThat(rows).isEqualTo(1);
+
+        String state = jdbc.queryForObject(
+                "SELECT state FROM tool_execution_ledger "
+                        + "WHERE execution_id = ? AND tenant_id = ?",
+                String.class, executionId, "test-tenant");
+        assertThat(state).isIn("FAILED", "SUCCEEDED");
     }
 }

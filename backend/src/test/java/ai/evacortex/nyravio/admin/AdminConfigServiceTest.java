@@ -1215,6 +1215,33 @@ class AdminConfigServiceTest {
                 .doesNotContain("java.");
     }
 
+    @Autowired
+    private AdminConfigValidationRegistry validationRegistry;
+
+    @Test
+    void transactionRollbackOnValidationFailurePreventsPartialPersistence() {
+        ObjectNode seed = objectMapper.createObjectNode();
+        seed.put("existing", true);
+        configService.write("rollback.guard", seed, "admin");
+        assertThat(configService.read("rollback.guard")).isPresent();
+
+        validationRegistry.register("rollback.target",
+                (key, value) -> value.has("reject")
+                        ? java.util.Optional.of("rejected by policy")
+                        : java.util.Optional.empty());
+
+        ObjectNode rejected = objectMapper.createObjectNode();
+        rejected.put("reject", true);
+        assertThatThrownBy(() ->
+                configService.write("rollback.target", rejected, "admin"))
+                .isInstanceOf(ConfigValidationException.class);
+
+        assertThat(configService.read("rollback.target")).isEmpty();
+        assertThat(configService.read("rollback.guard")).isPresent();
+        assertThat(configService.read("rollback.guard").get()
+                .get("existing").asBoolean()).isTrue();
+    }
+
     private ObjectNode keepSentinel() {
         ObjectNode s = objectMapper.createObjectNode();
         s.put("$secret", "keep");
