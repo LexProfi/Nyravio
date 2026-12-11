@@ -294,13 +294,17 @@ class ContextAssemblerTest {
 
     @Test
     void hardCompressionInjectsNote() {
+        // Budget sized so applicable demand (RECENT_RAW_HISTORY=3000) triggers hard compression
         var p = new ContextEngineProperties(
-                true, 22_000, 4096, 20, 5,
+                true, 7_500, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
-        var msgs = List.of(system("Sys"), user("Q"));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Q"));
 
         ChatCompletionRequest result =
                 asm.assemble(request(msgs), route());
@@ -312,8 +316,9 @@ class ContextAssemblerTest {
 
     @Test
     void emergencyDropsDroppableContent() {
+        // Budget sized so applicable demand (RECENT_RAW_HISTORY=3000) triggers emergency
         var p = new ContextEngineProperties(
-                true, 20_200, 4096, 20, 5,
+                true, 7_200, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
@@ -337,14 +342,16 @@ class ContextAssemblerTest {
 
     @Test
     void nonDroppableAlwaysIncluded() {
+        // Even under emergency pressure, non-droppable content is preserved
         var p = new ContextEngineProperties(
-                true, 20_200, 4096, 20, 5,
+                true, 7_200, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
         var msgs = List.of(
                 system("Critical system prompt"),
+                user("Q1"), assistant("A1"),
                 user("Important question"));
 
         ChatCompletionRequest result =
@@ -482,8 +489,9 @@ class ContextAssemblerTest {
 
     @Test
     void emergencyDropsAllDroppable() {
+        // Budget triggers emergency: applicable demand (RECENT+REFERENCED=4000) > 0.95 * available
         var p = new ContextEngineProperties(
-                true, 20_200, 4096, 20, 5,
+                true, 8_200, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
@@ -522,13 +530,17 @@ class ContextAssemblerTest {
 
     @Test
     void runtimeNoteAfterBaseInstructions() {
+        // Budget triggers hard compression so a DEVELOPER note is injected
         var p = new ContextEngineProperties(
-                true, 22_000, 4096, 20, 5,
+                true, 7_500, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
-        var msgs = List.of(system("Sys"), user("Q"));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Q"));
 
         ChatCompletionRequest result =
                 asm.assemble(request(msgs), route());
@@ -696,13 +708,17 @@ class ContextAssemblerTest {
 
     @Test
     void compressionNoteInjectedUnderPressure() {
+        // Budget triggers hard compression against applicable demand
         var p = new ContextEngineProperties(
-                true, 22_000, 4096, 20, 5,
+                true, 7_500, 4096, 20, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var asm = assembler(p);
-        var msgs = List.of(system("Sys"), user("Q"));
+        var msgs = List.of(
+                system("Sys"),
+                user("Q1"), assistant("A1"),
+                user("Q"));
 
         ChatCompletionRequest result =
                 asm.assemble(request(msgs), route());
@@ -1055,8 +1071,9 @@ class ContextAssemblerTest {
 
     @Test
     void condensedHistoryDroppedUnderEmergency() {
+        // Budget triggers emergency: applicable demand (CONDENSED=1000+RECENT=3000) > 0.95 * available
         var p = new ContextEngineProperties(
-                true, 20_200, 4096, 2, 5,
+                true, 8_200, 4096, 2, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);

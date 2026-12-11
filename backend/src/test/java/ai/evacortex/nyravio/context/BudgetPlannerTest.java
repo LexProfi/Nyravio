@@ -16,10 +16,13 @@ package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.EnumSet;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 class BudgetPlannerTest {
 
+    /** Sum of defaultBudgetTokens for all droppable classes. */
     private static final int TOTAL_DROPPABLE_DEMAND = 15_300;
 
     private ContextEngineProperties defaultProps() {
@@ -59,6 +62,8 @@ class BudgetPlannerTest {
                 ContextEngineProperties.DEFAULT_TELEMETRY_MAX_AGE_SECONDS);
     }
 
+    // ── NORMAL mode ────────────────────────────────────────
+
     @Test
     void normalModeWhenPressureBelowSoftThreshold() {
         var planner = new BudgetPlanner(defaultProps());
@@ -90,8 +95,11 @@ class BudgetPlannerTest {
                 .isEqualTo(toolTokens);
     }
 
+    // ── SOFT compression ───────────────────────────────────
+
     @Test
     void softCompressionReducesRetrievalClasses() {
+        // Pressure just above soft threshold (0.70): demand/available > 0.70
         int available = (int) (TOTAL_DROPPABLE_DEMAND / 0.75);
         int nonDroppable = 128_000 - 4096 - available;
         var planner = new BudgetPlanner(defaultProps());
@@ -133,9 +141,12 @@ class BudgetPlannerTest {
                 .isEqualTo(ContentClass.REFERENCED_TURNS.defaultBudgetTokens());
     }
 
+    // ── HARD compression ───────────────────────────────────
+
     @Test
-    void hardCompressionReducesAllDroppableClasses() {
-        int available = (int) (TOTAL_DROPPABLE_DEMAND / 0.92);
+    void hardCompressionCascadesFromLeastStable() {
+        // Pressure between hard (0.85) and emergency (0.95)
+        int available = (int) (TOTAL_DROPPABLE_DEMAND / 0.90);
         int nonDroppable = 128_000 - 4096 - available;
         var planner = new BudgetPlanner(defaultProps());
         BudgetPlan plan = planner.plan(nonDroppable, 0);
@@ -143,16 +154,17 @@ class BudgetPlannerTest {
         assertThat(plan.pressureMode())
                 .isEqualTo(PressureMode.HARD_COMPRESSION);
 
-        for (ClassBudget cb : plan.allocations()) {
-            if (cb.contentClass().droppable()) {
-                int expected = (int) Math.floor(
-                        cb.contentClass().defaultBudgetTokens()
-                                * BudgetPlanner.HARD_REDUCTION_FACTOR);
-                assertThat(cb.allocatedTokens())
-                        .as(cb.contentClass().name())
-                        .isEqualTo(expected);
-            }
-        }
+        // Total allocation must fit within available budget
+        int totalAllocated = plan.allocations().stream()
+                .filter(b -> b.contentClass().droppable())
+                .mapToInt(ClassBudget::allocatedTokens).sum();
+        assertThat(totalAllocated).isLessThanOrEqualTo(available);
+
+        // Least stable classes should be reduced more than most stable
+        // CONDENSED_HISTORY (stability 11, least stable) should be reduced
+        int condensedAlloc = plan.allocationFor(ContentClass.CONDENSED_HISTORY);
+        int condensedDefault = ContentClass.CONDENSED_HISTORY.defaultBudgetTokens();
+        assertThat(condensedAlloc).isLessThan(condensedDefault);
     }
 
     @Test
@@ -168,6 +180,8 @@ class BudgetPlannerTest {
 
         assertThat(totalAllocated).isLessThanOrEqualTo(available);
     }
+
+    // ── EMERGENCY mode ─────────────────────────────────────
 
     @Test
     void emergencyModeZerosAllExceptRecentHistory() {
@@ -210,6 +224,8 @@ class BudgetPlannerTest {
                         BudgetPlanner.EMERGENCY_RECENT_HISTORY_RESERVE);
     }
 
+    // ── Pressure mode thresholds (strictly greater than) ──
+
     @Test
     void zeroAvailableBudgetTriggersEmergency() {
         var planner = new BudgetPlanner(defaultProps());
@@ -227,10 +243,20 @@ class BudgetPlannerTest {
     }
 
     @Test
-    void pressureModeAtExactSoftThreshold() {
+    void pressureModeAtExactSoftThresholdStaysNormal() {
         var planner = new BudgetPlanner(defaultProps());
+        // 70/100 = 0.70 exactly → strictly greater than: stays NORMAL
         PressureMode mode = planner.determinePressureMode(
                 70, 100);
+        assertThat(mode).isEqualTo(PressureMode.NORMAL);
+    }
+
+    @Test
+    void pressureModeAboveSoftThreshold() {
+        var planner = new BudgetPlanner(defaultProps());
+        // 71/100 = 0.71 > 0.70 → SOFT_COMPRESSION
+        PressureMode mode = planner.determinePressureMode(
+                71, 100);
         assertThat(mode).isEqualTo(PressureMode.SOFT_COMPRESSION);
     }
 
@@ -243,18 +269,29 @@ class BudgetPlannerTest {
     }
 
     @Test
-    void pressureModeAtExactHardThreshold() {
+    void pressureModeAtExactHardThresholdStaysSoft() {
         var planner = new BudgetPlanner(defaultProps());
+        // 85/100 = 0.85 exactly → strictly greater than: stays SOFT
         PressureMode mode = planner.determinePressureMode(
                 85, 100);
+        assertThat(mode).isEqualTo(PressureMode.SOFT_COMPRESSION);
+    }
+
+    @Test
+    void pressureModeAtExactEmergencyThresholdStaysHard() {
+        var planner = new BudgetPlanner(defaultProps());
+        // 95/100 = 0.95 exactly → strictly greater than: stays HARD
+        PressureMode mode = planner.determinePressureMode(
+                95, 100);
         assertThat(mode).isEqualTo(PressureMode.HARD_COMPRESSION);
     }
 
     @Test
-    void pressureModeAtExactEmergencyThreshold() {
+    void pressureModeAboveEmergencyThreshold() {
         var planner = new BudgetPlanner(defaultProps());
+        // 96/100 = 0.96 > 0.95 → EMERGENCY
         PressureMode mode = planner.determinePressureMode(
-                95, 100);
+                96, 100);
         assertThat(mode).isEqualTo(PressureMode.EMERGENCY);
     }
 
@@ -265,6 +302,8 @@ class BudgetPlannerTest {
                 90, 100);
         assertThat(mode).isEqualTo(PressureMode.HARD_COMPRESSION);
     }
+
+    // ── Tool descriptions and accounting ──────────────────
 
     @Test
     void toolDescriptionPreDeductionReducesAvailable() {
@@ -386,7 +425,7 @@ class BudgetPlannerTest {
         }
     }
 
-    // ── 4-arg plan() with explicit budget ─────────────
+    // ── 4-arg plan() with explicit budget ─────────────────
 
     @Test
     void fourArgPlanUsesExplicitBudget() {
@@ -423,6 +462,7 @@ class BudgetPlannerTest {
     @Test
     void fourArgPlanTightBudgetTriggersCompression() {
         var planner = new BudgetPlanner(defaultProps());
+        // Need demand/available > 0.70 (strictly gt)
         int available = (int) (TOTAL_DROPPABLE_DEMAND / 0.78);
         int totalBudget = available + 500 + 200 + 4096;
         BudgetPlan plan = planner.plan(500, 200,
@@ -478,5 +518,182 @@ class BudgetPlannerTest {
                 assertThat(cb.allocatedTokens()).isZero();
             }
         }
+    }
+
+    // ── Applicable classes filtering ──────────────────────
+
+    @Test
+    void applicableClassesFilterReducesPressure() {
+        // With all 8 droppable classes: demand=15300
+        // With only 2 small classes: demand is much less → NORMAL
+        var planner = new BudgetPlanner(defaultProps());
+        Set<ContentClass> smallSet = EnumSet.of(
+                ContentClass.DURABLE_USER_FACTS,
+                ContentClass.REFERENCED_TURNS);
+        // Available budget = 128000 - 4096 - 500 - 200 = 123204
+        // Demand = 500 + 1000 = 1500; pressure = 1500/123204 ≈ 0.012 → NORMAL
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, smallSet);
+
+        assertThat(plan.pressureMode()).isEqualTo(PressureMode.NORMAL);
+    }
+
+    @Test
+    void applicableClassesAbsentClassesGetZero() {
+        var planner = new BudgetPlanner(defaultProps());
+        Set<ContentClass> smallSet = EnumSet.of(
+                ContentClass.RECENT_RAW_HISTORY);
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, smallSet);
+
+        // Only RECENT_RAW_HISTORY should have allocation
+        assertThat(plan.allocationFor(ContentClass.RECENT_RAW_HISTORY))
+                .isEqualTo(ContentClass.RECENT_RAW_HISTORY.defaultBudgetTokens());
+        assertThat(plan.allocationFor(ContentClass.DURABLE_USER_FACTS))
+                .isZero();
+        assertThat(plan.allocationFor(ContentClass.CONDENSED_HISTORY))
+                .isZero();
+    }
+
+    @Test
+    void emptyApplicableClassesNoPressure() {
+        var planner = new BudgetPlanner(defaultProps());
+        Set<ContentClass> empty = EnumSet.noneOf(ContentClass.class);
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, empty);
+
+        // Zero demand → pressure=0 → NORMAL
+        assertThat(plan.pressureMode()).isEqualTo(PressureMode.NORMAL);
+        for (ClassBudget cb : plan.allocations()) {
+            if (cb.contentClass().droppable()) {
+                assertThat(cb.allocatedTokens()).isZero();
+            }
+        }
+    }
+
+    @Test
+    void smallModelNoArtificialEmergency() {
+        // 8K model, short query: should NOT trigger emergency artificially
+        // when only a few classes have content
+        var planner = new BudgetPlanner(defaultProps());
+        Set<ContentClass> applicable = EnumSet.of(
+                ContentClass.RECENT_RAW_HISTORY,
+                ContentClass.DURABLE_USER_FACTS);
+        // 8K model, 1K output reserve, 300 system + 100 query
+        BudgetPlan plan = planner.plan(400, 100,
+                8_000, 1_000, applicable);
+
+        // available = 8000 - 1000 - 400 - 100 = 6500
+        // demand = 3000 + 500 = 3500; pressure = 3500/6500 ≈ 0.538 → NORMAL
+        assertThat(plan.pressureMode()).isEqualTo(PressureMode.NORMAL);
+    }
+
+    @Test
+    void smallModelAllClassesTriggersCompression() {
+        // Same 8K model but all classes present → real pressure
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(400, 100,
+                8_000, 1_000, null);
+
+        // available = 8000 - 1000 - 400 - 100 = 6500
+        // demand = 15300; pressure = 15300/6500 ≈ 2.35 → EMERGENCY
+        assertThat(plan.pressureMode()).isEqualTo(PressureMode.EMERGENCY);
+    }
+
+    // ── Hard cap enforcement ──────────────────────────────
+
+    @Test
+    void hardCapsEnforced() {
+        for (ContentClass cc : ContentClass.values()) {
+            if (cc.hardCapTokens() > 0) {
+                assertThat(cc.hardCapTokens())
+                        .as(cc.name() + " hard cap >= default")
+                        .isGreaterThanOrEqualTo(cc.defaultBudgetTokens());
+            }
+        }
+    }
+
+    @Test
+    void allocationNeverExceedsHardCap() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(500, 200);
+
+        for (ClassBudget cb : plan.allocations()) {
+            int cap = cb.contentClass().hardCapTokens();
+            if (cap > 0) {
+                assertThat(cb.allocatedTokens())
+                        .as(cb.contentClass().name())
+                        .isLessThanOrEqualTo(cap);
+            }
+        }
+    }
+
+    // ── Sequential allocation bounded by remaining budget ─
+
+    @Test
+    void normalModeTotalDoesNotExceedAvailable() {
+        var planner = new BudgetPlanner(defaultProps());
+        BudgetPlan plan = planner.plan(500, 200);
+
+        int available = 128_000 - 4096 - 500 - 200;
+        int totalDroppable = plan.allocations().stream()
+                .filter(b -> b.contentClass().droppable())
+                .mapToInt(ClassBudget::allocatedTokens).sum();
+
+        assertThat(totalDroppable).isLessThanOrEqualTo(available);
+    }
+
+    @Test
+    void tightBudgetCapsAllocationsAtAvailable() {
+        // Budget where total demand exceeds available even in NORMAL mode
+        var planner = new BudgetPlanner(defaultProps());
+        int available = 10_000;
+        int totalBudget = available + 500 + 200 + 4096;
+        BudgetPlan plan = planner.plan(500, 200,
+                totalBudget, 4096);
+
+        int totalDroppable = plan.allocations().stream()
+                .filter(b -> b.contentClass().droppable())
+                .mapToInt(ClassBudget::allocatedTokens).sum();
+
+        assertThat(totalDroppable).isLessThanOrEqualTo(available);
+    }
+
+    // ── Stability ordering ────────────────────────────────
+
+    @Test
+    void droppableStabilityAscStartsWithLeastStable() {
+        var list = ContentClass.droppableSortedByStabilityAsc();
+        assertThat(list).isNotEmpty();
+        // Stability rank 11 = CONDENSED_HISTORY is least stable
+        assertThat(list.getFirst())
+                .isEqualTo(ContentClass.CONDENSED_HISTORY);
+    }
+
+    @Test
+    void droppableStabilityDescStartsWithMostStable() {
+        var list = ContentClass.droppableSortedByStabilityDesc();
+        assertThat(list).isNotEmpty();
+        // Stability rank 4 = REFERENCED_TURNS is most stable droppable
+        assertThat(list.getFirst())
+                .isEqualTo(ContentClass.REFERENCED_TURNS);
+    }
+
+    // ── Reduction factor values ───────────────────────────
+
+    @Test
+    void softReductionFactorCorrect() {
+        assertThat(BudgetPlanner.SOFT_REDUCTION_FACTOR).isEqualTo(0.7);
+    }
+
+    @Test
+    void hardReductionFactorCorrect() {
+        assertThat(BudgetPlanner.HARD_REDUCTION_FACTOR).isEqualTo(0.5);
+    }
+
+    @Test
+    void emergencyReserveValueCorrect() {
+        assertThat(BudgetPlanner.EMERGENCY_RECENT_HISTORY_RESERVE)
+                .isEqualTo(600);
     }
 }

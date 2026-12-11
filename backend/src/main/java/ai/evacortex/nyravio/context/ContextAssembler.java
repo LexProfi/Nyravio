@@ -25,9 +25,11 @@ import ai.evacortex.nyravio.model.RegisteredModel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -95,10 +97,14 @@ public class ContextAssembler {
         int toolDescriptionTokens =
                 TokenEstimator.estimateToolDefinitions(request.tools());
 
+        Set<ContentClass> applicableClasses =
+                buildApplicableClasses(classified);
+
         BudgetPlan plan = planner.plan(
                 nonDroppableCost, toolDescriptionTokens,
                 context.contextWindow(),
-                context.reservedOutputTokens());
+                context.reservedOutputTokens(),
+                applicableClasses);
 
         List<ContentBlock> blocks =
                 buildBlocks(classified, plan, context);
@@ -161,6 +167,11 @@ public class ContextAssembler {
                 request.auxiliaryFields() != null
                         ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null);
 
+        int effectiveOutputReserve = Math.max(
+                properties.reservedOutputBudget(),
+                request.maxOutputTokens() != null
+                        ? request.maxOutputTokens() : 0);
+
         String currentQuery = extractLastUserMessage(
                 request.messages());
 
@@ -171,7 +182,7 @@ public class ContextAssembler {
                 route.correlationId(),
                 request.modelIdentifier(),
                 effectiveContextBudget,
-                properties.reservedOutputBudget(),
+                effectiveOutputReserve,
                 chatId,
                 currentQuery);
     }
@@ -367,6 +378,11 @@ public class ContextAssembler {
             ContentProvider provider = findProvider(cc);
             if (provider != null) {
                 int budget = plan.allocationFor(cc);
+                if (cc.droppable() && budget <= 0) {
+                    blocks.add(new ContentBlock(cc, List.of(), 0,
+                            0, 0.0, "skipped: zero budget", false));
+                    continue;
+                }
                 try {
                     ContentBlock provided = provider.provide(context, budget);
                     if (cc == ContentClass.BASE_INSTRUCTIONS) {
@@ -432,17 +448,29 @@ public class ContextAssembler {
             Map<ContentClass, List<MessageEntry>> classified,
             BudgetPlan plan) {
 
-        int surplus = 0;
+        // Per-class surplus: allocated but unused by actual content
+        int perClassSurplus = 0;
+        int totalDroppableAllocated = 0;
         for (ContentBlock block : blocks) {
             ContentClass cc = block.contentClass();
-            if (cc.droppable()
-                    && cc != ContentClass.RECENT_RAW_HISTORY) {
+            if (cc.droppable()) {
                 int allocated = plan.allocationFor(cc);
-                if (block.tokenCount() < allocated) {
-                    surplus += allocated - block.tokenCount();
+                totalDroppableAllocated += allocated;
+                if (cc != ContentClass.RECENT_RAW_HISTORY
+                        && block.tokenCount() < allocated) {
+                    perClassSurplus += allocated - block.tokenCount();
                 }
             }
         }
+
+        // Unallocated budget: available tokens not planned for any class
+        int availableForClasses = Math.max(0,
+                plan.totalAvailableTokens() - plan.nonDroppableCost()
+                        - plan.allocationFor(ContentClass.TOOL_DESCRIPTIONS));
+        int unallocated = Math.max(0,
+                availableForClasses - totalDroppableAllocated);
+
+        int surplus = perClassSurplus + unallocated;
 
         if (surplus <= 0) {
             return blocks;
@@ -779,6 +807,30 @@ public class ContextAssembler {
             case EMERGENCY -> EMERGENCY_NOTE;
             case NORMAL -> null;
         };
+    }
+
+    /**
+     * Determines which droppable content classes are applicable for this request:
+     * a class is applicable if it has classified messages or a registered provider.
+     */
+    private Set<ContentClass> buildApplicableClasses(
+            Map<ContentClass, List<MessageEntry>> classified) {
+        EnumSet<ContentClass> applicable =
+                EnumSet.noneOf(ContentClass.class);
+        for (ContentClass cc : ContentClass.values()) {
+            if (!cc.droppable()) {
+                continue;
+            }
+            List<MessageEntry> msgs = classified.get(cc);
+            if (msgs != null && !msgs.isEmpty()) {
+                applicable.add(cc);
+                continue;
+            }
+            if (findProvider(cc) != null) {
+                applicable.add(cc);
+            }
+        }
+        return applicable;
     }
 
     private ContentProvider findProvider(ContentClass cc) {

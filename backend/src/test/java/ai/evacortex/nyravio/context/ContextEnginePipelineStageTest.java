@@ -185,8 +185,23 @@ class ContextEnginePipelineStageTest {
 
     @Test
     void enabledWithPressureInjectsNote() {
-        var stg = stage(enabledProps(22_000));
-        ChatCompletionRequest request = simpleRequest();
+        // Budget triggers hard compression against applicable demand from conversation history
+        var stg = stage(enabledProps(7_500));
+        var request = new ChatCompletionRequest(
+                "test-model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM,
+                                "System", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Q1", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT,
+                                "A1", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of());
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
