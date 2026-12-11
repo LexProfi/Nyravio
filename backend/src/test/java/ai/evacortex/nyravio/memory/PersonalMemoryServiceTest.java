@@ -53,6 +53,7 @@ class PersonalMemoryServiceTest {
     private ProjectAccessPolicy projectAccessPolicy;
     private MemoryOperationPolicy operationPolicy;
     private MemoryGroundingService groundingService;
+    private MemoryOperationLedger operationLedger;
     private PersonalMemoryService service;
 
     private static final MemoryModuleConfig DEFAULT_CONFIG = new MemoryModuleConfig(
@@ -69,6 +70,7 @@ class PersonalMemoryServiceTest {
         projectAccessPolicy = mock(ProjectAccessPolicy.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
         groundingService = mock(MemoryGroundingService.class);
+        operationLedger = mock(MemoryOperationLedger.class);
         when(configResolver.resolve()).thenReturn(DEFAULT_CONFIG);
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
         when(operationPolicy.checkManualCreate(any()))
@@ -81,7 +83,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         service = new PersonalMemoryService(repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
-                operationPolicy, groundingService);
+                operationPolicy, groundingService, operationLedger);
     }
 
     @Test
@@ -93,7 +95,7 @@ class PersonalMemoryServiceTest {
 
         UserFact result = service.storeFact(
                 TENANT, USER, "Likes Python", "preference",
-                "conv1", "proj1", 0.9);
+                "proj1", 0.9);
 
         assertThat(result).isNotNull();
         assertThat(result.getContent()).isEqualTo("Likes Python");
@@ -112,7 +114,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         UserFact result = service.storeFact(
-                TENANT, USER, "global fact", "general", null, null, null);
+                TENANT, USER, "global fact", "general", null, null);
 
         assertThat(result).isNotNull();
         assertThat(result.getProjectId()).isNull();
@@ -125,7 +127,7 @@ class PersonalMemoryServiceTest {
         when(repository.save(any(UserFact.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
-        service.storeFact(TENANT, USER, "fact", "general", null, null, null);
+        service.storeFact(TENANT, USER, "fact", "general", null, null);
 
         ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
         verify(auditService).record(captor.capture());
@@ -138,11 +140,11 @@ class PersonalMemoryServiceTest {
 
     @Test
     void storeFactReturnsNullOnBlankContent() {
-        assertThat(service.storeFact(TENANT, USER, "", "general", null, null, null))
+        assertThat(service.storeFact(TENANT, USER, "", "general", null, null))
                 .isNull();
-        assertThat(service.storeFact(TENANT, USER, "  ", "general", null, null, null))
+        assertThat(service.storeFact(TENANT, USER, "  ", "general", null, null))
                 .isNull();
-        assertThat(service.storeFact(TENANT, USER, null, "general", null, null, null))
+        assertThat(service.storeFact(TENANT, USER, null, "general", null, null))
                 .isNull();
 
         verify(repository, never()).save(any());
@@ -154,7 +156,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn((long) PersonalMemoryService.MAX_FACTS_PER_USER);
 
         UserFact result = service.storeFact(
-                TENANT, USER, "fact", "general", null, null, null);
+                TENANT, USER, "fact", "general", null, null);
 
         assertThat(result).isNull();
         verify(repository, never()).save(any());
@@ -168,7 +170,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         UserFact result = service.storeFact(
-                TENANT, USER, "fact", "UNKNOWN_CAT", null, null, null);
+                TENANT, USER, "fact", "UNKNOWN_CAT", null, null);
 
         assertThat(result.getCategory()).isEqualTo("general");
     }
@@ -181,7 +183,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         UserFact result = service.storeFact(
-                TENANT, USER, "fact", null, null, null, null);
+                TENANT, USER, "fact", null, null, null);
 
         assertThat(result.getCategory()).isEqualTo("uncategorized");
     }
@@ -194,7 +196,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         UserFact result = service.storeFact(
-                TENANT, USER, "fact", "  ", null, null, null);
+                TENANT, USER, "fact", "  ", null, null);
 
         assertThat(result.getCategory()).isEqualTo("uncategorized");
     }
@@ -207,7 +209,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         UserFact result = service.storeFact(
-                TENANT, USER, "fact", "PREFERENCE", null, null, null);
+                TENANT, USER, "fact", "PREFERENCE", null, null);
 
         assertThat(result.getCategory()).isEqualTo("preference");
     }
@@ -456,7 +458,7 @@ class PersonalMemoryServiceTest {
     void storeFactReturnsNullWhenContentTooLong() {
         String longContent = "x".repeat(PersonalMemoryService.MAX_CONTENT_LENGTH + 1);
 
-        assertThat(service.storeFact(TENANT, USER, longContent, "general", null, null, null))
+        assertThat(service.storeFact(TENANT, USER, longContent, "general", null, null))
                 .isNull();
         verify(repository, never()).save(any());
     }
@@ -470,7 +472,7 @@ class PersonalMemoryServiceTest {
 
         String maxContent = "x".repeat(PersonalMemoryService.MAX_CONTENT_LENGTH);
         UserFact result = service.storeFact(
-                TENANT, USER, maxContent, "general", null, null, null);
+                TENANT, USER, maxContent, "general", null, null);
 
         assertThat(result).isNotNull();
     }

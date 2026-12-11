@@ -113,7 +113,7 @@ public class ManagedConversationHistoryService {
     }
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
-                               String assistantParentId,
+                               String assistantParentId, int assistantParentEditCount,
                                List<String> restoredFileIds) {}
 
     /**
@@ -378,15 +378,19 @@ public class ManagedConversationHistoryService {
         // message.  For regeneration it is the last message on the truncated
         // branch (the original user question).
         String assistantParentId;
+        int assistantParentEditCount;
         if (persistedUser != null) {
             assistantParentId = persistedUser.getId();
+            assistantParentEditCount = persistedUser.getEditCount();
         } else if (regenerate && !live.isEmpty()) {
             assistantParentId = live.getLast().getId();
+            assistantParentEditCount = live.getLast().getEditCount();
         } else {
             assistantParentId = null;
+            assistantParentEditCount = 0;
         }
         return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
-                userMsgId, assistantParentId,
+                userMsgId, assistantParentId, assistantParentEditCount,
                 restoredFileIds);
     }
 

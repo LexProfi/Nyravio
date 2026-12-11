@@ -92,9 +92,13 @@ public class MemoryController {
             case MemoryOperationResult.Stored stored ->
                     ResponseEntity.status(HttpStatus.CREATED)
                             .body(MemoryFactResponse.from(stored.fact()));
-            case MemoryOperationResult.NoChange nc ->
-                    ResponseEntity.ok(Map.of("status", "no_change",
-                            "message", "Duplicate fact already exists"));
+            case MemoryOperationResult.NoChange nc -> {
+                if (nc.existingFact() != null) {
+                    yield ResponseEntity.ok(MemoryFactResponse.from(nc.existingFact()));
+                }
+                yield ResponseEntity.ok(Map.of("status", "no_change",
+                        "message", "Duplicate fact already exists"));
+            }
             case MemoryOperationResult.QuotaExceeded qe ->
                     ResponseEntity.status(HttpStatus.CONFLICT)
                             .body(Map.of("error", "quota_exceeded",

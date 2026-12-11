@@ -69,6 +69,7 @@ public class PersonalMemoryService {
     private final ProjectAccessPolicy projectAccessPolicy;
     private final MemoryOperationPolicy operationPolicy;
     private final MemoryGroundingService groundingService;
+    private final MemoryOperationLedger operationLedger;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
@@ -77,7 +78,8 @@ public class PersonalMemoryService {
                                  MemoryModuleConfigResolver configResolver,
                                  ProjectAccessPolicy projectAccessPolicy,
                                  MemoryOperationPolicy operationPolicy,
-                                 MemoryGroundingService groundingService) {
+                                 MemoryGroundingService groundingService,
+                                 MemoryOperationLedger operationLedger) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
@@ -86,6 +88,7 @@ public class PersonalMemoryService {
         this.projectAccessPolicy = projectAccessPolicy;
         this.operationPolicy = operationPolicy;
         this.groundingService = groundingService;
+        this.operationLedger = operationLedger;
     }
 
     // ---- Structured store operations ----
@@ -119,20 +122,30 @@ public class PersonalMemoryService {
 
         advisoryLockService.acquireLock("memory_mutation", command.tenantId(), command.userId());
 
-        // Operation identity replay detection (tool-dispatched only)
+        // Operation identity replay detection (tool-dispatched only).
+        // Returns the canonical outcome recorded during the original execution.
         if (command instanceof StoreFactCommand.ToolRemember tool
                 && tool.operationId() != null) {
-            Optional<UserFact> existing = repository.findByOperationId(
-                    tool.tenantId(), tool.userId(), tool.operationId());
-            if (existing.isPresent()) {
-                return new MemoryOperationResult.NoChange();
+            Optional<MemoryOperationLedger.CanonicalOutcome> canonical =
+                    operationLedger.findOutcome(
+                            tool.operationId(), tool.tenantId(), tool.userId());
+            if (canonical.isPresent()) {
+                return replayCanonicalOutcome(canonical.get(),
+                        tool.tenantId(), tool.userId());
             }
         }
 
-        // Re-verify grounding inside the domain mutation for tool-dispatched
-        // commands: the source message must still be valid at mutation time.
-        if (command instanceof StoreFactCommand.ToolRemember tool
-                && tool.sourceMessageId() != null) {
+        // ToolRemember requires valid grounding: sourceMessageId and
+        // revision are mandatory. Null bypasses are not permitted.
+        if (command instanceof StoreFactCommand.ToolRemember tool) {
+            if (tool.sourceMessageId() == null || tool.sourceMessageId().isBlank()) {
+                return new MemoryOperationResult.GroundingFailed(
+                        "source_message_id_required");
+            }
+            if (tool.sourceMessageRevision() == null) {
+                return new MemoryOperationResult.GroundingFailed(
+                        "source_message_revision_required");
+            }
             MemoryGroundingService.GroundingResult recheck =
                     groundingService.verifySource(
                             tool.sourceMessageId(), tool.tenantId(),
@@ -156,7 +169,7 @@ public class PersonalMemoryService {
                 command.tenantId(), command.userId(),
                 command.content(), command.projectId());
         if (!duplicates.isEmpty()) {
-            return new MemoryOperationResult.NoChange();
+            return new MemoryOperationResult.NoChange(duplicates.getFirst());
         }
 
         // Quota check
@@ -196,6 +209,11 @@ public class PersonalMemoryService {
 
         repository.save(fact);
 
+        operationLedger.recordOutcome(operationId,
+                command.tenantId(), command.userId(),
+                MemoryOperationLedger.OutcomeType.STORED,
+                fact.getId(), null);
+
         auditService.record(
                 AuditEntry.builder(command.tenantId(),
                                 AuditAction.FACT_STORED, AuditResourceType.USER_FACT)
@@ -207,24 +225,16 @@ public class PersonalMemoryService {
     }
 
     /**
-     * Legacy store signature for backward compatibility with callers
-     * that do not use the command pattern.
+     * Legacy store convenience for callers that only need UserDirect.
+     * ToolRemember commands must use the structured {@link #storeFact(StoreFactCommand)}
+     * path with valid grounding context.
      */
     @Transactional
     public UserFact storeFact(String tenantId, String userId, String content,
-                              String category, String conversationId,
-                              String projectId, Double confidence) {
-        StoreFactCommand command;
-        if (conversationId != null) {
-            command = new StoreFactCommand.ToolRemember(
-                    tenantId, userId, content, category,
-                    conversationId, projectId, confidence,
-                    OriginAuthor.UNKNOWN, null, null, null, null, null);
-        } else {
-            command = new StoreFactCommand.UserDirect(
-                    tenantId, userId, content, category,
-                    projectId, confidence);
-        }
+                              String category, String projectId, Double confidence) {
+        StoreFactCommand command = new StoreFactCommand.UserDirect(
+                tenantId, userId, content, category,
+                projectId, confidence);
         MemoryOperationResult result = storeFact(command);
         return switch (result) {
             case MemoryOperationResult.Stored stored -> stored.fact();
@@ -494,11 +504,12 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
-        List<UserFact> allFacts = repository.findAllByTenantIdAndUserIdAndForgottenFalse(
-                tenantId, userId, FACT_LIMIT).getContent();
-
-        // Filter: exclude project-scoped facts where user lost access
-        List<UserFact> accessibleFacts = filterAccessible(allFacts, tenantId, userId);
+        // Apply specifications at the query level so project-inaccessible
+        // facts do not consume the limit.
+        Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
+                .and(UserFactSpecifications.accessibleProjects(
+                        resolveAccessibleProjectIds(tenantId, userId)));
+        List<UserFact> accessibleFacts = repository.findAll(spec, FACT_LIMIT).getContent();
 
         List<MemoryExportEntry> entries = accessibleFacts.stream()
                 .map(MemoryExportEntry::from)
@@ -720,7 +731,7 @@ public class PersonalMemoryService {
                         command.tenantId(), command.userId(),
                         command.content(), command.projectId());
                 if (!duplicates.isEmpty()) {
-                    yield new MemoryOperationResult.NoChange();
+                    yield new MemoryOperationResult.NoChange(duplicates.getFirst());
                 }
                 long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
                         command.tenantId(), command.userId());
@@ -735,7 +746,7 @@ public class PersonalMemoryService {
                         command.tenantId(), command.userId(),
                         command.content(), command.projectId());
                 if (!matches.isEmpty()) {
-                    yield new MemoryOperationResult.NoChange();
+                    yield new MemoryOperationResult.NoChange(matches.getFirst());
                 }
                 // No match for equivalence — conservative skip
                 yield new MemoryOperationResult.ConservativeSkip();
@@ -747,13 +758,14 @@ public class PersonalMemoryService {
                             "supersession_target_required");
                 }
 
-                // Operation-id dedup: reject supersession replay
+                // Operation-id dedup: return canonical outcome on replay
                 if (command.operationId() != null) {
-                    Optional<UserFact> replay = repository.findByOperationId(
-                            command.tenantId(), command.userId(),
-                            command.operationId());
-                    if (replay.isPresent()) {
-                        yield new MemoryOperationResult.NoChange();
+                    Optional<MemoryOperationLedger.CanonicalOutcome> canonical =
+                            operationLedger.findOutcome(command.operationId(),
+                                    command.tenantId(), command.userId());
+                    if (canonical.isPresent()) {
+                        yield replayCanonicalOutcome(canonical.get(),
+                                command.tenantId(), command.userId());
                     }
                 }
 
@@ -775,28 +787,42 @@ public class PersonalMemoryService {
                 forgetSingleFact(target, command.tenantId(), command.userId(),
                         ActorType.ASSISTANT);
 
-                // Successor inherits predecessor's origin and scope
-                UserFact successor = UserFact.withProvenance(
+                // Dedup: if successor content already exists, link to it
+                List<UserFact> existingSuccessor = repository.findActiveByContentAndScope(
                         command.tenantId(), command.userId(),
-                        command.content(),
-                        normalizeCategory(command.category()).category(),
-                        command.conversationId(),
-                        target.getProjectId() != null ? target.getProjectId()
-                                : command.projectId(),
-                        command.confidence(),
-                        target.getOriginAuthor(),
-                        ExtractionMethod.CORRECTION,
-                        ActorType.ASSISTANT,
-                        command.conversationId(),
-                        command.sourceMessageId(),
-                        command.sourceMessageRevision());
-                successor.setOperationId(command.operationId());
-                repository.save(successor);
+                        command.content(), command.projectId());
+                UserFact successor;
+                if (!existingSuccessor.isEmpty()) {
+                    successor = existingSuccessor.getFirst();
+                } else {
+                    // Successor inherits predecessor's origin and scope
+                    successor = UserFact.withProvenance(
+                            command.tenantId(), command.userId(),
+                            command.content(),
+                            normalizeCategory(command.category()).category(),
+                            command.conversationId(),
+                            target.getProjectId() != null ? target.getProjectId()
+                                    : command.projectId(),
+                            command.confidence(),
+                            target.getOriginAuthor(),
+                            ExtractionMethod.CORRECTION,
+                            ActorType.ASSISTANT,
+                            command.conversationId(),
+                            command.sourceMessageId(),
+                            command.sourceMessageRevision());
+                    successor.setOperationId(command.operationId());
+                    repository.save(successor);
+                }
 
                 correctionRepository.save(new FactCorrection(
                         command.tenantId(), command.userId(),
                         target.getId(), successor.getId(),
                         oldContent, command.content()));
+
+                operationLedger.recordOutcome(command.operationId(),
+                        command.tenantId(), command.userId(),
+                        MemoryOperationLedger.OutcomeType.SUPERSEDED,
+                        successor.getId(), target.getId());
 
                 auditService.record(
                         AuditEntry.builder(command.tenantId(),
@@ -841,6 +867,11 @@ public class PersonalMemoryService {
         }
 
         repository.save(fact);
+
+        operationLedger.recordOutcome(operationId,
+                command.tenantId(), command.userId(),
+                MemoryOperationLedger.OutcomeType.STORED,
+                fact.getId(), null);
 
         auditService.record(
                 AuditEntry.builder(command.tenantId(),
@@ -1028,5 +1059,41 @@ public class PersonalMemoryService {
             size = DEFAULT_PAGE_SIZE;
         }
         return PageRequest.of(pageable.getPageNumber(), size);
+    }
+
+    /**
+     * Reconstructs the original MemoryOperationResult from a stored
+     * canonical outcome. Falls back to NoChange if the referenced
+     * fact no longer exists (e.g. purged after retention).
+     */
+    private MemoryOperationResult replayCanonicalOutcome(
+            MemoryOperationLedger.CanonicalOutcome outcome,
+            String tenantId, String userId) {
+        return switch (outcome.outcomeType()) {
+            case STORED -> {
+                if (outcome.factId() != null) {
+                    Optional<UserFact> fact = repository.findByIdAndTenantIdAndUserId(
+                            outcome.factId(), tenantId, userId);
+                    if (fact.isPresent()) {
+                        yield new MemoryOperationResult.Stored(fact.get());
+                    }
+                }
+                yield new MemoryOperationResult.NoChange();
+            }
+            case SUPERSEDED -> {
+                if (outcome.factId() != null) {
+                    Optional<UserFact> successor = repository.findByIdAndTenantIdAndUserId(
+                            outcome.factId(), tenantId, userId);
+                    if (successor.isPresent()) {
+                        yield new MemoryOperationResult.Superseded(
+                                successor.get(),
+                                outcome.predecessorId());
+                    }
+                }
+                yield new MemoryOperationResult.NoChange();
+            }
+            case FORGOTTEN -> new MemoryOperationResult.Forgotten(0);
+            case NO_CHANGE -> new MemoryOperationResult.NoChange();
+        };
     }
 }

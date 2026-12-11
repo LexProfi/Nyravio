@@ -296,6 +296,7 @@ public class CompletionController {
 
         List<MessageEntry> messages;
         String preparedUserMessageId = null;
+        int preparedUserMessageRevision = 0;
         String managedRequestId = null;
         if (managed) {
             if (body.chatId() == null || body.chatId().isBlank()
@@ -319,6 +320,7 @@ public class CompletionController {
                     body.fileIds());
             messages = prepared.messages();
             preparedUserMessageId = prepared.assistantParentId();
+            preparedUserMessageRevision = prepared.assistantParentEditCount();
             if (!prepared.restoredFileIds().isEmpty()) {
                 // Resolve only server-owned files from the original USER turn.
                 // A failed extraction must release the reserved operation.
@@ -376,11 +378,8 @@ public class CompletionController {
                 if (preparedUserMessageId != null) {
                     auxiliaryFields.put("nyravio.prepared_user_message_id",
                             preparedUserMessageId);
-                    // Newly persisted message has revision 0; grounding will
-                    // reject tool extraction if the message is edited before
-                    // the tool dispatch completes.
                     auxiliaryFields.put("nyravio.prepared_user_message_revision",
-                            "0");
+                            String.valueOf(preparedUserMessageRevision));
                 }
             }
             if (body.chatId() != null) {

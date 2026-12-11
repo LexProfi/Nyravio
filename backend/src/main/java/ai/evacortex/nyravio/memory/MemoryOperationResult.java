@@ -47,7 +47,9 @@ public sealed interface MemoryOperationResult {
             implements MemoryOperationResult {}
 
     /** Content-identical or near-duplicate fact already exists; no mutation. */
-    record NoChange() implements MemoryOperationResult {}
+    record NoChange(UserFact existingFact) implements MemoryOperationResult {
+        NoChange() { this(null); }
+    }
 
     /** No explicit relation signal with candidates above threshold; skipped. */
     record ConservativeSkip() implements MemoryOperationResult {}
