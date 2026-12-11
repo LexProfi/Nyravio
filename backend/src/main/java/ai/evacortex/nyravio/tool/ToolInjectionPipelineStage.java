@@ -137,8 +137,12 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             ProviderRoute route,
             ChatCompletionRequest request) {
         try {
+            String resolvedModelId = request.auxiliaryFields() != null
+                    ? request.auxiliaryFields()
+                            .get("nyravio.resolved_model_id") : null;
             KnowledgeRetrievalMode mode = modeResolver.resolve(
-                    route.tenantId(), request.modelIdentifier());
+                    route.tenantId(), request.modelIdentifier(),
+                    resolvedModelId);
             if (!mode.includesToolMode()) {
                 return builtIn.stream()
                         .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME

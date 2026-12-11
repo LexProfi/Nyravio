@@ -31,28 +31,40 @@ public final class ConversationHistoryCompressor {
     private ConversationHistoryCompressor() {}
 
     public static List<MessageEntry> select(
-            List<MessageEntry> turns, int budgetTokens, int minRecentTurns) {
+            List<MessageEntry> messages, int budgetTokens,
+            int minRecentTurns) {
 
-        if (turns == null || turns.isEmpty()) {
+        if (messages == null || messages.isEmpty()) {
             return List.of();
         }
         if (budgetTokens <= 0) {
             return List.of();
         }
 
-        int clampedRecent = Math.max(0, Math.min(minRecentTurns, turns.size()));
-        int splitPoint = turns.size() - clampedRecent;
+        // Group into turns BEFORE splitting so a turn is never
+        // bisected across the older/recent boundary.
+        List<List<MessageEntry>> turnGroups = groupTurns(messages);
+        int clampedRecent = Math.max(0,
+                Math.min(minRecentTurns, turnGroups.size()));
+        int splitPoint = turnGroups.size() - clampedRecent;
 
-        List<MessageEntry> recentBlock = turns.subList(splitPoint, turns.size());
-        List<MessageEntry> olderBlock = turns.subList(0, splitPoint);
+        List<MessageEntry> recentBlock = turnGroups
+                .subList(splitPoint, turnGroups.size()).stream()
+                .flatMap(List::stream).toList();
+        List<MessageEntry> olderBlock = turnGroups
+                .subList(0, splitPoint).stream()
+                .flatMap(List::stream).toList();
 
-        List<MessageEntry> fittedRecent = fitRecentBlock(recentBlock, budgetTokens);
+        List<MessageEntry> fittedRecent =
+                fitRecentBlock(recentBlock, budgetTokens);
         int recentCost = estimateCost(fittedRecent);
         int remainingBudget = budgetTokens - recentCost;
 
-        List<MessageEntry> selectedOlder = selectOlderTurns(olderBlock, remainingBudget);
+        List<MessageEntry> selectedOlder =
+                selectOlderTurns(olderBlock, remainingBudget);
 
-        List<MessageEntry> result = new ArrayList<>(selectedOlder.size() + fittedRecent.size());
+        List<MessageEntry> result = new ArrayList<>(
+                selectedOlder.size() + fittedRecent.size());
         result.addAll(selectedOlder);
         result.addAll(fittedRecent);
         return List.copyOf(result);

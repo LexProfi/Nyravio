@@ -33,6 +33,8 @@ public class WebSearchPipelineStage implements PipelineStage {
 
     static final int PRIORITY = 15;
     static final String AUX_FLAG = "web_search_enabled";
+    /** Structural name marker for web search result messages. */
+    public static final String WEB_SEARCH_BLOCK_NAME = "nyravio.web_search";
 
     private final WebSearchService webSearchService;
 
@@ -76,7 +78,8 @@ public class WebSearchPipelineStage implements PipelineStage {
 
             String contextBlock = formatContextBlock(query, results);
             MessageEntry entry = new MessageEntry(
-                    LlmRole.USER, contextBlock, null, null);
+                    LlmRole.USER, contextBlock, null, null,
+                    null, WEB_SEARCH_BLOCK_NAME);
             List<MessageEntry> newMessages =
                     MessageInsertion.insertAfterLastSystem(
                             request.messages(), entry);

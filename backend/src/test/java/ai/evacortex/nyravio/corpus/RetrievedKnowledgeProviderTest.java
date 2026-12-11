@@ -54,7 +54,7 @@ class RetrievedKnowledgeProviderTest {
     void setUp() {
         defaultProps = new KnowledgeRetrievalProperties(
                 KnowledgeRetrievalMode.AUTOMATIC, 5, 0.3, 3, 3, null, 0);
-        lenient().when(modeResolver.resolve(any(), any()))
+        lenient().when(modeResolver.resolve(any(), any(), any()))
                 .thenReturn(KnowledgeRetrievalMode.AUTOMATIC);
         provider = new RetrievedKnowledgeProvider(
                 vectorSearchService, defaultProps, modeResolver);
@@ -80,7 +80,7 @@ class RetrievedKnowledgeProviderTest {
     @Test
     void skipWhenModeIsOff() {
         when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(modeResolver.resolve(TENANT, MODEL))
+        when(modeResolver.resolve(eq(TENANT), eq(MODEL), isNull()))
                 .thenReturn(KnowledgeRetrievalMode.OFF);
 
         ContentBlock block = provider.provide(globalContext(), 1000);
@@ -92,7 +92,7 @@ class RetrievedKnowledgeProviderTest {
     @Test
     void skipWhenModeIsTool() {
         when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(modeResolver.resolve(TENANT, MODEL))
+        when(modeResolver.resolve(eq(TENANT), eq(MODEL), isNull()))
                 .thenReturn(KnowledgeRetrievalMode.TOOL);
 
         ContentBlock block = provider.provide(globalContext(), 1000);
@@ -274,7 +274,7 @@ class RetrievedKnowledgeProviderTest {
     @Test
     void bothMode_includesPreRetrieval() {
         when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(modeResolver.resolve(TENANT, MODEL))
+        when(modeResolver.resolve(eq(TENANT), eq(MODEL), isNull()))
                 .thenReturn(KnowledgeRetrievalMode.BOTH);
         Corpus corpus = createCorpus("Docs");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))

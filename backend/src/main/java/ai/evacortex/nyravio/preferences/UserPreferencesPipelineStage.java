@@ -45,6 +45,12 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             "--- BEGIN USER CUSTOM INSTRUCTIONS ---";
     static final String CUSTOM_INSTRUCTIONS_END =
             "--- END USER CUSTOM INSTRUCTIONS ---";
+    /** Structural name marker for custom instruction messages. */
+    static final String CUSTOM_INSTRUCTIONS_BLOCK_NAME =
+            "nyravio.custom_instructions";
+    /** Structural name marker for style preference messages. */
+    static final String STYLE_PREFERENCES_BLOCK_NAME =
+            "nyravio.style_preferences";
 
     private final UserPreferencesService preferencesService;
     private final ThreadRepository threadRepository;
@@ -104,14 +110,16 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         List<MessageEntry> entries = new ArrayList<>(2);
         if (!styleFragments.isEmpty()) {
             String combined = String.join("\n\n", styleFragments);
-            entries.add(new MessageEntry(LlmRole.SYSTEM, combined, null, null));
+            entries.add(new MessageEntry(LlmRole.SYSTEM, combined, null, null,
+                    null, STYLE_PREFERENCES_BLOCK_NAME));
         }
         if (userInstructions != null) {
             String bounded = CUSTOM_INSTRUCTIONS_BOUNDARY_PREFIX + "\n"
                     + CUSTOM_INSTRUCTIONS_BEGIN + "\n"
                     + userInstructions + "\n"
                     + CUSTOM_INSTRUCTIONS_END;
-            entries.add(new MessageEntry(LlmRole.USER, bounded, null, null));
+            entries.add(new MessageEntry(LlmRole.USER, bounded, null, null,
+                    null, CUSTOM_INSTRUCTIONS_BLOCK_NAME));
         }
         List<MessageEntry> newMessages = MessageInsertion.insertAfterLastSystem(
                 request.messages(), entries);

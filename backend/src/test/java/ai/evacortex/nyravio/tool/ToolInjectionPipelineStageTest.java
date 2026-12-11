@@ -97,7 +97,7 @@ class ToolInjectionPipelineStageTest {
     private static KnowledgeRetrievalModeResolver defaultModeResolver() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve(any(), any()))
+        when(resolver.resolve(any(), any(), any()))
                 .thenReturn(KnowledgeRetrievalMode.BOTH);
         return resolver;
     }
@@ -106,7 +106,7 @@ class ToolInjectionPipelineStageTest {
             KnowledgeRetrievalMode mode) {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve(any(), any())).thenReturn(mode);
+        when(resolver.resolve(any(), any(), any())).thenReturn(mode);
         return resolver;
     }
 
@@ -577,7 +577,7 @@ class ToolInjectionPipelineStageTest {
     void modeResolverFailureWithholdsUnverifiedKnowledgeTool() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve(any(), any()))
+        when(resolver.resolve(any(), any(), any()))
                 .thenThrow(new RuntimeException("resolver down"));
         var stg = stage(true, List.of(
                 stubHandler("remember"),
@@ -619,7 +619,7 @@ class ToolInjectionPipelineStageTest {
     void modeResolverReceivesCorrectContext() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve("test-tenant", "test-model"))
+        when(resolver.resolve("test-tenant", "test-model", null))
                 .thenReturn(KnowledgeRetrievalMode.BOTH);
         var stg = stage(true,
                 List.of(stubHandler("remember")), resolver);
@@ -627,6 +627,6 @@ class ToolInjectionPipelineStageTest {
 
         stg.preDispatch(request, ROUTE);
 
-        verify(resolver).resolve("test-tenant", "test-model");
+        verify(resolver).resolve("test-tenant", "test-model", null);
     }
 }

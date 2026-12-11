@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolCallIntegrity;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.corpus.RetrievedKnowledgeProvider;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -50,6 +51,18 @@ public class ContextAssembler {
     static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
     /** Prefix for all service-injected message names. */
     static final String SERVICE_NAME_PREFIX = "nyravio.";
+
+    /**
+     * Service content names for messages that are freshly re-injected
+     * on each request (by ContentProviders or pipeline stages) and must
+     * not accumulate as duplicates in conversation history.
+     */
+    static final Set<String> REINJECTED_SERVICE_NAMES = Set.of(
+            RetrievedKnowledgeProvider.RETRIEVAL_BLOCK_NAME,
+            RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME,
+            DurableUserFactsProvider.MEMORY_BLOCK_NAME,
+            "nyravio.custom_instructions",
+            "nyravio.style_preferences");
 
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -206,6 +219,17 @@ public class ContextAssembler {
     }
 
     /**
+     * Returns true when the message is re-injected on each request
+     * and should not appear in conversation history bins. Per-turn
+     * service content (web search, attachments) is classified into
+     * history normally.
+     */
+    static boolean isReinjectedServiceContent(MessageEntry msg) {
+        return msg.name() != null
+                && REINJECTED_SERVICE_NAMES.contains(msg.name());
+    }
+
+    /**
      * Extracts the content of the last genuine USER message from the
      * request. Service-injected USER messages are skipped.
      */
@@ -350,9 +374,10 @@ public class ContextAssembler {
 
         for (int i = baseEnd; i < currentStart; i++) {
             MessageEntry msg = messages.get(i);
-            if (isServiceContent(msg)) {
-                // Service-injected messages are excluded from
-                // conversation history to avoid inflating demand.
+            if (isReinjectedServiceContent(msg)) {
+                // Re-injected content (retrieval, memory, custom
+                // instructions) has dedicated providers or pipeline
+                // stages and must not duplicate in history.
                 continue;
             }
             if (isToolRelated(msg)) {
@@ -709,21 +734,7 @@ public class ContextAssembler {
 
     List<List<MessageEntry>> groupIntoTurns(
             List<MessageEntry> messages) {
-
-        List<List<MessageEntry>> turns = new ArrayList<>();
-        List<MessageEntry> current = new ArrayList<>();
-
-        for (MessageEntry msg : messages) {
-            if (msg.role() == LlmRole.USER && !current.isEmpty()) {
-                turns.add(List.copyOf(current));
-                current = new ArrayList<>();
-            }
-            current.add(msg);
-        }
-        if (!current.isEmpty()) {
-            turns.add(List.copyOf(current));
-        }
-        return turns;
+        return ConversationHistoryCompressor.groupTurns(messages);
     }
 
     List<List<MessageEntry>> groupIntoToolChains(
@@ -942,8 +953,16 @@ public class ContextAssembler {
     private ContentProvider findApplicableProvider(
             ContentClass cc, AssemblyContext context) {
         ContentProvider provider = findProvider(cc);
-        if (provider != null && provider.isApplicable(context)) {
-            return provider;
+        if (provider == null) {
+            return null;
+        }
+        try {
+            if (provider.isApplicable(context)) {
+                return provider;
+            }
+        } catch (Exception e) {
+            log.warn("Provider applicability check failed for {}: {}",
+                    cc, e.getMessage());
         }
         return null;
     }

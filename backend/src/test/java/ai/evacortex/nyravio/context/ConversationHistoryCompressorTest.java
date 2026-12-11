@@ -698,4 +698,60 @@ class ConversationHistoryCompressorTest {
                     .isEqualTo(Math.max(userScore, assistantScore));
         }
     }
+
+    // ── Regression: grouping before older/recent split ──
+
+    @Nested
+    class TurnBoundarySplit {
+
+        @Test
+        void selectGroupsBeforeSplitPreventingTurnBisection() {
+            // 3 turns: [U1,A1], [U2,A2], [U3,A3]
+            // minRecentTurns=1 → split at turn boundary, not message
+            // boundary. The recent block must be a whole turn.
+            var msgs = List.of(
+                    user("Q1"), assistant("A1"),
+                    user("Q2"), assistant("A2"),
+                    user("Q3"), assistant("A3"));
+
+            int allCost = totalCost(msgs);
+            // Budget fits everything
+            var result = ConversationHistoryCompressor.select(
+                    msgs, allCost + 100, 1);
+
+            // All messages preserved, no turn was bisected
+            assertThat(result).containsExactlyElementsOf(msgs);
+
+            // Verify structural integrity: every ASSISTANT has a
+            // preceding USER in the same turn
+            for (int i = 0; i < result.size(); i++) {
+                if (result.get(i).role() == LlmRole.ASSISTANT) {
+                    assertThat(i).isGreaterThan(0);
+                    assertThat(result.get(i - 1).role())
+                            .isEqualTo(LlmRole.USER);
+                }
+            }
+        }
+
+        @Test
+        void selectNeverSplitsMultiMessageTurnAcrossBoundary() {
+            // Turn with 3 messages: [U1, A1-part1, A1-part2]
+            // followed by [U2, A2]. With minRecentTurns=1, the
+            // split must not bisect the first turn.
+            var msgs = List.of(
+                    user("Q1"),
+                    assistant("Part1"),
+                    assistant("Part2"),
+                    user("Q2"),
+                    assistant("A2"));
+
+            int allCost = totalCost(msgs);
+            var result = ConversationHistoryCompressor.select(
+                    msgs, allCost + 100, 1);
+
+            // Recent block is the last turn [U2, A2]
+            // Older block is [U1, Part1, Part2] — all present
+            assertThat(result).containsExactlyElementsOf(msgs);
+        }
+    }
 }

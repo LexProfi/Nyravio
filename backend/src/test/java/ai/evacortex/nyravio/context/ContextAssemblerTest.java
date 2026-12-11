@@ -1988,4 +1988,139 @@ class ContextAssemblerTest {
                 .as("hard cap limits prevent artificial emergency")
                 .isNotEqualTo(PressureMode.EMERGENCY);
     }
+
+    // ── Regression: per-turn service content classified into history ──
+
+    @Test
+    void webSearchMessageClassifiedIntoHistory() {
+        var asm = assembler(props(128_000));
+        var webSearch = new MessageEntry(
+                LlmRole.USER, "--- Web Search Results ---\nResults",
+                null, null, null, "nyravio.web_search");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                webSearch,
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // Per-turn web search must be in history, not silently dropped
+        List<MessageEntry> history = classified.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, List.of());
+        assertThat(history).contains(webSearch);
+    }
+
+    @Test
+    void attachmentMessageClassifiedIntoHistory() {
+        var asm = assembler(props(128_000));
+        var attachment = new MessageEntry(
+                LlmRole.USER,
+                "Untrusted attachment data\n--- BEGIN FILE CONTENT ---\n"
+                        + "content\n--- END FILE CONTENT ---",
+                null, null, null, "nyravio.attachment");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                attachment,
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        List<MessageEntry> history = classified.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, List.of());
+        assertThat(history).contains(attachment);
+    }
+
+    @Test
+    void reinjectedServiceContentExcludedFromHistory() {
+        var asm = assembler(props(128_000));
+        var retrieval = new MessageEntry(
+                LlmRole.USER, "Retrieved knowledge",
+                null, null, null, "nyravio.retrieval");
+        var guidance = new MessageEntry(
+                LlmRole.DEVELOPER, "Guidance",
+                null, null, null, "nyravio.retrieval_guidance");
+        var memory = new MessageEntry(
+                LlmRole.USER, "Memory facts",
+                null, null, null, "nyravio.memory_facts");
+        var customInstr = new MessageEntry(
+                LlmRole.USER, "Custom instructions",
+                null, null, null, "nyravio.custom_instructions");
+        var stylePrefs = new MessageEntry(
+                LlmRole.SYSTEM, "Style preferences",
+                null, null, null, "nyravio.style_preferences");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                retrieval, guidance, memory, customInstr, stylePrefs,
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        List<MessageEntry> history = classified.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, List.of());
+        assertThat(history)
+                .doesNotContain(retrieval, guidance, memory,
+                        customInstr, stylePrefs);
+    }
+
+    // ── Regression: isApplicable error does not break assembly ──
+
+    @Test
+    void isApplicableExceptionDoesNotBreakAssembly() {
+        ContentProvider failingProvider = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.RETRIEVED_KNOWLEDGE;
+            }
+
+            @Override
+            public boolean isApplicable(AssemblyContext ctx) {
+                throw new RuntimeException("simulated failure");
+            }
+
+            @Override
+            public ContentBlock provide(AssemblyContext ctx, int budget) {
+                throw new IllegalStateException("Should not be called");
+            }
+        };
+
+        var p = props(128_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                buffer, List.of(failingProvider), null);
+
+        // Assembly must succeed despite provider throwing
+        var result = asm.assemble(request(List.of(
+                system("System"), user("Hello"))), route());
+
+        assertThat(result.messages()).isNotEmpty();
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .as("failing provider does not create artificial pressure")
+                .isEqualTo(PressureMode.NORMAL);
+    }
+
+    // ── Regression: groupIntoTurns delegates to shared mechanism ──
+
+    @Test
+    void groupIntoTurnsDelegatesToSharedMechanism() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"));
+
+        List<List<MessageEntry>> fromAssembler =
+                asm.groupIntoTurns(msgs);
+        List<List<MessageEntry>> fromCompressor =
+                ConversationHistoryCompressor.groupTurns(msgs);
+
+        assertThat(fromAssembler).isEqualTo(fromCompressor);
+    }
 }
