@@ -135,8 +135,9 @@ public class PersonalMemoryService {
                     operationLedger.findOutcome(
                             tool.operationId(), tool.tenantId(), tool.userId());
             if (canonical.isPresent()) {
+                String replayHash = computeStorePayloadHash(tool);
                 return replayCanonicalOutcome(canonical.get(),
-                        tool.tenantId(), tool.userId());
+                        tool.tenantId(), tool.userId(), replayHash);
             }
         }
 
@@ -214,10 +215,12 @@ public class PersonalMemoryService {
 
         repository.save(fact);
 
+        String payloadHash = command instanceof StoreFactCommand.ToolRemember tool
+                ? computeStorePayloadHash(tool) : null;
         operationLedger.recordOutcome(operationId,
                 command.tenantId(), command.userId(),
                 MemoryOperationLedger.OutcomeType.STORED,
-                fact.getId(), null);
+                fact.getId(), null, payloadHash);
 
         // Schedule vector indexing after transaction commit (outside advisory lock)
         scheduleVectorIndex(fact);
@@ -254,25 +257,36 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByDescription(String tenantId, String userId,
                                                       String projectId,
                                                       String description) {
-        return forgetByDescription(tenantId, userId, projectId, description, null);
+        return forgetByDescription(tenantId, userId, projectId, description, null, null);
     }
 
     /**
      * Forgets a fact matching the description. When operationId is provided
-     * (tool-dispatched path), enables replay detection and records a
-     * FORGOTTEN outcome in the operation ledger.
+     * (tool-dispatched path), enables replay detection, records a
+     * FORGOTTEN outcome in the operation ledger, and enforces
+     * auto-extraction policy. Manual callers use the manual forget
+     * contract which permits operation under SUSPENDED state.
      */
     @Transactional
     public MemoryOperationResult forgetByDescription(String tenantId, String userId,
                                                       String projectId,
                                                       String description,
-                                                      String operationId) {
-        // Defense-in-depth: callers (tool handler, controller) should check
-        // policy before reaching here, but verify at service boundary
-        MemoryOperationPolicy.PolicyDecision forgetPolicy =
-                operationPolicy.checkManualForget(tenantId);
-        if (!forgetPolicy.allowed()) {
-            return new MemoryOperationResult.PolicyDenied(forgetPolicy.reason());
+                                                      String operationId,
+                                                      String conversationId) {
+        // Defense-in-depth: tool path checks auto-extraction (strict),
+        // manual path checks manual-forget (lenient, allows SUSPENDED)
+        if (operationId != null) {
+            MemoryOperationPolicy.PolicyDecision policy =
+                    operationPolicy.checkAutoExtraction(tenantId, conversationId);
+            if (!policy.allowed()) {
+                return new MemoryOperationResult.PolicyDenied(policy.reason());
+            }
+        } else {
+            MemoryOperationPolicy.PolicyDecision policy =
+                    operationPolicy.checkManualForget(tenantId);
+            if (!policy.allowed()) {
+                return new MemoryOperationResult.PolicyDenied(policy.reason());
+            }
         }
 
         if (description == null || description.isBlank()) {
@@ -286,7 +300,10 @@ public class PersonalMemoryService {
             Optional<MemoryOperationLedger.CanonicalOutcome> canonical =
                     operationLedger.findOutcome(operationId, tenantId, userId);
             if (canonical.isPresent()) {
-                return replayCanonicalOutcome(canonical.get(), tenantId, userId);
+                String replayHash = MemoryOperationLedger.computePayloadHash(
+                        tenantId, userId, description, projectId);
+                return replayCanonicalOutcome(canonical.get(),
+                        tenantId, userId, replayHash);
             }
         }
 
@@ -1018,8 +1035,9 @@ public class PersonalMemoryService {
                             operationLedger.findOutcome(command.operationId(),
                                     command.tenantId(), command.userId());
                     if (canonical.isPresent()) {
+                        String replayHash = computeStorePayloadHash(command);
                         yield replayCanonicalOutcome(canonical.get(),
-                                command.tenantId(), command.userId());
+                                command.tenantId(), command.userId(), replayHash);
                     }
                 }
 
@@ -1073,10 +1091,7 @@ public class PersonalMemoryService {
                         target.getId(), successor.getId(),
                         oldContent, command.content()));
 
-                String supersessionHash = MemoryOperationLedger.computePayloadHash(
-                        command.tenantId(), command.userId(),
-                        command.content(), command.relationTarget(),
-                        command.projectId());
+                String supersessionHash = computeStorePayloadHash(command);
                 operationLedger.recordOutcome(command.operationId(),
                         command.tenantId(), command.userId(),
                         MemoryOperationLedger.OutcomeType.SUPERSEDED,
@@ -1128,9 +1143,8 @@ public class PersonalMemoryService {
 
         repository.save(fact);
 
-        String payloadHash = MemoryOperationLedger.computePayloadHash(
-                command.tenantId(), command.userId(),
-                command.content(), norm.category(), command.projectId());
+        String payloadHash = command instanceof StoreFactCommand.ToolRemember tool
+                ? computeStorePayloadHash(tool) : null;
         operationLedger.recordOutcome(operationId,
                 command.tenantId(), command.userId(),
                 MemoryOperationLedger.OutcomeType.STORED,
@@ -1360,14 +1374,30 @@ public class PersonalMemoryService {
         return PageRequest.of(pageable.getPageNumber(), size);
     }
 
+    private static String computeStorePayloadHash(StoreFactCommand.ToolRemember command) {
+        return MemoryOperationLedger.computePayloadHash(
+                command.tenantId(), command.userId(),
+                command.content(), command.category(),
+                command.projectId(),
+                command.relation() != null ? command.relation().name() : null,
+                command.relationTarget());
+    }
+
     /**
      * Reconstructs the original MemoryOperationResult from a stored
      * canonical outcome. Falls back to NoChange if the referenced
      * fact no longer exists (e.g. purged after retention).
+     * Rejects replay when payload hash does not match the recorded
+     * outcome — prevents silent replay of colliding operation IDs.
      */
     private MemoryOperationResult replayCanonicalOutcome(
             MemoryOperationLedger.CanonicalOutcome outcome,
-            String tenantId, String userId) {
+            String tenantId, String userId, String currentPayloadHash) {
+        if (outcome.payloadHash() != null && currentPayloadHash != null
+                && !outcome.payloadHash().equals(currentPayloadHash)) {
+            return new MemoryOperationResult.InvalidInput(
+                    "operation_payload_mismatch");
+        }
         return switch (outcome.outcomeType()) {
             case STORED -> {
                 if (outcome.factId() != null) {

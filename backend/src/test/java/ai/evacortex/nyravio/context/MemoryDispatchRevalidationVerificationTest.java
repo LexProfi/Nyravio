@@ -120,7 +120,8 @@ class MemoryDispatchRevalidationVerificationTest {
                 "model",
                 List.of(
                         new MessageEntry(LlmRole.SYSTEM, "system", null, null),
-                        new MessageEntry(LlmRole.USER, memContent, null, null),
+                        new MessageEntry(LlmRole.USER, memContent, null, null,
+                                null, DurableUserFactsProvider.MEMORY_BLOCK_NAME),
                         new MessageEntry(LlmRole.USER, "continue", null, null)),
                 true, null, null, null, null, null, null,
                 new RequestMetadata("u1", null, "corr"),
@@ -202,7 +203,8 @@ class MemoryDispatchRevalidationVerificationTest {
                 "model",
                 List.of(
                         new MessageEntry(LlmRole.SYSTEM, "system", null, null),
-                        new MessageEntry(LlmRole.USER, memContent, null, null),
+                        new MessageEntry(LlmRole.USER, memContent, null, null,
+                                null, DurableUserFactsProvider.MEMORY_BLOCK_NAME),
                         new MessageEntry(LlmRole.USER, "continue", null, null)),
                 true, null, null, null, null, null, null,
                 new RequestMetadata("u2", "proj-1", "corr"),
@@ -230,7 +232,8 @@ class MemoryDispatchRevalidationVerificationTest {
                 "model",
                 List.of(
                         new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null),
-                        new MessageEntry(LlmRole.USER, memoryContent, null, null),
+                        new MessageEntry(LlmRole.USER, memoryContent, null, null,
+                                null, DurableUserFactsProvider.MEMORY_BLOCK_NAME),
                         new MessageEntry(LlmRole.USER, "hello", null, null)),
                 true, null, null, null, null, null, null,
                 new RequestMetadata("u1", null, "corr"),

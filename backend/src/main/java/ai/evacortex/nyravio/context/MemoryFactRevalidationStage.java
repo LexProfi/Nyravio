@@ -244,20 +244,14 @@ public class MemoryFactRevalidationStage implements PipelineStage {
     }
 
     /**
-     * Finds the memory message by structural name identity, with
-     * content-prefix fallback for messages assembled before the name
-     * field was introduced.
+     * Finds the memory message by server-assigned structural name.
+     * Only messages with the canonical name are recognized — client
+     * messages cannot set this identity.
      */
     private int findMemoryMessageIndex(List<MessageEntry> messages) {
         for (int i = 0; i < messages.size(); i++) {
-            MessageEntry msg = messages.get(i);
-            if (DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(msg.name())) {
-                return i;
-            }
-            // Content-prefix fallback for pre-structural-identity messages
-            if (msg.role() == LlmRole.USER && msg.content() != null
-                    && msg.content().startsWith(
-                            DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX)) {
+            if (DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(
+                    messages.get(i).name())) {
                 return i;
             }
         }
@@ -269,12 +263,8 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             List<UserFact> validFacts, Set<String> excluded) {
         MemoryModuleConfig config = operationPolicy.resolveConfig();
         String newContent = DurableUserFactsProvider.formatFactBlock(validFacts, config);
-        // Preserve the structural name from the original message if present,
-        // otherwise assign the canonical name for future dispatches
-        String name = request.messages().get(memoryIdx).name();
-        if (name == null) {
-            name = DurableUserFactsProvider.MEMORY_BLOCK_NAME;
-        }
+        // The structural name is always server-assigned
+        String name = DurableUserFactsProvider.MEMORY_BLOCK_NAME;
         MessageEntry newMessage = new MessageEntry(
                 LlmRole.USER, newContent, null, null, null, name);
 

@@ -107,7 +107,8 @@ public class ForgetToolHandler implements BuiltInToolHandler {
 
             MemoryOperationResult result = memoryService.forgetByDescription(
                     context.tenantId(), context.userId(),
-                    context.projectId(), descNode.asString(), operationId);
+                    context.projectId(), descNode.asString(), operationId,
+                    context.conversationId());
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));

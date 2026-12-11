@@ -854,7 +854,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.forgetByDescription(
-                TENANT, USER, null, "email", "op-42");
+                TENANT, USER, null, "email", "op-42", "conv-1");
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         verify(operationLedger).recordOutcome(
@@ -873,7 +873,7 @@ class PersonalMemoryServiceTest {
                                 "fact-123", null, null)));
 
         MemoryOperationResult result = service.forgetByDescription(
-                TENANT, USER, null, "email", "op-42");
+                TENANT, USER, null, "email", "op-42", "conv-1");
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         verify(repository, never()).save(any());
