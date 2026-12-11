@@ -719,12 +719,13 @@ class BudgetPlannerTest {
     @Test
     void demandMapHighDemandTriggersEmergency() {
         var planner = new BudgetPlanner(defaultProps());
-        // available = 128000-4096-500-200 = 123204
-        // demand = 120000 → pressure ≈ 0.974 → EMERGENCY
+        // available = 7000 - 4096 - 500 - 200 = 2204
+        // demand 120_000 capped at hardCap 6000
+        // pressure = 6000 / 2204 ≈ 2.72 → EMERGENCY
         Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
         demand.put(ContentClass.RECENT_RAW_HISTORY, 120_000);
         BudgetPlan plan = planner.plan(500, 200,
-                128_000, 4096, demand);
+                7_000, 4096, demand);
 
         assertThat(plan.pressureMode()).isEqualTo(PressureMode.EMERGENCY);
     }
@@ -797,5 +798,28 @@ class BudgetPlannerTest {
         assertThat(plan.allocationFor(ContentClass.RECENT_RAW_HISTORY))
                 .isLessThanOrEqualTo(
                         ContentClass.RECENT_RAW_HISTORY.hardCapTokens());
+    }
+
+    @Test
+    void excessDemandCappedAtHardCapForPressure() {
+        // Demand far exceeds hard cap; pressure must be calculated
+        // using capped demand, not raw demand.
+        var planner = new BudgetPlanner(defaultProps());
+        Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
+        // CONDENSED_HISTORY: hard cap 2000, demand 50_000
+        demand.put(ContentClass.CONDENSED_HISTORY, 50_000);
+        // RECENT_RAW_HISTORY: hard cap 6000, demand 50_000
+        demand.put(ContentClass.RECENT_RAW_HISTORY, 50_000);
+
+        // Available: 128_000 - 4096 - 500 - 200 = 123_204
+        // Capped demand: 2000 + 6000 = 8000
+        // Pressure: 8000 / 123_204 ≈ 0.065 → NORMAL
+        // Without capping: 100_000 / 123_204 ≈ 0.81 → SOFT
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, demand);
+
+        assertThat(plan.pressureMode())
+                .as("capped demand should not trigger compression")
+                .isEqualTo(PressureMode.NORMAL);
     }
 }

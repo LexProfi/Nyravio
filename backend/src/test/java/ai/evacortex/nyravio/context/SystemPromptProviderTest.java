@@ -587,12 +587,12 @@ class SystemPromptProviderTest {
 
     @Test
     void readModelPromptReturnsNullForNullTenant() {
-        assertThat(provider.readModelPrompt(null, MODEL_ID)).isNull();
+        assertThat(provider.readModelPrompt(null, MODEL_ID, null)).isNull();
     }
 
     @Test
     void readModelPromptReturnsNullForNullModel() {
-        assertThat(provider.readModelPrompt(TENANT_ID, null)).isNull();
+        assertThat(provider.readModelPrompt(TENANT_ID, null, null)).isNull();
     }
 
     @Test

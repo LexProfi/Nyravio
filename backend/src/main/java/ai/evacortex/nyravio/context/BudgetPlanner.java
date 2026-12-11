@@ -100,7 +100,14 @@ public class BudgetPlanner {
         int totalDemand = 0;
         for (var entry : demandMap.entrySet()) {
             if (entry.getKey().droppable()) {
-                totalDemand += entry.getValue();
+                int demand = entry.getValue();
+                // Cap at hard cap so excess old history does not
+                // inflate pressure beyond what can be allocated.
+                int hardCap = entry.getKey().hardCapTokens();
+                if (hardCap > 0) {
+                    demand = Math.min(demand, hardCap);
+                }
+                totalDemand += demand;
             }
         }
         PressureMode mode = determinePressureMode(

@@ -23,11 +23,12 @@ public record AssemblyContext(
         int contextWindow,
         int reservedOutputTokens,
         String chatId,
-        String currentQuery
+        String currentQuery,
+        String resolvedModelId
 ) {
 
     /**
-     * Backward-compatible constructor without currentQuery.
+     * Backward-compatible constructor without currentQuery/resolvedModelId.
      */
     public AssemblyContext(
             String tenantId, String userId, String projectId,
@@ -35,6 +36,19 @@ public record AssemblyContext(
             int contextWindow, int reservedOutputTokens, String chatId) {
         this(tenantId, userId, projectId, correlationId,
                 modelIdentifier, contextWindow, reservedOutputTokens,
-                chatId, null);
+                chatId, null, null);
+    }
+
+    /**
+     * Backward-compatible constructor without resolvedModelId.
+     */
+    public AssemblyContext(
+            String tenantId, String userId, String projectId,
+            String correlationId, String modelIdentifier,
+            int contextWindow, int reservedOutputTokens,
+            String chatId, String currentQuery) {
+        this(tenantId, userId, projectId, correlationId,
+                modelIdentifier, contextWindow, reservedOutputTokens,
+                chatId, currentQuery, null);
     }
 }

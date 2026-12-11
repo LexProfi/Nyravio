@@ -83,7 +83,8 @@ public class SystemPromptProvider implements ContentProvider {
         String tenantPrompt = extractText(config, CONFIG_FIELD_DEFAULT);
         boolean appendMode = isAppendMode(config);
         String modelPrompt = readModelPrompt(
-                context.tenantId(), context.modelIdentifier());
+                context.tenantId(), context.modelIdentifier(),
+                context.resolvedModelId());
         String projectPrompt = readProjectPrompt(
                 context.projectId(), context.tenantId());
         String threadOverride = readThreadOverride(
@@ -140,8 +141,30 @@ public class SystemPromptProvider implements ContentProvider {
     }
 
     String readModelPrompt(String tenantId,
-                           String modelIdentifier) {
-        if (tenantId == null || modelIdentifier == null) {
+                           String modelIdentifier,
+                           String resolvedModelId) {
+        if (tenantId == null) {
+            return null;
+        }
+        // Prefer authoritative resolved model ID over baseModelId
+        if (resolvedModelId != null) {
+            try {
+                String prompt = modelRepository
+                        .findByIdAndTenantId(resolvedModelId, tenantId)
+                        .map(RegisteredModel::getCustomSystemPrompt)
+                        .filter(p -> !p.isBlank())
+                        .orElse(null);
+                if (prompt != null) {
+                    return prompt;
+                }
+            } catch (Exception e) {
+                log.debug("Failed to read resolved model prompt"
+                        + " for {}: {}", resolvedModelId, e.getMessage());
+            }
+            // Authoritative ID provided; skip baseModelId lookup
+            return null;
+        }
+        if (modelIdentifier == null) {
             return null;
         }
         try {

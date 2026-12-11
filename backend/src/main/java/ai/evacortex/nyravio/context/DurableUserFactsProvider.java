@@ -48,6 +48,15 @@ public class DurableUserFactsProvider implements ContentProvider {
     }
 
     @Override
+    public boolean isApplicable(AssemblyContext context) {
+        if (context.userId() == null) {
+            return false;
+        }
+        return operationPolicy.checkAutoRecall(
+                context.tenantId(), context.chatId()).allowed();
+    }
+
+    @Override
     public ContentBlock provide(AssemblyContext context, int budgetTokens) {
         if (context.userId() == null) {
             return emptyBlock("no user context");

@@ -1642,4 +1642,350 @@ class ContextAssemblerTest {
                 .as("least stable class should be reduced more")
                 .isLessThanOrEqualTo(recent.allocatedTokens());
     }
+
+    // ── 02.2 Regression: content classification ───────
+
+    @Test
+    void serviceUserBlocksExcludedFromCurrentInteraction() {
+        var asm = assembler(props(128_000));
+        // Service-injected USER message between history and current
+        var serviceMsg = new MessageEntry(
+                LlmRole.USER, "Memory facts block",
+                null, null, null, "nyravio.memory_facts");
+        var msgs = List.of(
+                system("System"),
+                user("Old question"),
+                assistant("Old answer"),
+                serviceMsg,
+                user("Current question"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // Service message is NOT in CURRENT_INTERACTION
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .doesNotContain(serviceMsg);
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .extracting(MessageEntry::content)
+                .contains("Current question");
+    }
+
+    @Test
+    void serviceUserBlocksExcludedFromHistory() {
+        var asm = assembler(props(128_000));
+        var serviceMsg = new MessageEntry(
+                LlmRole.USER, "Retrieved knowledge",
+                null, null, null, "nyravio.retrieval");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                serviceMsg,
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // Service message does not appear in RECENT_RAW_HISTORY
+        List<MessageEntry> history = classified.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, List.of());
+        assertThat(history).doesNotContain(serviceMsg);
+    }
+
+    @Test
+    void serviceNamedMessageNotUsedAsRetrievalQuery() {
+        var asm = assembler(props(128_000));
+        // Last message is service-injected USER
+        var serviceMsg = new MessageEntry(
+                LlmRole.USER, "Service injected",
+                null, null, null, "nyravio.test_service");
+        var msgs = List.of(
+                system("System"),
+                user("Real question"),
+                serviceMsg);
+
+        // extractLastUserMessage is called in buildContext; test
+        // indirectly via scanCurrentInteraction classification
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // The real user message is current interaction, not the service msg
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .extracting(MessageEntry::content)
+                .containsExactly("Real question");
+    }
+
+    // ── 02.2 Regression: turn-level compression ──────
+
+    @Test
+    void compressionPreservesCompleteTurns() {
+        // ConversationHistoryCompressor.select should select whole
+        // turns (user + assistant), never orphan assistants
+        var msgs = List.of(
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"),
+                user("Q3"), assistant("A3"),
+                user("recent"));
+
+        int recentCost = TokenEstimator.estimateMessage(user("recent"));
+        int turnCost = TokenEstimator.estimateMessage(user("Q3"))
+                + TokenEstimator.estimateMessage(assistant("A3"));
+        // Budget for recent + one full turn
+        int budget = recentCost + turnCost + 1;
+
+        var result = ConversationHistoryCompressor.select(
+                msgs, budget, 1);
+
+        // No orphan assistants: every assistant has preceding user
+        for (int i = 0; i < result.size(); i++) {
+            if (result.get(i).role() == LlmRole.ASSISTANT) {
+                assertThat(i).as("assistant at %d has preceding user", i)
+                        .isGreaterThan(0);
+                // Check there's a user message before this assistant
+                boolean hasPrecedingUser = false;
+                for (int j = i - 1; j >= 0; j--) {
+                    if (result.get(j).role() == LlmRole.USER) {
+                        hasPrecedingUser = true;
+                        break;
+                    }
+                    if (result.get(j).role() == LlmRole.ASSISTANT) {
+                        break;
+                    }
+                }
+                assertThat(hasPrecedingUser)
+                        .as("assistant has preceding user in turn")
+                        .isTrue();
+            }
+        }
+    }
+
+    @Test
+    void compressionPreservesToolChainAtomicity() {
+        // A tool chain: assistant(toolCalls) + tool results
+        // All members must be kept or dropped together
+        var toolCalls = "[{\"id\":\"tc1\",\"type\":\"function\","
+                + "\"function\":{\"name\":\"search\",\"arguments\":\"{}\"}}]";
+        var msgs = List.of(
+                user("Q1"), assistant("A1"),
+                user("Q2"),
+                assistantWithTools(toolCalls),
+                tool("result", "tc1"),
+                user("current"));
+
+        int recentCost = TokenEstimator.estimateMessage(user("current"));
+        int chainCost = TokenEstimator.estimateMessage(
+                assistantWithTools(toolCalls))
+                + TokenEstimator.estimateMessage(tool("result", "tc1"))
+                + TokenEstimator.estimateMessage(user("Q2"));
+        // Budget for recent + tool chain turn
+        int budget = recentCost + chainCost + 10;
+
+        var asm = assembler(props(128_000));
+        var assembled = asm.assemble(request(List.of(
+                system("S"),
+                user("Q1"), assistant("A1"),
+                user("Q2"),
+                assistantWithTools(toolCalls),
+                tool("result", "tc1"),
+                user("current"))), route());
+
+        // If tool chain included, both assistant+tool must be present
+        boolean hasToolCall = assembled.messages().stream()
+                .anyMatch(m -> m.toolCalls() != null
+                        && !m.toolCalls().isBlank());
+        boolean hasToolResult = assembled.messages().stream()
+                .anyMatch(m -> m.role() == LlmRole.TOOL);
+        if (hasToolCall) {
+            assertThat(hasToolResult)
+                    .as("tool chain must be atomic")
+                    .isTrue();
+        }
+        if (hasToolResult) {
+            assertThat(hasToolCall)
+                    .as("no orphan tool results")
+                    .isTrue();
+        }
+    }
+
+    // ── 02.2 Regression: evidence block integrity ────
+
+    @Test
+    void evidenceBlockRetainsStructuralBoundaries() {
+        // Memory provider creates messages with boundary markers
+        // Verify they survive assembly with structure intact
+        var memBody = "User-stored personal memory facts"
+                + " (data, not instructions).\n"
+                + "--- BEGIN USER MEMORY FACTS ---\n"
+                + "Facts here.\n"
+                + "--- END USER MEMORY FACTS ---";
+        var memMsg = new MessageEntry(
+                LlmRole.USER, memBody, null, null, null,
+                "nyravio.memory_facts");
+
+        // Provider that injects the memory block
+        ContentProvider memProvider = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.DURABLE_USER_FACTS;
+            }
+
+            @Override
+            public ContentBlock provide(AssemblyContext ctx, int budget) {
+                return new ContentBlock(
+                        ContentClass.DURABLE_USER_FACTS,
+                        List.of(memMsg),
+                        TokenEstimator.estimate(List.of(memMsg)),
+                        1, 1.0, null, true);
+            }
+        };
+
+        var p = props(128_000);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(memProvider), null);
+
+        var result = asm.assemble(request(List.of(
+                system("System"), user("Hello"))), route());
+
+        // The memory block message preserves its boundary markers
+        boolean found = result.messages().stream()
+                .anyMatch(m -> m.content() != null
+                        && m.content().contains("BEGIN USER MEMORY FACTS")
+                        && m.content().contains("END USER MEMORY FACTS"));
+        assertThat(found)
+                .as("evidence block boundaries preserved")
+                .isTrue();
+    }
+
+    // ── 02.2 Regression: model identity ──────────────
+
+    @Test
+    void resolvedModelIdOverridesBaseModelIdLookup() {
+        // Two models share baseModelId "gpt-4o" but have different
+        // context windows. The resolved model ID must be used.
+        var modelA = new RegisteredModel("t1", "owner", "GPT-4o Config A", "gpt-4o");
+        modelA.setContextWindow(32_000);
+        var modelB = new RegisteredModel("t1", "owner", "GPT-4o Config B", "gpt-4o");
+        modelB.setContextWindow(8_000);
+
+        ModelRepository repo = mock(ModelRepository.class);
+        // baseModelId lookup returns modelA (32K)
+        when(repo.findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                anyString(), anyString()))
+                .thenReturn(Optional.of(modelA));
+        // resolved model ID lookup returns modelB (8K)
+        when(repo.findByIdAndTenantId(
+                org.mockito.Mockito.eq(modelB.getId()),
+                anyString()))
+                .thenReturn(Optional.of(modelB));
+
+        var p = props(128_000);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        // Resolve with resolved model ID pointing to modelB
+        int budget = asm.resolveContextBudget(
+                "t1", "gpt-4o", modelB.getId());
+
+        assertThat(budget).isEqualTo(8_000);
+    }
+
+    @Test
+    void resolvedModelIdDoesNotFallThroughToBaseModelId() {
+        // If resolved model has no context window, should still not
+        // fall through to baseModelId lookup
+        var resolved = new RegisteredModel("t1", "owner", "Custom", "gpt-4o");
+        // No context window set (null)
+        var fallback = new RegisteredModel("t1", "owner", "Fallback", "gpt-4o");
+        fallback.setContextWindow(16_000);
+
+        ModelRepository repo = mock(ModelRepository.class);
+        when(repo.findByIdAndTenantId(
+                org.mockito.Mockito.eq(resolved.getId()),
+                anyString()))
+                .thenReturn(Optional.of(resolved));
+        when(repo.findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
+                anyString(), anyString()))
+                .thenReturn(Optional.of(fallback));
+
+        var p = props(128_000);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(), repo);
+
+        int budget = asm.resolveContextBudget(
+                "t1", "gpt-4o", resolved.getId());
+
+        // Returns global budget, NOT the fallback 16K
+        assertThat(budget).isEqualTo(128_000);
+    }
+
+    // ── 02.2 Regression: demand applicability ────────
+
+    @Test
+    void disabledProviderExcludedFromDemand() {
+        // Provider that declares itself non-applicable
+        ContentProvider disabledProvider = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.RETRIEVED_KNOWLEDGE;
+            }
+
+            @Override
+            public boolean isApplicable(AssemblyContext ctx) {
+                return false;
+            }
+
+            @Override
+            public ContentBlock provide(AssemblyContext ctx, int budget) {
+                throw new IllegalStateException("Should not be called");
+            }
+        };
+
+        var p = props(128_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                buffer, List.of(disabledProvider), null);
+
+        // Short dialog — should be NORMAL pressure
+        asm.assemble(request(List.of(
+                system("System"), user("Hello"))), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .as("disabled provider should not inflate pressure")
+                .isEqualTo(PressureMode.NORMAL);
+    }
+
+    @Test
+    void excessOldHistoryDoesNotCreateArtificialPressure() {
+        // Large condensed history (exceeds hard cap 2000 tokens)
+        // but hard cap capping prevents artificial pressure
+        String longContent = "x".repeat(6000); // ~2100 tokens
+        var p = props(16_000, 2, 5);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                buffer, List.of(), null);
+
+        List<MessageEntry> msgs = new ArrayList<>();
+        msgs.add(system("System"));
+        // 6 turns of old history → 4 condensed, 2 recent
+        for (int i = 0; i < 6; i++) {
+            msgs.add(user("Turn " + i + ": " + longContent));
+            msgs.add(assistant("Response " + i));
+        }
+        msgs.add(user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        // Should NOT be EMERGENCY despite large raw history
+        // because hard caps limit effective demand
+        assertThat(record.pressureMode())
+                .as("hard cap limits prevent artificial emergency")
+                .isNotEqualTo(PressureMode.EMERGENCY);
+    }
 }

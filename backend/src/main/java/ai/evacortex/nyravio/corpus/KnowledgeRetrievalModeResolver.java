@@ -51,8 +51,15 @@ public class KnowledgeRetrievalModeResolver {
 
     public KnowledgeRetrievalMode resolve(String tenantId,
                                            String modelIdentifier) {
+        return resolve(tenantId, modelIdentifier, null);
+    }
+
+    public KnowledgeRetrievalMode resolve(String tenantId,
+                                           String modelIdentifier,
+                                           String resolvedModelId) {
         KnowledgeRetrievalMode modelMode =
-                resolveModelMode(tenantId, modelIdentifier);
+                resolveModelMode(tenantId, modelIdentifier,
+                        resolvedModelId);
         if (modelMode != null) {
             return modelMode;
         }
@@ -65,9 +72,26 @@ public class KnowledgeRetrievalModeResolver {
         return properties.mode();
     }
 
-    private KnowledgeRetrievalMode resolveModelMode(String tenantId,
-                                                     String modelIdentifier) {
-        if (tenantId == null || modelIdentifier == null) {
+    private KnowledgeRetrievalMode resolveModelMode(
+            String tenantId, String modelIdentifier,
+            String resolvedModelId) {
+        if (tenantId == null) {
+            return null;
+        }
+        // Prefer authoritative resolved model ID
+        if (resolvedModelId != null) {
+            try {
+                return modelRepository
+                        .findByIdAndTenantId(resolvedModelId, tenantId)
+                        .map(this::extractModeFromCapabilities)
+                        .orElse(null);
+            } catch (Exception e) {
+                log.debug("Failed to read resolved model capabilities"
+                        + " for {}: {}", resolvedModelId, e.getMessage());
+                return null;
+            }
+        }
+        if (modelIdentifier == null) {
             return null;
         }
         try {

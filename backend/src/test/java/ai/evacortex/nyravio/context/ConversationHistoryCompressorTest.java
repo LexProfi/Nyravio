@@ -145,18 +145,21 @@ class ConversationHistoryCompressorTest {
         }
 
         @Test
-        void recentBlockExceedsBudgetTruncatedFromOldest() {
+        void recentBlockExceedsBudgetTruncatedFromOldestTurn() {
+            // Turn-level trimming: the first turn [r1, r2] is dropped
+            // as a whole unit, preserving the second turn [r3, r4]
             var r1 = user("first recent");
-            var r2 = assistant("second recent");
-            var r3 = user("third recent");
-            var turns = List.of(r1, r2, r3);
+            var r2 = assistant("first reply");
+            var r3 = user("second recent");
+            var r4 = assistant("second reply");
+            var turns = List.of(r1, r2, r3, r4);
 
-            int budgetForTwo = cost(r2) + cost(r3);
+            int budgetForSecondTurn = cost(r3) + cost(r4);
             var result = ConversationHistoryCompressor.select(
-                    turns, budgetForTwo, 3);
+                    turns, budgetForSecondTurn, 4);
 
-            assertThat(result).doesNotContain(r1);
-            assertThat(result).contains(r2, r3);
+            assertThat(result).doesNotContain(r1, r2);
+            assertThat(result).contains(r3, r4);
         }
 
         @Test
@@ -232,75 +235,91 @@ class ConversationHistoryCompressorTest {
 
         @Test
         void toolTurnsPrioritized() {
-            // 3-element older block: boosted turn at idx 1 (recency 0.5)
-            // must beat plain2 at idx 2 (recency 1.0) via TOOL_BOOST
+            // Turn containing a tool result gets TOOL_BOOST and
+            // is selected over a plain turn
             var plain1 = user("plain question 1");
-            var toolTurn = tool("tool result data", "call-1");
+            var plain1a = assistant("plain answer 1");
+            var toolQ = user("tool question");
+            var toolResult = tool("tool result data", "call-1");
             var plain2 = user("plain question 2");
+            var plain2a = assistant("plain answer 2");
             var recent = user("current");
-            var turns = List.of(plain1, toolTurn, plain2, recent);
+            var turns = List.of(plain1, plain1a, toolQ, toolResult,
+                    plain2, plain2a, recent);
 
-            int budgetForRecentPlusOne = cost(recent) + cost(toolTurn);
+            // Budget for recent + one older turn (tool turn)
+            int toolTurnCost = cost(toolQ) + cost(toolResult);
+            int budgetForRecentPlusTurn = cost(recent) + toolTurnCost;
             var result = ConversationHistoryCompressor.select(
-                    turns, budgetForRecentPlusOne, 1);
+                    turns, budgetForRecentPlusTurn, 1);
 
-            assertThat(result).contains(toolTurn);
-            assertThat(result).doesNotContain(plain2);
+            assertThat(result).contains(toolResult);
         }
 
         @Test
         void assistantWithToolCallsBoosted() {
-            // 3-element older block: assistant+toolCalls at idx 1 (recency 0.5)
-            // must beat plain2 at idx 2 (recency 1.0) via TOOL_BOOST
+            // Turn containing assistant+toolCalls gets TOOL_BOOST
+            // and is selected over a plain turn
             var plain1 = user("plain message 1");
+            var plain1a = assistant("plain answer 1");
+            var toolQ = user("tool question");
             var withTools = assistantWithToolCalls("[{\"name\":\"search\"}]");
             var plain2 = user("plain message 2");
+            var plain2a = assistant("plain answer 2");
             var recent = user("current");
-            var turns = List.of(plain1, withTools, plain2, recent);
+            var turns = List.of(plain1, plain1a, toolQ, withTools,
+                    plain2, plain2a, recent);
 
-            int budgetForRecentPlusOne = cost(recent) + Math.max(cost(withTools), cost(plain2));
+            int toolTurnCost = cost(toolQ) + cost(withTools);
+            int budgetForRecentPlusTurn = cost(recent) + toolTurnCost;
             var result = ConversationHistoryCompressor.select(
-                    turns, budgetForRecentPlusOne, 1);
+                    turns, budgetForRecentPlusTurn, 1);
 
             assertThat(result).contains(withTools);
-            assertThat(result).doesNotContain(plain2);
         }
 
         @Test
         void toolCallIdMessageBoosted() {
-            // 3-element older block: TOOL role at idx 1 (recency 0.5)
-            // must beat plain2 at idx 2 (recency 1.0) via TOOL_BOOST
+            // Turn containing TOOL message gets TOOL_BOOST
             var plain1 = user("plain message 1");
+            var plain1a = assistant("plain answer 1");
+            var toolQ = user("tool question");
             var withCallId = new MessageEntry(
                     LlmRole.TOOL, "result", "call-99", null);
             var plain2 = user("plain message 2");
+            var plain2a = assistant("plain answer 2");
             var recent = user("current");
-            var turns = List.of(plain1, withCallId, plain2, recent);
+            var turns = List.of(plain1, plain1a, toolQ, withCallId,
+                    plain2, plain2a, recent);
 
-            int budgetForRecentPlusOne = cost(recent) + Math.max(cost(withCallId), cost(plain2));
+            int toolTurnCost = cost(toolQ) + cost(withCallId);
+            int budget = cost(recent) + toolTurnCost;
             var result = ConversationHistoryCompressor.select(
-                    turns, budgetForRecentPlusOne, 1);
+                    turns, budget, 1);
 
             assertThat(result).contains(withCallId);
-            assertThat(result).doesNotContain(plain2);
         }
 
         @Test
         void substantiveAssistantBoosted() {
-            // 3-element older block: long assistant at idx 1 (recency 0.5 + length 0.38 + subst 0.3 = 1.18)
-            // must beat plain("q") at idx 2 (recency 1.0 + length 0.046 = 1.046)
-            var shortAssistant = assistant("ok");
-            var longAssistant = assistant("x".repeat(300));
-            var plainUser = user("q");
+            // Turn containing a substantive assistant gets higher score
+            var q1 = user("short question");
+            var shortReply = assistant("ok");
+            var q2 = user("deep question");
+            var longReply = assistant("x".repeat(300));
+            var q3 = user("trivial");
+            var trivialReply = assistant("yes");
             var recent = user("current");
-            var turns = List.of(shortAssistant, longAssistant, plainUser, recent);
+            var turns = List.of(q1, shortReply, q2, longReply,
+                    q3, trivialReply, recent);
 
-            int budgetForRecentPlusOne = cost(recent) + cost(longAssistant);
+            // Budget for recent + one older turn
+            int substantiveTurnCost = cost(q2) + cost(longReply);
+            int budget = cost(recent) + substantiveTurnCost;
             var result = ConversationHistoryCompressor.select(
-                    turns, budgetForRecentPlusOne, 1);
+                    turns, budget, 1);
 
-            assertThat(result).contains(longAssistant);
-            assertThat(result).doesNotContain(plainUser);
+            assertThat(result).contains(longReply);
         }
 
         @Test
@@ -567,6 +586,116 @@ class ConversationHistoryCompressorTest {
             String result = ConversationHistoryCompressor.trimMessage(content, maxTokens);
 
             assertThat(result).isEqualTo(ConversationHistoryCompressor.TRUNCATION_MARKER);
+        }
+    }
+
+    @Nested
+    class TurnLevelGranularity {
+
+        @Test
+        void selectPreservesCompleteTurns() {
+            // 3 older turns + 1 recent
+            var msgs = List.of(
+                    user("Q1"), assistant("A1"),
+                    user("Q2"), assistant("A2"),
+                    user("Q3"), assistant("A3"),
+                    user("recent"));
+
+            int recentCost = cost(user("recent"));
+            int oneTurnCost = cost(user("Q3"))
+                    + cost(assistant("A3"));
+            int budget = recentCost + oneTurnCost + 1;
+
+            var result = ConversationHistoryCompressor.select(
+                    msgs, budget, 1);
+
+            // Every ASSISTANT in result must have a USER before it
+            for (int i = 0; i < result.size(); i++) {
+                if (result.get(i).role() == LlmRole.ASSISTANT) {
+                    boolean hasPrecedingUser = false;
+                    for (int j = i - 1; j >= 0; j--) {
+                        if (result.get(j).role() == LlmRole.USER) {
+                            hasPrecedingUser = true;
+                            break;
+                        }
+                    }
+                    assertThat(hasPrecedingUser)
+                            .as("no orphan assistant at index %d", i)
+                            .isTrue();
+                }
+            }
+        }
+
+        @Test
+        void fitRecentBlockDropsWholeTurns() {
+            // Recent block: 2 turns that exceed budget
+            var r1 = user("first Q");
+            var r2 = assistant("first A");
+            var r3 = user("second Q");
+            var r4 = assistant("second A");
+            var msgs = List.of(r1, r2, r3, r4);
+
+            // Budget fits only the second turn
+            int secondTurnCost = cost(r3) + cost(r4);
+            var result = ConversationHistoryCompressor.select(
+                    msgs, secondTurnCost, 4);
+
+            // First turn's assistant must not be orphaned
+            if (result.contains(r2)) {
+                assertThat(result).contains(r1);
+            }
+            // Result fits budget
+            assertThat(totalCost(result))
+                    .isLessThanOrEqualTo(secondTurnCost);
+        }
+
+        @Test
+        void turnGroupingPreservesOrder() {
+            var turns = ConversationHistoryCompressor.groupTurns(
+                    List.of(
+                            user("Q1"), assistant("A1"),
+                            user("Q2"), assistant("A2")));
+
+            assertThat(turns).hasSize(2);
+            assertThat(turns.get(0)).containsExactly(
+                    user("Q1"), assistant("A1"));
+            assertThat(turns.get(1)).containsExactly(
+                    user("Q2"), assistant("A2"));
+        }
+
+        @Test
+        void turnGroupingHandlesLeadingAssistant() {
+            var turns = ConversationHistoryCompressor.groupTurns(
+                    List.of(
+                            assistant("orphan"),
+                            user("Q1"), assistant("A1")));
+
+            assertThat(turns).hasSize(2);
+            assertThat(turns.get(0)).containsExactly(
+                    assistant("orphan"));
+            assertThat(turns.get(1)).containsExactly(
+                    user("Q1"), assistant("A1"));
+        }
+
+        @Test
+        void turnScoreAggregatesMembers() {
+            var turn = List.of(
+                    user("question"),
+                    assistant("x".repeat(300)));
+
+            double turnScore =
+                    ConversationHistoryCompressor.scoreTurn(
+                            turn, 0, 1);
+            double userScore =
+                    ConversationHistoryCompressor.score(
+                            user("question"), 0, 1);
+            double assistantScore =
+                    ConversationHistoryCompressor.score(
+                            assistant("x".repeat(300)), 0, 1);
+
+            // Turn score is the max of member scores
+            assertThat(turnScore)
+                    .isEqualTo(Math.max(userScore, assistantScore));
         }
     }
 }

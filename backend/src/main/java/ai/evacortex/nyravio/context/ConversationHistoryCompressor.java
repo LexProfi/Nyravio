@@ -109,6 +109,13 @@ public final class ConversationHistoryCompressor {
         return recency + toolBoost + lengthBoost + assistantBoost;
     }
 
+    /**
+     * Selects whole conversational turns from the older block by
+     * aggregated score. A turn starts with a USER message and
+     * includes subsequent non-USER messages (ASSISTANT, TOOL, etc.)
+     * up to the next USER. This preserves question-answer coherence
+     * and prevents orphan assistant responses.
+     */
     private static List<MessageEntry> selectOlderTurns(
             List<MessageEntry> olderBlock, int budget) {
 
@@ -116,14 +123,18 @@ public final class ConversationHistoryCompressor {
             return List.of();
         }
 
-        record ScoredEntry(int originalIndex, double score, int tokenCost) {}
+        List<List<MessageEntry>> turns = groupTurns(olderBlock);
+        int turnCount = turns.size();
 
-        List<ScoredEntry> scored = new ArrayList<>(olderBlock.size());
-        for (int i = 0; i < olderBlock.size(); i++) {
-            MessageEntry turn = olderBlock.get(i);
-            double turnScore = score(turn, i, olderBlock.size());
-            int cost = TokenEstimator.estimateMessage(turn);
-            scored.add(new ScoredEntry(i, turnScore, cost));
+        record ScoredTurn(int index, double score, int tokenCost,
+                          List<MessageEntry> messages) {}
+
+        List<ScoredTurn> scored = new ArrayList<>(turnCount);
+        for (int i = 0; i < turnCount; i++) {
+            List<MessageEntry> turn = turns.get(i);
+            double turnScore = scoreTurn(turn, i, turnCount);
+            int cost = estimateCost(turn);
+            scored.add(new ScoredTurn(i, turnScore, cost, turn));
         }
 
         scored.sort((a, b) -> {
@@ -131,28 +142,32 @@ public final class ConversationHistoryCompressor {
             if (cmp != 0) {
                 return cmp;
             }
-            return Integer.compare(a.originalIndex(), b.originalIndex());
+            return Integer.compare(a.index(), b.index());
         });
 
         List<Integer> selectedIndices = new ArrayList<>();
         int used = 0;
-        for (ScoredEntry entry : scored) {
+        for (ScoredTurn entry : scored) {
             if (used + entry.tokenCost() > budget) {
                 continue;
             }
-            selectedIndices.add(entry.originalIndex());
+            selectedIndices.add(entry.index());
             used += entry.tokenCost();
         }
 
         selectedIndices.sort(Integer::compareTo);
 
-        List<MessageEntry> result = new ArrayList<>(selectedIndices.size());
+        List<MessageEntry> result = new ArrayList<>();
         for (int idx : selectedIndices) {
-            result.add(olderBlock.get(idx));
+            result.addAll(turns.get(idx));
         }
         return result;
     }
 
+    /**
+     * Fits the recent block within budget by dropping whole turns
+     * from the oldest end. Never splits a user-answer pair.
+     */
     private static List<MessageEntry> fitRecentBlock(
             List<MessageEntry> recentBlock, int budget) {
 
@@ -165,11 +180,49 @@ public final class ConversationHistoryCompressor {
             return List.copyOf(recentBlock);
         }
 
-        List<MessageEntry> mutable = new ArrayList<>(recentBlock);
-        while (!mutable.isEmpty() && totalCost > budget) {
-            totalCost -= TokenEstimator.estimateMessage(mutable.removeFirst());
+        List<List<MessageEntry>> turns = groupTurns(recentBlock);
+        while (!turns.isEmpty() && totalCost > budget) {
+            totalCost -= estimateCost(turns.removeFirst());
         }
-        return List.copyOf(mutable);
+        if (turns.isEmpty()) {
+            return List.of();
+        }
+        return turns.stream().flatMap(List::stream).toList();
+    }
+
+    /**
+     * Groups a flat message list into conversational turns. Each turn
+     * starts with a USER message and includes subsequent non-USER
+     * messages. Leading non-USER messages form a turn of their own.
+     */
+    static List<List<MessageEntry>> groupTurns(
+            List<MessageEntry> messages) {
+        List<List<MessageEntry>> turns = new ArrayList<>();
+        List<MessageEntry> current = new ArrayList<>();
+        for (MessageEntry msg : messages) {
+            if (msg.role() == LlmRole.USER && !current.isEmpty()) {
+                turns.add(List.copyOf(current));
+                current = new ArrayList<>();
+            }
+            current.add(msg);
+        }
+        if (!current.isEmpty()) {
+            turns.add(List.copyOf(current));
+        }
+        return turns;
+    }
+
+    /**
+     * Aggregate score for a whole turn: max of member scores weighted
+     * by recency position in the turn list.
+     */
+    static double scoreTurn(List<MessageEntry> turn,
+                            int turnIndex, int turnCount) {
+        double best = 0;
+        for (MessageEntry msg : turn) {
+            best = Math.max(best, score(msg, turnIndex, turnCount));
+        }
+        return best;
     }
 
     private static boolean isToolRelated(MessageEntry turn) {

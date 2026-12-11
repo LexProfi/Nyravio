@@ -19,4 +19,14 @@ public interface ContentProvider {
     ContentClass targetClass();
 
     ContentBlock provide(AssemblyContext context, int budgetTokens);
+
+    /**
+     * Lightweight pre-check: returns false when this provider is
+     * definitively disabled for the given context (e.g. feature off,
+     * no user identity, adapter not configured). Used by demand
+     * estimation to exclude providers that will return empty blocks.
+     */
+    default boolean isApplicable(AssemblyContext context) {
+        return true;
+    }
 }

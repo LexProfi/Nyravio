@@ -48,6 +48,8 @@ public class ContextAssembler {
                     + " Answer in 1-3 sentences only.";
     static final String UNKNOWN_MODEL = "unknown";
     static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
+    /** Prefix for all service-injected message names. */
+    static final String SERVICE_NAME_PREFIX = "nyravio.";
 
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -100,7 +102,7 @@ public class ContextAssembler {
                 TokenEstimator.estimateToolDefinitions(request.tools());
 
         Map<ContentClass, Integer> demandMap =
-                buildDemandMap(classified);
+                buildDemandMap(classified, context);
 
         BudgetPlan plan = planner.plan(
                 nonDroppableCost, toolDescriptionTokens,
@@ -163,11 +165,13 @@ public class ContextAssembler {
                 ? metadata.projectId() : null;
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
+        String resolvedModelId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields()
+                        .get("nyravio.resolved_model_id") : null;
 
         int effectiveContextBudget = resolveContextBudget(
                 route.tenantId(), request.modelIdentifier(),
-                request.auxiliaryFields() != null
-                        ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null);
+                resolvedModelId);
 
         int effectiveOutputReserve = Math.max(
                 properties.reservedOutputBudget(),
@@ -186,12 +190,24 @@ public class ContextAssembler {
                 effectiveContextBudget,
                 effectiveOutputReserve,
                 chatId,
-                currentQuery);
+                currentQuery,
+                resolvedModelId);
     }
 
     /**
-     * Extracts the content of the last USER message from the request.
-     * Used as the query for knowledge retrieval providers.
+     * Returns true when the message was injected by a server-side
+     * service (memory, retrieval, etc.) rather than originating from
+     * the end user. Classification relies on this to avoid treating
+     * such messages as normal user queries or conversation history.
+     */
+    static boolean isServiceContent(MessageEntry msg) {
+        return msg.name() != null
+                && msg.name().startsWith(SERVICE_NAME_PREFIX);
+    }
+
+    /**
+     * Extracts the content of the last genuine USER message from the
+     * request. Service-injected USER messages are skipped.
      */
     private String extractLastUserMessage(List<MessageEntry> messages) {
         if (messages == null) {
@@ -200,6 +216,7 @@ public class ContextAssembler {
         for (int i = messages.size() - 1; i >= 0; i--) {
             MessageEntry msg = messages.get(i);
             if (msg.role() == LlmRole.USER
+                    && !isServiceContent(msg)
                     && msg.content() != null
                     && !msg.content().isBlank()) {
                 return msg.content();
@@ -227,6 +244,9 @@ public class ContextAssembler {
             } catch (Exception e) {
                 log.debug("Selected model context lookup failed: {}", e.getMessage());
             }
+            // Authoritative resolved model ID was provided; do not fall
+            // through to an arbitrary first-by-baseModelId match.
+            return globalBudget;
         }
 
         if (modelRepository == null
@@ -268,9 +288,15 @@ public class ContextAssembler {
 
         int currentStart = scanCurrentInteraction(messages, baseEnd);
         if (currentStart < messages.size()) {
-            result.put(ContentClass.CURRENT_INTERACTION,
-                    List.copyOf(messages.subList(
-                            currentStart, messages.size())));
+            List<MessageEntry> current = messages
+                    .subList(currentStart, messages.size())
+                    .stream()
+                    .filter(m -> !isServiceContent(m))
+                    .toList();
+            if (!current.isEmpty()) {
+                result.put(ContentClass.CURRENT_INTERACTION,
+                        List.copyOf(current));
+            }
         }
 
         classifyMiddleSection(messages, baseEnd, currentStart, result);
@@ -296,12 +322,16 @@ public class ContextAssembler {
             List<MessageEntry> messages, int fromIndex) {
 
         for (int i = messages.size() - 1; i >= fromIndex; i--) {
-            if (messages.get(i).role() == LlmRole.USER) {
+            MessageEntry msg = messages.get(i);
+            if (msg.role() == LlmRole.USER
+                    && !isServiceContent(msg)) {
                 // Attached source messages immediately preceding the latest
                 // question belong to the same non-droppable interaction.
+                // Service-injected USER messages are excluded.
                 int start = i;
                 while (start > fromIndex
-                        && messages.get(start - 1).role() == LlmRole.USER) {
+                        && messages.get(start - 1).role() == LlmRole.USER
+                        && !isServiceContent(messages.get(start - 1))) {
                     start--;
                 }
                 return start;
@@ -320,6 +350,11 @@ public class ContextAssembler {
 
         for (int i = baseEnd; i < currentStart; i++) {
             MessageEntry msg = messages.get(i);
+            if (isServiceContent(msg)) {
+                // Service-injected messages are excluded from
+                // conversation history to avoid inflating demand.
+                continue;
+            }
             if (isToolRelated(msg)) {
                 referencedTurns.add(msg);
             } else {
@@ -880,10 +915,13 @@ public class ContextAssembler {
     /**
      * Builds a demand map with measured token counts for droppable classes.
      * Classes with classified messages use measured estimates; classes with
-     * only a provider use the class default as a bounded estimate.
+     * only an applicable provider use the class default as a bounded
+     * estimate. Disabled providers are excluded to prevent artificial
+     * demand inflation.
      */
     private Map<ContentClass, Integer> buildDemandMap(
-            Map<ContentClass, List<MessageEntry>> classified) {
+            Map<ContentClass, List<MessageEntry>> classified,
+            AssemblyContext context) {
         Map<ContentClass, Integer> demand =
                 new EnumMap<>(ContentClass.class);
         for (ContentClass cc : ContentClass.values()) {
@@ -894,11 +932,20 @@ public class ContextAssembler {
                     classified.getOrDefault(cc, List.of());
             if (!msgs.isEmpty()) {
                 demand.put(cc, TokenEstimator.estimate(msgs));
-            } else if (findProvider(cc) != null) {
+            } else if (findApplicableProvider(cc, context) != null) {
                 demand.put(cc, cc.defaultBudgetTokens());
             }
         }
         return demand;
+    }
+
+    private ContentProvider findApplicableProvider(
+            ContentClass cc, AssemblyContext context) {
+        ContentProvider provider = findProvider(cc);
+        if (provider != null && provider.isApplicable(context)) {
+            return provider;
+        }
+        return null;
     }
 
     private ContentProvider findProvider(ContentClass cc) {
