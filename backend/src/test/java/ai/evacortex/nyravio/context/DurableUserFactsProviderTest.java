@@ -85,7 +85,7 @@ class DurableUserFactsProviderTest {
 
         assertThat(block.included()).isFalse();
         assertThat(block.degradationReason()).isEqualTo("auto-injection disabled");
-        verify(memoryService, never()).retrieveForContext(any(), any(), any(), any(), eq(DEFAULT_TOP_K));
+        verify(memoryService, never()).retrieveForContext(any(), any(), any(), any(), eq(DEFAULT_TOP_K), any());
     }
 
     @Test
@@ -103,7 +103,7 @@ class DurableUserFactsProviderTest {
     void provideReturnsEmptyWhenNoFactsStored() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of());
 
         AssemblyContext ctx = globalContext();
@@ -121,7 +121,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(a, b));
 
         ContentBlock block = provider.provide(globalContext(), 500);
@@ -146,7 +146,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(a, b));
 
         ContentBlock block = provider.provide(globalContext(), 500);
@@ -162,7 +162,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(fact));
 
         ContentBlock block = provider.provide(globalContext(), 500);
@@ -179,7 +179,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(a, b, c));
 
         // Budget too small for any facts (whole-fact selection never truncates)
@@ -199,7 +199,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(a, b, c));
 
         // Large enough for the two short facts but not the long one
@@ -213,21 +213,21 @@ class DurableUserFactsProviderTest {
     void providePassesNullQueryWhenNoCurrentQuery() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of());
 
         provider.provide(globalContext(), 500);
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K), eq("chat"));
     }
 
     @Test
     void providePassesCurrentQueryFromContext() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), eq("hello world"),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of());
 
         AssemblyContext ctx = new AssemblyContext(
@@ -237,7 +237,7 @@ class DurableUserFactsProviderTest {
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), eq("hello world"),
-                eq(DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K), eq("chat"));
     }
 
     @Test
@@ -251,14 +251,14 @@ class DurableUserFactsProviderTest {
     void providePassesProjectIdFromContext() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), eq(PROJECT), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of());
 
         provider.provide(projectContext(), 500);
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), eq(PROJECT), isNull(),
-                eq(DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K), eq("chat"));
     }
 
     @Test
@@ -268,7 +268,7 @@ class DurableUserFactsProviderTest {
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), eq(PROJECT), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(globalFact, projectFact));
 
         ContentBlock block = provider.provide(projectContext(), 500);
@@ -284,14 +284,14 @@ class DurableUserFactsProviderTest {
     void provideWithGlobalContextPassesNullProjectId() {
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K)))
+                eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of());
 
         provider.provide(globalContext(), 500);
 
         verify(memoryService).retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
-                eq(DEFAULT_TOP_K));
+                eq(DEFAULT_TOP_K), eq("chat"));
     }
 
     @Test
@@ -304,13 +304,13 @@ class DurableUserFactsProviderTest {
                 true, true, 500, customTopK, 0.0, true,
                 "instruction", DEFAULT_OPENING, ""));
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK)))
+                eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK), eq("chat")))
                 .thenReturn(List.of());
 
         provider.provide(globalContext(), 500);
 
         verify(memoryService).retrieveForContext(
-                eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK));
+                eq(TENANT), eq(USER), isNull(), isNull(), eq(customTopK), eq("chat"));
     }
 
     @Test
@@ -324,7 +324,7 @@ class DurableUserFactsProviderTest {
 
         UserFact fact = new UserFact(TENANT, USER, "fact A", "general", null, null, null);
         when(memoryService.retrieveForContext(
-                eq(TENANT), eq(USER), isNull(), isNull(), eq(DEFAULT_TOP_K)))
+                eq(TENANT), eq(USER), isNull(), isNull(), eq(DEFAULT_TOP_K), eq("chat")))
                 .thenReturn(List.of(fact));
 
         ContentBlock block = provider.provide(globalContext(), 500);

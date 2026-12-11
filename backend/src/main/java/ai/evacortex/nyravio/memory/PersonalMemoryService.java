@@ -447,7 +447,8 @@ public class PersonalMemoryService {
      * with lower combined rank being better (reciprocal rank fusion).
      */
     public List<UserFact> retrieveForContext(String tenantId, String userId,
-                                             String projectId, String query, int topK) {
+                                             String projectId, String query,
+                                             int topK, String conversationId) {
         // Policy gate: skip if memory module is not active
         MemoryModuleConfig config = configResolver.resolve();
         if (!config.enabled()) {
@@ -458,7 +459,7 @@ public class PersonalMemoryService {
         // the revalidation stage uses, so retrieval respects policy even
         // before the first dispatch.
         MemoryOperationPolicy.PolicyDecision recallDecision =
-                operationPolicy.checkAutoRecall(tenantId, null);
+                operationPolicy.checkAutoRecall(tenantId, conversationId);
         if (!recallDecision.allowed()) {
             return List.of();
         }

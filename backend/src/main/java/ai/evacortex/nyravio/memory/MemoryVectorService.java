@@ -28,8 +28,10 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Manages embedding vectors for memory facts, enabling semantic similarity retrieval.
@@ -50,15 +52,20 @@ public class MemoryVectorService {
     private final EmbeddingAdapterResolver embeddingResolver;
     private final UserFactRepository factRepository;
     private final AdvisoryLockService advisoryLockService;
+    private final TransactionTemplate requiresNewTx;
 
     public MemoryVectorService(MemoryFactVectorRepository vectorRepository,
                                EmbeddingAdapterResolver embeddingResolver,
                                UserFactRepository factRepository,
-                               AdvisoryLockService advisoryLockService) {
+                               AdvisoryLockService advisoryLockService,
+                               PlatformTransactionManager txManager) {
         this.vectorRepository = vectorRepository;
         this.embeddingResolver = embeddingResolver;
         this.factRepository = factRepository;
         this.advisoryLockService = advisoryLockService;
+        this.requiresNewTx = new TransactionTemplate(txManager);
+        this.requiresNewTx.setPropagationBehavior(
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
     /**
@@ -100,9 +107,9 @@ public class MemoryVectorService {
         byte[] bytes = vectorToBytes(vector);
         String modelId = adapterOpt.get().modelId();
 
-        // Save in independent short transaction with version recheck
+        // Save in independent REQUIRES_NEW transaction with version recheck
         try {
-            saveVectorTransactional(fact.getId(), fact.getTenantId(),
+            saveVectorInNewTransaction(fact.getId(), fact.getTenantId(),
                     fact.getUserId(), fact.getVersion(),
                     bytes, modelId, vector.length);
         } catch (Exception e) {
@@ -111,38 +118,39 @@ public class MemoryVectorService {
     }
 
     /**
-     * Atomic vector persistence under the mutation advisory lock.
-     * Rechecks fact version and active state inside the transaction,
-     * preventing a stale indexing request from overwriting a current vector.
+     * Atomic vector persistence in an independent REQUIRES_NEW transaction
+     * via TransactionTemplate (avoids Spring proxy self-invocation).
+     * Acquires the mutation advisory lock, rechecks fact version and active
+     * state, and saves only if the fact is still current.
      */
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
-    void saveVectorTransactional(String factId, String tenantId,
-                                  String userId, int factVersion,
-                                  byte[] embedding, String modelId,
-                                  int dimensions) {
-        advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
+    private void saveVectorInNewTransaction(String factId, String tenantId,
+                                             String userId, int factVersion,
+                                             byte[] embedding, String modelId,
+                                             int dimensions) {
+        requiresNewTx.executeWithoutResult(status -> {
+            advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
 
-        // Recheck fact version and active state
-        Optional<UserFact> current = factRepository.findById(factId);
-        if (current.isEmpty() || current.get().isForgotten()
-                || current.get().getVersion() != factVersion) {
-            return;
-        }
-
-        MemoryFactVector entity = vectorRepository.findById(factId).orElse(null);
-        if (entity != null) {
-            if (entity.getFactVersion() > factVersion) {
+            Optional<UserFact> current = factRepository.findById(factId);
+            if (current.isEmpty() || current.get().isForgotten()
+                    || current.get().getVersion() != factVersion) {
                 return;
             }
-            entity.setEmbedding(embedding);
-            entity.setModelId(modelId);
-            entity.setDimensions(dimensions);
-            entity.setFactVersion(factVersion);
-        } else {
-            entity = new MemoryFactVector(factId, tenantId, embedding,
-                    modelId, dimensions, factVersion);
-        }
-        vectorRepository.save(entity);
+
+            MemoryFactVector entity = vectorRepository.findById(factId).orElse(null);
+            if (entity != null) {
+                if (entity.getFactVersion() > factVersion) {
+                    return;
+                }
+                entity.setEmbedding(embedding);
+                entity.setModelId(modelId);
+                entity.setDimensions(dimensions);
+                entity.setFactVersion(factVersion);
+            } else {
+                entity = new MemoryFactVector(factId, tenantId, embedding,
+                        modelId, dimensions, factVersion);
+            }
+            vectorRepository.save(entity);
+        });
     }
 
     /**
@@ -155,52 +163,40 @@ public class MemoryVectorService {
         if (facts == null || facts.isEmpty()) {
             return;
         }
-        // Re-read facts to verify version and active state after commit
-        List<String> ids = facts.stream().map(UserFact::getId).toList();
-        Map<String, UserFact> currentById = factRepository.findAllById(ids).stream()
-                .collect(Collectors.toMap(UserFact::getId, f -> f));
-        List<UserFact> validFacts = new ArrayList<>();
-        for (UserFact f : facts) {
-            UserFact cur = currentById.get(f.getId());
-            if (cur != null && !cur.isForgotten()
-                    && cur.getVersion() == f.getVersion()) {
-                validFacts.add(cur);
-            }
-        }
-        if (validFacts.isEmpty()) {
-            return;
-        }
-        String tenantId = validFacts.getFirst().getTenantId();
+        String tenantId = facts.getFirst().getTenantId();
         Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(tenantId);
         if (adapterOpt.isEmpty()) {
             return;
         }
         EmbeddingAdapter adapter = adapterOpt.get();
-        List<String> texts = validFacts.stream().map(UserFact::getContent).toList();
 
+        // Encode all outside transaction
+        List<String> texts = facts.stream().map(UserFact::getContent).toList();
+        List<float[]> vectors;
         try {
-            List<float[]> vectors = adapter.encodeBatch(texts);
-            for (int i = 0; i < validFacts.size(); i++) {
-                float[] vector = vectors.get(i);
-                if (vector == null) {
-                    continue;
-                }
-                UserFact fact = validFacts.get(i);
-                byte[] bytes = vectorToBytes(vector);
-                // Check for stale overwrite in batch path
-                MemoryFactVector existing = vectorRepository.findById(fact.getId()).orElse(null);
-                if (existing != null && existing.getFactVersion() > fact.getVersion()) {
-                    continue;
-                }
-                MemoryFactVector entity = new MemoryFactVector(
-                        fact.getId(), fact.getTenantId(), bytes,
-                        adapter.modelId(), vector.length,
-                        fact.getVersion());
-                vectorRepository.save(entity);
-            }
+            vectors = adapter.encodeBatch(texts);
         } catch (Exception e) {
-            log.warn("Batch vector indexing failed for tenant {}: {}",
+            log.warn("Batch vector encoding failed for tenant {}: {}",
                     tenantId, e.getMessage());
+            return;
+        }
+
+        // Save each via the shared transactional path (advisory lock + recheck)
+        for (int i = 0; i < facts.size(); i++) {
+            float[] vector = vectors.get(i);
+            if (vector == null) {
+                continue;
+            }
+            UserFact fact = facts.get(i);
+            byte[] bytes = vectorToBytes(vector);
+            try {
+                saveVectorInNewTransaction(fact.getId(), fact.getTenantId(),
+                        fact.getUserId(), fact.getVersion(),
+                        bytes, adapter.modelId(), vector.length);
+            } catch (Exception e) {
+                log.warn("Batch vector save failed for fact {}: {}",
+                        fact.getId(), e.getMessage());
+            }
         }
     }
 

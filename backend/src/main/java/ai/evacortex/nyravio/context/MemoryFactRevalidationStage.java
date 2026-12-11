@@ -203,8 +203,18 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                 continue;
             }
 
-            // Project authorization check using authoritative request identity
+            // Project scope: project-scoped facts must match the current
+            // request's project context and pass authorization
             if (fact.getProjectId() != null) {
+                String requestProjectId = meta != null ? meta.projectId() : null;
+                if (requestProjectId == null
+                        || !fact.getProjectId().equals(requestProjectId)) {
+                    log.debug("Revalidation: fact {} project scope mismatch "
+                            + "(fact={}, request={})",
+                            factId, fact.getProjectId(), requestProjectId);
+                    newlyExcluded.add(factId);
+                    continue;
+                }
                 if (!projectAccessPolicy.canAccess(
                         route.tenantId(), requestUserId,
                         fact.getProjectId())) {

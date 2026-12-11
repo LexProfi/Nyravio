@@ -36,6 +36,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.domain.Pageable;
+import org.springframework.transaction.PlatformTransactionManager;
 
 /**
  * Verification tests for production paths: semantic recall without
@@ -67,6 +68,7 @@ class SemanticRecallIntegrationTest {
     private EmbeddingAdapterResolver embeddingResolver;
     private EmbeddingAdapter adapter;
     private UserFactRepository factRepositoryForVector;
+    private PlatformTransactionManager txManager;
 
     private MemoryVectorService vectorService;
     private PersonalMemoryService service;
@@ -87,6 +89,9 @@ class SemanticRecallIntegrationTest {
         embeddingResolver = mock(EmbeddingAdapterResolver.class);
         adapter = mock(EmbeddingAdapter.class);
         factRepositoryForVector = mock(UserFactRepository.class);
+        txManager = mock(PlatformTransactionManager.class);
+        when(txManager.getTransaction(any()))
+                .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
 
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
@@ -99,7 +104,7 @@ class SemanticRecallIntegrationTest {
 
         vectorService = new MemoryVectorService(
                 vectorRepository, embeddingResolver, factRepositoryForVector,
-                advisoryLockService);
+                advisoryLockService, txManager);
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
@@ -129,7 +134,7 @@ class SemanticRecallIntegrationTest {
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(vec));
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, "night theme settings", 10);
+                TENANT, USER, null, "night theme settings", 10, "conv-1");
 
         // Should find the fact via semantic similarity despite zero lexical overlap
         assertThat(results).containsExactly(fact);
@@ -159,7 +164,7 @@ class SemanticRecallIntegrationTest {
         when(adapter.encode(fact.getContent())).thenReturn(new float[]{0.9f, 0.1f, 0.0f});
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, "programming expertise", 10);
+                TENANT, USER, null, "programming expertise", 10, "conv-1");
 
         // Stale vector excluded; fact may still appear via lexical scoring
         // but NOT via semantic scoring (which is the point of version filtering)
@@ -226,7 +231,7 @@ class SemanticRecallIntegrationTest {
         when(projectAccessPolicy.canAccess(TENANT, USER, "proj-1")).thenReturn(false);
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, "proj-1", null, 10);
+                TENANT, USER, "proj-1", null, 10, "conv-1");
 
         // Only global fact should be returned; project fact filtered out
         assertThat(results).containsExactly(globalFact);
@@ -241,7 +246,7 @@ class SemanticRecallIntegrationTest {
                 "instruction", "opening", ""));
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, "query", 10);
+                TENANT, USER, null, "query", 10, "conv-1");
 
         assertThat(results).isEmpty();
     }
@@ -277,7 +282,7 @@ class SemanticRecallIntegrationTest {
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(vecHigh, vecLow));
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, "programming skills", 10);
+                TENANT, USER, null, "programming skills", 10, "conv-1");
 
         // Both have lexical match of 0, lowFact has semantic < threshold
         // Only highFact should appear (semantic score above threshold participates in RRF)
@@ -297,7 +302,7 @@ class SemanticRecallIntegrationTest {
                 .thenReturn(List.of(first, duplicate));
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, null, 10);
+                TENANT, USER, null, null, 10, "conv-1");
 
         // Should deduplicate: only the first occurrence
         assertThat(results).hasSize(1);
@@ -329,7 +334,7 @@ class SemanticRecallIntegrationTest {
                 MODEL_ID, 3, f2.getVersion());
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(vec1, vec2));
 
-        service.retrieveForContext(TENANT, USER, null, "programming skills", 1);
+        service.retrieveForContext(TENANT, USER, null, "programming skills", 1, "conv-1");
 
         // Even though top-K=1 returns only f1, f2 should NOT be re-indexed
         // because findFactIdsNeedingReindex checks actual storage, not top-K
@@ -342,12 +347,48 @@ class SemanticRecallIntegrationTest {
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("recall_disabled"));
 
         List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, "query", 10);
+                TENANT, USER, null, "query", 10, "conv-1");
 
         assertThat(results).isEmpty();
         verify(repository, never())
                 .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                         any(), any(), any(Pageable.class));
+    }
+
+    @Test
+    void recallWithRealPolicyDeniesNullConversationId() {
+        // Use real MemoryOperationPolicy (not mock) to verify null
+        // conversationId is treated as UNREADABLE → recall denied
+        ai.evacortex.nyravio.chat.ThreadRepository threadRepo =
+                mock(ai.evacortex.nyravio.chat.ThreadRepository.class);
+        MemoryOperationPolicy realPolicy = new MemoryOperationPolicy(configResolver, threadRepo);
+
+        PersonalMemoryService svcWithRealPolicy = new PersonalMemoryService(
+                repository, correctionRepository, auditService,
+                advisoryLockService, configResolver, projectAccessPolicy,
+                realPolicy, groundingService, operationLedger, vectorService);
+
+        UserFact fact = new UserFact(TENANT, USER,
+                "some fact", "general", null, null, null);
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(fact));
+
+        // null conversationId → UNREADABLE → denied
+        List<UserFact> results = svcWithRealPolicy.retrieveForContext(
+                TENANT, USER, null, "query", 10, null);
+        assertThat(results).isEmpty();
+
+        // Real conversationId with valid thread → allowed
+        ai.evacortex.nyravio.chat.ChatThread thread =
+                new ai.evacortex.nyravio.chat.ChatThread(
+                        TENANT, "u1", "title", null, null, null);
+        when(threadRepo.findByIdAndTenantId("conv-real", TENANT))
+                .thenReturn(java.util.Optional.of(thread));
+
+        List<UserFact> resultsWithConv = svcWithRealPolicy.retrieveForContext(
+                TENANT, USER, null, null, 10, "conv-real");
+        assertThat(resultsWithConv).isNotEmpty();
     }
 
     @Test

@@ -360,7 +360,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(b, a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10, "conv-1");
 
         assertThat(result).containsExactly(b, a);
     }
@@ -375,7 +375,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(c, b, a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 2);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 2, "conv-1");
 
         assertThat(result).hasSize(2);
         assertThat(result).containsExactly(c, b);
@@ -392,7 +392,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(low, high));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, null, "Java Python", 10);
+                TENANT, USER, null, "Java Python", 10, "conv-1");
 
         assertThat(result.get(0)).isSameAs(high);
     }
@@ -403,7 +403,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of());
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "query", 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "query", 10, "conv-1");
 
         assertThat(result).isEmpty();
     }
@@ -416,7 +416,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(a));
 
-        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "  ", 10);
+        List<UserFact> result = service.retrieveForContext(TENANT, USER, null, "  ", 10, "conv-1");
 
         assertThat(result).containsExactly(a);
     }
@@ -514,7 +514,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(irrelevant, relevant));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, null, "Java", 10);
+                TENANT, USER, null, "Java", 10, "conv-1");
 
         assertThat(result).containsExactly(relevant);
         assertThat(result).doesNotContain(irrelevant);
@@ -530,7 +530,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(fact));
 
         List<UserFact> result = service.retrieveForContext(
-                TENANT, USER, null, "unrelated query", 10);
+                TENANT, USER, null, "unrelated query", 10, "conv-1");
 
         assertThat(result).isEmpty();
     }
@@ -546,7 +546,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, null, null, 10, "conv-1");
 
             assertThat(result).containsExactly(globalFact);
             verify(repository, never())
@@ -566,7 +566,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, "conv-1");
 
             assertThat(result).hasSize(2);
             assertThat(result).containsExactlyInAnyOrder(globalFact, projectFact);
@@ -583,7 +583,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, "conv-1");
 
             assertThat(result).containsExactly(globalFact);
             verify(repository, never())
@@ -605,7 +605,7 @@ class PersonalMemoryServiceTest {
                     .thenReturn(List.of(projectHigh));
 
             List<UserFact> result = service.retrieveForContext(
-                    TENANT, USER, PROJECT_A, "Java Python", 10);
+                    TENANT, USER, PROJECT_A, "Java Python", 10, "conv-1");
 
             assertThat(result.get(0)).isSameAs(projectHigh);
         }
@@ -622,7 +622,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, "conv-1");
 
             assertThat(result).hasSize(2);
             assertThat(result).containsExactlyInAnyOrder(globalFact, projectFact);
@@ -639,7 +639,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, "conv-1");
 
             assertThat(result).containsExactly(globalFact);
         }
@@ -655,7 +655,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(projectFact));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, "conv-1");
 
             assertThat(result).containsExactly(projectFact);
         }
@@ -669,7 +669,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of());
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 10, "conv-1");
 
             assertThat(result).isEmpty();
         }
@@ -689,7 +689,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), eq(PROJECT_A), any(Pageable.class)))
                     .thenReturn(List.of(p1, p2));
 
-            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 3);
+            List<UserFact> result = service.retrieveForContext(TENANT, USER, PROJECT_A, null, 3, "conv-1");
 
             assertThat(result).hasSize(3);
         }

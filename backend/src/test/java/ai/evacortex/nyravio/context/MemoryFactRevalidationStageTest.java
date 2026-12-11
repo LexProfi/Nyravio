@@ -187,7 +187,8 @@ class MemoryFactRevalidationStageTest {
         when(factRepository.findAllById(any())).thenReturn(List.of(fact));
         when(projectAccessPolicy.canAccess(TENANT, "u1", "proj-1")).thenReturn(false);
 
-        ChatCompletionRequest request = requestWithMemoryFacts("f1:1");
+        ChatCompletionRequest request = requestWithMemoryFactsAndMetadata(
+                "f1:1", new RequestMetadata("u1", "proj-1", "corr"));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
@@ -224,7 +225,7 @@ class MemoryFactRevalidationStageTest {
         when(projectAccessPolicy.canAccess(TENANT, "requesting-user", "proj-1")).thenReturn(false);
 
         ChatCompletionRequest request = requestWithMemoryFactsAndMetadata(
-                "f1:1", new RequestMetadata("requesting-user", null, "corr"));
+                "f1:1", new RequestMetadata("requesting-user", "proj-1", "corr"));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
@@ -340,6 +341,41 @@ class MemoryFactRevalidationStageTest {
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         // Memory should be stripped entirely (fail-closed)
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
+    void stripsFactWhenProjectScopeMismatch() {
+        // Fact is scoped to proj-1 but request is for proj-2
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "projectId", "proj-1");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithMemoryFactsAndMetadata(
+                "f1:1", new RequestMetadata("u1", "proj-2", "corr"));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
+    void stripsProjectFactWhenRequestHasNoProject() {
+        // Fact is scoped to proj-1 but request has no project context
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "projectId", "proj-1");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithMemoryFacts("f1:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
         assertThat(result.messages()).noneMatch(m ->
                 m.content() != null
                         && m.content().startsWith(

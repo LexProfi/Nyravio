@@ -205,7 +205,7 @@ class MemoryDispatchRevalidationVerificationTest {
                         new MessageEntry(LlmRole.USER, memContent, null, null),
                         new MessageEntry(LlmRole.USER, "continue", null, null)),
                 true, null, null, null, null, null, null,
-                new RequestMetadata("u2", null, "corr"),
+                new RequestMetadata("u2", "proj-1", "corr"),
                 Map.copyOf(aux));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);

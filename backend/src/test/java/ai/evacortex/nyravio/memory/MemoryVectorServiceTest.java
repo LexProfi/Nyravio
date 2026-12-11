@@ -30,6 +30,9 @@ import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
 
 class MemoryVectorServiceTest {
 
@@ -41,6 +44,7 @@ class MemoryVectorServiceTest {
     private EmbeddingAdapter adapter;
     private UserFactRepository factRepository;
     private AdvisoryLockService advisoryLockService;
+    private PlatformTransactionManager txManager;
     private MemoryVectorService service;
 
     @BeforeEach
@@ -49,11 +53,15 @@ class MemoryVectorServiceTest {
         embeddingResolver = mock(EmbeddingAdapterResolver.class);
         factRepository = mock(UserFactRepository.class);
         advisoryLockService = mock(AdvisoryLockService.class);
+        txManager = mock(PlatformTransactionManager.class);
+        // Execute transaction callbacks inline (no real transaction manager)
+        when(txManager.getTransaction(any()))
+                .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
         adapter = mock(EmbeddingAdapter.class);
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
         service = new MemoryVectorService(vectorRepository, embeddingResolver,
-                factRepository, advisoryLockService);
+                factRepository, advisoryLockService, txManager);
     }
 
     @Test
