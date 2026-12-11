@@ -196,12 +196,8 @@ public class ContextAssembler {
                 route.tenantId(), request.modelIdentifier(),
                 resolvedModelId);
 
-        int requestedOutput = (request.maxOutputTokens() != null
-                ? request.maxOutputTokens() : 0)
-                + (request.thinkingBudget() != null
-                        ? request.thinkingBudget() : 0);
-        int effectiveOutputReserve = Math.max(
-                properties.reservedOutputBudget(), requestedOutput);
+        int effectiveOutputReserve = effectiveOutputReserve(
+                request, properties.reservedOutputBudget());
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
@@ -743,31 +739,31 @@ public class ContextAssembler {
     private List<MessageEntry> trimReferencedTurns(
             List<MessageEntry> messages, int budget) {
 
-        List<List<MessageEntry>> chains =
-                groupIntoToolChains(messages);
+        List<List<MessageEntry>> turns =
+                groupIntoTurns(messages);
         int limit = properties.referencedTurnsLimit();
-        if (chains.size() > limit) {
-            chains = new ArrayList<>(
-                    chains.subList(
-                            chains.size() - limit, chains.size()));
+        if (turns.size() > limit) {
+            turns = new ArrayList<>(
+                    turns.subList(
+                            turns.size() - limit, turns.size()));
         } else {
-            chains = new ArrayList<>(chains);
+            turns = new ArrayList<>(turns);
         }
 
         int totalTokens = 0;
-        for (List<MessageEntry> chain : chains) {
-            totalTokens += TokenEstimator.estimate(chain);
+        for (List<MessageEntry> turn : turns) {
+            totalTokens += TokenEstimator.estimate(turn);
         }
 
-        while (!chains.isEmpty() && totalTokens > budget) {
+        while (!turns.isEmpty() && totalTokens > budget) {
             totalTokens -= TokenEstimator.estimate(
-                    chains.removeFirst());
+                    turns.removeFirst());
         }
 
-        if (chains.isEmpty()) {
+        if (turns.isEmpty()) {
             return List.of();
         }
-        return chains.stream().flatMap(List::stream).toList();
+        return turns.stream().flatMap(List::stream).toList();
     }
 
     private List<MessageEntry> trimOldestFirst(
@@ -784,6 +780,30 @@ public class ContextAssembler {
             return List.of();
         }
         return List.copyOf(messages.subList(start, messages.size()));
+    }
+
+    /** Unified output reserve that accounts for reasoning model budget
+     *  stored in auxiliaryFields after ReasoningModelAdaptationStage
+     *  nulls maxOutputTokens. */
+    static int effectiveOutputReserve(ChatCompletionRequest request,
+                                       int configuredReserve) {
+        int requested = (request.maxOutputTokens() != null
+                ? request.maxOutputTokens() : 0)
+                + (request.thinkingBudget() != null
+                        ? request.thinkingBudget() : 0);
+        if (request.auxiliaryFields() != null) {
+            String reasoning = request.auxiliaryFields()
+                    .get("reasoning.max_completion_tokens");
+            if (reasoning != null) {
+                try {
+                    requested = Math.max(requested,
+                            Integer.parseInt(reasoning));
+                } catch (NumberFormatException ignored) {
+                    // Malformed value — use the existing requested amount.
+                }
+            }
+        }
+        return Math.max(configuredReserve, requested);
     }
 
     List<List<MessageEntry>> groupIntoTurns(
@@ -873,12 +893,8 @@ public class ContextAssembler {
         if (request.messages() == null || request.messages().isEmpty()) {
             return request;
         }
-        int requestedOutput = (request.maxOutputTokens() != null
-                ? request.maxOutputTokens() : 0)
-                + (request.thinkingBudget() != null
-                        ? request.thinkingBudget() : 0);
-        int outputReserve = Math.max(
-                properties.reservedOutputBudget(), requestedOutput);
+        int outputReserve = effectiveOutputReserve(
+                request, properties.reservedOutputBudget());
         int budget = Math.max(0, resolveContextBudget(
                 route.tenantId(), request.modelIdentifier(),
                 request.auxiliaryFields() != null

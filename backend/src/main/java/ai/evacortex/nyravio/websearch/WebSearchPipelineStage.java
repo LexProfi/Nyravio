@@ -81,7 +81,7 @@ public class WebSearchPipelineStage implements PipelineStage {
                     LlmRole.USER, contextBlock, null, null,
                     null, WEB_SEARCH_BLOCK_NAME);
             List<MessageEntry> newMessages =
-                    MessageInsertion.insertAfterLastSystem(
+                    MessageInsertion.insertBeforeLastUser(
                             request.messages(), entry);
 
             return new ChatCompletionRequest(

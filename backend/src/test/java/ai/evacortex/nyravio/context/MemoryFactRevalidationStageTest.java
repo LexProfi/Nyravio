@@ -45,6 +45,7 @@ class MemoryFactRevalidationStageTest {
     private UserFactRepository factRepository;
     private MemoryOperationPolicy operationPolicy;
     private ProjectAccessPolicy projectAccessPolicy;
+    private ContextAssembler contextAssembler;
     private MemoryFactRevalidationStage stage;
     private ProviderRoute route;
 
@@ -58,8 +59,12 @@ class MemoryFactRevalidationStageTest {
         when(operationPolicy.resolveConfig()).thenReturn(defaultConfig());
         when(projectAccessPolicy.canAccess(anyString(), anyString(), anyString()))
                 .thenReturn(true);
+        contextAssembler = mock(ContextAssembler.class);
+        when(contextAssembler.ensureWithinBudget(any(), any()))
+                .thenAnswer(inv -> inv.getArgument(0));
         stage = new MemoryFactRevalidationStage(
-                factRepository, operationPolicy, projectAccessPolicy);
+                factRepository, operationPolicy, projectAccessPolicy,
+                contextAssembler);
         route = new ProviderRoute(null, TENANT, null);
     }
 

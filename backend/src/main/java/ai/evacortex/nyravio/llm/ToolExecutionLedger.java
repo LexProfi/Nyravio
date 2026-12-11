@@ -102,7 +102,7 @@ public class ToolExecutionLedger {
             }
             String[] row = existing.getFirst();
             if (!payloadHash.equals(row[1]) || !call.name().equals(row[3])) {
-                throw new IllegalArgumentException("Tool execution ID reused with different payload");
+                throw new SecurityException("Tool execution ID reused with different payload");
             }
             // Never invoke the remote tool again even if the first attempt
             // completed. Only callers with an explicit reconciliation flow

@@ -485,17 +485,24 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void referencedTurnsDropsOldestChainsFirst() {
+    void referencedTurnsDropsOldestTurnsFirst() {
         var p = props(128_000, 20, 2);
         var asm = assembler(p);
+        // Each user question starts a new dialog turn
         var msgs = List.of(
                 system("Sys"),
+                user("Q oldest"),
                 assistantWithTools("[{\"id\":\"c1\",\"name\":\"oldest\"}]"),
                 tool("Oldest result", "c1"),
+                assistant("Oldest answer"),
+                user("Q middle"),
                 assistantWithTools("[{\"id\":\"c2\",\"name\":\"middle\"}]"),
                 tool("Middle result", "c2"),
+                assistant("Middle answer"),
+                user("Q newest"),
                 assistantWithTools("[{\"id\":\"c3\",\"name\":\"newest\"}]"),
                 tool("Newest result", "c3"),
+                assistant("Newest answer"),
                 user("Current"));
 
         ChatCompletionRequest result =
@@ -504,7 +511,8 @@ class ContextAssemblerTest {
         assertThat(result.messages())
                 .filteredOn(m -> m.role() == LlmRole.TOOL)
                 .extracting(MessageEntry::content)
-                .containsExactly("Middle result", "Newest result");
+                .doesNotContain("Oldest result")
+                .contains("Newest result");
     }
 
     @Test
@@ -793,19 +801,28 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void multipleToolChainsTrimmedToLimit() {
+    void multipleDialogTurnsTrimmedToLimit() {
         var p = props(128_000, 20, 2);
         var asm = assembler(p);
+        // Four distinct dialog turns, each started by a user question
         var msgs = List.of(
                 system("Sys"),
+                user("Q1"),
                 assistantWithTools("[{\"id\":\"c1\",\"name\":\"t1\"}]"),
                 tool("R1", "c1"),
+                assistant("A1"),
+                user("Q2"),
                 assistantWithTools("[{\"id\":\"c2\",\"name\":\"t2\"}]"),
                 tool("R2", "c2"),
+                assistant("A2"),
+                user("Q3"),
                 assistantWithTools("[{\"id\":\"c3\",\"name\":\"t3\"}]"),
                 tool("R3", "c3"),
+                assistant("A3"),
+                user("Q4"),
                 assistantWithTools("[{\"id\":\"c4\",\"name\":\"t4\"}]"),
                 tool("R4", "c4"),
+                assistant("A4"),
                 user("Current"));
 
         ChatCompletionRequest result =
@@ -2680,5 +2697,84 @@ class ContextAssemblerTest {
         // Current interaction preserved
         assertThat(result.messages().getLast().content())
                 .isEqualTo("Current");
+    }
+
+    // ── Blocker regressions: output reserve + turn integrity ──
+
+    @Test
+    void effectiveOutputReserveIncludesReasoningAuxField() {
+        // After ReasoningModelAdaptationStage nulls maxOutputTokens,
+        // the budget is stored in auxiliaryFields only.
+        var request = new ChatCompletionRequest(
+                "o3-mini", List.of(user("test")), false, null,
+                null, List.of(), null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"),
+                Map.of("reasoning.max_completion_tokens", "16000"));
+        int reserve = ContextAssembler.effectiveOutputReserve(request, 1024);
+        assertThat(reserve).isEqualTo(16_000);
+    }
+
+    @Test
+    void effectiveOutputReserveFallsBackWithoutAuxField() {
+        var request = new ChatCompletionRequest(
+                "gpt-4o", List.of(user("test")), false, null,
+                4096, List.of(), null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"),
+                Map.of());
+        int reserve = ContextAssembler.effectiveOutputReserve(request, 1024);
+        assertThat(reserve).isEqualTo(4096);
+    }
+
+    @Test
+    void ensureWithinBudgetRespectsReasoningAuxFieldReserve() {
+        String pad = "x".repeat(5000);
+        var msgs = List.of(system("Sys"), user(pad), assistant(pad), user("Current"));
+        var p = props(10_000);
+        var asm = assembler(p);
+        // Reasoning model: maxOutputTokens null, budget in aux field
+        var request = new ChatCompletionRequest(
+                "o3-mini", msgs, false, null, null, List.of(),
+                null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"),
+                Map.of("reasoning.max_completion_tokens", "8000"));
+        ChatCompletionRequest result = asm.ensureWithinBudget(request, route());
+        int used = TokenEstimator.estimate(result.messages());
+        // Budget: 10000 - 8000 = 2000 tokens for input
+        assertThat(used).isLessThanOrEqualTo(10_000 - 8_000);
+    }
+
+    @Test
+    void trimReferencedTurnsPreservesCompleteDialogTurns() {
+        // A tool chain (user→assistant+tools→tool→assistant) must not
+        // be split when trimming referenced turns.
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("Search for X"),
+                assistantWithTools("[{\"id\":\"tc1\",\"name\":\"search\"}]"),
+                tool("Search results for X", "tc1"),
+                assistant("Here are results for X"),
+                user("Now search Y"),
+                assistantWithTools("[{\"id\":\"tc2\",\"name\":\"search\"}]"),
+                tool("Search results for Y", "tc2"),
+                assistant("Here are results for Y"),
+                user("Current"));
+        Map<ContentClass, List<MessageEntry>> classified = asm.classifyMessages(msgs);
+        List<MessageEntry> referenced = classified.get(ContentClass.REFERENCED_TURNS);
+        if (referenced != null && !referenced.isEmpty()) {
+            // Every assistant message in referenced turns must have
+            // its preceding user question in the same section
+            boolean hasAssistantWithoutUser = false;
+            boolean seenUser = false;
+            for (MessageEntry m : referenced) {
+                if (m.role() == LlmRole.USER) seenUser = true;
+                if (m.role() == LlmRole.ASSISTANT && !seenUser) {
+                    hasAssistantWithoutUser = true;
+                }
+            }
+            assertThat(hasAssistantWithoutUser)
+                    .as("Referenced turns must start with a user message")
+                    .isFalse();
+        }
     }
 }

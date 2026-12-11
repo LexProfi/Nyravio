@@ -462,13 +462,13 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
         UserFact stored = ((MemoryOperationResult.Stored) first).fact();
 
         // Replay with DIFFERENT content but same operation_id:
-        // must return original outcome, not create a new fact
+        // must reject with InvalidInput per idempotency contract
         StoreFactCommand mismatch = toolRemember(
                 "Completely different " + UUID.randomUUID(), "identity", operationId);
         MemoryOperationResult replay = memoryService.storeFact(mismatch);
-        assertThat(replay).isInstanceOf(MemoryOperationResult.Stored.class);
-        UserFact replayFact = ((MemoryOperationResult.Stored) replay).fact();
-        assertThat(replayFact.getContent()).isEqualTo(originalContent);
+        assertThat(replay).isInstanceOf(MemoryOperationResult.InvalidInput.class);
+        assertThat(((MemoryOperationResult.InvalidInput) replay).reason())
+                .isEqualTo("operation_payload_mismatch");
 
         // Verify only one fact was created
         long count = factRepository.countByTenantIdAndUserIdAndForgottenFalse(

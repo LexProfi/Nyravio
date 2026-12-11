@@ -407,7 +407,8 @@ public class CompletionController {
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
                                 || key.equals("prompt_system_component")
-                                || key.startsWith("nyravio.")) {
+                                || key.startsWith("nyravio.")
+                                || key.startsWith("reasoning.")) {
                             continue;
                         }
                         auxiliaryFields.putIfAbsent(key, entry.getValue());

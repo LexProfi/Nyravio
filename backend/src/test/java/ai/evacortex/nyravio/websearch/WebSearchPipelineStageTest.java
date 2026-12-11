@@ -222,6 +222,41 @@ class WebSearchPipelineStageTest {
         assertThat(result).isSameAs(request);
     }
 
+    @Test
+    void searchResultsPlacedAdjacentToCurrentQuery() {
+        WebSearchConfig config = new WebSearchConfig(
+                true, "tavily", 5, null, null,
+                10, 300, 300, false, true);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+        when(webSearchService.search(eq("current question"), eq(5)))
+                .thenReturn(List.of(
+                        new WebSearchResult("Result",
+                                "https://r.com", "Body")));
+
+        // Multi-turn conversation with history
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model-id",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "System", null, null),
+                        new MessageEntry(LlmRole.USER, "old question", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, "old answer", null, null),
+                        new MessageEntry(LlmRole.USER, "current question", null, null)),
+                false, null, null, null, null, null, null, null,
+                Map.of("web_search_enabled", "true"));
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        // Search results must appear immediately before the current
+        // user query, not after system messages in stale history
+        List<MessageEntry> msgs = result.messages();
+        int lastUserIdx = msgs.size() - 1;
+        assertThat(msgs.get(lastUserIdx).content())
+                .isEqualTo("current question");
+        assertThat(msgs.get(lastUserIdx - 1).content())
+                .contains("Web Search Results");
+    }
+
     private ChatCompletionRequest buildRequest(
             Map<String, String> auxFields, String userMessage) {
         return new ChatCompletionRequest(
