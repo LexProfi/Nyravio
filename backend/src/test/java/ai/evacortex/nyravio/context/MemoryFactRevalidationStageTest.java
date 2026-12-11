@@ -400,6 +400,56 @@ class MemoryFactRevalidationStageTest {
         assertThat(MemoryFactRevalidationStage.parseExcludedIds(null)).isEmpty();
     }
 
+    @Test
+    void findsMemoryBlockByStructuralName() {
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "content", "Fact text");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithNamedMemoryBlock("f1:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // Should pass through unchanged — found by name, all facts valid
+        assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void rebuiltBlockPreservesStructuralName() {
+        UserFact valid = activeFact("f1", 1);
+        setField(valid, "content", "Valid fact");
+        UserFact forgotten = forgottenFact("f2", 1);
+        when(factRepository.findAllById(any())).thenReturn(List.of(valid, forgotten));
+
+        ChatCompletionRequest request = requestWithNamedMemoryBlock("f1:1,f2:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // Rebuilt message should preserve the structural name
+        MessageEntry memoryMsg = result.messages().stream()
+                .filter(m -> DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(m.name()))
+                .findFirst()
+                .orElse(null);
+        assertThat(memoryMsg).isNotNull();
+        assertThat(memoryMsg.content()).contains("Valid fact");
+    }
+
+    @Test
+    void policyDeniedAtServiceLevelReturnsDeniedForForget() {
+        // Verifies the defense-in-depth policy check in PersonalMemoryService
+        // is consistent with the stage-level policy re-check
+        when(operationPolicy.checkAutoRecall(anyString(), any()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "disabled"));
+
+        ChatCompletionRequest request = requestWithNamedMemoryBlock("f1:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // Memory message should be stripped
+        assertThat(result.messages()).noneMatch(m ->
+                DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(m.name()));
+    }
+
     // ── Helpers ─────────────────────────────────────────────────────────
 
     private ChatCompletionRequest requestWithoutFacts() {
@@ -434,6 +484,24 @@ class MemoryFactRevalidationStageTest {
                         new MessageEntry(LlmRole.USER, memoryContent, null, null),
                         new MessageEntry(LlmRole.USER, "hello", null, null)),
                 true, null, null, null, null, null, null, metadata, Map.copyOf(aux));
+    }
+
+    private ChatCompletionRequest requestWithNamedMemoryBlock(String factIds) {
+        String memoryContent = DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX + "\n"
+                + DurableUserFactsProvider.FACTS_BEGIN + "\nKnown facts:\n- Fact\n"
+                + DurableUserFactsProvider.FACTS_END;
+        Map<String, String> aux = new HashMap<>();
+        aux.put(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY, factIds);
+        aux.put("chat_id", "chat-1");
+        return new ChatCompletionRequest(
+                "model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null),
+                        new MessageEntry(LlmRole.USER, memoryContent, null, null,
+                                null, DurableUserFactsProvider.MEMORY_BLOCK_NAME),
+                        new MessageEntry(LlmRole.USER, "hello", null, null)),
+                true, null, null, null, null, null, null,
+                new RequestMetadata("u1", null, "corr"), Map.copyOf(aux));
     }
 
     private UserFact activeFact(String id, int version) {

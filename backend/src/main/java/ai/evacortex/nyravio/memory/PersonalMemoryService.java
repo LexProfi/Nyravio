@@ -254,11 +254,41 @@ public class PersonalMemoryService {
     public MemoryOperationResult forgetByDescription(String tenantId, String userId,
                                                       String projectId,
                                                       String description) {
+        return forgetByDescription(tenantId, userId, projectId, description, null);
+    }
+
+    /**
+     * Forgets a fact matching the description. When operationId is provided
+     * (tool-dispatched path), enables replay detection and records a
+     * FORGOTTEN outcome in the operation ledger.
+     */
+    @Transactional
+    public MemoryOperationResult forgetByDescription(String tenantId, String userId,
+                                                      String projectId,
+                                                      String description,
+                                                      String operationId) {
+        // Defense-in-depth: callers (tool handler, controller) should check
+        // policy before reaching here, but verify at service boundary
+        MemoryOperationPolicy.PolicyDecision forgetPolicy =
+                operationPolicy.checkManualForget(tenantId);
+        if (!forgetPolicy.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(forgetPolicy.reason());
+        }
+
         if (description == null || description.isBlank()) {
             return new MemoryOperationResult.InvalidInput("description_required");
         }
 
         advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
+
+        // Replay detection: return canonical outcome if already executed
+        if (operationId != null) {
+            Optional<MemoryOperationLedger.CanonicalOutcome> canonical =
+                    operationLedger.findOutcome(operationId, tenantId, userId);
+            if (canonical.isPresent()) {
+                return replayCanonicalOutcome(canonical.get(), tenantId, userId);
+            }
+        }
 
         List<UserFact> activeFacts = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
@@ -306,12 +336,25 @@ public class PersonalMemoryService {
         UserFact fact = matches.getFirst();
         forgetSingleFact(fact, tenantId, userId, ActorType.ASSISTANT);
 
+        // Record FORGOTTEN outcome for tool-dispatched operations
+        String payloadHash = MemoryOperationLedger.computePayloadHash(
+                tenantId, userId, description, projectId);
+        operationLedger.recordOutcome(operationId, tenantId, userId,
+                MemoryOperationLedger.OutcomeType.FORGOTTEN,
+                fact.getId(), null, payloadHash);
+
         return new MemoryOperationResult.Forgotten(1);
     }
 
     @Transactional
     public MemoryOperationResult forgetById(String tenantId, String userId,
                                              String factId, Integer expectedVersion) {
+        MemoryOperationPolicy.PolicyDecision forgetPolicy =
+                operationPolicy.checkManualForget(tenantId);
+        if (!forgetPolicy.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(forgetPolicy.reason());
+        }
+
         advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
 
         Optional<UserFact> found = repository.findByIdAndTenantIdAndUserId(
@@ -344,6 +387,12 @@ public class PersonalMemoryService {
                                              String factId, String content,
                                              String category,
                                              Integer expectedVersion) {
+        MemoryOperationPolicy.PolicyDecision editPolicy =
+                operationPolicy.checkManualEdit(tenantId);
+        if (!editPolicy.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(editPolicy.reason());
+        }
+
         if (content == null || content.isBlank()) {
             return new MemoryOperationResult.InvalidInput("content_required");
         }
@@ -639,6 +688,12 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<UserFact> listFacts(String tenantId, String userId,
                                      String search, String category, Pageable pageable) {
+        MemoryOperationPolicy.PolicyDecision viewPolicy =
+                operationPolicy.checkListView(tenantId);
+        if (!viewPolicy.allowed()) {
+            return Page.empty();
+        }
+
         pageable = capPageSize(pageable);
 
         // Project access filtering applied consistently to all query paths
@@ -660,6 +715,12 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryExportResponse exportFacts(String tenantId, String userId) {
+        MemoryOperationPolicy.PolicyDecision exportPolicy =
+                operationPolicy.checkExport(tenantId);
+        if (!exportPolicy.allowed()) {
+            return new MemoryExportResponse(1, tenantId, Instant.now(), 0, List.of());
+        }
+
         // Apply specifications at the query level so project-inaccessible
         // facts do not consume the limit.
         Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
@@ -677,6 +738,13 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryImportResponse importFacts(String tenantId, String userId,
                                              MemoryImportRequest request) {
+        MemoryOperationPolicy.PolicyDecision importPolicy =
+                operationPolicy.checkImport(tenantId);
+        if (!importPolicy.allowed()) {
+            return new MemoryImportResponse(0, 0, 0,
+                    "Import denied: " + importPolicy.reason());
+        }
+
         if (request.facts() == null || request.facts().isEmpty()) {
             return new MemoryImportResponse(0, 0, 0, "No facts to import.");
         }
@@ -765,6 +833,12 @@ public class PersonalMemoryService {
 
     @Transactional(readOnly = true)
     public MemoryStatsResponse getStats(String tenantId, String userId) {
+        MemoryOperationPolicy.PolicyDecision viewPolicy =
+                operationPolicy.checkListView(tenantId);
+        if (!viewPolicy.allowed()) {
+            return new MemoryStatsResponse(0, 0, Map.of(), 0, 0);
+        }
+
         // Project access filtering applied to all stat counts
         Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
                 .and(UserFactSpecifications.accessibleProjects(
@@ -799,6 +873,12 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult batchForget(String tenantId, String userId,
                                               List<String> factIds) {
+        MemoryOperationPolicy.PolicyDecision forgetPolicy =
+                operationPolicy.checkManualForget(tenantId);
+        if (!forgetPolicy.allowed()) {
+            return new MemoryOperationResult.PolicyDenied(forgetPolicy.reason());
+        }
+
         if (factIds == null || factIds.isEmpty()) {
             return new MemoryOperationResult.BatchForgetResult(0);
         }
@@ -850,6 +930,12 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public Page<FactCorrection> listCorrections(String tenantId, String userId,
                                                  Pageable pageable) {
+        MemoryOperationPolicy.PolicyDecision viewPolicy =
+                operationPolicy.checkListView(tenantId);
+        if (!viewPolicy.allowed()) {
+            return Page.empty();
+        }
+
         pageable = capPageSize(pageable);
 
         // Filter corrections to project-accessible facts before pagination,
@@ -863,6 +949,12 @@ public class PersonalMemoryService {
     @Transactional(readOnly = true)
     public List<FactCorrection> listCorrectionsForFact(String tenantId, String userId,
                                                         String factId) {
+        MemoryOperationPolicy.PolicyDecision viewPolicy =
+                operationPolicy.checkListView(tenantId);
+        if (!viewPolicy.allowed()) {
+            return List.of();
+        }
+
         // Verify the target fact exists and is project-accessible.
         // Forgotten predecessors are included — corrections remain
         // visible after the original fact is forgotten.
@@ -981,10 +1073,14 @@ public class PersonalMemoryService {
                         target.getId(), successor.getId(),
                         oldContent, command.content()));
 
+                String supersessionHash = MemoryOperationLedger.computePayloadHash(
+                        command.tenantId(), command.userId(),
+                        command.content(), command.relationTarget(),
+                        command.projectId());
                 operationLedger.recordOutcome(command.operationId(),
                         command.tenantId(), command.userId(),
                         MemoryOperationLedger.OutcomeType.SUPERSEDED,
-                        successor.getId(), target.getId());
+                        successor.getId(), target.getId(), supersessionHash);
 
                 scheduleVectorIndex(successor);
 
@@ -1032,10 +1128,13 @@ public class PersonalMemoryService {
 
         repository.save(fact);
 
+        String payloadHash = MemoryOperationLedger.computePayloadHash(
+                command.tenantId(), command.userId(),
+                command.content(), norm.category(), command.projectId());
         operationLedger.recordOutcome(operationId,
                 command.tenantId(), command.userId(),
                 MemoryOperationLedger.OutcomeType.STORED,
-                fact.getId(), null);
+                fact.getId(), null, payloadHash);
 
         scheduleVectorIndex(fact);
 

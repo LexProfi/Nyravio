@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolExecutionLedger;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -100,9 +101,13 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                                 "Missing required parameter: description"));
             }
 
+            String operationId = ToolExecutionLedger.computeReservationId(
+                    context.tenantId(), context.userId(),
+                    context.executionId(), call.toolCallId());
+
             MemoryOperationResult result = memoryService.forgetByDescription(
                     context.tenantId(), context.userId(),
-                    context.projectId(), descNode.asString());
+                    context.projectId(), descNode.asString(), operationId);
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));

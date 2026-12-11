@@ -85,6 +85,12 @@ class PersonalMemoryServiceTest {
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         when(operationPolicy.checkAutoRecall(any(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkListView(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkExport(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkImport(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         service = new PersonalMemoryService(repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
                 operationPolicy, groundingService, operationLedger, vectorService);
@@ -764,6 +770,141 @@ class PersonalMemoryServiceTest {
             verify(repository, never())
                     .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
                             eq(TENANT), eq(USER), eq(PROJECT_B), any(Pageable.class));
+        }
+    }
+
+    // ── Policy defense-in-depth ─────────────────────────────────────────
+
+    @Test
+    void forgetByIdDeniedWhenPolicyDisabled() {
+        when(operationPolicy.checkManualForget(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("Memory module is disabled"));
+
+        MemoryOperationResult result = service.forgetById(TENANT, USER, "fact-1", null);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+    }
+
+    @Test
+    void updateFactDeniedWhenPolicyDisabled() {
+        when(operationPolicy.checkManualEdit(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("Memory module is disabled"));
+
+        MemoryOperationResult result = service.updateFact(
+                TENANT, USER, "fact-1", "new content", "general", null);
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+    }
+
+    @Test
+    void batchForgetDeniedWhenPolicyDisabled() {
+        when(operationPolicy.checkManualForget(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("Memory module is disabled"));
+
+        MemoryOperationResult result = service.batchForget(
+                TENANT, USER, List.of("f1", "f2"));
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+    }
+
+    @Test
+    void forgetByDescriptionDeniedWhenPolicyDisabled() {
+        when(operationPolicy.checkManualForget(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("Memory module is disabled"));
+
+        MemoryOperationResult result = service.forgetByDescription(
+                TENANT, USER, null, "some fact");
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.PolicyDenied.class);
+    }
+
+    @Test
+    void listFactsReturnsEmptyWhenPolicyDisabled() {
+        when(operationPolicy.checkListView(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("Memory module is disabled"));
+
+        var result = service.listFacts(TENANT, USER, null, null,
+                org.springframework.data.domain.PageRequest.of(0, 10));
+
+        assertThat(result.getContent()).isEmpty();
+    }
+
+    @Test
+    void getStatsReturnsEmptyWhenPolicyDisabled() {
+        when(operationPolicy.checkListView(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("Memory module is disabled"));
+
+        var result = service.getStats(TENANT, USER);
+
+        assertThat(result.totalFacts()).isZero();
+    }
+
+    // ── Ledger forget outcome recording ─────────────────────────────────
+
+    @Test
+    void forgetByDescriptionRecordsForgottenOutcomeWhenOperationIdProvided() {
+        UserFact fact = new UserFact(TENANT, USER, "my email is test@test.com",
+                "general", null, null, null);
+        setField(fact, "id", "fact-123");
+
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(fact));
+        when(repository.save(any(UserFact.class)))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        MemoryOperationResult result = service.forgetByDescription(
+                TENANT, USER, null, "email", "op-42");
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        verify(operationLedger).recordOutcome(
+                eq("op-42"), eq(TENANT), eq(USER),
+                eq(MemoryOperationLedger.OutcomeType.FORGOTTEN),
+                eq("fact-123"), eq(null), any(String.class));
+    }
+
+    @Test
+    void forgetByDescriptionReplaysCanonicalOutcomeWhenAlreadyExecuted() {
+        when(operationLedger.findOutcome("op-42", TENANT, USER))
+                .thenReturn(java.util.Optional.of(
+                        new MemoryOperationLedger.CanonicalOutcome(
+                                "op-42",
+                                MemoryOperationLedger.OutcomeType.FORGOTTEN,
+                                "fact-123", null, null)));
+
+        MemoryOperationResult result = service.forgetByDescription(
+                TENANT, USER, null, "email", "op-42");
+
+        assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
+        verify(repository, never()).save(any());
+    }
+
+    // ── Payload hash utility ────────────────────────────────────────────
+
+    @Test
+    void payloadHashIsDeterministic() {
+        String hash1 = MemoryOperationLedger.computePayloadHash("a", "b", "c");
+        String hash2 = MemoryOperationLedger.computePayloadHash("a", "b", "c");
+
+        assertThat(hash1).isEqualTo(hash2);
+        assertThat(hash1).hasSize(64); // SHA-256 hex
+    }
+
+    @Test
+    void payloadHashDiffersForDifferentInputs() {
+        String hash1 = MemoryOperationLedger.computePayloadHash("a", "b", "c");
+        String hash2 = MemoryOperationLedger.computePayloadHash("a", "b", "d");
+
+        assertThat(hash1).isNotEqualTo(hash2);
+    }
+
+    private static void setField(Object target, String fieldName, Object value) {
+        try {
+            var field = target.getClass().getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(target, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
         }
     }
 }

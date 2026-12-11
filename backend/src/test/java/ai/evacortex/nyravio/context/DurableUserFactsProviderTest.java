@@ -140,6 +140,22 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
+    void provideAssignsStructuralNameToMemoryMessage() {
+        UserFact a = new UserFact(TENANT, USER, "Likes Java", "preference", null, null, null);
+
+        when(memoryService.retrieveForContext(
+                eq(TENANT), eq(USER), isNull(), isNull(),
+                eq(DEFAULT_TOP_K), eq("chat")))
+                .thenReturn(List.of(a));
+
+        ContentBlock block = provider.provide(globalContext(), 500);
+
+        assertThat(block.included()).isTrue();
+        assertThat(block.messages().getFirst().name())
+                .isEqualTo(DurableUserFactsProvider.MEMORY_BLOCK_NAME);
+    }
+
+    @Test
     void provideReportsCorrectItemCount() {
         UserFact a = new UserFact(TENANT, USER, "fact a", "general", null, null, null);
         UserFact b = new UserFact(TENANT, USER, "fact b", "general", null, null, null);

@@ -87,7 +87,7 @@ class ForgetToolHandlerTest {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
-                eq("tenant"), eq("user"), isNull(), eq("my email")))
+                eq("tenant"), eq("user"), isNull(), eq("my email"), anyString()))
                 .thenReturn(new MemoryOperationResult.Forgotten(1));
 
         var call = new AccumulatedToolCall(
@@ -105,7 +105,7 @@ class ForgetToolHandlerTest {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
-                eq("tenant"), eq("user"), isNull(), eq("nonexistent")))
+                eq("tenant"), eq("user"), isNull(), eq("nonexistent"), anyString()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -130,7 +130,8 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescription(
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -161,7 +162,8 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
-        verify(memoryService, never()).forgetByDescription(any(), any(), any(), any());
+        verify(memoryService, never()).forgetByDescription(
+                any(), any(), any(), any(), any());
     }
 
     @Test
@@ -181,7 +183,8 @@ class ForgetToolHandlerTest {
     void executePreservesCallId() {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
-        when(memoryService.forgetByDescription(any(), any(), any(), any()))
+        when(memoryService.forgetByDescription(
+                any(), any(), any(), any(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -198,7 +201,7 @@ class ForgetToolHandlerTest {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
-                eq("tenant"), eq("user"), eq(PROJECT), eq("my email")))
+                eq("tenant"), eq("user"), eq(PROJECT), eq("my email"), anyString()))
                 .thenReturn(new MemoryOperationResult.Forgotten(1));
 
         var call = new AccumulatedToolCall(
@@ -208,7 +211,8 @@ class ForgetToolHandlerTest {
         ToolCallResult result = handler.execute(call, projectContext).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        verify(memoryService).forgetByDescription("tenant", "user", PROJECT, "my email");
+        verify(memoryService).forgetByDescription(
+                eq("tenant"), eq("user"), eq(PROJECT), eq("my email"), anyString());
     }
 
     @Test
@@ -216,7 +220,7 @@ class ForgetToolHandlerTest {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
-                eq("tenant"), eq("user"), isNull(), eq("test")))
+                eq("tenant"), eq("user"), isNull(), eq("test"), anyString()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -225,6 +229,7 @@ class ForgetToolHandlerTest {
 
         handler.execute(call, globalContext).join();
 
-        verify(memoryService).forgetByDescription("tenant", "user", null, "test");
+        verify(memoryService).forgetByDescription(
+                eq("tenant"), eq("user"), isNull(), eq("test"), anyString());
     }
 }

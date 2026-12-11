@@ -244,12 +244,17 @@ public class MemoryFactRevalidationStage implements PipelineStage {
     }
 
     /**
-     * Finds the memory message by structural prefix match on the
-     * deterministic boundary prefix, not arbitrary text marker search.
+     * Finds the memory message by structural name identity, with
+     * content-prefix fallback for messages assembled before the name
+     * field was introduced.
      */
     private int findMemoryMessageIndex(List<MessageEntry> messages) {
         for (int i = 0; i < messages.size(); i++) {
             MessageEntry msg = messages.get(i);
+            if (DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(msg.name())) {
+                return i;
+            }
+            // Content-prefix fallback for pre-structural-identity messages
             if (msg.role() == LlmRole.USER && msg.content() != null
                     && msg.content().startsWith(
                             DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX)) {
@@ -264,8 +269,14 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             List<UserFact> validFacts, Set<String> excluded) {
         MemoryModuleConfig config = operationPolicy.resolveConfig();
         String newContent = DurableUserFactsProvider.formatFactBlock(validFacts, config);
+        // Preserve the structural name from the original message if present,
+        // otherwise assign the canonical name for future dispatches
+        String name = request.messages().get(memoryIdx).name();
+        if (name == null) {
+            name = DurableUserFactsProvider.MEMORY_BLOCK_NAME;
+        }
         MessageEntry newMessage = new MessageEntry(
-                LlmRole.USER, newContent, null, null);
+                LlmRole.USER, newContent, null, null, null, name);
 
         List<MessageEntry> messages = new ArrayList<>(request.messages());
         messages.set(memoryIdx, newMessage);

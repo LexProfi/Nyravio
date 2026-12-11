@@ -101,6 +101,16 @@ class SemanticRecallIntegrationTest {
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         when(operationPolicy.checkAutoRecall(anyString(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkManualForget(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkManualEdit(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkListView(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkExport(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkImport(any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
 
         vectorService = new MemoryVectorService(
                 vectorRepository, embeddingResolver, factRepositoryForVector,
