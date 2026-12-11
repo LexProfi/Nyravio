@@ -50,11 +50,13 @@ public class BudgetPlanner {
                            int totalContextBudget,
                            int reservedOutputBudget) {
         return plan(nonDroppableCost, toolDescriptionTokens,
-                totalContextBudget, reservedOutputBudget, null);
+                totalContextBudget, reservedOutputBudget,
+                (Set<ContentClass>) null);
     }
 
     /**
      * Plans budget allocation for the given applicable content classes.
+     * Converts the set to a demand map using default budgets and delegates.
      *
      * @param applicableClasses classes that have actual content or providers;
      *                          null means all droppable classes (backward compat)
@@ -64,21 +66,48 @@ public class BudgetPlanner {
                            int totalContextBudget,
                            int reservedOutputBudget,
                            Set<ContentClass> applicableClasses) {
+        Set<ContentClass> applicable = applicableClasses != null
+                ? applicableClasses
+                : EnumSet.copyOf(droppableSet());
+        Map<ContentClass, Integer> demandMap =
+                new EnumMap<>(ContentClass.class);
+        for (ContentClass cc : ContentClass.values()) {
+            if (cc.droppable()) {
+                demandMap.put(cc, applicable.contains(cc)
+                        ? cc.defaultBudgetTokens() : 0);
+            }
+        }
+        return plan(nonDroppableCost, toolDescriptionTokens,
+                totalContextBudget, reservedOutputBudget, demandMap);
+    }
+
+    /**
+     * Plans budget allocation using measured demand per content class.
+     *
+     * @param demandMap measured token demand per droppable content class;
+     *                  absent or zero entries receive no allocation
+     */
+    public BudgetPlan plan(int nonDroppableCost,
+                           int toolDescriptionTokens,
+                           int totalContextBudget,
+                           int reservedOutputBudget,
+                           Map<ContentClass, Integer> demandMap) {
         int effectiveBudget = Math.max(0,
                 totalContextBudget - reservedOutputBudget);
         int availableForClasses = Math.max(0,
                 effectiveBudget - nonDroppableCost - toolDescriptionTokens);
 
-        Set<ContentClass> applicable = applicableClasses != null
-                ? applicableClasses
-                : EnumSet.copyOf(droppableSet());
-
-        int applicableDemand = applicableDemand(applicable);
+        int totalDemand = 0;
+        for (var entry : demandMap.entrySet()) {
+            if (entry.getKey().droppable()) {
+                totalDemand += entry.getValue();
+            }
+        }
         PressureMode mode = determinePressureMode(
-                applicableDemand, availableForClasses);
+                totalDemand, availableForClasses);
 
         Map<ContentClass, Integer> allocations =
-                allocateByMode(mode, availableForClasses, applicable);
+                allocateByMode(mode, availableForClasses, demandMap);
 
         allocations.put(ContentClass.TOOL_DESCRIPTIONS,
                 toolDescriptionTokens);
@@ -90,8 +119,10 @@ public class BudgetPlanner {
                 continue;
             }
             int allocated = allocations.getOrDefault(cc, 0);
+            int demand = demandMap.getOrDefault(cc,
+                    cc.defaultBudgetTokens());
             boolean reduced = cc.droppable()
-                    && allocated < cc.defaultBudgetTokens();
+                    && allocated < demand;
             budgetList.add(new ClassBudget(cc, allocated, reduced));
         }
 
@@ -121,40 +152,39 @@ public class BudgetPlanner {
 
     private Map<ContentClass, Integer> allocateByMode(
             PressureMode mode, int availableForClasses,
-            Set<ContentClass> applicable) {
+            Map<ContentClass, Integer> demandMap) {
         Map<ContentClass, Integer> alloc =
                 new EnumMap<>(ContentClass.class);
 
         switch (mode) {
             case NORMAL ->
-                    allocateSequential(alloc, availableForClasses, applicable);
+                    allocateSequential(alloc, availableForClasses, demandMap);
             case SOFT_COMPRESSION ->
-                    allocateSoftCompression(alloc, availableForClasses, applicable);
+                    allocateSoftCompression(alloc, availableForClasses, demandMap);
             case HARD_COMPRESSION ->
-                    allocateHardCompression(alloc, availableForClasses, applicable);
+                    allocateHardCompression(alloc, availableForClasses, demandMap);
             case EMERGENCY ->
-                    allocateEmergency(alloc, availableForClasses, applicable);
+                    allocateEmergency(alloc, availableForClasses, demandMap);
         }
 
         return alloc;
     }
 
     /**
-     * Phase-2 sequential allocation: iterate by stability descending (most stable first),
-     * each class gets min(target, hardCap, remaining). Total never exceeds available.
-     * Then expand applicable classes toward hard cap with remaining budget.
+     * Sequential allocation: iterate by stability descending (most stable first),
+     * each class gets min(demand, hardCap, remaining). Total never exceeds available.
      */
     private void allocateSequential(Map<ContentClass, Integer> alloc,
                                     int available,
-                                    Set<ContentClass> applicable) {
+                                    Map<ContentClass, Integer> demandMap) {
         int remaining = available;
         for (ContentClass cc : ContentClass.droppableSortedByStabilityDesc()) {
-            if (!applicable.contains(cc)) {
+            int demand = demandMap.getOrDefault(cc, 0);
+            if (demand <= 0) {
                 alloc.put(cc, 0);
                 continue;
             }
-            int target = cc.defaultBudgetTokens();
-            int capped = capAllocation(cc, target);
+            int capped = capAllocation(cc, demand);
             int granted = Math.min(capped, remaining);
             alloc.put(cc, granted);
             remaining -= granted;
@@ -163,19 +193,20 @@ public class BudgetPlanner {
 
     private void allocateSoftCompression(
             Map<ContentClass, Integer> alloc, int available,
-            Set<ContentClass> applicable) {
+            Map<ContentClass, Integer> demandMap) {
         int remaining = available;
         for (ContentClass cc : ContentClass.droppableSortedByStabilityDesc()) {
-            if (!applicable.contains(cc)) {
+            int demand = demandMap.getOrDefault(cc, 0);
+            if (demand <= 0) {
                 alloc.put(cc, 0);
                 continue;
             }
             int target;
             if (RETRIEVAL_CLASSES.contains(cc)) {
                 target = (int) Math.floor(
-                        cc.defaultBudgetTokens() * SOFT_REDUCTION_FACTOR);
+                        demand * SOFT_REDUCTION_FACTOR);
             } else {
-                target = cc.defaultBudgetTokens();
+                target = demand;
             }
             int capped = capAllocation(cc, target);
             int granted = Math.min(capped, remaining);
@@ -185,40 +216,47 @@ public class BudgetPlanner {
     }
 
     /**
-     * Hard compression: apply HARD_REDUCTION_FACTOR to all droppable classes,
-     * then cascade from least stable if still over budget.
-     * Sequential allocation bounded by available, most stable first.
+     * Hard compression: sequential reduction from least stable.
+     * Total target = floor(totalDemand × HARD_REDUCTION_FACTOR), capped by available.
+     * Reduction cascades from least stable classes first; most stable classes
+     * retain full demand until the reduction target is met.
      */
     private void allocateHardCompression(
             Map<ContentClass, Integer> alloc, int available,
-            Set<ContentClass> applicable) {
-        // Compute reduced targets for all applicable classes
-        Map<ContentClass, Integer> targets = new EnumMap<>(ContentClass.class);
+            Map<ContentClass, Integer> demandMap) {
+        // Initial targets from demand, capped by hard cap
+        Map<ContentClass, Integer> targets =
+                new EnumMap<>(ContentClass.class);
         int totalTarget = 0;
         for (ContentClass cc : ContentClass.droppableSortedByStabilityDesc()) {
-            if (!applicable.contains(cc)) {
+            int demand = demandMap.getOrDefault(cc, 0);
+            if (demand <= 0) {
                 targets.put(cc, 0);
                 continue;
             }
-            int reduced = (int) Math.floor(
-                    cc.defaultBudgetTokens() * HARD_REDUCTION_FACTOR);
-            int capped = capAllocation(cc, reduced);
+            int capped = capAllocation(cc, demand);
             targets.put(cc, capped);
             totalTarget += capped;
         }
 
-        // If still over budget, cascade further from least stable
-        int excess = totalTarget - available;
-        if (excess > 0) {
-            for (ContentClass cc : ContentClass.droppableSortedByStabilityAsc()) {
-                if (!applicable.contains(cc) || excess <= 0) {
-                    continue;
+        // Desired total: factor × demand, no more than available
+        int desiredTotal = Math.min(
+                (int) Math.floor(totalTarget * HARD_REDUCTION_FACTOR),
+                available);
+        int reductionNeeded = totalTarget - desiredTotal;
+
+        // Sequential cascade from least stable
+        if (reductionNeeded > 0) {
+            for (ContentClass cc :
+                    ContentClass.droppableSortedByStabilityAsc()) {
+                if (reductionNeeded <= 0) {
+                    break;
                 }
-                int current = targets.get(cc);
+                int current = targets.getOrDefault(cc, 0);
                 if (current > 0) {
-                    int cut = Math.min(current, excess);
+                    int cut = Math.min(current, reductionNeeded);
                     targets.put(cc, current - cut);
-                    excess -= cut;
+                    reductionNeeded -= cut;
                 }
             }
         }
@@ -236,30 +274,21 @@ public class BudgetPlanner {
     private void allocateEmergency(
             Map<ContentClass, Integer> alloc,
             int availableForClasses,
-            Set<ContentClass> applicable) {
+            Map<ContentClass, Integer> demandMap) {
         for (ContentClass cc : ContentClass.values()) {
             if (cc.droppable()) {
                 alloc.put(cc, 0);
             }
         }
-        if (applicable.contains(ContentClass.RECENT_RAW_HISTORY)) {
+        int demand = demandMap.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, 0);
+        if (demand > 0) {
             int reserve = Math.min(
                     EMERGENCY_RECENT_HISTORY_RESERVE,
                     availableForClasses);
             alloc.put(ContentClass.RECENT_RAW_HISTORY,
                     Math.max(0, reserve));
         }
-    }
-
-    /** Sum of default budgets for applicable droppable classes only. */
-    private int applicableDemand(Set<ContentClass> applicable) {
-        int total = 0;
-        for (ContentClass cc : applicable) {
-            if (cc.droppable()) {
-                total += cc.defaultBudgetTokens();
-            }
-        }
-        return total;
     }
 
     /** Apply hard cap if the class defines one (hardCapTokens > 0). */

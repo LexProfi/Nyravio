@@ -294,16 +294,15 @@ class ContextAssemblerTest {
 
     @Test
     void hardCompressionInjectsNote() {
-        // Budget sized so applicable demand (RECENT_RAW_HISTORY=3000) triggers hard compression
-        var p = new ContextEngineProperties(
-                true, 7_500, 4096, 20, 5,
-                0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true, 2000,
-                200, 3600);
+        // Measured demand must exceed 0.85 × available for hard mode.
+        // Budget 6000, reserve 4096 → available ≈ 1862.
+        // 2 × "x".repeat(2400) ≈ 1688 tokens → pressure ≈ 0.91 → HARD
+        var p = props(6_000);
         var asm = assembler(p);
+        String pad = "x".repeat(2400);
         var msgs = List.of(
                 system("Sys"),
-                user("Q1"), assistant("A1"),
+                user(pad), assistant(pad),
                 user("Q"));
 
         ChatCompletionRequest result =
@@ -316,17 +315,14 @@ class ContextAssemblerTest {
 
     @Test
     void emergencyDropsDroppableContent() {
-        // Budget sized so applicable demand (RECENT_RAW_HISTORY=3000) triggers emergency
-        var p = new ContextEngineProperties(
-                true, 7_200, 4096, 20, 5,
-                0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true, 2000,
-                200, 3600);
+        // Measured demand must exceed 0.95 × available for emergency.
+        // 2 × "x".repeat(2800) ≈ 1968 tokens → pressure > 1.0 → EMERGENCY
+        var p = props(6_000);
         var asm = assembler(p);
+        String pad = "x".repeat(2800);
         var msgs = List.of(
                 system("Sys"),
-                user("Q1"), assistant("A1"),
-                user("Q2"), assistant("A2"),
+                user(pad), assistant(pad),
                 user("Current"));
 
         ChatCompletionRequest result =
@@ -342,16 +338,13 @@ class ContextAssemblerTest {
 
     @Test
     void nonDroppableAlwaysIncluded() {
-        // Even under emergency pressure, non-droppable content is preserved
-        var p = new ContextEngineProperties(
-                true, 7_200, 4096, 20, 5,
-                0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true, 2000,
-                200, 3600);
+        // Emergency pressure with large droppable content
+        var p = props(6_000);
         var asm = assembler(p);
+        String pad = "x".repeat(2800);
         var msgs = List.of(
                 system("Critical system prompt"),
-                user("Q1"), assistant("A1"),
+                user(pad), assistant(pad),
                 user("Important question"));
 
         ChatCompletionRequest result =
@@ -489,18 +482,15 @@ class ContextAssemblerTest {
 
     @Test
     void emergencyDropsAllDroppable() {
-        // Budget triggers emergency: applicable demand (RECENT+REFERENCED=4000) > 0.95 * available
-        var p = new ContextEngineProperties(
-                true, 8_200, 4096, 20, 5,
-                0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true, 2000,
-                200, 3600);
+        // Large droppable content drives measured demand above emergency threshold
+        var p = props(6_000);
         var asm = assembler(p);
+        String pad = "x".repeat(2800);
         var msgs = List.of(
                 system("Sys"),
                 assistantWithTools("[{\"id\":\"c1\",\"name\":\"tool\"}]"),
-                tool("Tool result", "c1"),
-                user("Q1"), assistant("A1"),
+                tool(pad, "c1"),
+                user(pad), assistant(pad),
                 user("Current"));
 
         ChatCompletionRequest result =
@@ -530,16 +520,13 @@ class ContextAssemblerTest {
 
     @Test
     void runtimeNoteAfterBaseInstructions() {
-        // Budget triggers hard compression so a DEVELOPER note is injected
-        var p = new ContextEngineProperties(
-                true, 7_500, 4096, 20, 5,
-                0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true, 2000,
-                200, 3600);
+        // Large content triggers hard compression → DEVELOPER note injected
+        var p = props(6_000);
         var asm = assembler(p);
+        String pad = "x".repeat(2400);
         var msgs = List.of(
                 system("Sys"),
-                user("Q1"), assistant("A1"),
+                user(pad), assistant(pad),
                 user("Q"));
 
         ChatCompletionRequest result =
@@ -708,16 +695,13 @@ class ContextAssemblerTest {
 
     @Test
     void compressionNoteInjectedUnderPressure() {
-        // Budget triggers hard compression against applicable demand
-        var p = new ContextEngineProperties(
-                true, 7_500, 4096, 20, 5,
-                0.70, 0.85, 0.95,
-                0.3, 0.3, 0.2, 2000, true, 2000,
-                200, 3600);
+        // Large content triggers hard compression → note with "significant"
+        var p = props(6_000);
         var asm = assembler(p);
+        String pad = "x".repeat(2400);
         var msgs = List.of(
                 system("Sys"),
-                user("Q1"), assistant("A1"),
+                user(pad), assistant(pad),
                 user("Q"));
 
         ChatCompletionRequest result =
@@ -894,9 +878,12 @@ class ContextAssemblerTest {
 
     @Test
     void surplusBudgetRedistributedToRecentHistory() {
-        var p = props(128_000, 20, 5);
+        // Budget 7800: HARD mode halves allocation → trim to ~3 msgs.
+        // Redistribution recovers unallocated surplus within hard cap
+        // → all 6 fit after expansion.
+        var p = props(7_800, 20, 5);
         var asm = assembler(p);
-        String longMsg = "x".repeat(5000);
+        String longMsg = "x".repeat(1500);
 
         var msgs = List.of(
                 system("Sys"),
@@ -1071,21 +1058,22 @@ class ContextAssemblerTest {
 
     @Test
     void condensedHistoryDroppedUnderEmergency() {
-        // Budget triggers emergency: applicable demand (CONDENSED=1000+RECENT=3000) > 0.95 * available
+        // Large padded content drives measured demand past emergency threshold
         var p = new ContextEngineProperties(
-                true, 8_200, 4096, 2, 5,
+                true, 6_000, 4096, 2, 5,
                 0.70, 0.85, 0.95,
                 0.3, 0.3, 0.2, 2000, true, 2000,
                 200, 3600);
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
         var asm = assembler(p, buffer);
+        String pad = "x".repeat(800);
         var msgs = List.of(
                 system("Sys"),
-                user("Old1"), assistant("OldA1"),
-                user("Old2"), assistant("OldA2"),
-                user("Old3"), assistant("OldA3"),
-                user("R1"), assistant("RA1"),
-                user("R2"), assistant("RA2"),
+                user(pad), assistant(pad),
+                user(pad), assistant(pad),
+                user(pad), assistant(pad),
+                user(pad), assistant(pad),
+                user(pad), assistant(pad),
                 user("Current"));
 
         asm.assemble(request(msgs), route());
@@ -1458,5 +1446,200 @@ class ContextAssemblerTest {
                         anyString(), anyString()))
                 .thenThrow(new RuntimeException("DB error"));
         return repo;
+    }
+
+    // ── Regression: measured demand prevents artificial emergency ──
+
+    @Test
+    void shortDialogOnSmallModelNoArtificialEmergency() {
+        // 8K model with standard output reserve.
+        // Short conversation: measured demand is small → NORMAL, not EMERGENCY.
+        var p = props(8_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        var msgs = List.of(
+                system("You are a helpful assistant."),
+                user("Hello"), assistant("Hi!"),
+                user("How are you?"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .as("short dialog on 8K model must not trigger emergency")
+                .isNotEqualTo(PressureMode.EMERGENCY);
+    }
+
+    @Test
+    void shortDialogOn16kModelStaysNormal() {
+        var p = props(16_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        var msgs = List.of(
+                system("System prompt."),
+                user("Q1"), assistant("A1"),
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .isEqualTo(PressureMode.NORMAL);
+    }
+
+    // ── Regression: base instructions counted before planning ──
+
+    @Test
+    void longSystemPromptCountedBeforePlanning() {
+        // A large system prompt is non-droppable. With a tight budget
+        // it consumes most of the available space, pushing droppable
+        // content into compression or trimming.
+        String longSystem = "x".repeat(3000);
+        var p = props(8_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        var msgs = List.of(
+                system(longSystem),
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        // The long system prompt (~1050 tokens) is included in output
+        assertThat(result.messages().getFirst().content())
+                .isEqualTo(longSystem);
+        // Total prompt fits within effective budget
+        int totalTokens = TokenEstimator.estimate(result.messages());
+        assertThat(totalTokens)
+                .isLessThanOrEqualTo(8_000 - 4096);
+        // The system prompt alone is > 1000 tokens; verify it's counted
+        int sysTokens = TokenEstimator.estimate(longSystem);
+        assertThat(sysTokens)
+                .as("system prompt estimated > 1000 tokens")
+                .isGreaterThan(1000);
+    }
+
+    // ── Regression: assembled context respects budget and caps ──
+
+    @Test
+    void assembledContextRespectsTotalBudgetAndHardCaps() {
+        var p = props(8_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        // Large enough content to test trimming
+        String pad = "x".repeat(2000);
+        var msgs = List.of(
+                system("Sys"),
+                user(pad), assistant(pad),
+                user(pad), assistant(pad),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        int totalPromptTokens = TokenEstimator.estimate(
+                result.messages());
+        int effectiveBudget = 8_000 - 4096;
+        assertThat(totalPromptTokens)
+                .as("prompt must fit within context budget")
+                .isLessThanOrEqualTo(effectiveBudget);
+
+        // Verify hard cap: history content tokens ≤ 6000
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        ClassDecision historyDecision =
+                record.classDecisions().stream()
+                        .filter(d -> d.contentClass()
+                                == ContentClass.RECENT_RAW_HISTORY)
+                        .findFirst().orElseThrow();
+        assertThat(historyDecision.actualTokens())
+                .as("history respects hard cap")
+                .isLessThanOrEqualTo(
+                        ContentClass.RECENT_RAW_HISTORY.hardCapTokens());
+    }
+
+    // ── Regression: emergency reserve not bypassed ──
+
+    @Test
+    void emergencyReserveNotBypassedByRedistribution() {
+        // Emergency mode: only RECENT_RAW_HISTORY gets reserve,
+        // redistribution must NOT expand it.
+        var p = props(6_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        String pad = "x".repeat(2800);
+        var msgs = List.of(
+                system("Sys"),
+                user(pad), assistant(pad),
+                user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .isEqualTo(PressureMode.EMERGENCY);
+
+        ClassDecision historyDecision =
+                record.classDecisions().stream()
+                        .filter(d -> d.contentClass()
+                                == ContentClass.RECENT_RAW_HISTORY)
+                        .findFirst().orElseThrow();
+        // Emergency reserve is bounded at 600 tokens
+        assertThat(historyDecision.allocatedTokens())
+                .as("emergency reserve bounded")
+                .isLessThanOrEqualTo(
+                        BudgetPlanner.EMERGENCY_RECENT_HISTORY_RESERVE);
+    }
+
+    // ── Regression: less stable reduced before more stable ──
+
+    @Test
+    void hardCompressionReducesLessStableClassesFirst() {
+        // Under hard compression: least stable classes (CONDENSED_HISTORY)
+        // should bear more reduction than most stable (RECENT_RAW_HISTORY)
+        var p = new ContextEngineProperties(
+                true, 7_800, 4096, 2, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true, 2000,
+                200, 3600);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        // With turnLimit=2: turns older than the last 2 go to CONDENSED.
+        // 8 msgs × ~390 tokens = ~3120 demand on ~3660 available → HARD
+        String pad = "x".repeat(1100);
+        var msgs = List.of(
+                system("Sys"),
+                user(pad), assistant(pad),     // condensed (oldest)
+                user(pad), assistant(pad),     // condensed
+                user(pad), assistant(pad),     // recent
+                user(pad), assistant(pad),     // recent
+                user("Current"));
+
+        asm.assemble(request(msgs), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.pressureMode())
+                .isEqualTo(PressureMode.HARD_COMPRESSION);
+
+        ClassDecision condensed = record.classDecisions().stream()
+                .filter(d -> d.contentClass()
+                        == ContentClass.CONDENSED_HISTORY)
+                .findFirst().orElseThrow();
+        ClassDecision recent = record.classDecisions().stream()
+                .filter(d -> d.contentClass()
+                        == ContentClass.RECENT_RAW_HISTORY)
+                .findFirst().orElseThrow();
+
+        // Least stable (CONDENSED, stability 11) reduced more than
+        // more stable (RECENT_RAW, stability 5)
+        assertThat(condensed.allocatedTokens())
+                .as("least stable class should be reduced more")
+                .isLessThanOrEqualTo(recent.allocatedTokens());
     }
 }

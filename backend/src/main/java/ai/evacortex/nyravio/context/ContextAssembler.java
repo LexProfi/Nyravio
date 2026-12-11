@@ -86,28 +86,30 @@ public class ContextAssembler {
         Map<ContentClass, List<MessageEntry>> classified =
                 classifyMessages(request.messages());
 
-        int baseTokens = TokenEstimator.estimate(
-                classified.getOrDefault(
-                        ContentClass.BASE_INSTRUCTIONS, List.of()));
+        List<MessageEntry> fullBaseInstructions =
+                buildFullBaseInstructions(classified, context);
+        int baseTokens = TokenEstimator.estimate(fullBaseInstructions);
         int currentTokens = TokenEstimator.estimate(
                 classified.getOrDefault(
                         ContentClass.CURRENT_INTERACTION, List.of()));
-        int nonDroppableCost = baseTokens + currentTokens;
+        int runtimeNotesCost = estimateMaxRuntimeNotesCost();
+        int nonDroppableCost =
+                baseTokens + currentTokens + runtimeNotesCost;
 
         int toolDescriptionTokens =
                 TokenEstimator.estimateToolDefinitions(request.tools());
 
-        Set<ContentClass> applicableClasses =
-                buildApplicableClasses(classified);
+        Map<ContentClass, Integer> demandMap =
+                buildDemandMap(classified);
 
         BudgetPlan plan = planner.plan(
                 nonDroppableCost, toolDescriptionTokens,
                 context.contextWindow(),
                 context.reservedOutputTokens(),
-                applicableClasses);
+                demandMap);
 
-        List<ContentBlock> blocks =
-                buildBlocks(classified, plan, context);
+        List<ContentBlock> blocks = buildBlocks(
+                classified, plan, context, fullBaseInstructions);
         blocks = redistributeSurplus(blocks, classified, plan);
 
         List<MessageEntry> assembled = renderWindow(blocks, request.messages());
@@ -370,11 +372,30 @@ public class ContextAssembler {
     private List<ContentBlock> buildBlocks(
             Map<ContentClass, List<MessageEntry>> classified,
             BudgetPlan plan,
-            AssemblyContext context) {
+            AssemblyContext context,
+            List<MessageEntry> fullBaseInstructions) {
 
         List<ContentBlock> blocks = new ArrayList<>();
 
         for (ContentClass cc : ContentClass.sortedByRenderOrder()) {
+
+            // BASE_INSTRUCTIONS already built before planning
+            if (cc == ContentClass.BASE_INSTRUCTIONS) {
+                if (fullBaseInstructions != null
+                        && !fullBaseInstructions.isEmpty()) {
+                    int tokens = TokenEstimator.estimate(
+                            fullBaseInstructions);
+                    blocks.add(new ContentBlock(cc,
+                            fullBaseInstructions, tokens,
+                            fullBaseInstructions.size(), 1.0,
+                            null, true));
+                } else {
+                    blocks.add(new ContentBlock(cc, List.of(), 0,
+                            0, 0.0, null, false));
+                }
+                continue;
+            }
+
             ContentProvider provider = findProvider(cc);
             if (provider != null) {
                 int budget = plan.allocationFor(cc);
@@ -384,23 +405,10 @@ public class ContextAssembler {
                     continue;
                 }
                 try {
-                    ContentBlock provided = provider.provide(context, budget);
-                    if (cc == ContentClass.BASE_INSTRUCTIONS) {
-                        List<MessageEntry> inherited = classified.getOrDefault(cc, List.of());
-                        if (!inherited.isEmpty()) {
-                            List<MessageEntry> merged = new ArrayList<>(provided.messages());
-                            merged.addAll(inherited);
-                            provided = new ContentBlock(cc, List.copyOf(merged),
-                                    TokenEstimator.estimate(merged), merged.size(),
-                                    provided.confidence(), null, true);
-                        }
-                    }
+                    ContentBlock provided =
+                            provider.provide(context, budget);
                     blocks.add(provided);
                 } catch (Exception e) {
-                    if (cc == ContentClass.BASE_INSTRUCTIONS) {
-                        throw new IllegalStateException(
-                                "Required system instruction provider failed", e);
-                    }
                     blocks.add(new ContentBlock(cc, List.of(), 0,
                             0, 0.0,
                             "error: " + e.getMessage(), false));
@@ -447,6 +455,11 @@ public class ContextAssembler {
             List<ContentBlock> blocks,
             Map<ContentClass, List<MessageEntry>> classified,
             BudgetPlan plan) {
+
+        // No redistribution under emergency pressure
+        if (plan.pressureMode() == PressureMode.EMERGENCY) {
+            return blocks;
+        }
 
         // Per-class surplus: allocated but unused by actual content
         int perClassSurplus = 0;
@@ -501,6 +514,14 @@ public class ContextAssembler {
 
         int expandedBudget = plan.allocationFor(
                 ContentClass.RECENT_RAW_HISTORY) + surplus;
+
+        // Respect hard cap for RECENT_RAW_HISTORY
+        int hardCap =
+                ContentClass.RECENT_RAW_HISTORY.hardCapTokens();
+        if (hardCap > 0) {
+            expandedBudget = Math.min(expandedBudget, hardCap);
+        }
+
         List<MessageEntry> retrimmed = trimToBudget(
                 ContentClass.RECENT_RAW_HISTORY,
                 historyMessages, expandedBudget);
@@ -810,27 +831,74 @@ public class ContextAssembler {
     }
 
     /**
-     * Determines which droppable content classes are applicable for this request:
-     * a class is applicable if it has classified messages or a registered provider.
+     * Builds the full base instructions by calling the BASE_INSTRUCTIONS
+     * provider (if registered) and merging with classified system/developer
+     * messages. Called before planning so the cost is accurately measured.
      */
-    private Set<ContentClass> buildApplicableClasses(
+    private List<MessageEntry> buildFullBaseInstructions(
+            Map<ContentClass, List<MessageEntry>> classified,
+            AssemblyContext context) {
+        List<MessageEntry> inherited = classified.getOrDefault(
+                ContentClass.BASE_INSTRUCTIONS, List.of());
+        ContentProvider provider =
+                findProvider(ContentClass.BASE_INSTRUCTIONS);
+        if (provider == null) {
+            return inherited;
+        }
+        try {
+            ContentBlock provided = provider.provide(context,
+                    ContentClass.BASE_INSTRUCTIONS.hardCapTokens());
+            if (provided.messages().isEmpty()) {
+                return inherited;
+            }
+            List<MessageEntry> merged =
+                    new ArrayList<>(provided.messages());
+            merged.addAll(inherited);
+            return List.copyOf(merged);
+        } catch (Exception e) {
+            throw new IllegalStateException(
+                    "Required system instruction provider failed", e);
+        }
+    }
+
+    /**
+     * Estimates the worst-case token cost of a runtime note (hard
+     * compression or emergency) for accurate nonDroppableCost accounting.
+     */
+    int estimateMaxRuntimeNotesCost() {
+        MessageEntry hardNote = new MessageEntry(
+                LlmRole.DEVELOPER, HARD_COMPRESSION_NOTE,
+                null, null);
+        MessageEntry emergNote = new MessageEntry(
+                LlmRole.DEVELOPER, EMERGENCY_NOTE,
+                null, null);
+        return Math.max(
+                TokenEstimator.estimateMessage(hardNote),
+                TokenEstimator.estimateMessage(emergNote));
+    }
+
+    /**
+     * Builds a demand map with measured token counts for droppable classes.
+     * Classes with classified messages use measured estimates; classes with
+     * only a provider use the class default as a bounded estimate.
+     */
+    private Map<ContentClass, Integer> buildDemandMap(
             Map<ContentClass, List<MessageEntry>> classified) {
-        EnumSet<ContentClass> applicable =
-                EnumSet.noneOf(ContentClass.class);
+        Map<ContentClass, Integer> demand =
+                new EnumMap<>(ContentClass.class);
         for (ContentClass cc : ContentClass.values()) {
             if (!cc.droppable()) {
                 continue;
             }
-            List<MessageEntry> msgs = classified.get(cc);
-            if (msgs != null && !msgs.isEmpty()) {
-                applicable.add(cc);
-                continue;
-            }
-            if (findProvider(cc) != null) {
-                applicable.add(cc);
+            List<MessageEntry> msgs =
+                    classified.getOrDefault(cc, List.of());
+            if (!msgs.isEmpty()) {
+                demand.put(cc, TokenEstimator.estimate(msgs));
+            } else if (findProvider(cc) != null) {
+                demand.put(cc, cc.defaultBudgetTokens());
             }
         }
-        return applicable;
+        return demand;
     }
 
     private ContentProvider findProvider(ContentClass cc) {

@@ -185,17 +185,18 @@ class ContextEnginePipelineStageTest {
 
     @Test
     void enabledWithPressureInjectsNote() {
-        // Budget triggers hard compression against applicable demand from conversation history
-        var stg = stage(enabledProps(7_500));
+        // Large content triggers hard compression via measured demand
+        String pad = "x".repeat(2400);
+        var stg = stage(enabledProps(6_000));
         var request = new ChatCompletionRequest(
                 "test-model",
                 List.of(
                         new MessageEntry(LlmRole.SYSTEM,
                                 "System", null, null),
                         new MessageEntry(LlmRole.USER,
-                                "Q1", null, null),
+                                pad, null, null),
                         new MessageEntry(LlmRole.ASSISTANT,
-                                "A1", null, null),
+                                pad, null, null),
                         new MessageEntry(LlmRole.USER,
                                 "Hello", null, null)),
                 false, null, null,

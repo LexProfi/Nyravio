@@ -16,7 +16,9 @@ package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 
@@ -593,7 +595,7 @@ class BudgetPlannerTest {
         // Same 8K model but all classes present → real pressure
         var planner = new BudgetPlanner(defaultProps());
         BudgetPlan plan = planner.plan(400, 100,
-                8_000, 1_000, null);
+                8_000, 1_000, (Set<ContentClass>) null);
 
         // available = 8000 - 1000 - 400 - 100 = 6500
         // demand = 15300; pressure = 15300/6500 ≈ 2.35 → EMERGENCY
@@ -695,5 +697,105 @@ class BudgetPlannerTest {
     void emergencyReserveValueCorrect() {
         assertThat(BudgetPlanner.EMERGENCY_RECENT_HISTORY_RESERVE)
                 .isEqualTo(600);
+    }
+
+    // ── Demand map overload tests ────────────────────
+
+    @Test
+    void demandMapDeterminesPressure() {
+        var planner = new BudgetPlanner(defaultProps());
+        // available = 128000-4096-500-200 = 123204
+        // demand = 300 → pressure ≈ 0.002 → NORMAL
+        Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
+        demand.put(ContentClass.RECENT_RAW_HISTORY, 300);
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, demand);
+
+        assertThat(plan.pressureMode()).isEqualTo(PressureMode.NORMAL);
+        assertThat(plan.allocationFor(ContentClass.RECENT_RAW_HISTORY))
+                .isEqualTo(300);
+    }
+
+    @Test
+    void demandMapHighDemandTriggersEmergency() {
+        var planner = new BudgetPlanner(defaultProps());
+        // available = 128000-4096-500-200 = 123204
+        // demand = 120000 → pressure ≈ 0.974 → EMERGENCY
+        Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
+        demand.put(ContentClass.RECENT_RAW_HISTORY, 120_000);
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, demand);
+
+        assertThat(plan.pressureMode()).isEqualTo(PressureMode.EMERGENCY);
+    }
+
+    @Test
+    void hardCompressionCascadesLeastStableFirst() {
+        // With demand map: least stable class reduced before most stable
+        var planner = new BudgetPlanner(defaultProps());
+        Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
+        demand.put(ContentClass.REFERENCED_TURNS, 2000);  // stability 4
+        demand.put(ContentClass.RECENT_RAW_HISTORY, 3000); // stability 5
+        demand.put(ContentClass.CONDENSED_HISTORY, 2000);  // stability 11
+        // total = 7000
+        // For hard mode: 7000/available > 0.85
+        // available = 7000/0.90 ≈ 7778; budget = 7778+500+200+4096=12574
+        BudgetPlan plan = planner.plan(500, 200,
+                12_574, 4096, demand);
+
+        assertThat(plan.pressureMode())
+                .isEqualTo(PressureMode.HARD_COMPRESSION);
+
+        // desiredTotal = floor(7000 * 0.5) = 3500
+        // reductionNeeded = 7000 - 3500 = 3500
+        // Cascade from least stable:
+        // CONDENSED (stability 11): cut min(2000, 3500) = 2000, left = 1500
+        // PRIOR (10): 0, skip
+        // MULTIMODAL (9): 0, skip
+        // TOOL_RES (8): 0, skip
+        // RETRIEVED (7): 0, skip
+        // DURABLE (6): 0, skip
+        // RECENT_RAW (5): cut min(3000, 1500) = 1500, target = 1500
+        // REFERENCED (4): untouched = 2000
+
+        // Most stable (REFERENCED_TURNS) untouched
+        assertThat(plan.allocationFor(ContentClass.REFERENCED_TURNS))
+                .isEqualTo(2000);
+        // Least stable (CONDENSED_HISTORY) fully cut
+        assertThat(plan.allocationFor(ContentClass.CONDENSED_HISTORY))
+                .isZero();
+        // Middle stability (RECENT_RAW_HISTORY) partially reduced
+        assertThat(plan.allocationFor(ContentClass.RECENT_RAW_HISTORY))
+                .isEqualTo(1500);
+    }
+
+    @Test
+    void demandMapAbsentClassesGetZeroAllocation() {
+        var planner = new BudgetPlanner(defaultProps());
+        Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
+        demand.put(ContentClass.RECENT_RAW_HISTORY, 1000);
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, demand);
+
+        assertThat(plan.allocationFor(ContentClass.RECENT_RAW_HISTORY))
+                .isEqualTo(1000);
+        assertThat(plan.allocationFor(ContentClass.DURABLE_USER_FACTS))
+                .isZero();
+        assertThat(plan.allocationFor(ContentClass.CONDENSED_HISTORY))
+                .isZero();
+    }
+
+    @Test
+    void demandMapRespectsHardCaps() {
+        var planner = new BudgetPlanner(defaultProps());
+        Map<ContentClass, Integer> demand = new EnumMap<>(ContentClass.class);
+        // Demand exceeds hard cap (6000 for RECENT_RAW_HISTORY)
+        demand.put(ContentClass.RECENT_RAW_HISTORY, 10_000);
+        BudgetPlan plan = planner.plan(500, 200,
+                128_000, 4096, demand);
+
+        assertThat(plan.allocationFor(ContentClass.RECENT_RAW_HISTORY))
+                .isLessThanOrEqualTo(
+                        ContentClass.RECENT_RAW_HISTORY.hardCapTokens());
     }
 }
