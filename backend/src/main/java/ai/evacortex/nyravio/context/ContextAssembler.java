@@ -64,6 +64,16 @@ public class ContextAssembler {
             "nyravio.custom_instructions",
             "nyravio.style_preferences");
 
+    /**
+     * Subset of re-injected content that carries user-defined instructions.
+     * Unlike provider-backed content (retrieval, memory), instruction
+     * service messages have no dedicated ContentProvider to re-supply them
+     * during block building and must be preserved in BASE_INSTRUCTIONS.
+     */
+    static final Set<String> INSTRUCTION_SERVICE_NAMES = Set.of(
+            "nyravio.custom_instructions",
+            "nyravio.style_preferences");
+
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
     private final ContextEngineProperties properties;
@@ -186,10 +196,12 @@ public class ContextAssembler {
                 route.tenantId(), request.modelIdentifier(),
                 resolvedModelId);
 
+        int requestedOutput = (request.maxOutputTokens() != null
+                ? request.maxOutputTokens() : 0)
+                + (request.thinkingBudget() != null
+                        ? request.thinkingBudget() : 0);
         int effectiveOutputReserve = Math.max(
-                properties.reservedOutputBudget(),
-                request.maxOutputTokens() != null
-                        ? request.maxOutputTokens() : 0);
+                properties.reservedOutputBudget(), requestedOutput);
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
@@ -227,6 +239,23 @@ public class ContextAssembler {
     static boolean isReinjectedServiceContent(MessageEntry msg) {
         return msg.name() != null
                 && REINJECTED_SERVICE_NAMES.contains(msg.name());
+    }
+
+    /**
+     * Returns true when the message is re-injected instruction content
+     * that must be preserved in BASE_INSTRUCTIONS rather than dropped.
+     */
+    static boolean isInstructionServiceContent(MessageEntry msg) {
+        return msg.name() != null
+                && INSTRUCTION_SERVICE_NAMES.contains(msg.name());
+    }
+
+    /**
+     * Returns true when the message is a per-request attachment
+     * that belongs to the current interaction rather than history.
+     */
+    static boolean isAttachmentContent(MessageEntry msg) {
+        return "nyravio.attachment".equals(msg.name());
     }
 
     /**
@@ -315,7 +344,8 @@ public class ContextAssembler {
             List<MessageEntry> current = messages
                     .subList(currentStart, messages.size())
                     .stream()
-                    .filter(m -> !isServiceContent(m))
+                    .filter(m -> !isServiceContent(m)
+                            || isAttachmentContent(m))
                     .toList();
             if (!current.isEmpty()) {
                 result.put(ContentClass.CURRENT_INTERACTION,
@@ -351,11 +381,14 @@ public class ContextAssembler {
                     && !isServiceContent(msg)) {
                 // Attached source messages immediately preceding the latest
                 // question belong to the same non-droppable interaction.
-                // Service-injected USER messages are excluded.
+                // Re-injected service content is excluded; per-request
+                // attachments are included.
                 int start = i;
                 while (start > fromIndex
                         && messages.get(start - 1).role() == LlmRole.USER
-                        && !isServiceContent(messages.get(start - 1))) {
+                        && (!isServiceContent(messages.get(start - 1))
+                                || isAttachmentContent(
+                                        messages.get(start - 1)))) {
                     start--;
                 }
                 return start;
@@ -371,13 +404,19 @@ public class ContextAssembler {
 
         List<MessageEntry> nonTool = new ArrayList<>();
         List<MessageEntry> referencedTurns = new ArrayList<>();
+        List<MessageEntry> instructionService = new ArrayList<>();
 
         for (int i = baseEnd; i < currentStart; i++) {
             MessageEntry msg = messages.get(i);
             if (isReinjectedServiceContent(msg)) {
-                // Re-injected content (retrieval, memory, custom
-                // instructions) has dedicated providers or pipeline
-                // stages and must not duplicate in history.
+                // Instruction content (custom instructions, style prefs)
+                // has no dedicated provider — preserve in base block.
+                if (isInstructionServiceContent(msg)) {
+                    instructionService.add(msg);
+                }
+                // Provider-backed re-injected content (retrieval, memory)
+                // is re-supplied during block building and must not
+                // duplicate in history.
                 continue;
             }
             if (isToolRelated(msg)) {
@@ -387,6 +426,14 @@ public class ContextAssembler {
             }
         }
 
+        if (!instructionService.isEmpty()) {
+            List<MessageEntry> existing = result.getOrDefault(
+                    ContentClass.BASE_INSTRUCTIONS, List.of());
+            List<MessageEntry> merged = new ArrayList<>(existing);
+            merged.addAll(instructionService);
+            result.put(ContentClass.BASE_INSTRUCTIONS,
+                    List.copyOf(merged));
+        }
         if (!nonTool.isEmpty()) {
             splitNonToolHistory(nonTool, result);
         }
@@ -819,8 +866,12 @@ public class ContextAssembler {
         if (request.messages() == null || request.messages().isEmpty()) {
             return request;
         }
-        int outputReserve = Math.max(properties.reservedOutputBudget(),
-                request.maxOutputTokens() != null ? request.maxOutputTokens() : 0);
+        int requestedOutput = (request.maxOutputTokens() != null
+                ? request.maxOutputTokens() : 0)
+                + (request.thinkingBudget() != null
+                        ? request.thinkingBudget() : 0);
+        int outputReserve = Math.max(
+                properties.reservedOutputBudget(), requestedOutput);
         int budget = Math.max(0, resolveContextBudget(
                 route.tenantId(), request.modelIdentifier(),
                 request.auxiliaryFields() != null
@@ -833,6 +884,11 @@ public class ContextAssembler {
             return request;
         }
         int prefix = scanBaseInstructions(messages);
+        // Protect service-injected instruction content from trimming
+        while (prefix < messages.size()
+                && isServiceContent(messages.get(prefix))) {
+            prefix++;
+        }
         int current = scanCurrentInteraction(messages, prefix);
         while (used > budget && current > prefix) {
             int nextTurn = prefix + 1;
@@ -852,7 +908,8 @@ public class ContextAssembler {
                 String shortened = ConversationHistoryCompressor.trimMessage(
                         entry.content(), desired);
                 messages.set(i, new MessageEntry(entry.role(), shortened,
-                        entry.toolCallId(), entry.toolCalls()));
+                        entry.toolCallId(), entry.toolCalls(),
+                        entry.richToolContent(), entry.name()));
                 used = TokenEstimator.estimate(messages) + toolTokens;
             }
         }

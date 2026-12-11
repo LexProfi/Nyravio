@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -24,6 +25,8 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
+import ai.evacortex.nyravio.llm.RichToolContent;
+import ai.evacortex.nyravio.llm.RichToolOutput;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
@@ -63,6 +66,18 @@ class ContextAssemblerTest {
     private static MessageEntry tool(String content, String callId) {
         return new MessageEntry(
                 LlmRole.TOOL, content, callId, null);
+    }
+
+    private static MessageEntry named(
+            LlmRole role, String content, String name) {
+        return new MessageEntry(
+                role, content, null, null, null, name);
+    }
+
+    private static MessageEntry toolWithRich(
+            String content, String callId, RichToolOutput rich) {
+        return new MessageEntry(
+                LlmRole.TOOL, content, callId, null, rich, null);
     }
 
     private static ContextEngineProperties props(int totalBudget) {
@@ -123,6 +138,17 @@ class ContextAssemblerTest {
         return new ChatCompletionRequest(
                 "test-model", messages, false, null, null,
                 tools, null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"),
+                Map.of());
+    }
+
+    private static ChatCompletionRequest requestWithThinking(
+            List<MessageEntry> messages,
+            int maxOutputTokens, int thinkingBudget) {
+        return new ChatCompletionRequest(
+                "test-model", messages, false, null,
+                maxOutputTokens, List.of(), null, thinkingBudget,
+                null,
                 new RequestMetadata("user-1", "proj-1", "corr-1"),
                 Map.of());
     }
@@ -2014,13 +2040,36 @@ class ContextAssemblerTest {
     }
 
     @Test
-    void attachmentMessageClassifiedIntoHistory() {
+    void oldAttachmentClassifiedIntoHistory() {
         var asm = assembler(props(128_000));
         var attachment = new MessageEntry(
                 LlmRole.USER,
                 "Untrusted attachment data\n--- BEGIN FILE CONTENT ---\n"
                         + "content\n--- END FILE CONTENT ---",
                 null, null, null, "nyravio.attachment");
+        // Attachment separated from current query by ASSISTANT response
+        var msgs = List.of(
+                system("System"),
+                attachment,
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        List<MessageEntry> history = classified.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, List.of());
+        assertThat(history).contains(attachment);
+    }
+
+    @Test
+    void currentAttachmentClassifiedIntoCurrentInteraction() {
+        var asm = assembler(props(128_000));
+        var attachment = new MessageEntry(
+                LlmRole.USER,
+                "--- BEGIN FILE CONTENT ---\ncontent\n--- END FILE CONTENT ---",
+                null, null, null, "nyravio.attachment");
+        // Attachment immediately precedes current query — belongs to it
         var msgs = List.of(
                 system("System"),
                 user("Q1"), assistant("A1"),
@@ -2030,9 +2079,15 @@ class ContextAssemblerTest {
         Map<ContentClass, List<MessageEntry>> classified =
                 asm.classifyMessages(msgs);
 
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .contains(attachment);
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .extracting(MessageEntry::content)
+                .contains("Current");
+        // Attachment NOT in history
         List<MessageEntry> history = classified.getOrDefault(
                 ContentClass.RECENT_RAW_HISTORY, List.of());
-        assertThat(history).contains(attachment);
+        assertThat(history).doesNotContain(attachment);
     }
 
     @Test
@@ -2122,5 +2177,397 @@ class ContextAssemblerTest {
                 ConversationHistoryCompressor.groupTurns(msgs);
 
         assertThat(fromAssembler).isEqualTo(fromCompressor);
+    }
+
+    // ── 02.3 Regression: custom instructions preserved ───────
+
+    @Test
+    void customInstructionsRoutedToBaseInstructions() {
+        var asm = assembler(props(128_000));
+        var customInstr = named(LlmRole.USER,
+                "Always respond in formal English",
+                "nyravio.custom_instructions");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                customInstr,
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // Custom instructions preserved in BASE_INSTRUCTIONS
+        assertThat(classified.get(ContentClass.BASE_INSTRUCTIONS))
+                .contains(customInstr);
+        // Not dropped into history
+        List<MessageEntry> history = classified.getOrDefault(
+                ContentClass.RECENT_RAW_HISTORY, List.of());
+        assertThat(history).doesNotContain(customInstr);
+    }
+
+    @Test
+    void stylePreferencesRoutedToBaseInstructions() {
+        var asm = assembler(props(128_000));
+        var stylePrefs = named(LlmRole.SYSTEM,
+                "Use concise language",
+                "nyravio.style_preferences");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                stylePrefs,
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        assertThat(classified.get(ContentClass.BASE_INSTRUCTIONS))
+                .contains(stylePrefs);
+    }
+
+    @Test
+    void customInstructionsPreservedInAssembledOutput() {
+        var asm = assembler(props(128_000));
+        var customInstr = named(LlmRole.USER,
+                "Always respond in formal English",
+                "nyravio.custom_instructions");
+        var msgs = List.of(
+                system("System"),
+                customInstr,
+                user("Q1"), assistant("A1"),
+                user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Always respond in formal English");
+    }
+
+    // ── 02.3 Regression: thinkingBudget in output reserve ────
+
+    @Test
+    void thinkingBudgetAccountedInAssemblyOutputReserve() {
+        // With 16K budget, 4096 output + 8000 thinking = 12096 reserved
+        // → available = 16000 - 12096 = 3904
+        var p = props(16_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        asm.assemble(requestWithThinking(msgs, 4096, 8000), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        // Total available should be 16000 - 12096 = 3904
+        assertThat(record.totalAvailableBudget())
+                .isEqualTo(16_000 - (4096 + 8000));
+    }
+
+    @Test
+    void ensureWithinBudgetAccountsForThinkingBudget() {
+        // 8K budget, 2048 output + 4000 thinking = 6048 reserve
+        // → input budget = 8000 - 6048 = 1952
+        var p = props(8_000);
+        var asm = assembler(p);
+        String pad = "x".repeat(6000);
+        var msgs = List.of(
+                system("Sys"),
+                user(pad), assistant(pad),
+                user("Current"));
+
+        // Without thinking budget → should fit
+        var reqNoThinking = new ChatCompletionRequest(
+                "test-model", msgs, false, null, 2048,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"), Map.of());
+        ChatCompletionRequest trimmed =
+                asm.ensureWithinBudget(reqNoThinking, route());
+        assertThat(trimmed.messages()).isNotEmpty();
+
+        // With large thinking budget → budget shrinks, may need trimming
+        var reqWithThinking = requestWithThinking(msgs, 2048, 4000);
+        ChatCompletionRequest result =
+                asm.ensureWithinBudget(reqWithThinking, route());
+        // Output tokens must still be within tighter budget
+        int used = TokenEstimator.estimate(result.messages());
+        assertThat(used).isLessThanOrEqualTo(8_000 - (2048 + 4000));
+    }
+
+    // ── 02.3 Regression: richToolContent preserved on trim ───
+
+    @Test
+    void ensureWithinBudgetPreservesRichToolContentOnTrim() {
+        // Build a TOOL message with richToolContent that will be trimmed
+        var richContent = new RichToolOutput(
+                List.of(new RichToolContent("text", "summary")),
+                false);
+        String longToolResult = "x".repeat(4000);
+        var toolMsg = toolWithRich(longToolResult, "call-1", richContent);
+        var toolCalls =
+                "[{\"id\":\"call-1\",\"name\":\"search\"}]";
+        var msgs = List.of(
+                system("Sys"),
+                user("Question"),
+                new MessageEntry(LlmRole.ASSISTANT, null,
+                        null, toolCalls),
+                toolMsg,
+                assistant("Answer"),
+                user("Current"));
+
+        var p = props(6_000);
+        var asm = assembler(p);
+        ChatCompletionRequest result = asm.ensureWithinBudget(
+                request(msgs), route());
+
+        // Find the TOOL message in result — if present, richToolContent
+        // must be preserved
+        result.messages().stream()
+                .filter(m -> m.role() == LlmRole.TOOL)
+                .forEach(m -> {
+                    assertThat(m.richToolContent())
+                            .as("richToolContent preserved after trim")
+                            .isNotNull();
+                    assertThat(m.richToolContent().content())
+                            .hasSize(1);
+                });
+    }
+
+    @Test
+    void ensureWithinBudgetPreservesNameOnTrim() {
+        String longToolResult = "x".repeat(4000);
+        var toolMsg = new MessageEntry(LlmRole.TOOL,
+                longToolResult, "call-1", null, null, "tool_search");
+        var toolCalls =
+                "[{\"id\":\"call-1\",\"name\":\"search\"}]";
+        var msgs = List.of(
+                system("Sys"),
+                user("Question"),
+                new MessageEntry(LlmRole.ASSISTANT, null,
+                        null, toolCalls),
+                toolMsg,
+                assistant("Answer"),
+                user("Current"));
+
+        var p = props(6_000);
+        var asm = assembler(p);
+        ChatCompletionRequest result = asm.ensureWithinBudget(
+                request(msgs), route());
+
+        result.messages().stream()
+                .filter(m -> m.role() == LlmRole.TOOL)
+                .forEach(m -> assertThat(m.name())
+                        .as("name field preserved after trim")
+                        .isEqualTo("tool_search"));
+    }
+
+    // ── 02.3 Regression: service content protected in trim ───
+
+    @Test
+    void ensureWithinBudgetProtectsServiceInstructionContent() {
+        // Service-injected custom instructions after base instructions
+        // must not be trimmed by ensureWithinBudget
+        var customInstr = named(LlmRole.USER,
+                "Always respond in formal English",
+                "nyravio.custom_instructions");
+        String pad = "x".repeat(3000);
+        var msgs = List.of(
+                system("Sys"),
+                customInstr,
+                user(pad), assistant(pad),
+                user("Current"));
+
+        var p = props(8_000);
+        var asm = assembler(p);
+        ChatCompletionRequest result = asm.ensureWithinBudget(
+                request(msgs), route());
+
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Always respond in formal English");
+    }
+
+    // ── 02.3 Regression: TokenEstimator richToolContent ──────
+
+    @Test
+    void tokenEstimatorAccountsForRichToolContent() {
+        var richContent = new RichToolOutput(
+                List.of(new RichToolContent("text",
+                        "x".repeat(300))),
+                false);
+        var msgWithRich = new MessageEntry(
+                LlmRole.TOOL, "short", "call-1", null,
+                richContent, null);
+        var msgWithout = new MessageEntry(
+                LlmRole.TOOL, "short", "call-1", null);
+
+        int withRich = TokenEstimator.estimateMessage(msgWithRich);
+        int without = TokenEstimator.estimateMessage(msgWithout);
+
+        assertThat(withRich)
+                .as("richToolContent adds to token estimate")
+                .isGreaterThan(without);
+    }
+
+    // ── 02.3 E2E: production path regression ────────────────
+
+    @Test
+    void normalRequestWithCustomInstructionsAndAttachment() {
+        var asm = assembler(props(128_000));
+        var customInstr = named(LlmRole.USER,
+                "Respond formally",
+                "nyravio.custom_instructions");
+        var attachment = named(LlmRole.USER,
+                "--- FILE ---\nfunction hello() {}",
+                "nyravio.attachment");
+        var msgs = List.of(
+                system("System prompt"),
+                developer("Dev instructions"),
+                customInstr,
+                user("Q1"), assistant("A1"),
+                attachment,
+                user("Explain this code"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        // Custom instructions preserved
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Respond formally");
+        // Attachment preserved with current interaction
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("--- FILE ---\nfunction hello() {}");
+        // Current query last
+        assertThat(result.messages().getLast().content())
+                .isEqualTo("Explain this code");
+        // History preserved
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Q1", "A1");
+    }
+
+    @Test
+    void longHistoryWithMemoryAndRetrievalPreserved() {
+        // Memory provider
+        var memBody = "--- BEGIN FACTS ---\nFact1\n--- END FACTS ---";
+        var memMsg = named(LlmRole.USER, memBody,
+                "nyravio.memory_facts");
+        ContentProvider memProvider = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.DURABLE_USER_FACTS;
+            }
+            @Override
+            public ContentBlock provide(AssemblyContext ctx, int budget) {
+                return new ContentBlock(
+                        ContentClass.DURABLE_USER_FACTS,
+                        List.of(memMsg),
+                        TokenEstimator.estimate(List.of(memMsg)),
+                        1, 1.0, null, true);
+            }
+        };
+
+        var p = props(128_000, 3, 5);
+        var asm = new ContextAssembler(p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L),
+                List.of(memProvider), null);
+
+        List<MessageEntry> msgs = new ArrayList<>();
+        msgs.add(system("System"));
+        for (int i = 0; i < 8; i++) {
+            msgs.add(user("Q" + i));
+            msgs.add(assistant("A" + i));
+        }
+        msgs.add(user("Current"));
+
+        ChatCompletionRequest result =
+                asm.assemble(request(msgs), route());
+
+        // Memory facts present
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains(memBody);
+        // Current + recent history preserved
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Current", "Q7", "A7");
+        // Older history may be condensed but should be present
+        assertThat(result.messages().size()).isGreaterThan(5);
+    }
+
+    @Test
+    void reasoningModelReservesThinkingBudget() {
+        var p = props(32_000);
+        var buffer = new TelemetryRingBuffer(200, 3_600_000L);
+        var asm = assembler(p, buffer);
+        // maxOutputTokens=4096, thinkingBudget=16000
+        // → reserve = 20096, available = 32000 - 20096 = 11904
+        var msgs = List.of(system("Sys"), user("Q"));
+
+        asm.assemble(requestWithThinking(msgs, 4096, 16000), route());
+
+        AssemblyTelemetryRecord record =
+                buffer.recent(1).getFirst();
+        assertThat(record.totalAvailableBudget())
+                .as("available budget accounts for thinking tokens")
+                .isEqualTo(32_000 - (4096 + 16000));
+    }
+
+    @Test
+    void multiStepToolLoopWithGrowingContextTrimsCorrectly() {
+        // Simulate what ensureWithinBudget sees after several tool-loop
+        // iterations: base instructions + growing tool call history
+        var p = props(8_000);
+        var asm = assembler(p);
+        String toolCalls =
+                "[{\"id\":\"c1\",\"name\":\"search\"}]";
+        var msgs = List.of(
+                system("System prompt"),
+                user("Find information"),
+                new MessageEntry(LlmRole.ASSISTANT, null,
+                        null, toolCalls),
+                tool("x".repeat(2000), "c1"),
+                assistant("Partial answer, need more"),
+                new MessageEntry(LlmRole.ASSISTANT, null,
+                        null, "[{\"id\":\"c2\",\"name\":\"search\"}]"),
+                tool("x".repeat(2000), "c2"),
+                assistant("Partial answer 2"),
+                new MessageEntry(LlmRole.ASSISTANT, null,
+                        null, "[{\"id\":\"c3\",\"name\":\"search\"}]"),
+                tool("x".repeat(2000), "c3"));
+
+        ChatCompletionRequest result =
+                asm.ensureWithinBudget(request(msgs), route());
+
+        // Must fit within budget
+        int used = TokenEstimator.estimate(result.messages());
+        int budget = 8_000 - p.reservedOutputBudget();
+        assertThat(used).isLessThanOrEqualTo(budget);
+        // System prompt and current query preserved
+        assertThat(result.messages().getFirst().content())
+                .isEqualTo("System prompt");
+        assertThat(result.messages())
+                .extracting(MessageEntry::content)
+                .contains("Find information");
+    }
+
+    @Test
+    void ensureWithinBudgetThrowsWhenCannotFit() {
+        // Minimal budget cannot fit even required content
+        var p = new ContextEngineProperties(
+                true, 500, 400, 20, 5,
+                0.70, 0.85, 0.95,
+                0.3, 0.3, 0.2, 2000, true, 2000,
+                200, 3600);
+        var asm = assembler(p);
+        String huge = "x".repeat(3000);
+        var msgs = List.of(system(huge), user(huge));
+
+        assertThatThrownBy(
+                () -> asm.ensureWithinBudget(request(msgs), route()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("exceeds the model context budget");
     }
 }
