@@ -37,6 +37,8 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class PersonalMemoryService {
@@ -217,8 +219,8 @@ public class PersonalMemoryService {
                 MemoryOperationLedger.OutcomeType.STORED,
                 fact.getId(), null);
 
-        // Index embedding vector outside the advisory lock scope
-        vectorService.indexFact(fact);
+        // Schedule vector indexing after transaction commit (outside advisory lock)
+        scheduleVectorIndex(fact);
 
         auditService.record(
                 AuditEntry.builder(command.tenantId(),
@@ -389,9 +391,9 @@ public class PersonalMemoryService {
         fact.incrementVersion();
         repository.save(fact);
 
-        // Re-index vector when content changes
+        // Re-index vector when content changes (after commit)
         if (!oldContent.equals(content)) {
-            vectorService.indexFact(fact);
+            scheduleVectorIndex(fact);
         }
 
         if (!oldContent.equals(content)) {
@@ -444,11 +446,31 @@ public class PersonalMemoryService {
      * each fact receives a combined score of {@code semanticRank + lexicalRank},
      * with lower combined rank being better (reciprocal rank fusion).
      */
-    @Transactional(readOnly = true)
     public List<UserFact> retrieveForContext(String tenantId, String userId,
                                              String projectId, String query, int topK) {
+        // Policy gate: skip if memory module is not active
+        MemoryModuleConfig config = configResolver.resolve();
+        if (!config.enabled()) {
+            return List.of();
+        }
+
         List<UserFact> activeFacts = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
+
+        if (activeFacts.isEmpty()) {
+            return List.of();
+        }
+
+        // Exact content dedup: keep first occurrence by relevance order
+        Set<String> seenContent = new HashSet<>();
+        List<UserFact> deduped = new ArrayList<>();
+        for (UserFact fact : activeFacts) {
+            String normalized = fact.getContent().toLowerCase(Locale.ROOT).strip();
+            if (seenContent.add(normalized)) {
+                deduped.add(fact);
+            }
+        }
+        activeFacts = deduped;
 
         if (activeFacts.isEmpty()) {
             return List.of();
@@ -458,12 +480,14 @@ public class PersonalMemoryService {
             return activeFacts.subList(0, Math.min(topK, activeFacts.size()));
         }
 
+        double minRelevance = config.minRelevanceScore();
+
         // Lexical scoring
         Map<String, Double> lexicalScores = scoreLexical(activeFacts, query);
 
         // Semantic scoring (graceful degradation if unavailable)
         Map<String, Double> semanticScores = scoreSemantic(
-                tenantId, activeFacts, query, topK * 2);
+                tenantId, activeFacts, query, topK * 2, minRelevance);
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         List<UserFact> ranked = rankFusion(activeFacts, lexicalScores,
@@ -496,7 +520,8 @@ public class PersonalMemoryService {
     }
 
     private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
-                                               String query, int maxResults) {
+                                               String query, int maxResults,
+                                               double minRelevance) {
         if (!vectorService.isAvailable(tenantId)) {
             return Map.of();
         }
@@ -505,7 +530,9 @@ public class PersonalMemoryService {
                 vectorService.findSimilar(tenantId, factIds, query, maxResults);
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
-            scores.put(scored.factId(), scored.similarity());
+            if (scored.similarity() >= minRelevance) {
+                scores.put(scored.factId(), scored.similarity());
+            }
         }
         return scores;
     }
@@ -552,7 +579,8 @@ public class PersonalMemoryService {
         }
 
         List<UserFact> result = rrfScores.entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed()
+                        .thenComparing(Map.Entry.comparingByKey()))
                 .limit(topK)
                 .map(e -> byId.get(e.getKey()))
                 .filter(f -> f != null)
@@ -635,6 +663,7 @@ public class PersonalMemoryService {
         int imported = 0;
         int skipped = 0;
         int failed = 0;
+        List<UserFact> importedFacts = new ArrayList<>();
 
         for (MemoryExportEntry entry : request.facts()) {
             if (activeCount >= maxFacts) {
@@ -671,10 +700,14 @@ public class PersonalMemoryService {
                 fact.setMetadata(norm.metadata());
             }
             repository.save(fact);
+            importedFacts.add(fact);
             existingContent.add(normalizedContent);
             activeCount++;
             imported++;
         }
+
+        // Schedule batch vector indexing after commit
+        scheduleVectorBatchIndex(importedFacts);
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.IMPORTED, AuditResourceType.USER_FACT)
@@ -746,6 +779,7 @@ public class PersonalMemoryService {
         repository.saveAll(facts);
 
         for (UserFact fact : facts) {
+            vectorService.removeFact(fact.getId());
             auditService.record(
                     AuditEntry.builder(tenantId,
                                     AuditAction.FACT_BATCH_FORGOTTEN,
@@ -910,7 +944,7 @@ public class PersonalMemoryService {
                         MemoryOperationLedger.OutcomeType.SUPERSEDED,
                         successor.getId(), target.getId());
 
-                vectorService.indexFact(successor);
+                scheduleVectorIndex(successor);
 
                 auditService.record(
                         AuditEntry.builder(command.tenantId(),
@@ -961,7 +995,7 @@ public class PersonalMemoryService {
                 MemoryOperationLedger.OutcomeType.STORED,
                 fact.getId(), null);
 
-        vectorService.indexFact(fact);
+        scheduleVectorIndex(fact);
 
         auditService.record(
                 AuditEntry.builder(command.tenantId(),
@@ -989,6 +1023,38 @@ public class PersonalMemoryService {
                         .actorId(userId)
                         .resourceId(fact.getId())
                         .build());
+    }
+
+    private void scheduleVectorIndex(UserFact fact) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            vectorService.indexFact(fact);
+                        }
+                    });
+        } else {
+            vectorService.indexFact(fact);
+        }
+    }
+
+    private void scheduleVectorBatchIndex(List<UserFact> facts) {
+        if (facts.isEmpty()) {
+            return;
+        }
+        List<UserFact> snapshot = List.copyOf(facts);
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(
+                    new TransactionSynchronization() {
+                        @Override
+                        public void afterCommit() {
+                            vectorService.indexFactsBatch(snapshot);
+                        }
+                    });
+        } else {
+            vectorService.indexFactsBatch(snapshot);
+        }
     }
 
     private MemoryOperationResult validateStoreInput(StoreFactCommand command) {

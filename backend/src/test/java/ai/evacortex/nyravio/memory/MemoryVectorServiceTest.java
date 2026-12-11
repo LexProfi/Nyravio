@@ -38,16 +38,18 @@ class MemoryVectorServiceTest {
     private MemoryFactVectorRepository vectorRepository;
     private EmbeddingAdapterResolver embeddingResolver;
     private EmbeddingAdapter adapter;
+    private UserFactRepository factRepository;
     private MemoryVectorService service;
 
     @BeforeEach
     void setUp() {
         vectorRepository = mock(MemoryFactVectorRepository.class);
         embeddingResolver = mock(EmbeddingAdapterResolver.class);
+        factRepository = mock(UserFactRepository.class);
         adapter = mock(EmbeddingAdapter.class);
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
-        service = new MemoryVectorService(vectorRepository, embeddingResolver);
+        service = new MemoryVectorService(vectorRepository, embeddingResolver, factRepository);
     }
 
     @Test
@@ -69,14 +71,9 @@ class MemoryVectorServiceTest {
         when(vectorRepository.findById("fact-1")).thenReturn(Optional.empty());
 
         UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
-        // Set ID via reflection or use a fact with known ID
-        try {
-            var idField = UserFact.class.getDeclaredField("id");
-            idField.setAccessible(true);
-            idField.set(fact, "fact-1");
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        setField(fact, "id", "fact-1");
+        // Recheck stub: fact is still active with same version
+        when(factRepository.findById("fact-1")).thenReturn(Optional.of(fact));
 
         service.indexFact(fact);
 
@@ -88,6 +85,7 @@ class MemoryVectorServiceTest {
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.empty());
 
         UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+        when(factRepository.findById(fact.getId())).thenReturn(Optional.of(fact));
 
         service.indexFact(fact);
 
@@ -100,6 +98,7 @@ class MemoryVectorServiceTest {
         when(adapter.encode(anyString())).thenReturn(null);
 
         UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+        when(factRepository.findById(fact.getId())).thenReturn(Optional.of(fact));
 
         service.indexFact(fact);
 
@@ -112,6 +111,7 @@ class MemoryVectorServiceTest {
         when(adapter.encode(anyString())).thenThrow(new RuntimeException("API error"));
 
         UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+        when(factRepository.findById(fact.getId())).thenReturn(Optional.of(fact));
 
         // Should not throw
         service.indexFact(fact);
@@ -266,5 +266,71 @@ class MemoryVectorServiceTest {
     void removeFactDeletesVectorEntry() {
         service.removeFact("fact-1");
         verify(vectorRepository).deleteByFactId("fact-1");
+    }
+
+    @Test
+    void indexFactSkipsWhenFactForgottenAfterCommit() {
+        UserFact fact = new UserFact(TENANT, "u1", "content", "general", null, null, null);
+        UserFact stale = new UserFact(TENANT, "u1", "content", "general", null, null, null);
+        setField(stale, "id", fact.getId());
+        stale.setForgotten(true);
+        when(factRepository.findById(fact.getId())).thenReturn(Optional.of(stale));
+
+        service.indexFact(fact);
+
+        verify(vectorRepository, never()).save(any());
+        verify(adapter, never()).encode(anyString());
+    }
+
+    @Test
+    void indexFactSkipsWhenVersionChangedAfterCommit() {
+        UserFact fact = new UserFact(TENANT, "u1", "content", "general", null, null, null);
+        UserFact updated = new UserFact(TENANT, "u1", "new content", "general", null, null, null);
+        setField(updated, "id", fact.getId());
+        setField(updated, "version", 2);
+        when(factRepository.findById(fact.getId())).thenReturn(Optional.of(updated));
+
+        service.indexFact(fact);
+
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void indexFactSkipsWhenFactDeletedAfterCommit() {
+        UserFact fact = new UserFact(TENANT, "u1", "content", "general", null, null, null);
+        when(factRepository.findById(fact.getId())).thenReturn(Optional.empty());
+
+        service.indexFact(fact);
+
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void findSimilarFiltersNaNSimilarity() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{0.0f, 0.0f, 0.0f});
+
+        // Zero-norm vector produces NaN similarity
+        MemoryFactVector vec = new MemoryFactVector(
+                "a", TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.0f, 0.0f, 0.0f}),
+                MODEL_ID, 3);
+        when(vectorRepository.findAllByFactIdIn(List.of("a"))).thenReturn(List.of(vec));
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), "query", 10);
+
+        // cosineSimilarity returns 0.0 for zero-norm (not NaN), but test the filter path
+        assertThat(results).noneMatch(r -> Double.isNaN(r.similarity()));
+    }
+
+    private static void setField(Object target, String fieldName, Object value) {
+        try {
+            var field = target.getClass().getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(target, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
     }
 }

@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.context;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,9 +26,11 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +43,7 @@ class MemoryFactRevalidationStageTest {
 
     private UserFactRepository factRepository;
     private MemoryOperationPolicy operationPolicy;
+    private ProjectAccessPolicy projectAccessPolicy;
     private MemoryFactRevalidationStage stage;
     private ProviderRoute route;
 
@@ -47,9 +51,14 @@ class MemoryFactRevalidationStageTest {
     void setUp() {
         factRepository = mock(UserFactRepository.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
-        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+        projectAccessPolicy = mock(ProjectAccessPolicy.class);
+        when(operationPolicy.checkAutoRecall(anyString(), any()))
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
-        stage = new MemoryFactRevalidationStage(factRepository, operationPolicy);
+        when(operationPolicy.resolveConfig()).thenReturn(defaultConfig());
+        when(projectAccessPolicy.canAccess(anyString(), anyString(), anyString()))
+                .thenReturn(true);
+        stage = new MemoryFactRevalidationStage(
+                factRepository, operationPolicy, projectAccessPolicy);
         route = new ProviderRoute(null, TENANT, null);
     }
 
@@ -59,8 +68,8 @@ class MemoryFactRevalidationStageTest {
     }
 
     @Test
-    void categoryIsOptional() {
-        assertThat(stage.category()).isEqualTo(StageCategory.OPTIONAL);
+    void categoryIsRequired() {
+        assertThat(stage.category()).isEqualTo(StageCategory.REQUIRED);
     }
 
     @Test
@@ -103,7 +112,9 @@ class MemoryFactRevalidationStageTest {
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result.messages()).noneMatch(m ->
-                m.content() != null && m.content().contains(DurableUserFactsProvider.FACTS_BEGIN));
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
         assertThat(result.auxiliaryFields()).doesNotContainKey(
                 MemoryFactRevalidationStage.FACT_IDS_AUX_KEY);
     }
@@ -118,7 +129,9 @@ class MemoryFactRevalidationStageTest {
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result.messages()).noneMatch(m ->
-                m.content() != null && m.content().contains(DurableUserFactsProvider.FACTS_BEGIN));
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
     }
 
     @Test
@@ -130,12 +143,14 @@ class MemoryFactRevalidationStageTest {
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result.messages()).noneMatch(m ->
-                m.content() != null && m.content().contains(DurableUserFactsProvider.FACTS_BEGIN));
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
     }
 
     @Test
     void stripsMemoryMessage_whenPolicyDenied() {
-        when(operationPolicy.checkAutoRecall(anyString(), anyString()))
+        when(operationPolicy.checkAutoRecall(anyString(), any()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(false, "disabled"));
 
         ChatCompletionRequest request = requestWithMemoryFacts("f1:1");
@@ -143,7 +158,125 @@ class MemoryFactRevalidationStageTest {
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
         assertThat(result.messages()).noneMatch(m ->
-                m.content() != null && m.content().contains(DurableUserFactsProvider.FACTS_BEGIN));
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
+    void stripsMemoryMessage_whenTenantMismatch() {
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "tenantId", "other-tenant");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+
+        ChatCompletionRequest request = requestWithMemoryFacts("f1:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
+    void stripsFactWhenProjectAccessRevoked() {
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "projectId", "proj-1");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+        when(projectAccessPolicy.canAccess(TENANT, "u1", "proj-1")).thenReturn(false);
+
+        ChatCompletionRequest request = requestWithMemoryFacts("f1:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
+    void rebuildsBlockOnPartialInvalidation() {
+        UserFact valid = activeFact("f1", 1);
+        setField(valid, "content", "Valid fact");
+        UserFact forgotten = forgottenFact("f2", 1);
+        when(factRepository.findAllById(any())).thenReturn(List.of(valid, forgotten));
+
+        ChatCompletionRequest request = requestWithMemoryFacts("f1:1,f2:1");
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // Memory message should be rebuilt with only the valid fact
+        assertThat(result.messages()).anyMatch(m ->
+                m.content() != null
+                        && m.content().contains("Valid fact")
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+        assertThat(result.auxiliaryFields().get(
+                MemoryFactRevalidationStage.FACT_IDS_AUX_KEY)).contains("f1:");
+        assertThat(result.auxiliaryFields().get(
+                MemoryFactRevalidationStage.FACT_IDS_AUX_KEY)).doesNotContain("f2:");
+        assertThat(result.auxiliaryFields().get(
+                MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY)).isEqualTo("1");
+    }
+
+    @Test
+    void monotonicallyExcludesFactsAcrossToolContinuations() {
+        UserFact f1 = activeFact("f1", 1);
+        setField(f1, "content", "Fact one");
+        when(factRepository.findAllById(any())).thenReturn(List.of(f1));
+
+        // Simulate: f2 was previously excluded
+        Map<String, String> aux = new HashMap<>();
+        aux.put(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY, "f1:1,f2:1");
+        aux.put(MemoryFactRevalidationStage.EXCLUDED_FACT_IDS_AUX_KEY, "f2");
+        aux.put("chat_id", "chat-1");
+
+        String memoryContent = DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX + "\n"
+                + DurableUserFactsProvider.FACTS_BEGIN + "\nFacts:\n- Fact one\n- Fact two\n"
+                + DurableUserFactsProvider.FACTS_END;
+
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "system", null, null),
+                        new MessageEntry(LlmRole.USER, memoryContent, null, null),
+                        new MessageEntry(LlmRole.USER, "hello", null, null)),
+                true, null, null, null, null, null, null, null, Map.copyOf(aux));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // f2 should remain excluded (monotonic), f1 should remain
+        assertThat(result.auxiliaryFields().get(
+                MemoryFactRevalidationStage.EXCLUDED_FACT_IDS_AUX_KEY))
+                .contains("f2");
+        assertThat(result.auxiliaryFields().get(
+                MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY)).isEqualTo("1");
+    }
+
+    @Test
+    void clearsAuxWhenBudgetEnforcementStrippedMemoryMessage() {
+        // Memory message was stripped by budget enforcement, but aux still has fact_ids
+        Map<String, String> aux = new HashMap<>();
+        aux.put(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY, "f1:1");
+        aux.put(MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY, "1");
+        aux.put("chat_id", "chat-1");
+
+        // No memory message in the request (stripped by budget enforcement)
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "system", null, null),
+                        new MessageEntry(LlmRole.USER, "hello", null, null)),
+                true, null, null, null, null, null, null, null, Map.copyOf(aux));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.auxiliaryFields()).doesNotContainKey(
+                MemoryFactRevalidationStage.FACT_IDS_AUX_KEY);
+        assertThat(result.auxiliaryFields()).doesNotContainKey(
+                MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY);
     }
 
     @Test
@@ -159,6 +292,18 @@ class MemoryFactRevalidationStageTest {
     void parseFactIdsHandlesEmptyInput() {
         assertThat(MemoryFactRevalidationStage.parseFactIds("")).isEmpty();
         assertThat(MemoryFactRevalidationStage.parseFactIds(null)).isEmpty();
+    }
+
+    @Test
+    void parseExcludedIdsHandlesMultipleEntries() {
+        assertThat(MemoryFactRevalidationStage.parseExcludedIds("a,b,c"))
+                .containsExactlyInAnyOrder("a", "b", "c");
+    }
+
+    @Test
+    void parseExcludedIdsHandlesEmptyInput() {
+        assertThat(MemoryFactRevalidationStage.parseExcludedIds("")).isEmpty();
+        assertThat(MemoryFactRevalidationStage.parseExcludedIds(null)).isEmpty();
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────
@@ -193,16 +338,8 @@ class MemoryFactRevalidationStageTest {
 
     private UserFact activeFact(String id, int version) {
         UserFact fact = new UserFact(TENANT, "u1", "content", "general", null, null, null);
-        try {
-            var idField = UserFact.class.getDeclaredField("id");
-            idField.setAccessible(true);
-            idField.set(fact, id);
-            var vField = UserFact.class.getDeclaredField("version");
-            vField.setAccessible(true);
-            vField.set(fact, version);
-        } catch (Exception e) {
-            throw new RuntimeException(e);
-        }
+        setField(fact, "id", id);
+        setField(fact, "version", version);
         return fact;
     }
 
@@ -210,5 +347,22 @@ class MemoryFactRevalidationStageTest {
         UserFact fact = activeFact(id, version);
         fact.setForgotten(true);
         return fact;
+    }
+
+    private static void setField(Object target, String fieldName, Object value) {
+        try {
+            var field = target.getClass().getDeclaredField(fieldName);
+            field.setAccessible(true);
+            field.set(target, value);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static MemoryModuleConfig defaultConfig() {
+        return new MemoryModuleConfig(
+                MemoryModuleConfig.ConfigState.ACTIVE,
+                true, true, 500, 10, 0.0, true,
+                "instruction", "Known facts about the current user:", "");
     }
 }

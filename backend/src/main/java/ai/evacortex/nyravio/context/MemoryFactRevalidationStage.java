@@ -20,9 +20,11 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
+import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -35,15 +37,19 @@ import org.springframework.stereotype.Service;
 
 /**
  * Revalidates injected memory facts before each model dispatch, including
- * tool continuation dispatches. Removes facts that have been forgotten,
- * version-changed, or whose policy no longer permits auto-recall.
+ * tool continuation dispatches. Verifies tenant isolation, project
+ * authorization, policy, active state and version for every fact.
  *
  * <p>When all facts are still valid, the request passes through unchanged.
- * When some facts are invalid, the memory section is rebuilt without them.
- * When all facts are invalid, the memory message is stripped entirely.
+ * When some facts are invalid, the memory block is rebuilt from the
+ * remaining valid facts. When all facts are invalid, the memory message
+ * is stripped entirely.
  *
- * <p>Priority is set higher (later) than the context engine stage so that
- * revalidation runs after context assembly and budget enforcement.
+ * <p>Monotonic exclusion: once a fact is excluded in a tool loop, it
+ * stays excluded for all subsequent dispatches in that execution.
+ *
+ * <p>Runs as REQUIRED (fail-closed) after the context engine budget
+ * enforcement stage.
  */
 @Service
 public class MemoryFactRevalidationStage implements PipelineStage {
@@ -53,14 +59,19 @@ public class MemoryFactRevalidationStage implements PipelineStage {
 
     static final int PRIORITY = 95;
     static final String FACT_IDS_AUX_KEY = "nyravio.memory_fact_ids";
+    static final String EXCLUDED_FACT_IDS_AUX_KEY = "nyravio.memory_excluded_fact_ids";
+    static final String MEMORY_COUNT_AUX_KEY = "nyravio.memory_facts_count";
 
     private final UserFactRepository factRepository;
     private final MemoryOperationPolicy operationPolicy;
+    private final ProjectAccessPolicy projectAccessPolicy;
 
     public MemoryFactRevalidationStage(UserFactRepository factRepository,
-                                       MemoryOperationPolicy operationPolicy) {
+                                       MemoryOperationPolicy operationPolicy,
+                                       ProjectAccessPolicy projectAccessPolicy) {
         this.factRepository = factRepository;
         this.operationPolicy = operationPolicy;
+        this.projectAccessPolicy = projectAccessPolicy;
     }
 
     @Override
@@ -70,7 +81,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
 
     @Override
     public StageCategory category() {
-        return StageCategory.OPTIONAL;
+        return StageCategory.REQUIRED;
     }
 
     @Override
@@ -81,8 +92,9 @@ public class MemoryFactRevalidationStage implements PipelineStage {
 
     /**
      * Before each model dispatch (including tool continuations), re-verify
-     * the fact IDs recorded during initial assembly. Remove any that are
-     * now forgotten, version-changed, or policy-denied. Does not re-search.
+     * the fact IDs recorded during initial assembly. Checks tenant isolation,
+     * project authorization, forgotten state, version, and policy.
+     * Applies monotonic exclusion across tool continuations.
      */
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request,
@@ -91,15 +103,27 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         if (aux == null) {
             return request;
         }
+
         String factIdsRaw = aux.get(FACT_IDS_AUX_KEY);
+
+        // If no fact IDs tracked, check if stale aux needs cleanup
         if (factIdsRaw == null || factIdsRaw.isBlank()) {
+            if (aux.containsKey(MEMORY_COUNT_AUX_KEY)) {
+                return replaceAux(request, cleanMemoryAux(aux));
+            }
             return request;
         }
 
-        // Parse "id1:version1,id2:version2,..."
+        // Structural detection: verify memory message still exists
+        // (may have been stripped by budget enforcement)
+        int memoryIdx = findMemoryMessageIndex(request.messages());
+        if (memoryIdx < 0) {
+            return replaceAux(request, clearMemoryAux(aux));
+        }
+
         Map<String, Integer> expectedVersions = parseFactIds(factIdsRaw);
         if (expectedVersions.isEmpty()) {
-            return request;
+            return stripMemoryMessage(request, memoryIdx, Set.of());
         }
 
         // Policy re-check
@@ -107,83 +131,133 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         MemoryOperationPolicy.PolicyDecision policy =
                 operationPolicy.checkAutoRecall(route.tenantId(), chatId);
         if (!policy.allowed()) {
-            return stripMemoryMessage(request);
+            return stripMemoryMessage(request, memoryIdx,
+                    parseExcludedIds(aux.get(EXCLUDED_FACT_IDS_AUX_KEY)));
         }
+
+        // Monotonic exclusion: load previously excluded fact IDs
+        Set<String> excluded = parseExcludedIds(aux.get(EXCLUDED_FACT_IDS_AUX_KEY));
 
         // Load current fact state from DB
         List<UserFact> currentFacts = factRepository.findAllById(expectedVersions.keySet());
-        Set<String> validFactIds = new HashSet<>();
-
+        Map<String, UserFact> factById = new HashMap<>();
         for (UserFact fact : currentFacts) {
+            factById.put(fact.getId(), fact);
+        }
+
+        List<UserFact> validFacts = new ArrayList<>();
+        Set<String> newlyExcluded = new HashSet<>();
+
+        for (Map.Entry<String, Integer> entry : expectedVersions.entrySet()) {
+            String factId = entry.getKey();
+            int expectedVersion = entry.getValue();
+
+            // Monotonic exclusion: previously excluded facts cannot return
+            if (excluded.contains(factId)) {
+                newlyExcluded.add(factId);
+                continue;
+            }
+
+            UserFact fact = factById.get(factId);
+            if (fact == null) {
+                log.debug("Revalidation: fact {} no longer exists", factId);
+                newlyExcluded.add(factId);
+                continue;
+            }
+
+            // Tenant isolation check
+            if (!fact.getTenantId().equals(route.tenantId())) {
+                log.warn("Revalidation: fact {} tenant mismatch ({} vs {})",
+                        factId, fact.getTenantId(), route.tenantId());
+                newlyExcluded.add(factId);
+                continue;
+            }
+
             if (fact.isForgotten()) {
-                log.debug("Revalidation: fact {} is now forgotten, stripping", fact.getId());
+                log.debug("Revalidation: fact {} is now forgotten", factId);
+                newlyExcluded.add(factId);
                 continue;
             }
-            Integer expectedVersion = expectedVersions.get(fact.getId());
-            if (expectedVersion != null && expectedVersion != fact.getVersion()) {
-                log.debug("Revalidation: fact {} version changed ({} -> {}), stripping",
-                        fact.getId(), expectedVersion, fact.getVersion());
+
+            if (expectedVersion != fact.getVersion()) {
+                log.debug("Revalidation: fact {} version changed ({} -> {})",
+                        factId, expectedVersion, fact.getVersion());
+                newlyExcluded.add(factId);
                 continue;
             }
-            validFactIds.add(fact.getId());
-        }
 
-        // Check for missing facts (deleted between assembly and dispatch)
-        for (String id : expectedVersions.keySet()) {
-            if (!validFactIds.contains(id)
-                    && currentFacts.stream().noneMatch(f -> f.getId().equals(id))) {
-                log.debug("Revalidation: fact {} no longer exists, stripping", id);
+            // Project authorization check
+            if (fact.getProjectId() != null
+                    && !projectAccessPolicy.canAccess(
+                            fact.getTenantId(), fact.getUserId(),
+                            fact.getProjectId())) {
+                log.debug("Revalidation: fact {} project access revoked", factId);
+                newlyExcluded.add(factId);
+                continue;
             }
+
+            validFacts.add(fact);
         }
 
-        if (validFactIds.size() == expectedVersions.size()) {
-            // All facts still valid — pass through unchanged
+        // Update excluded set (monotonic: union of previous + newly excluded)
+        excluded.addAll(newlyExcluded);
+
+        if (validFacts.size() == expectedVersions.size() && newlyExcluded.isEmpty()) {
+            // All facts still valid, no changes needed
             return request;
         }
 
-        if (validFactIds.isEmpty()) {
-            return stripMemoryMessage(request);
+        if (validFacts.isEmpty()) {
+            return stripMemoryMessage(request, memoryIdx, excluded);
         }
 
-        // Partial invalidation: rebuild fact IDs in aux
-        String newFactIds = validFactIds.stream()
-                .map(id -> id + ":" + expectedVersions.get(id))
+        // Partial invalidation: rebuild memory block from remaining valid facts
+        return rebuildMemoryBlock(request, memoryIdx, validFacts, excluded);
+    }
+
+    /**
+     * Finds the memory message by structural prefix match on the
+     * deterministic boundary prefix, not arbitrary text marker search.
+     */
+    private int findMemoryMessageIndex(List<MessageEntry> messages) {
+        for (int i = 0; i < messages.size(); i++) {
+            MessageEntry msg = messages.get(i);
+            if (msg.role() == LlmRole.USER && msg.content() != null
+                    && msg.content().startsWith(
+                            DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private ChatCompletionRequest rebuildMemoryBlock(
+            ChatCompletionRequest request, int memoryIdx,
+            List<UserFact> validFacts, Set<String> excluded) {
+        MemoryModuleConfig config = operationPolicy.resolveConfig();
+        String newContent = DurableUserFactsProvider.formatFactBlock(validFacts, config);
+        MessageEntry newMessage = new MessageEntry(
+                LlmRole.USER, newContent, null, null);
+
+        List<MessageEntry> messages = new ArrayList<>(request.messages());
+        messages.set(memoryIdx, newMessage);
+
+        // Synchronize aux fields with actually-dispatched state
+        String newFactIds = validFacts.stream()
+                .map(f -> f.getId() + ":" + f.getVersion())
                 .reduce((a, b) -> a + "," + b)
                 .orElse("");
 
-        Map<String, String> newAux = new HashMap<>(aux);
+        Map<String, String> newAux = new HashMap<>(request.auxiliaryFields());
         newAux.put(FACT_IDS_AUX_KEY, newFactIds);
-        newAux.put("nyravio.memory_facts_count", String.valueOf(validFactIds.size()));
-
-        // Strip the memory message and let the reduced fact set stand
-        // (the memory section content is immutable after assembly — we
-        // strip the entire block when any fact is invalidated to avoid
-        // sending stale data to the model)
-        return stripMemoryMessageWithAux(request, newAux);
-    }
-
-    private ChatCompletionRequest stripMemoryMessage(ChatCompletionRequest request) {
-        Map<String, String> newAux = request.auxiliaryFields() != null
-                ? new HashMap<>(request.auxiliaryFields()) : new HashMap<>();
-        newAux.remove(FACT_IDS_AUX_KEY);
-        newAux.remove("nyravio.memory_facts_count");
-        return stripMemoryMessageWithAux(request, newAux);
-    }
-
-    private ChatCompletionRequest stripMemoryMessageWithAux(
-            ChatCompletionRequest request, Map<String, String> aux) {
-        List<MessageEntry> filtered = new ArrayList<>();
-        for (MessageEntry msg : request.messages()) {
-            if (msg.role() == LlmRole.USER
-                    && msg.content() != null
-                    && msg.content().contains(DurableUserFactsProvider.FACTS_BEGIN)) {
-                continue;
-            }
-            filtered.add(msg);
+        newAux.put(MEMORY_COUNT_AUX_KEY, String.valueOf(validFacts.size()));
+        if (!excluded.isEmpty()) {
+            newAux.put(EXCLUDED_FACT_IDS_AUX_KEY, String.join(",", excluded));
         }
+
         return new ChatCompletionRequest(
                 request.modelIdentifier(),
-                List.copyOf(filtered),
+                List.copyOf(messages),
                 request.streaming(),
                 request.samplingParameters(),
                 request.maxOutputTokens(),
@@ -192,7 +266,84 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                 request.thinkingBudget(),
                 request.routingHints(),
                 request.metadata(),
-                Map.copyOf(aux));
+                Map.copyOf(newAux));
+    }
+
+    private ChatCompletionRequest stripMemoryMessage(
+            ChatCompletionRequest request, int memoryIdx,
+            Set<String> excluded) {
+        List<MessageEntry> messages = new ArrayList<>(request.messages());
+        messages.remove(memoryIdx);
+
+        Map<String, String> newAux = request.auxiliaryFields() != null
+                ? new HashMap<>(request.auxiliaryFields()) : new HashMap<>();
+        newAux.remove(FACT_IDS_AUX_KEY);
+        newAux.remove(MEMORY_COUNT_AUX_KEY);
+        if (!excluded.isEmpty()) {
+            newAux.put(EXCLUDED_FACT_IDS_AUX_KEY, String.join(",", excluded));
+        } else {
+            newAux.remove(EXCLUDED_FACT_IDS_AUX_KEY);
+        }
+
+        return new ChatCompletionRequest(
+                request.modelIdentifier(),
+                List.copyOf(messages),
+                request.streaming(),
+                request.samplingParameters(),
+                request.maxOutputTokens(),
+                request.tools(),
+                request.responseFormat(),
+                request.thinkingBudget(),
+                request.routingHints(),
+                request.metadata(),
+                Map.copyOf(newAux));
+    }
+
+    /**
+     * Clears memory-related aux fields. Preserves excluded IDs
+     * for monotonic exclusion across tool continuations.
+     */
+    private Map<String, String> clearMemoryAux(Map<String, String> aux) {
+        Map<String, String> cleaned = new HashMap<>(aux);
+        cleaned.remove(FACT_IDS_AUX_KEY);
+        cleaned.remove(MEMORY_COUNT_AUX_KEY);
+        return cleaned;
+    }
+
+    private Map<String, String> cleanMemoryAux(Map<String, String> aux) {
+        Map<String, String> cleaned = new HashMap<>(aux);
+        cleaned.remove(MEMORY_COUNT_AUX_KEY);
+        return cleaned;
+    }
+
+    private ChatCompletionRequest replaceAux(ChatCompletionRequest request,
+                                              Map<String, String> newAux) {
+        return new ChatCompletionRequest(
+                request.modelIdentifier(),
+                request.messages(),
+                request.streaming(),
+                request.samplingParameters(),
+                request.maxOutputTokens(),
+                request.tools(),
+                request.responseFormat(),
+                request.thinkingBudget(),
+                request.routingHints(),
+                request.metadata(),
+                Map.copyOf(newAux));
+    }
+
+    static Set<String> parseExcludedIds(String raw) {
+        Set<String> result = new HashSet<>();
+        if (raw == null || raw.isBlank()) {
+            return result;
+        }
+        for (String id : raw.split(",")) {
+            String trimmed = id.strip();
+            if (!trimmed.isEmpty()) {
+                result.add(trimmed);
+            }
+        }
+        return result;
     }
 
     static Map<String, Integer> parseFactIds(String raw) {
