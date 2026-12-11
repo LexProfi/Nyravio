@@ -1,0 +1,270 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.memory;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.within;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import java.util.List;
+import java.util.Optional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class MemoryVectorServiceTest {
+
+    private static final String TENANT = "t1";
+    private static final String MODEL_ID = "text-embedding-3-small";
+
+    private MemoryFactVectorRepository vectorRepository;
+    private EmbeddingAdapterResolver embeddingResolver;
+    private EmbeddingAdapter adapter;
+    private MemoryVectorService service;
+
+    @BeforeEach
+    void setUp() {
+        vectorRepository = mock(MemoryFactVectorRepository.class);
+        embeddingResolver = mock(EmbeddingAdapterResolver.class);
+        adapter = mock(EmbeddingAdapter.class);
+        when(adapter.modelId()).thenReturn(MODEL_ID);
+        when(adapter.dimensions()).thenReturn(3);
+        service = new MemoryVectorService(vectorRepository, embeddingResolver);
+    }
+
+    @Test
+    void isAvailableReturnsTrueWhenAdapterResolved() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        assertThat(service.isAvailable(TENANT)).isTrue();
+    }
+
+    @Test
+    void isAvailableReturnsFalseWhenNoAdapter() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.empty());
+        assertThat(service.isAvailable(TENANT)).isFalse();
+    }
+
+    @Test
+    void indexFactSavesVectorWhenAdapterAvailable() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("fact content")).thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+        when(vectorRepository.findById("fact-1")).thenReturn(Optional.empty());
+
+        UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+        // Set ID via reflection or use a fact with known ID
+        try {
+            var idField = UserFact.class.getDeclaredField("id");
+            idField.setAccessible(true);
+            idField.set(fact, "fact-1");
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+
+        service.indexFact(fact);
+
+        verify(vectorRepository).save(any(MemoryFactVector.class));
+    }
+
+    @Test
+    void indexFactNoOpWhenNoAdapter() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.empty());
+
+        UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+
+        service.indexFact(fact);
+
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void indexFactHandlesNullVectorGracefully() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode(anyString())).thenReturn(null);
+
+        UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+
+        service.indexFact(fact);
+
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void indexFactHandlesExceptionGracefully() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode(anyString())).thenThrow(new RuntimeException("API error"));
+
+        UserFact fact = new UserFact(TENANT, "u1", "fact content", "general", null, null, null);
+
+        // Should not throw
+        service.indexFact(fact);
+    }
+
+    @Test
+    void findSimilarReturnsScoredResultsSortedBySimilarity() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query text")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Fact A: closely aligned with query
+        MemoryFactVector vecA = new MemoryFactVector(
+                "a", TENANT, MemoryVectorService.vectorToBytes(new float[]{0.9f, 0.1f, 0.0f}),
+                MODEL_ID, 3);
+        // Fact B: less aligned
+        MemoryFactVector vecB = new MemoryFactVector(
+                "b", TENANT, MemoryVectorService.vectorToBytes(new float[]{0.1f, 0.9f, 0.0f}),
+                MODEL_ID, 3);
+
+        when(vectorRepository.findAllByFactIdIn(List.of("a", "b")))
+                .thenReturn(List.of(vecA, vecB));
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a", "b"), "query text", 10);
+
+        assertThat(results).hasSize(2);
+        assertThat(results.getFirst().factId()).isEqualTo("a");
+        assertThat(results.getFirst().similarity()).isGreaterThan(results.get(1).similarity());
+    }
+
+    @Test
+    void findSimilarReturnsEmptyWhenNoAdapter() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.empty());
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), "query", 10);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void findSimilarReturnsEmptyWhenEncodeFails() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode(anyString())).thenThrow(new RuntimeException("encode failed"));
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), "query", 10);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void findSimilarSkipsIncompatibleModelVectors() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Vector from a different model
+        MemoryFactVector vec = new MemoryFactVector(
+                "a", TENANT, MemoryVectorService.vectorToBytes(new float[]{1.0f, 0.0f, 0.0f}),
+                "different-model", 3);
+
+        when(vectorRepository.findAllByFactIdIn(List.of("a"))).thenReturn(List.of(vec));
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), "query", 10);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void findSimilarSkipsIncompatibleDimensionVectors() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Vector with different dimensions
+        MemoryFactVector vec = new MemoryFactVector(
+                "a", TENANT, MemoryVectorService.vectorToBytes(new float[]{1.0f, 0.0f}),
+                MODEL_ID, 2);
+
+        when(vectorRepository.findAllByFactIdIn(List.of("a"))).thenReturn(List.of(vec));
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), "query", 10);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void findSimilarRespectsMaxResults() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        List<MemoryFactVector> vectors = List.of(
+                new MemoryFactVector("a", TENANT,
+                        MemoryVectorService.vectorToBytes(new float[]{1.0f, 0.0f, 0.0f}), MODEL_ID, 3),
+                new MemoryFactVector("b", TENANT,
+                        MemoryVectorService.vectorToBytes(new float[]{0.9f, 0.1f, 0.0f}), MODEL_ID, 3),
+                new MemoryFactVector("c", TENANT,
+                        MemoryVectorService.vectorToBytes(new float[]{0.5f, 0.5f, 0.0f}), MODEL_ID, 3)
+        );
+        when(vectorRepository.findAllByFactIdIn(List.of("a", "b", "c")))
+                .thenReturn(vectors);
+
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a", "b", "c"), "query", 2);
+
+        assertThat(results).hasSize(2);
+    }
+
+    @Test
+    void vectorRoundTripPreservesData() {
+        float[] original = {0.1f, -0.5f, 0.999f, 0.0f};
+        byte[] bytes = MemoryVectorService.vectorToBytes(original);
+        float[] restored = MemoryVectorService.bytesToVector(bytes, original.length);
+
+        assertThat(restored).isNotNull();
+        for (int i = 0; i < original.length; i++) {
+            assertThat(restored[i]).isCloseTo(original[i], within(1e-6f));
+        }
+    }
+
+    @Test
+    void bytesToVectorReturnsNullForMismatchedSize() {
+        byte[] bytes = new byte[8]; // 2 floats
+        float[] result = MemoryVectorService.bytesToVector(bytes, 3);
+        assertThat(result).isNull();
+    }
+
+    @Test
+    void cosineSimilarityOfIdenticalVectorsIsOne() {
+        float[] v = {1.0f, 2.0f, 3.0f};
+        assertThat(MemoryVectorService.cosineSimilarity(v, v))
+                .isCloseTo(1.0, within(1e-6));
+    }
+
+    @Test
+    void cosineSimilarityOfOrthogonalVectorsIsZero() {
+        float[] a = {1.0f, 0.0f};
+        float[] b = {0.0f, 1.0f};
+        assertThat(MemoryVectorService.cosineSimilarity(a, b))
+                .isCloseTo(0.0, within(1e-6));
+    }
+
+    @Test
+    void cosineSimilarityReturnsZeroForMismatchedDimensions() {
+        float[] a = {1.0f, 0.0f};
+        float[] b = {1.0f, 0.0f, 0.0f};
+        assertThat(MemoryVectorService.cosineSimilarity(a, b)).isEqualTo(0.0);
+    }
+
+    @Test
+    void removeFactDeletesVectorEntry() {
+        service.removeFact("fact-1");
+        verify(vectorRepository).deleteByFactId("fact-1");
+    }
+}

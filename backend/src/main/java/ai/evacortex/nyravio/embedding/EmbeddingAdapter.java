@@ -51,4 +51,9 @@ public interface EmbeddingAdapter {
      * @return the dimensionality of the vectors produced by this adapter
      */
     int dimensions();
+
+    /**
+     * @return the model identifier used by this adapter for encoding
+     */
+    String modelId();
 }

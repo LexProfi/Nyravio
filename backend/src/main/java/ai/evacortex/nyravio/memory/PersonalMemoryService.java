@@ -70,6 +70,7 @@ public class PersonalMemoryService {
     private final MemoryOperationPolicy operationPolicy;
     private final MemoryGroundingService groundingService;
     private final MemoryOperationLedger operationLedger;
+    private final MemoryVectorService vectorService;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
@@ -79,7 +80,8 @@ public class PersonalMemoryService {
                                  ProjectAccessPolicy projectAccessPolicy,
                                  MemoryOperationPolicy operationPolicy,
                                  MemoryGroundingService groundingService,
-                                 MemoryOperationLedger operationLedger) {
+                                 MemoryOperationLedger operationLedger,
+                                 MemoryVectorService vectorService) {
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
@@ -89,6 +91,7 @@ public class PersonalMemoryService {
         this.operationPolicy = operationPolicy;
         this.groundingService = groundingService;
         this.operationLedger = operationLedger;
+        this.vectorService = vectorService;
     }
 
     // ---- Structured store operations ----
@@ -213,6 +216,9 @@ public class PersonalMemoryService {
                 command.tenantId(), command.userId(),
                 MemoryOperationLedger.OutcomeType.STORED,
                 fact.getId(), null);
+
+        // Index embedding vector outside the advisory lock scope
+        vectorService.indexFact(fact);
 
         auditService.record(
                 AuditEntry.builder(command.tenantId(),
@@ -370,7 +376,7 @@ public class PersonalMemoryService {
 
         // No-op edit: unchanged content does not increment version
         if (oldContent.equals(content) && fact.getCategory().equals(norm.category())) {
-            return new MemoryOperationResult.NoChange();
+            return new MemoryOperationResult.NoChange(fact);
         }
 
         fact.setContent(content);
@@ -382,6 +388,11 @@ public class PersonalMemoryService {
         fact.setSource("user_corrected");
         fact.incrementVersion();
         repository.save(fact);
+
+        // Re-index vector when content changes
+        if (!oldContent.equals(content)) {
+            vectorService.indexFact(fact);
+        }
 
         if (!oldContent.equals(content)) {
             correctionRepository.save(new FactCorrection(
@@ -424,6 +435,15 @@ public class PersonalMemoryService {
 
     // ---- Retrieval ----
 
+    /**
+     * Hybrid retrieval: combines semantic similarity (when available) with
+     * lexical keyword scoring. When the vector service is unavailable or the
+     * embedding call fails, falls back to pure lexical retrieval.
+     *
+     * <p>Semantic scores and lexical scores are combined via rank fusion:
+     * each fact receives a combined score of {@code semanticRank + lexicalRank},
+     * with lower combined rank being better (reciprocal rank fusion).
+     */
     @Transactional(readOnly = true)
     public List<UserFact> retrieveForContext(String tenantId, String userId,
                                              String projectId, String query, int topK) {
@@ -438,40 +458,106 @@ public class PersonalMemoryService {
             return activeFacts.subList(0, Math.min(topK, activeFacts.size()));
         }
 
-        String[] keywords = query.toLowerCase(Locale.ROOT).split("\\s+");
+        // Lexical scoring
+        Map<String, Double> lexicalScores = scoreLexical(activeFacts, query);
 
-        record ScoredFact(UserFact fact, int score) {}
-        List<ScoredFact> scored = new ArrayList<>(activeFacts.size());
+        // Semantic scoring (graceful degradation if unavailable)
+        Map<String, Double> semanticScores = scoreSemantic(
+                tenantId, activeFacts, query, topK * 2);
 
-        for (UserFact fact : activeFacts) {
-            String lower = fact.getContent().toLowerCase(Locale.ROOT);
-            int score = 0;
-            for (String keyword : keywords) {
-                if (!keyword.isEmpty() && lower.contains(keyword)) {
-                    score++;
-                }
-            }
-            scored.add(new ScoredFact(fact, score));
-        }
+        // Hybrid fusion: reciprocal rank fusion (k=60)
+        List<UserFact> ranked = rankFusion(activeFacts, lexicalScores,
+                semanticScores, topK);
 
-        scored.removeIf(sf -> sf.score() == 0);
-
-        if (scored.isEmpty()) {
+        if (ranked.isEmpty()) {
             return List.of();
         }
 
-        scored.sort((a, b) -> {
-            if (a.score() != b.score()) {
-                return Integer.compare(b.score(), a.score());
-            }
-            return b.fact().getCreatedAt().compareTo(a.fact().getCreatedAt());
-        });
+        return ranked;
+    }
 
-        int limit = Math.min(topK, scored.size());
-        List<UserFact> result = new ArrayList<>(limit);
-        for (int i = 0; i < limit; i++) {
-            result.add(scored.get(i).fact());
+    private Map<String, Double> scoreLexical(List<UserFact> facts, String query) {
+        String[] keywords = query.toLowerCase(Locale.ROOT).split("\\s+");
+        Map<String, Double> scores = new LinkedHashMap<>();
+
+        for (UserFact fact : facts) {
+            String lower = fact.getContent().toLowerCase(Locale.ROOT);
+            int matchCount = 0;
+            for (String keyword : keywords) {
+                if (!keyword.isEmpty() && lower.contains(keyword)) {
+                    matchCount++;
+                }
+            }
+            if (matchCount > 0) {
+                scores.put(fact.getId(), (double) matchCount / keywords.length);
+            }
         }
+        return scores;
+    }
+
+    private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
+                                               String query, int maxResults) {
+        if (!vectorService.isAvailable(tenantId)) {
+            return Map.of();
+        }
+        List<String> factIds = facts.stream().map(UserFact::getId).toList();
+        List<MemoryVectorService.ScoredFactId> results =
+                vectorService.findSimilar(tenantId, factIds, query, maxResults);
+        Map<String, Double> scores = new LinkedHashMap<>();
+        for (MemoryVectorService.ScoredFactId scored : results) {
+            scores.put(scored.factId(), scored.similarity());
+        }
+        return scores;
+    }
+
+    /**
+     * Reciprocal Rank Fusion (RRF) with k=60. Facts that appear in both
+     * semantic and lexical rankings receive boosted combined scores.
+     * Facts with zero lexical AND zero semantic score are excluded.
+     */
+    private List<UserFact> rankFusion(List<UserFact> candidates,
+                                       Map<String, Double> lexicalScores,
+                                       Map<String, Double> semanticScores,
+                                       int topK) {
+        final int K = 60;
+
+        // Build ranked lists (sorted by score descending)
+        List<String> lexicalRank = lexicalScores.entrySet().stream()
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .map(Map.Entry::getKey)
+                .toList();
+        List<String> semanticRank = semanticScores.entrySet().stream()
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .map(Map.Entry::getKey)
+                .toList();
+
+        Map<String, Double> rrfScores = new LinkedHashMap<>();
+        for (int i = 0; i < lexicalRank.size(); i++) {
+            String id = lexicalRank.get(i);
+            rrfScores.merge(id, 1.0 / (K + i + 1), Double::sum);
+        }
+        for (int i = 0; i < semanticRank.size(); i++) {
+            String id = semanticRank.get(i);
+            rrfScores.merge(id, 1.0 / (K + i + 1), Double::sum);
+        }
+
+        if (rrfScores.isEmpty()) {
+            return List.of();
+        }
+
+        // Build ID → fact lookup
+        Map<String, UserFact> byId = new LinkedHashMap<>();
+        for (UserFact f : candidates) {
+            byId.put(f.getId(), f);
+        }
+
+        List<UserFact> result = rrfScores.entrySet().stream()
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .limit(topK)
+                .map(e -> byId.get(e.getKey()))
+                .filter(f -> f != null)
+                .toList();
+
         return result;
     }
 
@@ -824,6 +910,8 @@ public class PersonalMemoryService {
                         MemoryOperationLedger.OutcomeType.SUPERSEDED,
                         successor.getId(), target.getId());
 
+                vectorService.indexFact(successor);
+
                 auditService.record(
                         AuditEntry.builder(command.tenantId(),
                                         AuditAction.FACT_CORRECTED,
@@ -873,6 +961,8 @@ public class PersonalMemoryService {
                 MemoryOperationLedger.OutcomeType.STORED,
                 fact.getId(), null);
 
+        vectorService.indexFact(fact);
+
         auditService.record(
                 AuditEntry.builder(command.tenantId(),
                                 AuditAction.FACT_STORED, AuditResourceType.USER_FACT)
@@ -890,6 +980,8 @@ public class PersonalMemoryService {
         fact.setForgottenBy(actor);
         fact.incrementVersion();
         repository.save(fact);
+
+        vectorService.removeFact(fact.getId());
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.FACT_FORGOTTEN,

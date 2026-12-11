@@ -140,8 +140,12 @@ public class MemoryController {
         return switch (result) {
             case MemoryOperationResult.Edited edited ->
                     ResponseEntity.ok(MemoryFactResponse.from(edited.fact()));
-            case MemoryOperationResult.NoChange nc ->
-                    ResponseEntity.ok(Map.of("status", "no_change"));
+            case MemoryOperationResult.NoChange nc -> {
+                if (nc.existingFact() != null) {
+                    yield ResponseEntity.ok(MemoryFactResponse.from(nc.existingFact()));
+                }
+                yield ResponseEntity.ok(Map.of("status", "no_change"));
+            }
             case MemoryOperationResult.NotFound nf ->
                     ResponseEntity.notFound().build();
             case MemoryOperationResult.VersionConflict vc ->

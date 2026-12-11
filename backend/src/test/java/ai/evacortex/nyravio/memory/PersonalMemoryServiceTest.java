@@ -54,6 +54,7 @@ class PersonalMemoryServiceTest {
     private MemoryOperationPolicy operationPolicy;
     private MemoryGroundingService groundingService;
     private MemoryOperationLedger operationLedger;
+    private MemoryVectorService vectorService;
     private PersonalMemoryService service;
 
     private static final MemoryModuleConfig DEFAULT_CONFIG = new MemoryModuleConfig(
@@ -71,6 +72,7 @@ class PersonalMemoryServiceTest {
         operationPolicy = mock(MemoryOperationPolicy.class);
         groundingService = mock(MemoryGroundingService.class);
         operationLedger = mock(MemoryOperationLedger.class);
+        vectorService = mock(MemoryVectorService.class);
         when(configResolver.resolve()).thenReturn(DEFAULT_CONFIG);
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
         when(operationPolicy.checkManualCreate(any()))
@@ -83,7 +85,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         service = new PersonalMemoryService(repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
-                operationPolicy, groundingService, operationLedger);
+                operationPolicy, groundingService, operationLedger, vectorService);
     }
 
     @Test

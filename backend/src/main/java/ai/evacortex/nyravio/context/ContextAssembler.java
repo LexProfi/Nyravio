@@ -123,6 +123,11 @@ public class ContextAssembler {
                     && block.included() && block.itemCount() > 0) {
                 aux.put("nyravio.memory_facts_count",
                         String.valueOf(block.itemCount()));
+                if (block.metadata() != null
+                        && block.metadata().containsKey("fact_ids")) {
+                    aux.put(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY,
+                            block.metadata().get("fact_ids"));
+                }
                 break;
             }
         }

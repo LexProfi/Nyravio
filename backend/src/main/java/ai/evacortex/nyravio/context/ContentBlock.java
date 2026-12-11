@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.context;
 
 import ai.evacortex.nyravio.llm.MessageEntry;
 import java.util.List;
+import java.util.Map;
 
 public record ContentBlock(
         ContentClass contentClass,
@@ -24,5 +25,14 @@ public record ContentBlock(
         int itemCount,
         double confidence,
         String degradationReason,
-        boolean included
-) {}
+        boolean included,
+        Map<String, String> metadata
+) {
+
+    public ContentBlock(ContentClass contentClass, List<MessageEntry> messages,
+                        int tokenCount, int itemCount, double confidence,
+                        String degradationReason, boolean included) {
+        this(contentClass, messages, tokenCount, itemCount, confidence,
+                degradationReason, included, Map.of());
+    }
+}

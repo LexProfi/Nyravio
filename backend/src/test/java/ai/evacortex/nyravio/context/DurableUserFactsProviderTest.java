@@ -25,6 +25,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
@@ -43,16 +44,18 @@ class DurableUserFactsProviderTest {
 
     private PersonalMemoryService memoryService;
     private MemoryOperationPolicy operationPolicy;
+    private MemoryConflictResolver conflictResolver;
     private DurableUserFactsProvider provider;
 
     @BeforeEach
     void setUp() {
         memoryService = mock(PersonalMemoryService.class);
         operationPolicy = mock(MemoryOperationPolicy.class);
+        conflictResolver = new MemoryConflictResolver();
         when(operationPolicy.checkAutoRecall(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(operationPolicy.resolveConfig()).thenReturn(defaultConfig());
-        provider = new DurableUserFactsProvider(memoryService, operationPolicy);
+        provider = new DurableUserFactsProvider(memoryService, operationPolicy, conflictResolver);
     }
 
     @Test
@@ -168,7 +171,7 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
-    void provideReducesFactsWhenOverBudget() {
+    void provideSkipsFactsThatExceedBudget() {
         String longContent = "x".repeat(400);
         UserFact a = new UserFact(TENANT, USER, longContent, "general", null, null, null);
         UserFact b = new UserFact(TENANT, USER, longContent, "general", null, null, null);
@@ -179,27 +182,31 @@ class DurableUserFactsProviderTest {
                 eq(DEFAULT_TOP_K)))
                 .thenReturn(List.of(a, b, c));
 
+        // Budget too small for any facts (whole-fact selection never truncates)
         ContentBlock block = provider.provide(globalContext(), 50);
 
-        assertThat(block.included()).isTrue();
-        assertThat(block.itemCount()).isLessThan(3);
+        assertThat(block.included()).isFalse();
+        assertThat(block.degradationReason())
+                .isEqualTo("user facts do not fit context budget");
     }
 
     @Test
-    void provideSingleFactAlwaysIncludedEvenIfOverBudget() {
+    void provideSelectsWholeFactsThatFitBudget() {
+        UserFact a = new UserFact(TENANT, USER, "short A", "general", null, null, null);
+        UserFact b = new UserFact(TENANT, USER, "short B", "general", null, null, null);
         String longContent = "x".repeat(400);
-        UserFact fact = new UserFact(
-                TENANT, USER, longContent, "general", null, null, null);
+        UserFact c = new UserFact(TENANT, USER, longContent, "general", null, null, null);
 
         when(memoryService.retrieveForContext(
                 eq(TENANT), eq(USER), isNull(), isNull(),
                 eq(DEFAULT_TOP_K)))
-                .thenReturn(List.of(fact));
+                .thenReturn(List.of(a, b, c));
 
-        ContentBlock block = provider.provide(globalContext(), 1);
+        // Large enough for the two short facts but not the long one
+        ContentBlock block = provider.provide(globalContext(), 500);
 
         assertThat(block.included()).isTrue();
-        assertThat(block.itemCount()).isEqualTo(1);
+        assertThat(block.itemCount()).isGreaterThanOrEqualTo(2);
     }
 
     @Test
