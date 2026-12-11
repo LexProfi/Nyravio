@@ -454,14 +454,23 @@ public class PersonalMemoryService {
             return List.of();
         }
 
-        List<UserFact> activeFacts = filterAccessible(
-                loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
+        List<UserFact> activeFacts = new ArrayList<>(filterAccessible(
+                loadVisibleFacts(tenantId, userId, projectId), tenantId, userId));
 
         if (activeFacts.isEmpty()) {
             return List.of();
         }
 
-        // Exact content dedup: keep first occurrence by relevance order
+        // Project precedence in exact dedup: project-scoped facts matching the
+        // requested project take precedence over global duplicates.
+        if (projectId != null) {
+            activeFacts.sort((a, b) -> {
+                boolean aProject = projectId.equals(a.getProjectId());
+                boolean bProject = projectId.equals(b.getProjectId());
+                if (aProject != bProject) return aProject ? -1 : 1;
+                return 0;
+            });
+        }
         Set<String> seenContent = new HashSet<>();
         List<UserFact> deduped = new ArrayList<>();
         for (UserFact fact : activeFacts) {
@@ -526,12 +535,32 @@ public class PersonalMemoryService {
             return Map.of();
         }
         List<String> factIds = facts.stream().map(UserFact::getId).toList();
+        Map<String, Integer> versionMap = facts.stream()
+                .collect(Collectors.toMap(UserFact::getId, UserFact::getVersion));
         List<MemoryVectorService.ScoredFactId> results =
-                vectorService.findSimilar(tenantId, factIds, query, maxResults);
+                vectorService.findSimilar(tenantId, factIds, versionMap, query, maxResults);
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
             if (scored.similarity() >= minRelevance) {
                 scores.put(scored.factId(), scored.similarity());
+            }
+        }
+        // Limited recovery: schedule re-indexing for facts without valid vectors.
+        // This handles stale vectors after migration or model change without
+        // requiring a separate background job framework.
+        if (results.size() < facts.size()) {
+            Set<String> scoredIds = scores.keySet();
+            List<UserFact> unindexed = facts.stream()
+                    .filter(f -> !scoredIds.contains(f.getId()))
+                    .toList();
+            if (!unindexed.isEmpty()) {
+                try {
+                    for (UserFact f : unindexed) {
+                        vectorService.indexFact(f);
+                    }
+                } catch (Exception e) {
+                    // Recovery is best-effort; lexical scoring still works
+                }
             }
         }
         return scores;

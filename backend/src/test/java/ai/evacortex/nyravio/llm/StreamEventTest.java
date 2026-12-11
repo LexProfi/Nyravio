@@ -101,6 +101,7 @@ class StreamEventTest {
                 case StreamEvent.MemoryEvent e -> "memory";
                 case StreamEvent.AgentParentResolved e -> "agent_parent_resolved";
                 case StreamEvent.ValidatedToolsEvent e -> "validated_tools";
+                case StreamEvent.ValidatedAuxEvent e -> "validated_aux";
             };
             assertThat(type).isNotBlank();
         }

@@ -70,6 +70,7 @@ public class MemoryVectorService {
      * <p>Must be called AFTER the fact's transaction has committed.
      * Re-reads the fact to verify version and active state before saving
      * the vector, preventing stale embeddings from reaching retrieval.
+     * A stale indexing request (older version) never overwrites a current vector.
      */
     public void indexFact(UserFact fact) {
         // Version/state recheck after caller's transaction committed
@@ -95,13 +96,21 @@ public class MemoryVectorService {
             byte[] bytes = vectorToBytes(vector);
             MemoryFactVector entity = vectorRepository.findById(fact.getId()).orElse(null);
             if (entity != null) {
+                // Stale indexing must not overwrite a newer vector
+                if (entity.getFactVersion() > fact.getVersion()) {
+                    log.debug("Skipping stale vector index for fact {} (existing v{} > v{})",
+                            fact.getId(), entity.getFactVersion(), fact.getVersion());
+                    return;
+                }
                 entity.setEmbedding(bytes);
                 entity.setModelId(adapter.modelId());
                 entity.setDimensions(vector.length);
+                entity.setFactVersion(fact.getVersion());
             } else {
                 entity = new MemoryFactVector(
                         fact.getId(), fact.getTenantId(), bytes,
-                        adapter.modelId(), vector.length);
+                        adapter.modelId(), vector.length,
+                        fact.getVersion());
             }
             vectorRepository.save(entity);
         } catch (Exception e) {
@@ -151,9 +160,15 @@ public class MemoryVectorService {
                 }
                 UserFact fact = validFacts.get(i);
                 byte[] bytes = vectorToBytes(vector);
+                // Check for stale overwrite in batch path
+                MemoryFactVector existing = vectorRepository.findById(fact.getId()).orElse(null);
+                if (existing != null && existing.getFactVersion() > fact.getVersion()) {
+                    continue;
+                }
                 MemoryFactVector entity = new MemoryFactVector(
                         fact.getId(), fact.getTenantId(), bytes,
-                        adapter.modelId(), vector.length);
+                        adapter.modelId(), vector.length,
+                        fact.getVersion());
                 vectorRepository.save(entity);
             }
         } catch (Exception e) {
@@ -164,14 +179,27 @@ public class MemoryVectorService {
 
     /**
      * Finds facts similar to the query text, ranked by cosine similarity.
+     * Delegates to the version-aware overload with no version filtering.
+     */
+    public List<ScoredFactId> findSimilar(String tenantId, List<String> factIds,
+                                          String queryText, int maxResults) {
+        return findSimilar(tenantId, factIds, null, queryText, maxResults);
+    }
+
+    /**
+     * Finds facts similar to the query text, ranked by cosine similarity.
+     * Excludes vectors whose stored version does not match the expected version.
      *
-     * @param tenantId   tenant scope
-     * @param factIds    candidate fact IDs to search within
-     * @param queryText  the query to encode and compare
-     * @param maxResults maximum results to return
+     * @param tenantId         tenant scope
+     * @param factIds          candidate fact IDs to search within
+     * @param expectedVersions expected fact versions; vectors with mismatched version are excluded.
+     *                         Pass null to skip version filtering.
+     * @param queryText        the query to encode and compare
+     * @param maxResults       maximum results to return
      * @return scored results sorted by descending similarity, empty if adapter unavailable
      */
     public List<ScoredFactId> findSimilar(String tenantId, List<String> factIds,
+                                          Map<String, Integer> expectedVersions,
                                           String queryText, int maxResults) {
         Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(tenantId);
         if (adapterOpt.isEmpty()) {
@@ -202,6 +230,13 @@ public class MemoryVectorService {
             if (!queryModelId.equals(v.getModelId())
                     || v.getDimensions() != queryVector.length) {
                 continue;
+            }
+            // Skip vectors with incompatible fact version
+            if (expectedVersions != null) {
+                Integer expected = expectedVersions.get(v.getFactId());
+                if (expected != null && v.getFactVersion() != expected) {
+                    continue;
+                }
             }
             float[] factVector = bytesToVector(v.getEmbedding(), v.getDimensions());
             if (factVector == null) {

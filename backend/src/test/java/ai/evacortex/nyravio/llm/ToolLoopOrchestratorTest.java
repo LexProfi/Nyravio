@@ -1113,6 +1113,72 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void validatedAuxPropagatedToFollowUpRequest() {
+        // Verify that post-validation aux fields (e.g., excluded facts)
+        // propagate to the follow-up request via ValidatedAuxEvent
+        AtomicReference<ChatCompletionRequest> captured =
+                new AtomicReference<>();
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        // Dispatch emits a ValidatedAuxEvent with updated memory state
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t == 0) {
+                        return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                                new StreamEvent.ValidatedAuxEvent(
+                                        java.util.Map.of(
+                                                "nyravio.memory_excluded_fact_ids", "f2",
+                                                "nyravio.memory_fact_ids", "f1:1",
+                                                "nyravio.memory_facts_count", "1")),
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    captured.set(req);
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        // Original request has pre-validation aux (both f1 and f2)
+        ChatCompletionRequest original = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                true, null, null, null, null, null, null, null,
+                java.util.Map.of(
+                        "nyravio.memory_fact_ids", "f1:1,f2:1",
+                        "nyravio.memory_facts_count", "2"));
+
+        orchestrator.execute(
+                original, null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        ChatCompletionRequest followUp = captured.get();
+        assertThat(followUp).isNotNull();
+        // Follow-up should use validated aux (f2 excluded), not original
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_excluded_fact_ids"))
+                .isEqualTo("f2");
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_fact_ids"))
+                .isEqualTo("f1:1");
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_facts_count"))
+                .isEqualTo("1");
+    }
+
+    @Test
     void contentAndToolCallsInSameStream() {
         AtomicInteger turn = new AtomicInteger(0);
 

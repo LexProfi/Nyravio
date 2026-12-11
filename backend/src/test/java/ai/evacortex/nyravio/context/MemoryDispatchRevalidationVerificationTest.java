@@ -26,6 +26,7 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PromptPipeline;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.UserFact;
@@ -175,6 +176,43 @@ class MemoryDispatchRevalidationVerificationTest {
                 MemoryFactRevalidationStage.FACT_IDS_AUX_KEY);
         assertThat(result.auxiliaryFields()).doesNotContainKey(
                 MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY);
+    }
+
+    @Test
+    void revalidationUsesRequestMetadataForProjectAuth() {
+        // The requesting user "u2" owns the fact but has had project access revoked
+        UserFact f1 = activeFact("f1", 1);
+        setField(f1, "content", "Project fact");
+        setField(f1, "projectId", "proj-1");
+        setField(f1, "userId", "u2");
+        when(factRepository.findAllById(any())).thenReturn(List.of(f1));
+        // Deny project access for the requesting user
+        when(projectAccessPolicy.canAccess(TENANT, "u2", "proj-1")).thenReturn(false);
+
+        Map<String, String> aux = new HashMap<>();
+        aux.put(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY, "f1:1");
+        aux.put("chat_id", "chat-1");
+
+        String memContent = DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX + "\n"
+                + DurableUserFactsProvider.FACTS_BEGIN + "\nFacts:\n- Project fact\n"
+                + DurableUserFactsProvider.FACTS_END;
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "system", null, null),
+                        new MessageEntry(LlmRole.USER, memContent, null, null),
+                        new MessageEntry(LlmRole.USER, "continue", null, null)),
+                true, null, null, null, null, null, null,
+                new RequestMetadata("u2", null, "corr"),
+                Map.copyOf(aux));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // Fact should be excluded because requesting user u2 has no project access
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
     }
 
     // ── Helpers ─────────────────────────────────────────────────────────

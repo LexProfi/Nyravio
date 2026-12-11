@@ -78,4 +78,9 @@ public sealed interface StreamEvent {
 
     record ValidatedToolsEvent(java.util.Set<String> toolNames)
             implements StreamEvent {}
+
+    /** Carries the validated auxiliary fields from pipeline revalidation
+     *  back to the orchestrator so follow-up requests use post-validation state. */
+    record ValidatedAuxEvent(java.util.Map<String, String> auxiliaryFields)
+            implements StreamEvent {}
 }

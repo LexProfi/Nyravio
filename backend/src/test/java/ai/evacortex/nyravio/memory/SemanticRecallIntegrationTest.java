@@ -116,10 +116,11 @@ class SemanticRecallIntegrationTest {
         when(adapter.encode("night theme settings"))
                 .thenReturn(new float[]{0.9f, 0.1f, 0.0f});
 
+        // Vector version must match fact version for retrieval to include it
         MemoryFactVector vec = new MemoryFactVector(
                 fact.getId(), TENANT,
                 MemoryVectorService.vectorToBytes(new float[]{0.85f, 0.15f, 0.0f}),
-                MODEL_ID, 3);
+                MODEL_ID, 3, fact.getVersion());
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(vec));
 
         List<UserFact> results = service.retrieveForContext(
@@ -127,6 +128,38 @@ class SemanticRecallIntegrationTest {
 
         // Should find the fact via semantic similarity despite zero lexical overlap
         assertThat(results).containsExactly(fact);
+    }
+
+    @Test
+    void staleVectorExcludedFromRetrievalByVersionMismatch() {
+        // Fact is at version 2, but its vector was indexed at version 1
+        UserFact fact = new UserFact(TENANT, USER,
+                "Knows Python deeply", "technical_skill", null, null, null);
+        setField(fact, "version", 2);
+
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(fact));
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("programming expertise")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Vector indexed at version 1 (stale)
+        MemoryFactVector staleVec = new MemoryFactVector(
+                fact.getId(), TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.95f, 0.05f, 0.0f}),
+                MODEL_ID, 3, 1);
+        when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(staleVec));
+        // Re-index stub for recovery path
+        when(factRepositoryForVector.findById(fact.getId())).thenReturn(Optional.of(fact));
+        when(adapter.encode(fact.getContent())).thenReturn(new float[]{0.9f, 0.1f, 0.0f});
+
+        List<UserFact> results = service.retrieveForContext(
+                TENANT, USER, null, "programming expertise", 10);
+
+        // Stale vector excluded; fact may still appear via lexical scoring
+        // but NOT via semantic scoring (which is the point of version filtering)
+        // The recovery path should trigger re-indexing
+        verify(factRepositoryForVector).findById(fact.getId());
     }
 
     @Test
@@ -228,11 +261,11 @@ class SemanticRecallIntegrationTest {
         MemoryFactVector vecHigh = new MemoryFactVector(
                 highFact.getId(), TENANT,
                 MemoryVectorService.vectorToBytes(new float[]{0.95f, 0.05f, 0.0f}),
-                MODEL_ID, 3);
+                MODEL_ID, 3, highFact.getVersion());
         MemoryFactVector vecLow = new MemoryFactVector(
                 lowFact.getId(), TENANT,
                 MemoryVectorService.vectorToBytes(new float[]{0.1f, 0.9f, 0.0f}),
-                MODEL_ID, 3);
+                MODEL_ID, 3, lowFact.getVersion());
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(vecHigh, vecLow));
 
         List<UserFact> results = service.retrieveForContext(

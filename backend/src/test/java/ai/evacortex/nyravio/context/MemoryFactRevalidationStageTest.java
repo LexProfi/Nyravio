@@ -25,6 +25,7 @@ import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
@@ -197,6 +198,43 @@ class MemoryFactRevalidationStageTest {
     }
 
     @Test
+    void stripsFactWhenUserIdentityMismatch() {
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "userId", "other-user");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+
+        // Request carries authoritative user identity "u1"
+        ChatCompletionRequest request = requestWithMemoryFactsAndMetadata(
+                "f1:1", new RequestMetadata("u1", null, "corr"));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
+    void projectAccessCheckedAgainstRequestUserNotFactOwner() {
+        UserFact fact = activeFact("f1", 1);
+        setField(fact, "projectId", "proj-1");
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+        // Deny access for the requesting user, not the fact's owner
+        when(projectAccessPolicy.canAccess(TENANT, "requesting-user", "proj-1")).thenReturn(false);
+
+        ChatCompletionRequest request = requestWithMemoryFactsAndMetadata(
+                "f1:1", new RequestMetadata("requesting-user", null, "corr"));
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
     void rebuildsBlockOnPartialInvalidation() {
         UserFact valid = activeFact("f1", 1);
         setField(valid, "content", "Valid fact");
@@ -321,6 +359,11 @@ class MemoryFactRevalidationStageTest {
     }
 
     private ChatCompletionRequest requestWithMemoryFacts(String factIds) {
+        return requestWithMemoryFactsAndMetadata(factIds, null);
+    }
+
+    private ChatCompletionRequest requestWithMemoryFactsAndMetadata(
+            String factIds, RequestMetadata metadata) {
         String memoryContent = DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX + "\n"
                 + DurableUserFactsProvider.FACTS_BEGIN + "\nKnown facts:\n- Fact\n"
                 + DurableUserFactsProvider.FACTS_END;
@@ -333,7 +376,7 @@ class MemoryFactRevalidationStageTest {
                         new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null),
                         new MessageEntry(LlmRole.USER, memoryContent, null, null),
                         new MessageEntry(LlmRole.USER, "hello", null, null)),
-                true, null, null, null, null, null, null, null, Map.copyOf(aux));
+                true, null, null, null, null, null, null, metadata, Map.copyOf(aux));
     }
 
     private UserFact activeFact(String id, int version) {

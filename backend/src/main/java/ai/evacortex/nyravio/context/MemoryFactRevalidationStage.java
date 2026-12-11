@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
@@ -138,6 +139,10 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         // Monotonic exclusion: load previously excluded fact IDs
         Set<String> excluded = parseExcludedIds(aux.get(EXCLUDED_FACT_IDS_AUX_KEY));
 
+        // Authoritative identity from the request, not from the fact owner
+        RequestMetadata meta = request.metadata();
+        String requestUserId = meta != null ? meta.userId() : null;
+
         // Load current fact state from DB
         List<UserFact> currentFacts = factRepository.findAllById(expectedVersions.keySet());
         Map<String, UserFact> factById = new HashMap<>();
@@ -165,10 +170,18 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                 continue;
             }
 
-            // Tenant isolation check
+            // Tenant isolation check against authoritative route identity
             if (!fact.getTenantId().equals(route.tenantId())) {
                 log.warn("Revalidation: fact {} tenant mismatch ({} vs {})",
                         factId, fact.getTenantId(), route.tenantId());
+                newlyExcluded.add(factId);
+                continue;
+            }
+
+            // User identity check: fact must belong to the requesting user
+            if (requestUserId != null && !requestUserId.equals(fact.getUserId())) {
+                log.warn("Revalidation: fact {} user mismatch ({} vs {})",
+                        factId, fact.getUserId(), requestUserId);
                 newlyExcluded.add(factId);
                 continue;
             }
@@ -186,14 +199,17 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                 continue;
             }
 
-            // Project authorization check
-            if (fact.getProjectId() != null
-                    && !projectAccessPolicy.canAccess(
-                            fact.getTenantId(), fact.getUserId(),
-                            fact.getProjectId())) {
-                log.debug("Revalidation: fact {} project access revoked", factId);
-                newlyExcluded.add(factId);
-                continue;
+            // Project authorization check using authoritative request identity
+            if (fact.getProjectId() != null) {
+                String authUserId = requestUserId != null
+                        ? requestUserId : fact.getUserId();
+                if (!projectAccessPolicy.canAccess(
+                        route.tenantId(), authUserId,
+                        fact.getProjectId())) {
+                    log.debug("Revalidation: fact {} project access revoked", factId);
+                    newlyExcluded.add(factId);
+                    continue;
+                }
             }
 
             validFacts.add(fact);

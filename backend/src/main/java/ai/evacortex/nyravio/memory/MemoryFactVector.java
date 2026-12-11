@@ -44,6 +44,9 @@ public class MemoryFactVector {
     @Column(nullable = false)
     private int dimensions;
 
+    @Column(name = "fact_version", nullable = false)
+    private int factVersion;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -51,11 +54,18 @@ public class MemoryFactVector {
 
     public MemoryFactVector(String factId, String tenantId,
                             byte[] embedding, String modelId, int dimensions) {
+        this(factId, tenantId, embedding, modelId, dimensions, 0);
+    }
+
+    public MemoryFactVector(String factId, String tenantId,
+                            byte[] embedding, String modelId,
+                            int dimensions, int factVersion) {
         this.factId = factId;
         this.tenantId = tenantId;
         this.embedding = embedding;
         this.modelId = modelId;
         this.dimensions = dimensions;
+        this.factVersion = factVersion;
         this.createdAt = Instant.now();
     }
 
@@ -64,10 +74,12 @@ public class MemoryFactVector {
     public byte[] getEmbedding() { return embedding; }
     public String getModelId() { return modelId; }
     public int getDimensions() { return dimensions; }
+    public int getFactVersion() { return factVersion; }
     public Instant getCreatedAt() { return createdAt; }
 
     public void setEmbedding(byte[] embedding) { this.embedding = embedding; }
     public void setModelId(String modelId) { this.modelId = modelId; }
     public void setDimensions(int dimensions) { this.dimensions = dimensions; }
+    public void setFactVersion(int factVersion) { this.factVersion = factVersion; }
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
 }

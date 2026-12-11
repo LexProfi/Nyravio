@@ -28,6 +28,7 @@ public final class ToolCallAccumulator {
     private FinishReason finishReason;
     private boolean invalidToolCallSeen;
     private Set<String> validatedToolNames;
+    private java.util.Map<String, String> validatedAux;
     private static final int MAX_TOOL_ARGUMENT_CHARS = 262_144;
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -58,6 +59,9 @@ public final class ToolCallAccumulator {
             }
             case StreamEvent.ValidatedToolsEvent vte -> {
                 validatedToolNames = vte.toolNames();
+            }
+            case StreamEvent.ValidatedAuxEvent vae -> {
+                validatedAux = vae.auxiliaryFields();
             }
             default -> {}
         }
@@ -132,6 +136,10 @@ public final class ToolCallAccumulator {
 
     public Set<String> validatedToolNames() {
         return validatedToolNames;
+    }
+
+    public java.util.Map<String, String> validatedAux() {
+        return validatedAux;
     }
 
     private void accumulate(StreamEvent.ToolCallDelta delta) {

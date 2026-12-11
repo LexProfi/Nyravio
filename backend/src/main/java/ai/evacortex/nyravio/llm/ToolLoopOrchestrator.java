@@ -305,7 +305,9 @@ public class ToolLoopOrchestrator {
                                 ChatCompletionRequest followUp =
                                         buildFollowUpRequest(
                                                 request, calls,
-                                                results);
+                                                results,
+                                                accumulator
+                                                        .validatedAux());
 
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
@@ -534,6 +536,20 @@ public class ToolLoopOrchestrator {
             ChatCompletionRequest original,
             List<AccumulatedToolCall> calls,
             List<ToolCallResult> results) {
+        return buildFollowUpRequest(original, calls, results, null);
+    }
+
+    /**
+     * Builds the follow-up request for the next model turn. When
+     * {@code validatedAux} is non-null, it replaces {@code original.auxiliaryFields()}
+     * so that post-validation state (excluded facts, corrected counts) persists
+     * across tool continuations.
+     */
+    ChatCompletionRequest buildFollowUpRequest(
+            ChatCompletionRequest original,
+            List<AccumulatedToolCall> calls,
+            List<ToolCallResult> results,
+            java.util.Map<String, String> validatedAux) {
 
         List<MessageEntry> messages =
                 new ArrayList<>(original.messages());
@@ -566,6 +582,12 @@ public class ToolLoopOrchestrator {
                             ? success.richContent() : null));
         }
 
+        // Use validated aux fields from pipeline revalidation if available,
+        // preserving monotonic exclusion state and corrected memory counts
+        // across dispatch iterations.
+        java.util.Map<String, String> effectiveAux =
+                validatedAux != null ? validatedAux : original.auxiliaryFields();
+
         return new ChatCompletionRequest(
                 original.modelIdentifier(),
                 List.copyOf(messages),
@@ -577,7 +599,7 @@ public class ToolLoopOrchestrator {
                 original.thinkingBudget(),
                 original.routingHints(),
                 original.metadata(),
-                original.auxiliaryFields());
+                effectiveAux);
     }
 
     public static String serializeToolCallsForHistory(

@@ -65,7 +65,7 @@ class MemoryVectorServiceTest {
     }
 
     @Test
-    void indexFactSavesVectorWhenAdapterAvailable() {
+    void indexFactSavesVectorWithVersionWhenAdapterAvailable() {
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
         when(adapter.encode("fact content")).thenReturn(new float[]{0.1f, 0.2f, 0.3f});
         when(vectorRepository.findById("fact-1")).thenReturn(Optional.empty());
@@ -77,7 +77,9 @@ class MemoryVectorServiceTest {
 
         service.indexFact(fact);
 
-        verify(vectorRepository).save(any(MemoryFactVector.class));
+        var captor = org.mockito.ArgumentCaptor.forClass(MemoryFactVector.class);
+        verify(vectorRepository).save(captor.capture());
+        assertThat(captor.getValue().getFactVersion()).isEqualTo(fact.getVersion());
     }
 
     @Test
@@ -260,6 +262,69 @@ class MemoryVectorServiceTest {
         float[] a = {1.0f, 0.0f};
         float[] b = {1.0f, 0.0f, 0.0f};
         assertThat(MemoryVectorService.cosineSimilarity(a, b)).isEqualTo(0.0);
+    }
+
+    @Test
+    void staleIndexDoesNotOverwriteNewerVector() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode(anyString())).thenReturn(new float[]{0.1f, 0.2f, 0.3f});
+
+        // Existing vector was indexed at version 3
+        MemoryFactVector existing = new MemoryFactVector(
+                "f1", TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.5f, 0.5f, 0.0f}),
+                MODEL_ID, 3, 3);
+        when(vectorRepository.findById("f1")).thenReturn(Optional.of(existing));
+
+        // Stale indexing request at version 2
+        UserFact stale = new UserFact(TENANT, "u1", "old content", "general", null, null, null);
+        setField(stale, "id", "f1");
+        setField(stale, "version", 2);
+        when(factRepository.findById("f1")).thenReturn(Optional.of(stale));
+
+        service.indexFact(stale);
+
+        // Should not save — stale must not overwrite current
+        verify(vectorRepository, never()).save(any());
+    }
+
+    @Test
+    void findSimilarExcludesStaleVersionVectors() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Vector at version 1 (stale), fact is now at version 2
+        MemoryFactVector vec = new MemoryFactVector(
+                "a", TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.9f, 0.1f, 0.0f}),
+                MODEL_ID, 3, 1);
+        when(vectorRepository.findAllByFactIdIn(List.of("a"))).thenReturn(List.of(vec));
+
+        java.util.Map<String, Integer> expectedVersions = java.util.Map.of("a", 2);
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), expectedVersions, "query", 10);
+
+        assertThat(results).isEmpty();
+    }
+
+    @Test
+    void findSimilarIncludesMatchingVersionVectors() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Vector at version 2, matching expected
+        MemoryFactVector vec = new MemoryFactVector(
+                "a", TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.9f, 0.1f, 0.0f}),
+                MODEL_ID, 3, 2);
+        when(vectorRepository.findAllByFactIdIn(List.of("a"))).thenReturn(List.of(vec));
+
+        java.util.Map<String, Integer> expectedVersions = java.util.Map.of("a", 2);
+        List<MemoryVectorService.ScoredFactId> results =
+                service.findSimilar(TENANT, List.of("a"), expectedVersions, "query", 10);
+
+        assertThat(results).hasSize(1);
+        assertThat(results.getFirst().factId()).isEqualTo("a");
     }
 
     @Test

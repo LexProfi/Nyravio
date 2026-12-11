@@ -33,6 +33,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -209,8 +210,6 @@ public class CompletionService {
                 : orchestrator.execute(
                         prepared, route, adapter, toolContext, this::dispatch);
 
-        raw = prependMemoryEvent(prepared, raw);
-
         return pipeline.wrapStream(raw);
     }
 
@@ -233,6 +232,31 @@ public class CompletionService {
                         : validated.tools().stream()
                                 .map(ToolDefinition::name)
                                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                // Emit validated aux and (on first dispatch) the memory event
+                // from post-validation state, not pre-validation assembly metadata
+                List<StreamEvent> preamble = new ArrayList<>();
+                preamble.add(new StreamEvent.ValidatedToolsEvent(validatedTools));
+                if (validated.auxiliaryFields() != null) {
+                    preamble.add(new StreamEvent.ValidatedAuxEvent(
+                            validated.auxiliaryFields()));
+                }
+                // Memory event on first dispatch only (no TOOL messages = first turn)
+                boolean firstDispatch = request.messages().stream()
+                        .noneMatch(m -> m.role() == LlmRole.TOOL);
+                if (firstDispatch && validated.auxiliaryFields() != null) {
+                    String memCount = validated.auxiliaryFields().get(
+                            "nyravio.memory_facts_count");
+                    if (memCount != null) {
+                        try {
+                            int count = Integer.parseInt(memCount);
+                            if (count > 0) {
+                                preamble.add(new StreamEvent.MemoryEvent(
+                                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED,
+                                        count, null));
+                            }
+                        } catch (NumberFormatException ignored) { }
+                    }
+                }
                 String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
@@ -288,9 +312,7 @@ public class CompletionService {
 
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
-                Flux<StreamEvent> toolsEvent = Flux.just(
-                        new StreamEvent.ValidatedToolsEvent(validatedTools));
-                return Flux.concat(toolsEvent,
+                return Flux.concat(Flux.fromIterable(preamble),
                         adapter.translateStream(route, responseBody)
                                 .doFinally(signal -> closeQuietly(responseBody)));
             } catch (IllegalStateException e) {
@@ -420,29 +442,6 @@ public class CompletionService {
                 request.tools(), request.responseFormat(),
                 request.thinkingBudget(), null, request.metadata(),
                 request.auxiliaryFields());
-    }
-
-    private static Flux<StreamEvent> prependMemoryEvent(
-            ChatCompletionRequest prepared, Flux<StreamEvent> raw) {
-        if (prepared.auxiliaryFields() == null) {
-            return raw;
-        }
-        String countStr = prepared.auxiliaryFields().get("nyravio.memory_facts_count");
-        if (countStr == null) {
-            return raw;
-        }
-        try {
-            int count = Integer.parseInt(countStr);
-            if (count > 0) {
-                StreamEvent memoryEvent = new StreamEvent.MemoryEvent(
-                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED,
-                        count, null);
-                return Flux.concat(Flux.just(memoryEvent), raw);
-            }
-        } catch (NumberFormatException ignored) {
-            // invalid count, skip
-        }
-        return raw;
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {
