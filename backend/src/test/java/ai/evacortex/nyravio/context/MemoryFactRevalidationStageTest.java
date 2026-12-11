@@ -281,7 +281,9 @@ class MemoryFactRevalidationStageTest {
                         new MessageEntry(LlmRole.SYSTEM, "system", null, null),
                         new MessageEntry(LlmRole.USER, memoryContent, null, null),
                         new MessageEntry(LlmRole.USER, "hello", null, null)),
-                true, null, null, null, null, null, null, null, Map.copyOf(aux));
+                true, null, null, null, null, null, null,
+                new RequestMetadata("u1", null, "corr"),
+                Map.copyOf(aux));
 
         ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
 
@@ -327,6 +329,24 @@ class MemoryFactRevalidationStageTest {
     }
 
     @Test
+    void failClosedWhenNoAuthoritativeUserIdentity() {
+        UserFact fact = activeFact("f1", 1);
+        when(factRepository.findAllById(any())).thenReturn(List.of(fact));
+
+        // Request with null metadata — no authoritative user identity
+        ChatCompletionRequest request = requestWithMemoryFactsAndMetadata(
+                "f1:1", null);
+
+        ChatCompletionRequest result = stage.beforeModelDispatch(request, route);
+
+        // Memory should be stripped entirely (fail-closed)
+        assertThat(result.messages()).noneMatch(m ->
+                m.content() != null
+                        && m.content().startsWith(
+                                DurableUserFactsProvider.FACTS_BOUNDARY_PREFIX));
+    }
+
+    @Test
     void parseFactIdsHandlesEmptyInput() {
         assertThat(MemoryFactRevalidationStage.parseFactIds("")).isEmpty();
         assertThat(MemoryFactRevalidationStage.parseFactIds(null)).isEmpty();
@@ -359,7 +379,8 @@ class MemoryFactRevalidationStageTest {
     }
 
     private ChatCompletionRequest requestWithMemoryFacts(String factIds) {
-        return requestWithMemoryFactsAndMetadata(factIds, null);
+        return requestWithMemoryFactsAndMetadata(factIds,
+                new RequestMetadata("u1", null, "corr"));
     }
 
     private ChatCompletionRequest requestWithMemoryFactsAndMetadata(

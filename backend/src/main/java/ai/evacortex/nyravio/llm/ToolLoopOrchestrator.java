@@ -307,7 +307,9 @@ public class ToolLoopOrchestrator {
                                                 request, calls,
                                                 results,
                                                 accumulator
-                                                        .validatedAux());
+                                                        .validatedAux(),
+                                                accumulator
+                                                        .validatedMessages());
 
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
@@ -536,23 +538,28 @@ public class ToolLoopOrchestrator {
             ChatCompletionRequest original,
             List<AccumulatedToolCall> calls,
             List<ToolCallResult> results) {
-        return buildFollowUpRequest(original, calls, results, null);
+        return buildFollowUpRequest(original, calls, results, null, null);
     }
 
     /**
      * Builds the follow-up request for the next model turn. When
      * {@code validatedAux} is non-null, it replaces {@code original.auxiliaryFields()}
      * so that post-validation state (excluded facts, corrected counts) persists
-     * across tool continuations.
+     * across tool continuations. When {@code validatedMessages} is non-null,
+     * it replaces {@code original.messages()} so that stripped or rebuilt
+     * memory blocks are not leaked into continuations.
      */
     ChatCompletionRequest buildFollowUpRequest(
             ChatCompletionRequest original,
             List<AccumulatedToolCall> calls,
             List<ToolCallResult> results,
-            java.util.Map<String, String> validatedAux) {
+            java.util.Map<String, String> validatedAux,
+            java.util.List<MessageEntry> validatedMessages) {
 
-        List<MessageEntry> messages =
-                new ArrayList<>(original.messages());
+        // Use post-validation messages when available to prevent leaking
+        // excluded memory blocks into continuations.
+        List<MessageEntry> messages = new ArrayList<>(
+                validatedMessages != null ? validatedMessages : original.messages());
 
         String toolCallsJson = serializeToolCallsForHistory(calls);
         messages.add(new MessageEntry(

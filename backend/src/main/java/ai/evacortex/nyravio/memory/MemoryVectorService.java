@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import java.nio.ByteBuffer;
@@ -27,6 +28,7 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -47,13 +49,16 @@ public class MemoryVectorService {
     private final MemoryFactVectorRepository vectorRepository;
     private final EmbeddingAdapterResolver embeddingResolver;
     private final UserFactRepository factRepository;
+    private final AdvisoryLockService advisoryLockService;
 
     public MemoryVectorService(MemoryFactVectorRepository vectorRepository,
                                EmbeddingAdapterResolver embeddingResolver,
-                               UserFactRepository factRepository) {
+                               UserFactRepository factRepository,
+                               AdvisoryLockService advisoryLockService) {
         this.vectorRepository = vectorRepository;
         this.embeddingResolver = embeddingResolver;
         this.factRepository = factRepository;
+        this.advisoryLockService = advisoryLockService;
     }
 
     /**
@@ -68,54 +73,76 @@ public class MemoryVectorService {
      * No-op if no embedding adapter is configured.
      *
      * <p>Must be called AFTER the fact's transaction has committed.
-     * Re-reads the fact to verify version and active state before saving
-     * the vector, preventing stale embeddings from reaching retrieval.
-     * A stale indexing request (older version) never overwrites a current vector.
+     * Encoding runs outside any transaction. The resulting vector is
+     * persisted in an independent short transaction under the mutation
+     * advisory lock, with a fresh version and active-state recheck to
+     * eliminate the check-then-save race.
      */
     public void indexFact(UserFact fact) {
-        // Version/state recheck after caller's transaction committed
-        Optional<UserFact> current = factRepository.findById(fact.getId());
-        if (current.isEmpty() || current.get().isForgotten()
-                || current.get().getVersion() != fact.getVersion()) {
-            log.debug("Skipping vector index: fact {} state changed after commit",
-                    fact.getId());
-            return;
-        }
-
         Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(fact.getTenantId());
         if (adapterOpt.isEmpty()) {
             return;
         }
+
+        // Encode outside transaction
+        float[] vector;
         try {
-            EmbeddingAdapter adapter = adapterOpt.get();
-            float[] vector = adapter.encode(fact.getContent());
-            if (vector == null) {
-                log.warn("Embedding returned null for fact {}", fact.getId());
+            vector = adapterOpt.get().encode(fact.getContent());
+        } catch (Exception e) {
+            log.warn("Failed to encode fact {}: {}", fact.getId(), e.getMessage());
+            return;
+        }
+        if (vector == null) {
+            log.warn("Embedding returned null for fact {}", fact.getId());
+            return;
+        }
+
+        byte[] bytes = vectorToBytes(vector);
+        String modelId = adapterOpt.get().modelId();
+
+        // Save in independent short transaction with version recheck
+        try {
+            saveVectorTransactional(fact.getId(), fact.getTenantId(),
+                    fact.getUserId(), fact.getVersion(),
+                    bytes, modelId, vector.length);
+        } catch (Exception e) {
+            log.warn("Failed to save vector for fact {}: {}", fact.getId(), e.getMessage());
+        }
+    }
+
+    /**
+     * Atomic vector persistence under the mutation advisory lock.
+     * Rechecks fact version and active state inside the transaction,
+     * preventing a stale indexing request from overwriting a current vector.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    void saveVectorTransactional(String factId, String tenantId,
+                                  String userId, int factVersion,
+                                  byte[] embedding, String modelId,
+                                  int dimensions) {
+        advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
+
+        // Recheck fact version and active state
+        Optional<UserFact> current = factRepository.findById(factId);
+        if (current.isEmpty() || current.get().isForgotten()
+                || current.get().getVersion() != factVersion) {
+            return;
+        }
+
+        MemoryFactVector entity = vectorRepository.findById(factId).orElse(null);
+        if (entity != null) {
+            if (entity.getFactVersion() > factVersion) {
                 return;
             }
-            byte[] bytes = vectorToBytes(vector);
-            MemoryFactVector entity = vectorRepository.findById(fact.getId()).orElse(null);
-            if (entity != null) {
-                // Stale indexing must not overwrite a newer vector
-                if (entity.getFactVersion() > fact.getVersion()) {
-                    log.debug("Skipping stale vector index for fact {} (existing v{} > v{})",
-                            fact.getId(), entity.getFactVersion(), fact.getVersion());
-                    return;
-                }
-                entity.setEmbedding(bytes);
-                entity.setModelId(adapter.modelId());
-                entity.setDimensions(vector.length);
-                entity.setFactVersion(fact.getVersion());
-            } else {
-                entity = new MemoryFactVector(
-                        fact.getId(), fact.getTenantId(), bytes,
-                        adapter.modelId(), vector.length,
-                        fact.getVersion());
-            }
-            vectorRepository.save(entity);
-        } catch (Exception e) {
-            log.warn("Failed to index fact vector for {}: {}", fact.getId(), e.getMessage());
+            entity.setEmbedding(embedding);
+            entity.setModelId(modelId);
+            entity.setDimensions(dimensions);
+            entity.setFactVersion(factVersion);
+        } else {
+            entity = new MemoryFactVector(factId, tenantId, embedding,
+                    modelId, dimensions, factVersion);
         }
+        vectorRepository.save(entity);
     }
 
     /**
@@ -254,6 +281,41 @@ public class MemoryVectorService {
             return results.subList(0, maxResults);
         }
         return results;
+    }
+
+    /**
+     * Returns fact IDs that need re-indexing based on actual storage state:
+     * missing vector, stale version, or incompatible embedding model/dimensions.
+     */
+    public List<String> findFactIdsNeedingReindex(String tenantId,
+                                                   List<String> factIds,
+                                                   Map<String, Integer> expectedVersions) {
+        Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(tenantId);
+        if (adapterOpt.isEmpty()) {
+            return List.of();
+        }
+        EmbeddingAdapter adapter = adapterOpt.get();
+        List<MemoryFactVector> vectors = vectorRepository.findAllByFactIdIn(factIds);
+        Map<String, MemoryFactVector> vectorMap = vectors.stream()
+                .collect(Collectors.toMap(MemoryFactVector::getFactId, v -> v,
+                        (a, b) -> a));
+
+        List<String> needsReindex = new ArrayList<>();
+        for (String factId : factIds) {
+            MemoryFactVector v = vectorMap.get(factId);
+            if (v == null) {
+                needsReindex.add(factId);
+            } else if (!adapter.modelId().equals(v.getModelId())
+                    || v.getDimensions() != adapter.dimensions()) {
+                needsReindex.add(factId);
+            } else if (expectedVersions != null) {
+                Integer expected = expectedVersions.get(factId);
+                if (expected != null && v.getFactVersion() != expected) {
+                    needsReindex.add(factId);
+                }
+            }
+        }
+        return needsReindex;
     }
 
     /**

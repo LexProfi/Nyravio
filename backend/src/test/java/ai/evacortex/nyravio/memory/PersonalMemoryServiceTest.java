@@ -83,6 +83,8 @@ class PersonalMemoryServiceTest {
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         when(operationPolicy.checkManualForget(any()))
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkAutoRecall(any(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
         service = new PersonalMemoryService(repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
                 operationPolicy, groundingService, operationLedger, vectorService);

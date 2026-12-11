@@ -454,6 +454,15 @@ public class PersonalMemoryService {
             return List.of();
         }
 
+        // Effective recall policy: apply the same auto-recall check that
+        // the revalidation stage uses, so retrieval respects policy even
+        // before the first dispatch.
+        MemoryOperationPolicy.PolicyDecision recallDecision =
+                operationPolicy.checkAutoRecall(tenantId, null);
+        if (!recallDecision.allowed()) {
+            return List.of();
+        }
+
         List<UserFact> activeFacts = new ArrayList<>(filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId));
 
@@ -528,6 +537,8 @@ public class PersonalMemoryService {
         return scores;
     }
 
+    private static final int MAX_RECOVERY_PER_REQUEST = 5;
+
     private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
                                                String query, int maxResults,
                                                double minRelevance) {
@@ -545,21 +556,22 @@ public class PersonalMemoryService {
                 scores.put(scored.factId(), scored.similarity());
             }
         }
-        // Limited recovery: schedule re-indexing for facts without valid vectors.
-        // This handles stale vectors after migration or model change without
-        // requiring a separate background job framework.
-        if (results.size() < facts.size()) {
-            Set<String> scoredIds = scores.keySet();
-            List<UserFact> unindexed = facts.stream()
-                    .filter(f -> !scoredIds.contains(f.getId()))
-                    .toList();
-            if (!unindexed.isEmpty()) {
-                try {
-                    for (UserFact f : unindexed) {
+        // Limited recovery: re-index facts with missing, stale, or incompatible
+        // vectors based on actual storage state, not top-K set difference.
+        List<String> needsReindex = vectorService.findFactIdsNeedingReindex(
+                tenantId, factIds, versionMap);
+        if (!needsReindex.isEmpty()) {
+            Map<String, UserFact> factById = facts.stream()
+                    .collect(Collectors.toMap(UserFact::getId, f -> f));
+            int limit = Math.min(needsReindex.size(), MAX_RECOVERY_PER_REQUEST);
+            for (int i = 0; i < limit; i++) {
+                UserFact f = factById.get(needsReindex.get(i));
+                if (f != null) {
+                    try {
                         vectorService.indexFact(f);
+                    } catch (Exception e) {
+                        // Recovery is best-effort; lexical scoring still works
                     }
-                } catch (Exception e) {
-                    // Recovery is best-effort; lexical scoring still works
                 }
             }
         }

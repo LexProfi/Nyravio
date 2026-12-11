@@ -23,6 +23,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import java.util.List;
@@ -39,6 +40,7 @@ class MemoryVectorServiceTest {
     private EmbeddingAdapterResolver embeddingResolver;
     private EmbeddingAdapter adapter;
     private UserFactRepository factRepository;
+    private AdvisoryLockService advisoryLockService;
     private MemoryVectorService service;
 
     @BeforeEach
@@ -46,10 +48,12 @@ class MemoryVectorServiceTest {
         vectorRepository = mock(MemoryFactVectorRepository.class);
         embeddingResolver = mock(EmbeddingAdapterResolver.class);
         factRepository = mock(UserFactRepository.class);
+        advisoryLockService = mock(AdvisoryLockService.class);
         adapter = mock(EmbeddingAdapter.class);
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
-        service = new MemoryVectorService(vectorRepository, embeddingResolver, factRepository);
+        service = new MemoryVectorService(vectorRepository, embeddingResolver,
+                factRepository, advisoryLockService);
     }
 
     @Test

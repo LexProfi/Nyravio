@@ -236,10 +236,9 @@ public class CompletionService {
                 // from post-validation state, not pre-validation assembly metadata
                 List<StreamEvent> preamble = new ArrayList<>();
                 preamble.add(new StreamEvent.ValidatedToolsEvent(validatedTools));
-                if (validated.auxiliaryFields() != null) {
-                    preamble.add(new StreamEvent.ValidatedAuxEvent(
-                            validated.auxiliaryFields()));
-                }
+                preamble.add(new StreamEvent.ValidatedAuxEvent(
+                        validated.auxiliaryFields(),
+                        validated.messages()));
                 // Memory event on first dispatch only (no TOOL messages = first turn)
                 boolean firstDispatch = request.messages().stream()
                         .noneMatch(m -> m.role() == LlmRole.TOOL);

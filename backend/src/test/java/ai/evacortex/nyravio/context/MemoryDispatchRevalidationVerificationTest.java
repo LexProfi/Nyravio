@@ -122,7 +122,9 @@ class MemoryDispatchRevalidationVerificationTest {
                         new MessageEntry(LlmRole.SYSTEM, "system", null, null),
                         new MessageEntry(LlmRole.USER, memContent, null, null),
                         new MessageEntry(LlmRole.USER, "continue", null, null)),
-                true, null, null, null, null, null, null, null, Map.copyOf(aux2));
+                true, null, null, null, null, null, null,
+                new RequestMetadata("u1", null, "corr"),
+                Map.copyOf(aux2));
 
         ChatCompletionRequest result2 = stage.beforeModelDispatch(req2, route);
 
@@ -230,7 +232,9 @@ class MemoryDispatchRevalidationVerificationTest {
                         new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null),
                         new MessageEntry(LlmRole.USER, memoryContent, null, null),
                         new MessageEntry(LlmRole.USER, "hello", null, null)),
-                true, null, null, null, null, null, null, null, Map.copyOf(aux));
+                true, null, null, null, null, null, null,
+                new RequestMetadata("u1", null, "corr"),
+                Map.copyOf(aux));
     }
 
     private UserFact activeFact(String id, int version) {

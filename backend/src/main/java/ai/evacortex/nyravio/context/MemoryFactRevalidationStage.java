@@ -139,9 +139,13 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         // Monotonic exclusion: load previously excluded fact IDs
         Set<String> excluded = parseExcludedIds(aux.get(EXCLUDED_FACT_IDS_AUX_KEY));
 
-        // Authoritative identity from the request, not from the fact owner
+        // Authoritative identity from the request — fail-closed if absent
         RequestMetadata meta = request.metadata();
         String requestUserId = meta != null ? meta.userId() : null;
+        if (requestUserId == null || requestUserId.isBlank()) {
+            log.warn("Revalidation: no authoritative user identity — stripping memory");
+            return stripMemoryMessage(request, memoryIdx, excluded);
+        }
 
         // Load current fact state from DB
         List<UserFact> currentFacts = factRepository.findAllById(expectedVersions.keySet());
@@ -201,10 +205,8 @@ public class MemoryFactRevalidationStage implements PipelineStage {
 
             // Project authorization check using authoritative request identity
             if (fact.getProjectId() != null) {
-                String authUserId = requestUserId != null
-                        ? requestUserId : fact.getUserId();
                 if (!projectAccessPolicy.canAccess(
-                        route.tenantId(), authUserId,
+                        route.tenantId(), requestUserId,
                         fact.getProjectId())) {
                     log.debug("Revalidation: fact {} project access revoked", factId);
                     newlyExcluded.add(factId);

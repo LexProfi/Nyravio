@@ -29,6 +29,8 @@ import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+
+import static org.mockito.ArgumentMatchers.isNull;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,9 +94,12 @@ class SemanticRecallIntegrationTest {
         when(projectAccessPolicy.canAccess(any(), any(), any())).thenReturn(true);
         when(operationPolicy.checkManualCreate(any()))
                 .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
+        when(operationPolicy.checkAutoRecall(anyString(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.allow());
 
         vectorService = new MemoryVectorService(
-                vectorRepository, embeddingResolver, factRepositoryForVector);
+                vectorRepository, embeddingResolver, factRepositoryForVector,
+                advisoryLockService);
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
@@ -172,8 +177,11 @@ class SemanticRecallIntegrationTest {
         setField(edited, "id", fact.getId());
         setField(edited, "version", 2);
 
-        // Recheck returns the edited version (version 2), but indexFact was called
-        // with the original (version 1) → should skip
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode(anyString())).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Recheck in transactional save returns the edited version (version 2),
+        // but indexFact was called with the original (version 1) → should skip
         when(factRepositoryForVector.findById(fact.getId()))
                 .thenReturn(Optional.of(edited));
 
@@ -294,6 +302,52 @@ class SemanticRecallIntegrationTest {
         // Should deduplicate: only the first occurrence
         assertThat(results).hasSize(1);
         assertThat(results.getFirst()).isSameAs(first);
+    }
+
+    @Test
+    void fullyIndexedFactsDoNotTriggerSpuriousReindex() {
+        // All facts have valid, current vectors — recovery must not re-index
+        UserFact f1 = new UserFact(TENANT, USER,
+                "Java developer", "profession", null, null, null);
+        UserFact f2 = new UserFact(TENANT, USER,
+                "Likes dark mode", "preference", null, null, null);
+
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class)))
+                .thenReturn(List.of(f1, f2));
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("programming skills")).thenReturn(new float[]{1.0f, 0.0f, 0.0f});
+
+        // Both facts have current vectors
+        MemoryFactVector vec1 = new MemoryFactVector(
+                f1.getId(), TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.9f, 0.1f, 0.0f}),
+                MODEL_ID, 3, f1.getVersion());
+        MemoryFactVector vec2 = new MemoryFactVector(
+                f2.getId(), TENANT,
+                MemoryVectorService.vectorToBytes(new float[]{0.1f, 0.9f, 0.0f}),
+                MODEL_ID, 3, f2.getVersion());
+        when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(vec1, vec2));
+
+        service.retrieveForContext(TENANT, USER, null, "programming skills", 1);
+
+        // Even though top-K=1 returns only f1, f2 should NOT be re-indexed
+        // because findFactIdsNeedingReindex checks actual storage, not top-K
+        verify(factRepositoryForVector, never()).findById(any());
+    }
+
+    @Test
+    void recallPolicyDenialReturnsEmpty() {
+        when(operationPolicy.checkAutoRecall(anyString(), any()))
+                .thenReturn(MemoryOperationPolicy.PolicyDecision.deny("recall_disabled"));
+
+        List<UserFact> results = service.retrieveForContext(
+                TENANT, USER, null, "query", 10);
+
+        assertThat(results).isEmpty();
+        verify(repository, never())
+                .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                        any(), any(), any(Pageable.class));
     }
 
     @Test
