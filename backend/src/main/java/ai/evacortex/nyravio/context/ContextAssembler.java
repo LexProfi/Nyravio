@@ -251,14 +251,6 @@ public class ContextAssembler {
     }
 
     /**
-     * Returns true when the message is a per-request attachment
-     * that belongs to the current interaction rather than history.
-     */
-    static boolean isAttachmentContent(MessageEntry msg) {
-        return "nyravio.attachment".equals(msg.name());
-    }
-
-    /**
      * Extracts the content of the last genuine USER message from the
      * request. Service-injected USER messages are skipped.
      */
@@ -344,8 +336,7 @@ public class ContextAssembler {
             List<MessageEntry> current = messages
                     .subList(currentStart, messages.size())
                     .stream()
-                    .filter(m -> !isServiceContent(m)
-                            || isAttachmentContent(m))
+                    .filter(m -> !isReinjectedServiceContent(m))
                     .toList();
             if (!current.isEmpty()) {
                 result.put(ContentClass.CURRENT_INTERACTION,
@@ -386,9 +377,8 @@ public class ContextAssembler {
                 int start = i;
                 while (start > fromIndex
                         && messages.get(start - 1).role() == LlmRole.USER
-                        && (!isServiceContent(messages.get(start - 1))
-                                || isAttachmentContent(
-                                        messages.get(start - 1)))) {
+                        && !isReinjectedServiceContent(
+                                messages.get(start - 1))) {
                     start--;
                 }
                 return start;
@@ -402,28 +392,20 @@ public class ContextAssembler {
             int baseEnd, int currentStart,
             Map<ContentClass, List<MessageEntry>> result) {
 
-        List<MessageEntry> nonTool = new ArrayList<>();
-        List<MessageEntry> referencedTurns = new ArrayList<>();
         List<MessageEntry> instructionService = new ArrayList<>();
 
+        // Filter out re-injected service content, preserving instruction
+        // content that has no dedicated provider.
+        List<MessageEntry> filtered = new ArrayList<>();
         for (int i = baseEnd; i < currentStart; i++) {
             MessageEntry msg = messages.get(i);
             if (isReinjectedServiceContent(msg)) {
-                // Instruction content (custom instructions, style prefs)
-                // has no dedicated provider — preserve in base block.
                 if (isInstructionServiceContent(msg)) {
                     instructionService.add(msg);
                 }
-                // Provider-backed re-injected content (retrieval, memory)
-                // is re-supplied during block building and must not
-                // duplicate in history.
                 continue;
             }
-            if (isToolRelated(msg)) {
-                referencedTurns.add(msg);
-            } else {
-                nonTool.add(msg);
-            }
+            filtered.add(msg);
         }
 
         if (!instructionService.isEmpty()) {
@@ -434,6 +416,29 @@ public class ContextAssembler {
             result.put(ContentClass.BASE_INSTRUCTIONS,
                     List.copyOf(merged));
         }
+
+        if (filtered.isEmpty()) {
+            return;
+        }
+
+        // Group into turns and classify whole turns as a unit.
+        // A turn containing any tool-related message is classified
+        // into REFERENCED_TURNS to prevent orphaning related questions
+        // from their tool chains.
+        List<List<MessageEntry>> turns = groupIntoTurns(filtered);
+        List<MessageEntry> nonTool = new ArrayList<>();
+        List<MessageEntry> referencedTurns = new ArrayList<>();
+
+        for (List<MessageEntry> turn : turns) {
+            boolean hasToolContent =
+                    turn.stream().anyMatch(this::isToolRelated);
+            if (hasToolContent) {
+                referencedTurns.addAll(turn);
+            } else {
+                nonTool.addAll(turn);
+            }
+        }
+
         if (!nonTool.isEmpty()) {
             splitNonToolHistory(nonTool, result);
         }
@@ -568,83 +573,85 @@ public class ContextAssembler {
             return blocks;
         }
 
-        // Per-class surplus: allocated but unused by actual content
+        // Surplus = budget allocated to non-degraded blocks but unused,
+        // plus any unallocated remainder.
         int perClassSurplus = 0;
         int totalDroppableAllocated = 0;
         for (ContentBlock block : blocks) {
             ContentClass cc = block.contentClass();
-            if (cc.droppable()) {
-                int allocated = plan.allocationFor(cc);
-                totalDroppableAllocated += allocated;
-                if (cc != ContentClass.RECENT_RAW_HISTORY
-                        && block.tokenCount() < allocated) {
-                    perClassSurplus += allocated - block.tokenCount();
-                }
+            if (!cc.droppable()) {
+                continue;
+            }
+            int allocated = plan.allocationFor(cc);
+            totalDroppableAllocated += allocated;
+            if (block.degradationReason() == null
+                    && block.tokenCount() < allocated) {
+                perClassSurplus += allocated - block.tokenCount();
             }
         }
 
-        // Unallocated budget: available tokens not planned for any class
         int availableForClasses = Math.max(0,
                 plan.totalAvailableTokens() - plan.nonDroppableCost()
                         - plan.allocationFor(ContentClass.TOOL_DESCRIPTIONS));
         int unallocated = Math.max(0,
                 availableForClasses - totalDroppableAllocated);
-
         int surplus = perClassSurplus + unallocated;
 
         if (surplus <= 0) {
             return blocks;
         }
 
-        int historyIndex = -1;
-        for (int i = 0; i < blocks.size(); i++) {
-            if (blocks.get(i).contentClass()
-                    == ContentClass.RECENT_RAW_HISTORY) {
-                historyIndex = i;
+        List<ContentBlock> result = new ArrayList<>(blocks);
+
+        // Distribute surplus to degraded blocks in stability order
+        // (most stable first) so evidence blocks and recent history
+        // recover before less critical content.
+        for (ContentClass cc : ContentClass.droppableSortedByStabilityDesc()) {
+            if (surplus <= 0) {
                 break;
             }
+            int blockIndex = -1;
+            for (int i = 0; i < result.size(); i++) {
+                if (result.get(i).contentClass() == cc) {
+                    blockIndex = i;
+                    break;
+                }
+            }
+            if (blockIndex < 0) {
+                continue;
+            }
+            ContentBlock current = result.get(blockIndex);
+            if (current.degradationReason() == null) {
+                continue;
+            }
+            List<MessageEntry> fullMessages =
+                    classified.getOrDefault(cc, List.of());
+            if (fullMessages.isEmpty()) {
+                continue;
+            }
+            int expandedBudget = plan.allocationFor(cc) + surplus;
+            int hardCap = cc.hardCapTokens();
+            if (hardCap > 0) {
+                expandedBudget = Math.min(expandedBudget, hardCap);
+            }
+            List<MessageEntry> retrimmed =
+                    trimToBudget(cc, fullMessages, expandedBudget);
+            int tokens = TokenEstimator.estimate(retrimmed);
+            int consumed = tokens - current.tokenCount();
+            if (consumed > 0) {
+                surplus -= consumed;
+            }
+            boolean degraded =
+                    retrimmed.size() < fullMessages.size();
+            String reason = degraded
+                    ? "trimmed: " + retrimmed.size() + "/"
+                            + fullMessages.size() + " items"
+                    : null;
+            result.set(blockIndex, new ContentBlock(cc, retrimmed,
+                    tokens, retrimmed.size(), 1.0, reason,
+                    !retrimmed.isEmpty()));
         }
 
-        if (historyIndex < 0) {
-            return blocks;
-        }
-
-        ContentBlock historyBlock = blocks.get(historyIndex);
-        List<MessageEntry> historyMessages =
-                classified.getOrDefault(
-                        ContentClass.RECENT_RAW_HISTORY, List.of());
-
-        if (historyMessages.isEmpty()
-                || historyBlock.degradationReason() == null) {
-            return blocks;
-        }
-
-        int expandedBudget = plan.allocationFor(
-                ContentClass.RECENT_RAW_HISTORY) + surplus;
-
-        // Respect hard cap for RECENT_RAW_HISTORY
-        int hardCap =
-                ContentClass.RECENT_RAW_HISTORY.hardCapTokens();
-        if (hardCap > 0) {
-            expandedBudget = Math.min(expandedBudget, hardCap);
-        }
-
-        List<MessageEntry> retrimmed = trimToBudget(
-                ContentClass.RECENT_RAW_HISTORY,
-                historyMessages, expandedBudget);
-        int tokens = TokenEstimator.estimate(retrimmed);
-        boolean degraded =
-                retrimmed.size() < historyMessages.size();
-        String reason = degraded
-                ? "trimmed: " + retrimmed.size() + "/"
-                        + historyMessages.size() + " items"
-                : null;
-
-        List<ContentBlock> result = new ArrayList<>(blocks);
-        result.set(historyIndex, new ContentBlock(
-                ContentClass.RECENT_RAW_HISTORY, retrimmed,
-                tokens, retrimmed.size(), 1.0, reason,
-                !retrimmed.isEmpty()));
         return result;
     }
 
@@ -884,9 +891,11 @@ public class ContextAssembler {
             return request;
         }
         int prefix = scanBaseInstructions(messages);
-        // Protect service-injected instruction content from trimming
+        // Protect instruction service content (custom_instructions,
+        // style_preferences) from trimming; other service content is
+        // expendable under budget pressure.
         while (prefix < messages.size()
-                && isServiceContent(messages.get(prefix))) {
+                && isInstructionServiceContent(messages.get(prefix))) {
             prefix++;
         }
         int current = scanCurrentInteraction(messages, prefix);

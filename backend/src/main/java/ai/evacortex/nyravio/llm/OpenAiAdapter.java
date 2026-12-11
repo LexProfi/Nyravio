@@ -64,9 +64,7 @@ public class OpenAiAdapter implements LlmAdapter {
         applySamplingParameters(root, request);
         applyTools(root, request.tools());
 
-        if (request.maxOutputTokens() != null) {
-            root.put("max_tokens", request.maxOutputTokens());
-        }
+        applyOutputTokenLimit(root, request);
 
         return root.toString();
     }
@@ -212,6 +210,29 @@ public class OpenAiAdapter implements LlmAdapter {
         }
     }
 
+    private void applyOutputTokenLimit(ObjectNode root,
+                                       ChatCompletionRequest request) {
+        // Reasoning models (o1/o3) use max_completion_tokens.
+        // The ReasoningModelAdaptationStage nulls maxOutputTokens and
+        // stores the original value in auxiliaryFields.
+        String reasoningLimit = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("reasoning.max_completion_tokens")
+                : null;
+        if (reasoningLimit != null) {
+            try {
+                root.put("max_completion_tokens",
+                        Integer.parseInt(reasoningLimit));
+            } catch (NumberFormatException e) {
+                log.warn("Invalid reasoning.max_completion_tokens: {}",
+                        reasoningLimit);
+            }
+            return;
+        }
+        if (request.maxOutputTokens() != null) {
+            root.put("max_tokens", request.maxOutputTokens());
+        }
+    }
+
     private void buildMessages(ObjectNode root,
                                List<MessageEntry> messages) {
         ArrayNode messagesArray = root.putArray("messages");
@@ -223,7 +244,9 @@ public class OpenAiAdapter implements LlmAdapter {
             msg.put("role", entry.role() == LlmRole.DEVELOPER
                     ? "system"
                     : entry.role().name().toLowerCase(Locale.ROOT));
-            if (entry.content() != null) {
+            if (entry.role() == LlmRole.TOOL) {
+                buildToolMessage(msg, entry);
+            } else if (entry.content() != null) {
                 msg.put("content", entry.content());
             }
             if (entry.toolCallId() != null) {
@@ -238,6 +261,42 @@ public class OpenAiAdapter implements LlmAdapter {
                             + " in request translation", e);
                 }
             }
+        }
+    }
+
+    /** Serialize TOOL message content, using richToolContent when
+     *  available and falling back to plain text otherwise. OpenAI
+     *  tool results don't support inline images/audio/binary, so
+     *  non-text items are either degraded or the normalized
+     *  plain-text fallback is used instead. */
+    private void buildToolMessage(ObjectNode msg, MessageEntry entry) {
+        if (entry.richToolContent() != null
+                && entry.richToolContent().content() != null
+                && !entry.richToolContent().content().isEmpty()) {
+            ArrayNode contentArray = msg.putArray("content");
+            boolean hasRealText = false;
+            for (RichToolContent item : entry.richToolContent().content()) {
+                if ("image".equals(item.type()) && item.raw() != null) {
+                    ObjectNode textPart = contentArray.addObject();
+                    textPart.put("type", "text");
+                    textPart.put("text", "[image content omitted]");
+                } else if (item.text() != null
+                        && !item.text().isEmpty()) {
+                    ObjectNode textPart = contentArray.addObject();
+                    textPart.put("type", "text");
+                    textPart.put("text", item.text());
+                    hasRealText = true;
+                }
+            }
+            // When rich items only produce degradation placeholders
+            // (no meaningful text survived), prefer the normalized
+            // plain-text fallback which already represents all content.
+            if (!hasRealText && entry.content() != null) {
+                msg.remove("content");
+                msg.put("content", entry.content());
+            }
+        } else if (entry.content() != null) {
+            msg.put("content", entry.content());
         }
     }
 

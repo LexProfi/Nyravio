@@ -252,11 +252,12 @@ class ContextAssemblerTest {
         Map<ContentClass, List<MessageEntry>> classified =
                 asm.classifyMessages(msgs);
 
+        // Entire turn (question + tool chain + follow-up) classified
+        // as a single unit into REFERENCED_TURNS.
         assertThat(classified.get(ContentClass.REFERENCED_TURNS))
-                .hasSize(2);
-        assertThat(classified.get(ContentClass.RECENT_RAW_HISTORY))
-                .extracting(MessageEntry::content)
-                .containsExactly("Search X", "Found it");
+                .hasSize(4);
+        assertThat(classified)
+                .doesNotContainKey(ContentClass.RECENT_RAW_HISTORY);
     }
 
     @Test
@@ -1721,7 +1722,7 @@ class ContextAssemblerTest {
     @Test
     void serviceNamedMessageNotUsedAsRetrievalQuery() {
         var asm = assembler(props(128_000));
-        // Last message is service-injected USER
+        // Last message is service-injected USER (non-reinjected)
         var serviceMsg = new MessageEntry(
                 LlmRole.USER, "Service injected",
                 null, null, null, "nyravio.test_service");
@@ -1730,15 +1731,15 @@ class ContextAssemblerTest {
                 user("Real question"),
                 serviceMsg);
 
-        // extractLastUserMessage is called in buildContext; test
-        // indirectly via scanCurrentInteraction classification
         Map<ContentClass, List<MessageEntry>> classified =
                 asm.classifyMessages(msgs);
 
-        // The real user message is current interaction, not the service msg
+        // Non-reinjected service content is part of current interaction.
+        // extractLastUserMessage still correctly selects the genuine
+        // user message for retrieval — not the service injection.
         assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
                 .extracting(MessageEntry::content)
-                .containsExactly("Real question");
+                .contains("Real question", "Service injected");
     }
 
     // ── 02.2 Regression: turn-level compression ──────
@@ -2569,5 +2570,115 @@ class ContextAssemblerTest {
                 () -> asm.ensureWithinBudget(request(msgs), route()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("exceeds the model context budget");
+    }
+
+    // ── 02.3 Regression: web search in current interaction ──
+
+    @Test
+    void webSearchAdjacentToCurrentQueryInCurrentInteraction() {
+        var asm = assembler(props(128_000));
+        var webSearch = named(LlmRole.USER,
+                "--- Web Search Results ---\nRelevant results",
+                "nyravio.web_search");
+        var msgs = List.of(
+                system("System"),
+                user("Q1"), assistant("A1"),
+                webSearch,
+                user("Current query"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // Web search immediately preceding the current query is part
+        // of the current interaction (non-droppable).
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .contains(webSearch);
+        assertThat(classified.get(ContentClass.CURRENT_INTERACTION))
+                .extracting(MessageEntry::content)
+                .contains("Current query");
+    }
+
+    // ── 02.3 Regression: turn grouping coherence ──────────
+
+    @Test
+    void turnGroupingKeepsQuestionWithToolChain() {
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("Search for X"),
+                assistantWithTools(
+                        "[{\"id\":\"call-1\",\"name\":\"search\"}]"),
+                tool("Search results", "call-1"),
+                assistant("Here is what I found"),
+                user("Q2"), assistant("A2"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // The user question that triggered tool use stays with its chain
+        assertThat(classified.get(ContentClass.REFERENCED_TURNS))
+                .extracting(MessageEntry::content)
+                .contains("Search for X", "Search results",
+                        "Here is what I found");
+        // Non-tool turn classified separately
+        assertThat(classified.get(ContentClass.RECENT_RAW_HISTORY))
+                .extracting(MessageEntry::content)
+                .containsExactly("Q2", "A2");
+    }
+
+    @Test
+    void turnGroupingPreventsSplittingRelatedContent() {
+        // A turn with question → tool call → result → answer must not
+        // have its question separated from the tool chain.
+        var asm = assembler(props(128_000));
+        var msgs = List.of(
+                system("Sys"),
+                user("What is the weather?"),
+                assistantWithTools(
+                        "[{\"id\":\"tc1\",\"name\":\"weather\"}]"),
+                tool("Sunny, 25°C", "tc1"),
+                assistant("It is sunny and 25 degrees"),
+                user("Current"));
+
+        Map<ContentClass, List<MessageEntry>> classified =
+                asm.classifyMessages(msgs);
+
+        // All 4 messages form one turn → REFERENCED_TURNS
+        assertThat(classified.get(ContentClass.REFERENCED_TURNS))
+                .hasSize(4);
+        // No orphan messages in RECENT_RAW_HISTORY
+        assertThat(classified)
+                .doesNotContainKey(ContentClass.RECENT_RAW_HISTORY);
+    }
+
+    // ── 02.3 Regression: ensureWithinBudget narrows prefix guard ──
+
+    @Test
+    void ensureWithinBudgetTrimsNonInstructionServiceContent() {
+        // Non-instruction service content (e.g., memory_facts) should
+        // NOT be unconditionally protected in ensureWithinBudget.
+        var memoryFacts = named(LlmRole.USER,
+                "x".repeat(2000),
+                "nyravio.memory_facts");
+        String pad = "x".repeat(2000);
+        var msgs = List.of(
+                system("Sys"),
+                memoryFacts,
+                user(pad), assistant(pad),
+                user("Current"));
+
+        var p = props(6_000);
+        var asm = assembler(p);
+        ChatCompletionRequest result = asm.ensureWithinBudget(
+                request(msgs), route());
+
+        // Memory facts can be trimmed to stay within budget
+        int used = TokenEstimator.estimate(result.messages());
+        int budget = 6_000 - p.reservedOutputBudget();
+        assertThat(used).isLessThanOrEqualTo(budget);
+        // Current interaction preserved
+        assertThat(result.messages().getLast().content())
+                .isEqualTo("Current");
     }
 }

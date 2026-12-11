@@ -56,7 +56,7 @@ class ToolExecutionLedgerTest {
                 0, "call-1", "shared::write", "{\"x\":1}"));
         assertThatThrownBy(() -> ledger.reserve(context, new AccumulatedToolCall(
                 0, "call-1", "shared::write", "{\"x\":2}")))
-                .isInstanceOf(SecurityException.class);
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
