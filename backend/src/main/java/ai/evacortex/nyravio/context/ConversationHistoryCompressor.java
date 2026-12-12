@@ -212,7 +212,7 @@ public final class ConversationHistoryCompressor {
         List<List<MessageEntry>> turns = new ArrayList<>();
         List<MessageEntry> current = new ArrayList<>();
         for (MessageEntry msg : messages) {
-            if (msg.role() == LlmRole.USER && !current.isEmpty()) {
+            if (msg.role() == LlmRole.USER && !ContextAssembler.isServiceContent(msg) && !current.isEmpty()) {
                 turns.add(List.copyOf(current));
                 current = new ArrayList<>();
             }

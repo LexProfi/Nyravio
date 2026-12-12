@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
+import ai.evacortex.nyravio.corpus.DocumentCitationController;
+import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.model.ModelNotFoundException;
 import ai.evacortex.nyravio.model.ModelService;
@@ -67,6 +69,9 @@ public class CompletionService {
     private final SsrfSafeTransport transport;
     private final HttpClient httpClient;
     private final CompletionProperties completionProperties;
+
+    @Autowired
+    private DocumentCitationController documentCitations;
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
@@ -204,11 +209,12 @@ public class CompletionService {
 
         boolean agentMode = isAgentMode(resolved) && agentConfig.isEnabled();
 
+        var evidence = new DispatchedDocumentEvidence();
         Flux<StreamEvent> raw = agentMode
                 ? agentOrchestrator.execute(
-                        prepared, route, adapter, toolContext, this::dispatch)
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence))
                 : orchestrator.execute(
-                        prepared, route, adapter, toolContext, this::dispatch);
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence));
 
         return pipeline.wrapStream(raw);
     }
@@ -216,6 +222,11 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
+        return dispatch(request, route, adapter, new DispatchedDocumentEvidence());
+    }
+
+    private Flux<StreamEvent> dispatch(ChatCompletionRequest request, ProviderRoute route,
+                                       LlmAdapter adapter, DispatchedDocumentEvidence evidence) {
         // Capture authoritative tenant/MDC/security context on the calling
         // thread before the Reactor scheduler switch. The snapshot is
         // installed inside the callable so that pipeline validation,
@@ -223,7 +234,7 @@ public class CompletionService {
         AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
         return Mono.fromCallable(snapshot.wrap(() -> {
             try {
-                ChatCompletionRequest validated = pipeline.validateFinalRequest(request, route);
+                ChatCompletionRequest validated = pipeline.validateFinalRequest(evidence.exclude(request), route);
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
@@ -309,11 +320,15 @@ public class CompletionService {
                                     response.statusCode())));
                 }
 
+                evidence.record(request, validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
+                Flux<StreamEvent> stream = adapter.translateStream(route, responseBody);
+                if (documentCitations != null && validated.metadata() != null) {
+                    stream = evidence.validateCitations(stream, route.tenantId(), validated.metadata(), documentCitations);
+                }
                 return Flux.concat(Flux.fromIterable(preamble),
-                        adapter.translateStream(route, responseBody)
-                                .doFinally(signal -> closeQuietly(responseBody)));
+                        stream.doFinally(signal -> closeQuietly(responseBody)));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -433,9 +448,11 @@ public class CompletionService {
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && aux.containsKey("nyravio.resolved_model_id")) {
+        if (aux != null && (aux.containsKey("nyravio.resolved_model_id")
+                || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY))) {
             aux = new java.util.HashMap<>(aux);
             aux.remove("nyravio.resolved_model_id");
+            aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
         }
         if (request.routingHints() == null && aux == request.auxiliaryFields()) {
             return request;

@@ -127,9 +127,11 @@ class SearchKnowledgeToolHandlerTest {
                 {"query":"test"}
                 """);
         assertThat(handler.execute(call, context).join()).isInstanceOfSatisfying(
-                ToolCallResult.Success.class, success -> assertThat(success.content())
-                        .contains("\"status\":\"partial\"", "dense_timeout", "Matching text")
-                        .doesNotContain("Similarity"));
+                ToolCallResult.Success.class, success -> {
+                    assertThat(success.content()).contains("\"status\":\"partial\"", "dense_timeout")
+                            .doesNotContain("Matching text", "Similarity");
+                    assertThat(success.evidence().hits().getFirst().textContent()).isEqualTo("Matching text");
+                });
     }
 
     @Test
@@ -149,9 +151,10 @@ class SearchKnowledgeToolHandlerTest {
                 handler.execute(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("Deployment is done via CI/CD pipeline.");
-        assertThat(content).contains("Similarity: 0.85");
+        var success = (ToolCallResult.Success) result;
+        assertThat(success.content()).doesNotContain("Deployment");
+        assertThat(success.evidence().hits().getFirst().textContent()).contains("Deployment is done via CI/CD pipeline.");
+        assertThat(success.evidence().hits().getFirst().similarity()).isEqualTo(0.85);
     }
 
     @Test
@@ -203,7 +206,7 @@ class SearchKnowledgeToolHandlerTest {
                 handler.execute(call, context).join();
 
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
-        assertThat(((ToolCallResult.Success) result).content())
+        assertThat(((ToolCallResult.Success) result).evidence().hits().getFirst().textContent())
                 .contains("Result text");
     }
 
@@ -318,9 +321,9 @@ class SearchKnowledgeToolHandlerTest {
                 "{\"query\":\"test\"}");
 
         ToolCallResult result = handler.execute(call, context).join();
-        String content = ((ToolCallResult.Success) result).content();
-        assertThat(content).contains("Company KB");
-        assertThat(content).contains("guide.pdf");
-        assertThat(content).contains("Answer text");
+        var hit = ((ToolCallResult.Success) result).evidence().hits().getFirst();
+        assertThat(hit.corpusName()).isEqualTo("Company KB");
+        assertThat(hit.fileName()).isEqualTo("guide.pdf");
+        assertThat(hit.textContent()).isEqualTo("Answer text");
     }
 }

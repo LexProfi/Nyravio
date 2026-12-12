@@ -586,7 +586,9 @@ public class ToolLoopOrchestrator {
                     LlmRole.TOOL, content,
                     result.toolCallId(), null,
                     result instanceof ToolCallResult.Success success
-                            ? success.richContent() : null));
+                            ? success.richContent() : null, null,
+                    result instanceof ToolCallResult.Success success
+                            ? success.evidence() : null));
         }
 
         // Use validated aux fields from pipeline revalidation if available,

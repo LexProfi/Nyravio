@@ -173,6 +173,7 @@ class IngestStage {
                 ? encodeChunks(chunks, adapter) : List.of();
         int totalChunks = chunks.size();
 
+        String extractionVersion = sha256(extractedText);
         int gen = job.getGeneration();
         int[] embeddedCount = {0};
         boolean[] published = {false};
@@ -198,12 +199,23 @@ class IngestStage {
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
 
             List<DocumentChunk> entities = new ArrayList<>(chunks.size());
+            int previousOffset = 0;
+            int sourceOffset = 0;
             for (int i = 0; i < chunks.size(); i++) {
                 TextChunk chunk = chunks.get(i);
                 DocumentChunk entity = new DocumentChunk(
                         job.getTenantId(), job.getFileId(), job.getCorpusId(),
                         job.getId(), chunk.index(), chunk.content(),
                         chunk.charOffset(), chunk.charLength());
+                int start = chunk.charOffset();
+                int end = start + chunk.content().length();
+                if (start >= previousOffset && end <= extractedText.length()
+                        && !splitsSurrogate(extractedText, start) && !splitsSurrogate(extractedText, end)
+                        && extractedText.regionMatches(start, chunk.content(), 0, chunk.content().length())) {
+                    sourceOffset += extractedText.codePointCount(previousOffset, start);
+                    previousOffset = start;
+                    entity.setSourceProvenance(extractionVersion, sourceOffset);
+                }
 
                 if (i < embeddings.size() && VectorSerializer.isValid(embeddings.get(i), expectedDimensions)) {
                     entity.setEmbedding(VectorSerializer.serialize(embeddings.get(i)));
@@ -314,5 +326,19 @@ class IngestStage {
         log.warn("Ingest job failed: jobId={}, fileId={}, reason={}",
                 job.getId(), job.getFileId(),
                 reason != null ? reason.replace('\n', ' ').replace('\r', ' ') : null);
+    }
+    private static boolean splitsSurrogate(String text, int boundary) {
+        return boundary > 0 && boundary < text.length()
+                && Character.isHighSurrogate(text.charAt(boundary - 1))
+                && Character.isLowSurrogate(text.charAt(boundary));
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 }

@@ -20,8 +20,14 @@ public record MessageEntry(
         String toolCallId,
         String toolCalls,
         RichToolOutput richToolContent,
-        String name
+        String name,
+        ai.evacortex.nyravio.corpus.DocumentEvidence evidence
 ) {
+    public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
+                        RichToolOutput richToolContent, String name) {
+        this(role, content, toolCallId, toolCalls, richToolContent, name, null);
+    }
+
     public MessageEntry(LlmRole role, String content,
                         String toolCallId, String toolCalls) {
         this(role, content, toolCallId, toolCalls, null, null);

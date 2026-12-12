@@ -24,8 +24,16 @@ public record VectorSearchResult(
         String corpusName,
         String fileName,
         Integer lexicalRank,
-        Double fusionScore
+        Double fusionScore,
+        String extractionVersion,
+        Integer sourceOffset
 ) {
+    public VectorSearchResult(String chunkId, String fileId, String corpusId, int chunkIndex,
+                              String textContent, Double similarity, String corpusName, String fileName,
+                              Integer lexicalRank, Double fusionScore) {
+        this(chunkId, fileId, corpusId, chunkIndex, textContent, similarity, corpusName, fileName,
+                lexicalRank, fusionScore, null, null);
+    }
     public VectorSearchResult(String chunkId, String fileId, String corpusId, int chunkIndex,
                               String textContent, Double similarity, String corpusName, String fileName) {
         this(chunkId, fileId, corpusId, chunkIndex, textContent, similarity, corpusName, fileName, null, null);

@@ -455,7 +455,8 @@ public class VectorSearchService {
                     chunk.getChunkIndex(), chunk.getTextContent(),
                     denseHit == null ? null : denseHit.candidate().similarity(),
                     allowed.get(chunk.getCorpusId()).getName(), chunk.getFileName(),
-                    lexicalHit == null ? null : lexicalHit.rank(), fusion));
+                    lexicalHit == null ? null : lexicalHit.rank(), fusion,
+                    chunk.getExtractionVersion(), chunk.getSourceCodePointOffset()));
         }
         if (fused) {
             ranked.sort(Comparator.comparingDouble((VectorSearchResult hit) -> hit.fusionScore()).reversed()
@@ -480,6 +481,41 @@ public class VectorSearchService {
             }
         }
         return ranks;
+    }
+
+    record CitationExcerpt(String fileName, String fileId, String extractionVersion, int start, int end, String text) {}
+
+    java.util.Optional<CitationExcerpt> openCitation(DocumentCitationController.Locator locator) {
+        var ids = documentChunkRepository.findCitationChunkIds(locator.tenant(), locator.corpus(),
+                locator.file(), locator.version(), locator.start(), org.springframework.data.domain.PageRequest.of(0, 8));
+        return revalidateEvidence(locator.tenant(), locator.user(), locator.project(), Set.copyOf(ids)).stream()
+                .filter(chunk -> locator.file().equals(chunk.getFileId()) && locator.corpus().equals(chunk.getCorpusId())
+                        && locator.version().equals(chunk.getExtractionVersion())
+                        && java.util.Objects.equals(locator.start(), chunk.getSourceCodePointOffset()))
+                .filter(chunk -> locator.end() > locator.start() && locator.end() - locator.start()
+                        <= chunk.getTextContent().codePointCount(0, chunk.getTextContent().length()))
+                .map(chunk -> new CitationExcerpt(chunk.getFileName(), chunk.getFileId(), locator.version(),
+                        locator.start(), locator.end(), chunk.getTextContent().substring(0,
+                                chunk.getTextContent().offsetByCodePoints(0, locator.end() - locator.start()))))
+                .findFirst();
+    }
+
+    List<DocumentChunkRepository.LiveChunk> revalidateEvidence(
+            String tenantId, String userId, String projectId, Set<String> ids) {
+        if (userId == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return readWithin(System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2), true, () -> {
+            var chunks = documentChunkRepository.findLiveChunks(tenantId, ids);
+            Set<String> corpora = chunks.stream().map(DocumentChunkRepository.LiveChunk::getCorpusId)
+                    .collect(Collectors.toSet());
+            if (corpora.isEmpty()) {
+                return List.of();
+            }
+            Set<String> allowed = resolveAccessibleCorpora(tenantId, userId, projectId, corpora)
+                    .stream().map(Corpus::getId).collect(Collectors.toSet());
+            return chunks.stream().filter(chunk -> allowed.contains(chunk.getCorpusId())).toList();
+        });
     }
 
     @Transactional(readOnly = true)

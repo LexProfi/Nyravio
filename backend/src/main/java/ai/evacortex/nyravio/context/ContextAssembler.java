@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolCallIntegrity;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.corpus.RetrievedKnowledgeProvider;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -150,6 +151,15 @@ public class ContextAssembler {
         Map<String, String> aux = request.auxiliaryFields() != null
                 ? new java.util.HashMap<>(request.auxiliaryFields())
                 : new java.util.HashMap<>();
+
+        for (ContentBlock block : blocks) {
+            if (block.contentClass() == ContentClass.RETRIEVED_KNOWLEDGE && block.metadata() != null) {
+                String rejected = block.metadata().get(DocumentEvidence.REJECTED_AUX_KEY);
+                if (rejected != null) {
+                    aux.put(DocumentEvidence.REJECTED_AUX_KEY, rejected);
+                }
+            }
+        }
 
         for (ContentBlock block : blocks) {
             if (block.contentClass() == ContentClass.DURABLE_USER_FACTS
@@ -891,6 +901,33 @@ public class ContextAssembler {
 
     /** Enforce the actual provider prompt budget after all injections and on
      * every model dispatch, including subsequent tool-loop iterations. */
+    ChatCompletionRequest assembleRetrievalOnly(ChatCompletionRequest request, ProviderRoute route) {
+        AssemblyContext context = buildContext(request, route);
+        int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
+                context.contextWindow() - context.reservedOutputTokens()
+                        - TokenEstimator.estimate(request.messages())
+                        - TokenEstimator.estimateToolDefinitions(request.tools()));
+        ContentProvider provider = budget > 0 ? findApplicableProvider(ContentClass.RETRIEVED_KNOWLEDGE, context) : null;
+        if (provider == null) {
+            return request;
+        }
+        ContentBlock block = provider.provide(context, budget);
+        String rejected = block.metadata().get(DocumentEvidence.REJECTED_AUX_KEY);
+        if (block.messages().isEmpty() && rejected == null) {
+            return request;
+        }
+        Map<String, String> aux = new java.util.HashMap<>(
+                request.auxiliaryFields() == null ? Map.of() : request.auxiliaryFields());
+        if (rejected != null) {
+            aux.put(DocumentEvidence.REJECTED_AUX_KEY, rejected);
+        }
+        return new ChatCompletionRequest(request.modelIdentifier(),
+                ai.evacortex.nyravio.llm.MessageInsertion.insertBeforeLastUser(request.messages(), block.messages()),
+                request.streaming(), request.samplingParameters(), request.maxOutputTokens(), request.tools(),
+                request.responseFormat(), request.thinkingBudget(), request.routingHints(), request.metadata(),
+                Map.copyOf(aux));
+    }
+
     public ChatCompletionRequest ensureWithinBudget(
             ChatCompletionRequest request, ProviderRoute route) {
         if (request.messages() == null || request.messages().isEmpty()) {
@@ -909,35 +946,68 @@ public class ContextAssembler {
         if (used <= budget) {
             return request;
         }
-        int prefix = scanBaseInstructions(messages);
-        // Protect instruction service content (custom_instructions,
-        // style_preferences) from trimming; other service content is
-        // expendable under budget pressure.
-        while (prefix < messages.size()
-                && isInstructionServiceContent(messages.get(prefix))) {
-            prefix++;
-        }
-        int current = scanCurrentInteraction(messages, prefix);
-        while (used > budget && current > prefix) {
-            int nextTurn = prefix + 1;
-            while (nextTurn < current && messages.get(nextTurn).role() != LlmRole.USER) {
-                nextTurn++;
+        Map<ContentClass, List<MessageEntry>> classified = classifyMessages(messages);
+        Set<MessageEntry> removed = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        Map<MessageEntry, MessageEntry> replacements = new java.util.IdentityHashMap<>();
+        for (ContentClass contentClass : ContentClass.droppableSortedByStabilityAsc()) {
+            if (used <= budget) {
+                break;
             }
-            messages.subList(prefix, nextTurn).clear();
-            current -= (nextTurn - prefix);
-            used = TokenEstimator.estimate(messages) + toolTokens;
+            if (contentClass == ContentClass.RETRIEVED_KNOWLEDGE) {
+                for (int i = 0; used > budget && i < messages.size(); i++) {
+                    MessageEntry message = messages.get(i);
+                    if (!removed.contains(message) && message.role() == LlmRole.TOOL && message.evidence() != null) {
+                        var placeholder = new MessageEntry(LlmRole.TOOL, "Document evidence omitted.",
+                                message.toolCallId(), null);
+                        messages.set(i, placeholder);
+                        replacements.put(message, placeholder);
+                        used += TokenEstimator.estimateMessage(placeholder) - TokenEstimator.estimateMessage(message);
+                    }
+                }
+            }
+            List<MessageEntry> eligible = switch (contentClass) {
+                case RETRIEVED_KNOWLEDGE -> messages.stream()
+                        .filter(message -> RetrievedKnowledgeProvider.RETRIEVAL_BLOCK_NAME.equals(message.name())
+                                || RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME.equals(message.name()))
+                        .toList();
+                case DURABLE_USER_FACTS -> messages.stream()
+                        .filter(message -> DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(message.name())).toList();
+                default -> classified.getOrDefault(contentClass, List.of());
+            };
+            List<List<MessageEntry>> units = contentClass == ContentClass.RETRIEVED_KNOWLEDGE
+                    || contentClass == ContentClass.DURABLE_USER_FACTS ? List.of(eligible) : groupIntoTurns(eligible);
+            for (List<MessageEntry> unit : units) {
+                if (used <= budget) {
+                    break;
+                }
+                for (MessageEntry message : unit) {
+                    var retained = replacements.getOrDefault(message, message);
+                    if (removed.add(retained)) {
+                        used -= TokenEstimator.estimateMessage(retained);
+                    }
+                }
+            }
         }
+        messages.removeIf(removed::contains);
+        used = TokenEstimator.estimate(messages) + toolTokens;
+        int current = scanCurrentInteraction(messages, scanBaseInstructions(messages));
         // Preserve tool-call IDs and roles while bounding untrusted tool output.
         for (int i = current; used > budget && i < messages.size(); i++) {
             MessageEntry entry = messages.get(i);
             if (entry.role() == LlmRole.TOOL && entry.content() != null) {
+                if (entry.evidence() != null) {
+                    messages.set(i, new MessageEntry(LlmRole.TOOL,
+                            "Document evidence omitted to fit the context budget.", entry.toolCallId(), null));
+                    used = TokenEstimator.estimate(messages) + toolTokens;
+                    continue;
+                }
                 int cost = TokenEstimator.estimateMessage(entry);
                 int desired = Math.max(24, cost - (used - budget));
                 String shortened = ConversationHistoryCompressor.trimMessage(
                         entry.content(), desired);
                 messages.set(i, new MessageEntry(entry.role(), shortened,
                         entry.toolCallId(), entry.toolCalls(),
-                        entry.richToolContent(), entry.name()));
+                        null, entry.name()));
                 used = TokenEstimator.estimate(messages) + toolTokens;
             }
         }
@@ -945,11 +1015,23 @@ public class ContextAssembler {
             throw new IllegalArgumentException(
                     "Prompt exceeds the model context budget after retaining required content");
         }
+        Map<String, String> aux = request.auxiliaryFields();
+        if (aux != null && aux.containsKey(MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY)
+                && messages.stream().noneMatch(message -> DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(message.name()))) {
+            Map<String, String> updated = new java.util.HashMap<>(aux);
+            var excluded = new java.util.HashSet<>(MemoryFactRevalidationStage.parseExcludedIds(
+                    updated.get(MemoryFactRevalidationStage.EXCLUDED_FACT_IDS_AUX_KEY)));
+            excluded.addAll(MemoryFactRevalidationStage.parseFactIds(
+                    updated.remove(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY)).keySet());
+            updated.put(MemoryFactRevalidationStage.EXCLUDED_FACT_IDS_AUX_KEY, String.join(",", excluded));
+            updated.remove(MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY);
+            aux = Map.copyOf(updated);
+        }
         return new ChatCompletionRequest(request.modelIdentifier(),
                 List.copyOf(messages), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(), request.thinkingBudget(),
-                request.routingHints(), request.metadata(), request.auxiliaryFields());
+                request.routingHints(), request.metadata(), aux);
     }
 
     String compressionNote(PressureMode mode) {

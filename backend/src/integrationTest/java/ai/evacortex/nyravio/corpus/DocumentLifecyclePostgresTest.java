@@ -112,6 +112,26 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         TenantContext.clear();
     }
 
+    @Test
+    void historicalCitationChecksItsExactSourceAndCurrentFileAccess() {
+        Corpus corpus = privateCorpus();
+        DocumentChunk chunk = indexedDocument(corpus);
+        chunk.setSourceProvenance("extraction-version", 10);
+        chunks.saveAndFlush(chunk);
+        var locator = new DocumentCitationController.Locator(tenant, user, null,
+                corpus.getId(), chunk.getFileId(), "extraction-version", 10, 17);
+        assertThat(search.openCitation(locator)).get()
+                .extracting(VectorSearchService.CitationExcerpt::text).isEqualTo("Example");
+        var wrongUser = new DocumentCitationController.Locator(tenant, UUID.randomUUID().toString(), null,
+                corpus.getId(), chunk.getFileId(), "extraction-version", 10, 17);
+        assertThat(search.openCitation(wrongUser)).isEmpty();
+        var invalidRange = new DocumentCitationController.Locator(tenant, user, null,
+                corpus.getId(), chunk.getFileId(), "extraction-version", 10, 99);
+        assertThat(search.openCitation(invalidRange)).isEmpty();
+        uploads.softDelete(chunk.getFileId(), tenant, user);
+        assertThat(search.openCitation(locator)).isEmpty();
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void bothDeletionPathsRemoveDocumentsAndSuppressOldIndexCandidates(boolean viaCollection) {

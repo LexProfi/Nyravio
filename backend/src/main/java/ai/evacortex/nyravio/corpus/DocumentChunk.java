@@ -73,6 +73,17 @@ public class DocumentChunk {
     @Column(name = "char_length", nullable = false)
     private int charLength;
 
+    @Column(name = "extraction_version", length = 64)
+    private String extractionVersion;
+
+    @Column(name = "source_code_point_offset")
+    private Integer sourceCodePointOffset;
+
+    void setSourceProvenance(String version, int sourceOffset) {
+        this.extractionVersion = version;
+        this.sourceCodePointOffset = sourceOffset;
+    }
+
     @Column(name = "embedding_space_key", length = 64)
     private String embeddingSpaceKey;
 

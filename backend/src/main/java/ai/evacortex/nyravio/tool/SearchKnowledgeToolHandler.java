@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.tool;
 
+import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalProperties;
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver;
 import ai.evacortex.nyravio.corpus.VectorSearchResponse;
@@ -24,7 +25,6 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -158,13 +158,12 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
                                 : "No relevant knowledge found for the query.");
             }
 
-            String formatted = formatResults(results,
-                    searchResponse.truncated(), searchResponse.scopeComplete());
-            if (searchResponse.status() == VectorSearchResponse.SearchStatus.PARTIAL) {
-                formatted = objectMapper.writeValueAsString(Map.of("status", "partial",
-                        "reason", searchResponse.diagnostic(), "content", formatted));
-            }
-            return new ToolCallResult.Success(call.toolCallId(), call.name(), formatted);
+            String diagnostic = searchResponse.status() == VectorSearchResponse.SearchStatus.PARTIAL
+                    ? searchResponse.diagnostic() : null;
+            String status = diagnostic == null ? "Knowledge search completed."
+                    : objectMapper.writeValueAsString(Map.of("status", "partial", "reason", diagnostic));
+            return new ToolCallResult.Success(call.toolCallId(), call.name(), status, null,
+                    DocumentEvidence.tool(context.tenantId(), results, retrievalProperties.attributionTemplate(), diagnostic));
 
         } catch (Exception ex) {
             log.error("Failed to execute search_knowledge tool", ex);
@@ -173,33 +172,4 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
         }
     }
 
-    private String formatResults(List<VectorSearchResult> results,
-                                boolean truncated, boolean scopeComplete) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Found ").append(results.size()).append(" relevant knowledge chunk(s)");
-        if (truncated) {
-            sb.append(" (results truncated — more may be available)");
-        }
-        if (!scopeComplete) {
-            sb.append(" (partial scope — not all authorized collections were searched)");
-        }
-        sb.append(":\n\n");
-
-        String template = retrievalProperties.attributionTemplate();
-        for (int i = 0; i < results.size(); i++) {
-            VectorSearchResult r = results.get(i);
-            String corpusLabel = r.corpusName() != null ? r.corpusName() : r.corpusId();
-            String fileLabel = r.fileName() != null ? r.fileName() : r.fileId();
-            sb.append(String.format(Locale.ROOT, template,
-                    corpusLabel, fileLabel, r.textContent()));
-            if (r.similarity() != null) {
-                sb.append(String.format(Locale.ROOT, "\n[Similarity: %.2f]", r.similarity()));
-            }
-            if (i < results.size() - 1) {
-                sb.append("\n\n");
-            }
-        }
-
-        return sb.toString();
-    }
 }

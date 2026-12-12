@@ -42,12 +42,15 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
         String getTextContent();
         String getFileName();
         String getEmbeddingSpaceKey();
+        String getExtractionVersion();
+        Integer getSourceCodePointOffset();
     }
 
     @Query("""
             SELECT c.id AS chunkId, c.corpusId AS corpusId, c.fileId AS fileId,
                    c.chunkIndex AS chunkIndex, c.textContent AS textContent,
-                   f.originalFilename AS fileName,
+                   f.originalFilename AS fileName, c.extractionVersion AS extractionVersion,
+                   c.sourceCodePointOffset AS sourceCodePointOffset,
                    CASE WHEN c.embedding IS NOT NULL THEN c.embeddingSpaceKey ELSE null END AS embeddingSpaceKey
             FROM DocumentChunk c
             JOIN FileUpload f ON f.id = c.fileId AND f.tenantId = c.tenantId
@@ -58,6 +61,15 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
             """)
     List<LiveChunk> findLiveChunks(@Param("tenantId") String tenantId,
                                   @Param("chunkIds") Collection<String> chunkIds);
+
+    @Query("""
+            SELECT c.id FROM DocumentChunk c
+            WHERE c.tenantId = :tenantId AND c.corpusId = :corpusId AND c.fileId = :fileId
+                AND c.extractionVersion = :version AND c.sourceCodePointOffset = :start
+            ORDER BY c.id
+            """)
+    List<String> findCitationChunkIds(String tenantId, String corpusId, String fileId,
+                                     String version, int start, Pageable pageable);
 
     long countByFileId(String fileId);
 

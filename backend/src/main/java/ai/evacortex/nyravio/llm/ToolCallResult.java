@@ -22,8 +22,14 @@ public sealed interface ToolCallResult {
 
     record Success(String toolCallId, String toolName,
                    String content,
-                   RichToolOutput richContent)
+                   RichToolOutput richContent,
+                   ai.evacortex.nyravio.corpus.DocumentEvidence evidence)
             implements ToolCallResult {
+        public Success(String toolCallId, String toolName, String content,
+                       RichToolOutput richContent) {
+            this(toolCallId, toolName, content, richContent, null);
+        }
+
         public Success(String toolCallId, String toolName, String content) {
             this(toolCallId, toolName, content, null);
         }

@@ -228,7 +228,7 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
-    void provideWithNoResults_includesGuidanceAndCorpusListing() {
+    void provideWithNoResultsDoesNotExposeCorpusNames() {
         Corpus corpus = createCorpus("Wiki");
         when(vectorSearchService.searchAutomatically(
                 eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
@@ -238,13 +238,8 @@ class RetrievedKnowledgeProviderTest {
 
         ContentBlock block = provider.provide(globalContext(), 5000);
 
-        assertThat(block.included()).isTrue();
-        assertThat(block.messages()).hasSize(2);
-        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.DEVELOPER);
-        assertThat(block.messages().get(0).content())
-                .contains(RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
-        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
-        assertThat(block.messages().get(1).content()).contains("Wiki");
+        assertThat(block.included()).isFalse();
+        assertThat(block.messages()).isEmpty();
     }
 
     @Test
@@ -281,41 +276,19 @@ class RetrievedKnowledgeProviderTest {
 
 
     @Test
-    void formatChunksWithAttribution_defaultTemplate() {
-        var results = List.of(
-                new VectorSearchResult("ch1", "doc-1", "c1",
-                        0, "Chunk text here", 0.9));
-        var names = java.util.Map.of("c1", "My Collection");
-
-        String formatted = provider.formatChunksWithAttribution(results, names);
-
-        assertThat(formatted).contains(
-                "From \"My Collection\" [doc-1]: Chunk text here");
-    }
-
-    @Test
-    void formatChunksWithAttribution_unknownCorpus_usesCorpusId() {
-        var results = List.of(
-                new VectorSearchResult("ch1", "doc-1", "unknown-corpus",
-                        0, "Text", 0.8));
-        var names = java.util.Map.<String, String>of();
-
-        String formatted = provider.formatChunksWithAttribution(results, names);
-        assertThat(formatted).contains("unknown-corpus");
+    void evidenceAttributionFallsBackToIdentifiers() {
+        var result = new VectorSearchResult("ch1", "doc-1", "unknown-corpus", 0, "Chunk text here", 0.9);
+        var message = DocumentEvidence.automatic(TENANT, List.of(result), 500,
+                "From \"%s\" [%s]: %s");
+        assertThat(message.content()).contains("From \"unknown-corpus\" [doc-1]: Chunk text here");
     }
 
     @Test
     void formatSpecifiersInRetrievedContentArePassedVerbatim() {
-        var results = List.of(
-                new VectorSearchResult("ch1", "doc-%d", "c1",
-                        0, "100%s of revenue came from %n clients", 0.9));
-        var names = java.util.Map.of("c1", "Report %1$s");
-
-        String formatted = provider.formatChunksWithAttribution(results, names);
-
-        assertThat(formatted).contains("Report %1$s");
-        assertThat(formatted).contains("100%s of revenue came from %n clients");
-        assertThat(formatted).contains("doc-%d");
+        var result = new VectorSearchResult("ch1", "doc-%d", "c1", 0,
+                "100%s of revenue came from %n clients", 0.9, "Report %1$s", null);
+        var message = DocumentEvidence.automatic(TENANT, List.of(result), 500, "%s [%s]: %s");
+        assertThat(message.content()).contains("Report %1$s", "100%s of revenue came from %n clients", "doc-%d");
     }
 
     @Test
@@ -365,18 +338,13 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
-    void noRetrievalInstructionIsEmittedWhenBudgetIsTooSmall() {
-        Corpus corpus = createCorpus("Long Collection Name");
-        when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
-                .thenReturn(new VectorSearchResponse(
-                        List.of(), false, true, 5));
-
-        ContentBlock block = provider.provide(globalContext(), 1);
+    void zeroBudgetDoesNotStartRetrieval() {
+        ContentBlock block = provider.provide(globalContext(), 0);
 
         assertThat(block.included()).isFalse();
         assertThat(block.messages()).isEmpty();
         assertThat(block.tokenCount()).isZero();
+        org.mockito.Mockito.verifyNoInteractions(vectorSearchService);
     }
 
     private AssemblyContext globalContext() {
