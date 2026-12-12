@@ -36,7 +36,11 @@ public sealed interface ToolCallResult {
     }
 
     record Failure(String toolCallId, String toolName,
-                   String errorMessage) implements ToolCallResult {}
+                   String errorMessage, boolean documentEvidenceBudgetExceeded) implements ToolCallResult {
+        public Failure(String toolCallId, String toolName, String errorMessage) {
+            this(toolCallId, toolName, errorMessage, false);
+        }
+    }
 
     /** The tool call was denied by policy, approval, cancellation or expiration. */
     record Denied(String toolCallId, String toolName,

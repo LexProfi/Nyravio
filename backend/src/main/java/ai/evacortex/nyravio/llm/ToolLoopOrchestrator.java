@@ -596,6 +596,13 @@ public class ToolLoopOrchestrator {
         // across dispatch iterations.
         java.util.Map<String, String> effectiveAux =
                 validatedAux != null ? validatedAux : original.auxiliaryFields();
+        if (results.stream().anyMatch(result -> result instanceof ToolCallResult.Failure failure
+                && failure.documentEvidenceBudgetExceeded())) {
+            var withEvidenceBudget = new java.util.HashMap<>(
+                    effectiveAux == null ? java.util.Map.of() : effectiveAux);
+            withEvidenceBudget.put(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED, "true");
+            effectiveAux = java.util.Map.copyOf(withEvidenceBudget);
+        }
 
         return new ChatCompletionRequest(
                 original.modelIdentifier(),

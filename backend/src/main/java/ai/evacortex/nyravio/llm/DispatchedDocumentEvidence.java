@@ -26,14 +26,100 @@ import java.util.Set;
 import reactor.core.publisher.Flux;
 
 final class DispatchedDocumentEvidence {
-    private static final int MAX_TRACKED_CHUNKS = 512;
+    static final String RESULT_BUDGET_EXHAUSTED = "nyravio.document_result_budget_exhausted";
+    static final int MAX_TRACKED_CHUNKS = 512;
     private final Set<String> cited = new HashSet<>();
-    private final Set<String> excluded = new HashSet<>();
-    private final Map<String, Integer> previouslyAdmittedEnds = new HashMap<>();
+    private final Map<String, Admission> admissions = new HashMap<>();
     private final Map<String, VectorSearchResult> dispatched = new HashMap<>();
+    private boolean admissionClosed;
+
+    private record Admission(String chunkId, int end, boolean excluded) {
+        private static final Admission REJECTED = new Admission(null, 0, true);
+    }
 
     ChatCompletionRequest exclude(ChatCompletionRequest request) {
-        if (request.messages() == null || (excluded.isEmpty() && previouslyAdmittedEnds.isEmpty())) {
+        // Byte rejection carries no candidates into the continuation. Close new admission
+        // so that any of those untracked sources cannot be admitted by a later retry.
+        if (request.auxiliaryFields() != null && request.auxiliaryFields().containsKey(RESULT_BUDGET_EXHAUSTED)) {
+            admissionClosed = true;
+        }
+        if (!admissionClosed && admissions.isEmpty()) {
+            return request;
+        }
+        return filter(request, (evidence, hit) -> {
+            Admission existing = admissions.get(DocumentEvidence.identity(hit));
+            return existing == null ? !admissionClosed && admissions.size() < MAX_TRACKED_CHUNKS
+                    : !existing.excluded() && existing.chunkId().equals(hit.chunkId());
+        });
+    }
+
+    ChatCompletionRequest admit(ChatCompletionRequest offered, ChatCompletionRequest selected) {
+        Set<String> accepted = new HashSet<>();
+        Set<String> markers = new HashSet<>();
+        ChatCompletionRequest bounded = filter(selected, (evidence, hit) -> {
+            if (!evidence.selected()) {
+                return false;
+            }
+            String identity = DocumentEvidence.identity(hit);
+            int end = evidence.admittedEnds().getOrDefault(hit.chunkId(), hit.textContent().length());
+            Admission existing = admissions.get(identity);
+            if (existing == null && !admissionClosed && admissions.size() < MAX_TRACKED_CHUNKS
+                    && !markers.contains(hit.chunkId()) && !dispatched.containsKey(hit.chunkId())) {
+                existing = new Admission(hit.chunkId(), end, false);
+                admissions.put(identity, existing);
+            }
+            if (existing == null || existing.excluded() || !existing.chunkId().equals(hit.chunkId())
+                    || existing.end() != end) {
+                return false;
+            }
+            return markers.add(hit.chunkId()) && accepted.add(identity);
+        });
+        admissions.replaceAll((id, admission) -> accepted.contains(id) ? admission : Admission.REJECTED);
+        String rejected = offered.auxiliaryFields() == null ? null
+                : offered.auxiliaryFields().get(DocumentEvidence.REJECTED_AUX_KEY);
+        if (rejected != null) {
+            for (String identity : rejected.split(",")) {
+                reject(identity, accepted);
+            }
+        }
+        if (offered.messages() != null) {
+            for (MessageEntry message : offered.messages()) {
+                if (message.evidence() != null) {
+                    var evidence = message.evidence();
+                    evidence.rejected().forEach(id -> reject(id, accepted));
+                    evidence.hits().forEach(hit -> reject(DocumentEvidence.identity(hit), accepted));
+                }
+            }
+        }
+        return bounded;
+    }
+
+    private void reject(String id, Set<String> accepted) {
+        if (!accepted.contains(id) && (admissions.containsKey(id) || admissions.size() < MAX_TRACKED_CHUNKS)) {
+            // Never free an admission slot: an untracked candidate rejected at capacity must stay rejected.
+            admissions.put(id, Admission.REJECTED);
+        }
+    }
+
+    void record(ChatCompletionRequest accepted) {
+        if (accepted.messages() == null) {
+            return;
+        }
+        for (MessageEntry message : accepted.messages()) {
+            if (message.evidence() != null) {
+                for (var hit : message.evidence().hits()) {
+                    dispatched.computeIfAbsent(hit.chunkId(), id -> new VectorSearchResult(id, hit.fileId(),
+                            hit.corpusId(), hit.chunkIndex(), message.evidence().admittedText(hit), hit.similarity(),
+                            hit.corpusName(), hit.fileName(), hit.lexicalRank(), hit.fusionScore(),
+                            hit.extractionVersion(), hit.sourceOffset()));
+                }
+            }
+        }
+    }
+
+    private ChatCompletionRequest filter(ChatCompletionRequest request,
+                                        java.util.function.BiPredicate<DocumentEvidence, VectorSearchResult> permit) {
+        if (request.messages() == null || request.messages().stream().noneMatch(message -> message.evidence() != null)) {
             return request;
         }
         var messages = new ArrayList<MessageEntry>();
@@ -43,20 +129,12 @@ final class DispatchedDocumentEvidence {
                 messages.add(message);
                 continue;
             }
-            var allowed = evidence.hits().stream()
-                    .filter(hit -> {
-                        String identity = DocumentEvidence.identity(hit);
-                        Integer admittedEnd = previouslyAdmittedEnds.get(identity);
-                        return !excluded.contains(identity)
-                                && (admittedEnd != null || excluded.size() < MAX_TRACKED_CHUNKS)
-                                && (admittedEnd == null || evidence.admittedText(hit).length() <= admittedEnd);
-                    })
-                    .toList();
+            var allowed = evidence.hits().stream().filter(hit -> permit.test(evidence, hit)).toList();
             if (allowed.size() == evidence.hits().size()) {
                 messages.add(message);
             } else if (!evidence.selected() && !allowed.isEmpty()) {
-                messages.add(new MessageEntry(message.role(), "", message.toolCallId(), message.toolCalls(),
-                        null, message.name(), evidence.withCandidates(allowed)));
+                messages.add(new MessageEntry(message.role(), message.content(), message.toolCallId(),
+                        message.toolCalls(), null, message.name(), evidence.withCandidates(allowed)));
             } else {
                 MessageEntry retained = evidence.render(message, allowed);
                 if (retained != null) {
@@ -70,47 +148,6 @@ final class DispatchedDocumentEvidence {
                 request.auxiliaryFields());
     }
 
-    void record(ChatCompletionRequest offered, ChatCompletionRequest accepted) {
-        if (offered.messages() == null || accepted.messages() == null) {
-            return;
-        }
-        Set<String> admitted = new HashSet<>();
-        for (MessageEntry message : accepted.messages()) {
-            if (message.evidence() != null && message.evidence().selected()) {
-                for (var hit : message.evidence().hits()) {
-                    String identity = DocumentEvidence.identity(hit);
-                    admitted.add(identity);
-                    if (dispatched.size() < MAX_TRACKED_CHUNKS) {
-                        String text = message.evidence().admittedText(hit);
-                        previouslyAdmittedEnds.merge(identity, text.length(), Math::min);
-                        dispatched.putIfAbsent(hit.chunkId(), new VectorSearchResult(hit.chunkId(), hit.fileId(),
-                                hit.corpusId(), hit.chunkIndex(), text, hit.similarity(), hit.corpusName(), hit.fileName(),
-                                hit.lexicalRank(), hit.fusionScore(), hit.extractionVersion(), hit.sourceOffset()));
-                    }
-                }
-            }
-        }
-        String rejected = offered.auxiliaryFields() == null ? null
-                : offered.auxiliaryFields().get(DocumentEvidence.REJECTED_AUX_KEY);
-        if (rejected != null) {
-            for (String identity : rejected.split(",")) {
-                reject(identity, admitted);
-            }
-        }
-        for (MessageEntry message : offered.messages()) {
-            if (message.evidence() != null) {
-                var evidence = message.evidence();
-                evidence.rejected().forEach(id -> reject(id, admitted));
-                evidence.hits().forEach(hit -> reject(DocumentEvidence.identity(hit), admitted));
-            }
-        }
-    }
-
-    private void reject(String id, Set<String> admitted) {
-        if (!admitted.contains(id) && excluded.size() < MAX_TRACKED_CHUNKS) {
-            excluded.add(id);
-        }
-    }
     Flux<StreamEvent> validateCitations(
             Flux<StreamEvent> stream, String tenant, RequestMetadata metadata,
             DocumentCitationController citations) {

@@ -238,6 +238,7 @@ public class CompletionService {
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
+                validated = evidence.admit(request, validated);
                 java.util.Set<String> validatedTools = validated.tools() == null
                         ? java.util.Set.of()
                         : validated.tools().stream()
@@ -320,7 +321,7 @@ public class CompletionService {
                                     response.statusCode())));
                 }
 
-                evidence.record(request, validated);
+                evidence.record(validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
                 Flux<StreamEvent> stream = adapter.translateStream(route, responseBody);
@@ -430,6 +431,7 @@ public class CompletionService {
 
         java.util.Map<String, String> safeAux = new java.util.HashMap<>(
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
+        safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         safeAux.put("nyravio.resolved_model_id", model.getId());
         return new ChatCompletionRequest(
                 baseModelId,
@@ -449,10 +451,12 @@ public class CompletionService {
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
         if (aux != null && (aux.containsKey("nyravio.resolved_model_id")
-                || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY))) {
+                || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
+                || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
             aux.remove("nyravio.resolved_model_id");
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
+            aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         }
         if (request.routingHints() == null && aux == request.auxiliaryFields()) {
             return request;

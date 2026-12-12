@@ -832,6 +832,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
             if (failure == null && stillActive
                     && (result instanceof ToolCallResult.Success
                         || result instanceof ToolCallResult.SideEffectAck)) {
+                if (result instanceof ToolCallResult.Success success && success.evidence() != null
+                        && context.executionControl() != null
+                        && !context.executionControl().reserveResultBytes(estimateResultBytes(success))) {
+                    executionLedger.markFailed(context, call, reservation);
+                    return new ToolCallResult.Failure(call.toolCallId(), call.name(),
+                            "Knowledge search unavailable: result byte budget exhausted", true);
+                }
                 final boolean durableSuccess;
                 try {
                     durableSuccess = executionLedger.markSucceeded(
@@ -848,7 +855,7 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                             call.toolCallId(), call.name(),
                             "UNKNOWN: tool completed, but durable success was not confirmed");
                 }
-                if (result instanceof ToolCallResult.Success success
+                if (result instanceof ToolCallResult.Success success && success.evidence() == null
                         && context.executionControl() != null
                         && !context.executionControl().reserveResultBytes(
                                 estimateResultBytes(success))) {
@@ -889,8 +896,22 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     }
 
     private static long estimateResultBytes(ToolCallResult.Success result) {
-        long bytes = result.content() == null ? 0
-                : result.content().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        long bytes = utf8Size(result.content());
+        var evidence = result.evidence();
+        if (evidence != null) {
+            bytes += utf8Size(evidence.tenantId()) + utf8Size(evidence.template()) + utf8Size(evidence.diagnostic()) + 1;
+            for (var hit : evidence.hits()) {
+                bytes += utf8Size(hit.chunkId()) + utf8Size(hit.fileId()) + utf8Size(hit.corpusId())
+                        + utf8Size(hit.textContent()) + utf8Size(hit.corpusName()) + utf8Size(hit.fileName())
+                        + utf8Size(hit.extractionVersion()) + 4L * Integer.BYTES + 2L * Double.BYTES;
+            }
+            for (String identity : evidence.rejected()) {
+                bytes += utf8Size(identity);
+            }
+            for (var end : evidence.admittedEnds().entrySet()) {
+                bytes += utf8Size(end.getKey()) + Integer.BYTES;
+            }
+        }
         RichToolOutput rich = result.richContent();
         if (rich == null) return bytes;
         if (rich.structuredContent() != null) {
@@ -903,6 +924,28 @@ public class DefaultToolDispatcher implements ToolDispatcher {
                     bytes += part.raw().toString().getBytes(
                             java.nio.charset.StandardCharsets.UTF_8).length;
                 }
+            }
+        }
+        return bytes;
+    }
+
+    private static long utf8Size(String value) {
+        if (value == null) {
+            return 0;
+        }
+        long bytes = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch < 0x80) {
+                bytes++;
+            } else if (ch < 0x800) {
+                bytes += 2;
+            } else if (Character.isHighSurrogate(ch) && i + 1 < value.length()
+                    && Character.isLowSurrogate(value.charAt(i + 1))) {
+                bytes += 4;
+                i++;
+            } else {
+                bytes += Character.isSurrogate(ch) ? 1 : 3;
             }
         }
         return bytes;

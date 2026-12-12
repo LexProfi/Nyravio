@@ -75,6 +75,31 @@ class DefaultToolDispatcherTest {
     }
 
     @Test
+    void structuredKnowledgeResultConsumesByteBudgetAndPreservesFailureIdentity() {
+        var handler = mock(BuiltInToolHandler.class);
+        when(handler.toolName()).thenReturn("search_knowledge");
+        when(handler.executionType()).thenReturn(ToolExecutionType.RESULT_BACK);
+        var call = new AccumulatedToolCall(0, "knowledge-call", "search_knowledge", "{}");
+        var control = new ExecutionControl(java.time.Instant.now().plusSeconds(60), 1, 256, 8);
+        var requestContext = context.withExecutionControl(control);
+        var hit = new ai.evacortex.nyravio.corpus.VectorSearchResult(
+                "chunk", "file", "corpus", 0, "🧪".repeat(80), null);
+        var evidence = ai.evacortex.nyravio.corpus.DocumentEvidence.tool("test-tenant", List.of(hit));
+        when(handler.execute(call, requestContext)).thenReturn(CompletableFuture.completedFuture(
+                new ToolCallResult.Success(call.toolCallId(), call.name(), "Ready", null, evidence)));
+        var dispatch = new DefaultToolDispatcher(new BuiltInToolRegistry(List.of(handler)), toolPort,
+                auditService, objectMapper, ledger);
+
+        assertThat(dispatch.dispatch(call, requestContext).join())
+                .isInstanceOfSatisfying(ToolCallResult.Failure.class, failure -> {
+                    assertThat(failure.toolCallId()).isEqualTo("knowledge-call");
+                    assertThat(failure.toolName()).isEqualTo("search_knowledge");
+                    assertThat(failure.errorMessage()).contains("result byte budget exhausted");
+                    assertThat(failure.documentEvidenceBudgetExceeded()).isTrue();
+                });
+    }
+
+    @Test
     void builtInToolReturnsFailure() {
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "get_weather", "{}");

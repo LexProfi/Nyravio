@@ -72,7 +72,7 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
         try {
             String modelId = request.auxiliaryFields() == null ? null
                     : request.auxiliaryFields().get("nyravio.resolved_model_id");
-            if (modelId != null && metadata != null && metadata.userId() != null) {
+            if (metadata != null && metadata.userId() != null) {
                 mode = modeResolver.resolve(tenantId, request.modelIdentifier(), modelId);
                 Set<String> ids = new HashSet<>();
                 for (MessageEntry message : request.messages()) {
