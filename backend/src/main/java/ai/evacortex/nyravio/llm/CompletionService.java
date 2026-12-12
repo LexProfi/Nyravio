@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
+import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
 import ai.evacortex.nyravio.corpus.DocumentCitationController;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
@@ -433,6 +434,7 @@ public class CompletionService {
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
         safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         safeAux.put("nyravio.resolved_model_id", model.getId());
+        safeAux.put(SystemPromptProvider.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
         return new ChatCompletionRequest(
                 baseModelId,
                 request.messages(),
@@ -450,11 +452,12 @@ public class CompletionService {
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && (aux.containsKey("nyravio.resolved_model_id")
+        if (aux != null && (aux.containsKey("nyravio.resolved_model_id") || aux.containsKey(SystemPromptProvider.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
             aux.remove("nyravio.resolved_model_id");
+            aux.remove(SystemPromptProvider.MODEL_PROMPT);
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
             aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         }

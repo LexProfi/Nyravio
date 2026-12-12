@@ -63,7 +63,7 @@ public class ContextAssembler {
             RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME,
             DurableUserFactsProvider.MEMORY_BLOCK_NAME,
             "nyravio.custom_instructions",
-            "nyravio.style_preferences");
+            "nyravio.style_preferences", SystemPromptProvider.THREAD_INSTRUCTIONS);
 
     /**
      * Subset of re-injected content that carries user-defined instructions.
@@ -73,7 +73,7 @@ public class ContextAssembler {
      */
     static final Set<String> INSTRUCTION_SERVICE_NAMES = Set.of(
             "nyravio.custom_instructions",
-            "nyravio.style_preferences");
+            "nyravio.style_preferences", SystemPromptProvider.THREAD_INSTRUCTIONS);
 
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -113,7 +113,7 @@ public class ContextAssembler {
                 classifyMessages(request.messages());
 
         List<MessageEntry> fullBaseInstructions =
-                buildFullBaseInstructions(classified, context);
+                classified.getOrDefault(ContentClass.BASE_INSTRUCTIONS, List.of());
         int baseTokens = TokenEstimator.estimate(fullBaseInstructions);
         int currentTokens = TokenEstimator.estimate(
                 classified.getOrDefault(
@@ -363,7 +363,7 @@ public class ContextAssembler {
         for (int i = 0; i < messages.size(); i++) {
             LlmRole role = messages.get(i).role();
             if (role == LlmRole.SYSTEM
-                    || role == LlmRole.DEVELOPER) {
+                    || role == LlmRole.DEVELOPER || isInstructionServiceContent(messages.get(i))) {
                 baseEnd = i + 1;
             } else {
                 break;
@@ -1041,37 +1041,6 @@ public class ContextAssembler {
             case EMERGENCY -> EMERGENCY_NOTE;
             case NORMAL -> null;
         };
-    }
-
-    /**
-     * Builds the full base instructions by calling the BASE_INSTRUCTIONS
-     * provider (if registered) and merging with classified system/developer
-     * messages. Called before planning so the cost is accurately measured.
-     */
-    private List<MessageEntry> buildFullBaseInstructions(
-            Map<ContentClass, List<MessageEntry>> classified,
-            AssemblyContext context) {
-        List<MessageEntry> inherited = classified.getOrDefault(
-                ContentClass.BASE_INSTRUCTIONS, List.of());
-        ContentProvider provider =
-                findProvider(ContentClass.BASE_INSTRUCTIONS);
-        if (provider == null) {
-            return inherited;
-        }
-        try {
-            ContentBlock provided = provider.provide(context,
-                    ContentClass.BASE_INSTRUCTIONS.hardCapTokens());
-            if (provided.messages().isEmpty()) {
-                return inherited;
-            }
-            List<MessageEntry> merged =
-                    new ArrayList<>(provided.messages());
-            merged.addAll(inherited);
-            return List.copyOf(merged);
-        } catch (Exception e) {
-            throw new IllegalStateException(
-                    "Required system instruction provider failed", e);
-        }
     }
 
     /**

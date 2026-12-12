@@ -19,8 +19,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -42,7 +40,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class UserPreferencesPipelineStageTest {
 
     @Mock private UserPreferencesService preferencesService;
-    @Mock private ThreadRepository threadRepository;
 
     private UserPreferencesPipelineStage stage;
 
@@ -52,7 +49,7 @@ class UserPreferencesPipelineStageTest {
     @BeforeEach
     void setUp() {
         TenantContext.set(TENANT);
-        stage = new UserPreferencesPipelineStage(preferencesService, threadRepository);
+        stage = new UserPreferencesPipelineStage(preferencesService);
     }
 
     @AfterEach
@@ -184,15 +181,12 @@ class UserPreferencesPipelineStageTest {
             when(preferencesService.resolveTemplateFromConfig(any(), eq("formality.formal"), any()))
                     .thenReturn("Be formal.");
 
-            String chatId = "thread-123";
-            ChatThread thread = new ChatThread(TENANT, USER_ID, "title", null, null, "Override prompt");
-            when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
-
-            ChatCompletionRequest request = makeRequest(
-                    List.of(), Map.of("chat_id", chatId));
+            ChatCompletionRequest request = makeRequest(List.of(new MessageEntry(LlmRole.USER,
+                    "Override prompt", null, null, null,
+                    ai.evacortex.nyravio.context.SystemPromptProvider.THREAD_INSTRUCTIONS)));
             ChatCompletionRequest result = stage.preDispatch(request, dummyRoute());
 
-            assertThat(result.messages()).hasSize(1);
+            assertThat(result.messages()).hasSize(2);
             String injected = result.messages().get(0).content();
             assertThat(injected).doesNotContain("Global instructions");
             assertThat(injected).contains("Be formal.");

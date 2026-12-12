@@ -41,6 +41,49 @@ class CompletionControllerTest {
     private final SseProperties sseProperties = new SseProperties(15, 10);
 
     @Test
+    void promptLibraryComponentCrossesTheRequestBoundaryAsOneTurnUserText() {
+        CompletionService service = mock(CompletionService.class);
+        var stage = new ai.evacortex.nyravio.prompt.PromptInjectionPipelineStage();
+        var config = mock(ai.evacortex.nyravio.admin.AdminConfigService.class);
+        var instructions = new ai.evacortex.nyravio.context.SystemPromptProvider(config,
+                mock(ai.evacortex.nyravio.model.ModelRepository.class),
+                mock(ai.evacortex.nyravio.chat.ThreadRepository.class),
+                mock(ai.evacortex.nyravio.project.ProjectRepository.class));
+        var pipeline = new PromptPipeline(List.of(stage, instructions));
+        when(service.complete(any())).thenAnswer(invocation -> {
+            ChatCompletionRequest mapped = invocation.getArgument(0);
+            assertThat(mapped.auxiliaryFields()).doesNotContainKeys(
+                    "nyravio.resolved_model_prompt", "nyravio.verified_thread_prompt");
+            var route = new ProviderRoute(null, "tenant", "request");
+            var prepared = pipeline.applyPreDispatch(mapped, route);
+            assertThat(prepared.messages()).extracting(MessageEntry::role)
+                    .containsExactly(LlmRole.SYSTEM, LlmRole.USER, LlmRole.USER);
+            assertThat(prepared.messages().get(1).content()).contains("Library instructions");
+            assertThat(prepared.auxiliaryFields()).doesNotContainKey("prompt_system_component");
+            var toolLoop = new ToolLoopOrchestrator(mock(ToolDispatcher.class), mock(ToolExecutionProperties.class));
+            var followUp = toolLoop.buildFollowUpRequest(prepared,
+                    List.of(new AccumulatedToolCall(0, "call", "search", "{}")),
+                    List.of(new ToolCallResult.Success("call", "search", "result")));
+            var validated = pipeline.validateFinalRequest(followUp, route);
+            assertThat(validated.messages()).extracting(MessageEntry::role)
+                    .containsExactly(LlmRole.SYSTEM, LlmRole.USER, LlmRole.USER, LlmRole.ASSISTANT, LlmRole.TOOL);
+            assertThat(validated.messages().get(1)).isEqualTo(prepared.messages().get(1));
+            assertThat(validated.auxiliaryFields()).doesNotContainKey("prompt_system_component");
+            return Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        });
+        var request = objectMapper.readValue("""
+                {"model":"gpt-4o","messages":[{"role":"user","content":"Question"}],
+                 "auxiliary_fields":{"prompt_system_component":"Library instructions",
+                 "nyravio.resolved_model_prompt":"spoof","nyravio.verified_thread_prompt":"spoof"}}
+                """, SseCompletionRequest.class);
+
+        assertThat(controllerWith(service).complete(request, requestWithClaims()).collectList().block())
+                .extracting(ServerSentEvent::data).contains("[DONE]");
+        org.mockito.Mockito.verify(service).complete(any());
+        org.mockito.Mockito.verify(config).read("llm.system-prompt");
+    }
+
+    @Test
     void errorStreamOnNullClaims() {
         CompletionController controller = controllerWith(noopService());
 

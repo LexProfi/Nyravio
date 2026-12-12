@@ -14,8 +14,7 @@
  */
 package ai.evacortex.nyravio.preferences;
 
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -53,12 +52,9 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             "nyravio.style_preferences";
 
     private final UserPreferencesService preferencesService;
-    private final ThreadRepository threadRepository;
 
-    public UserPreferencesPipelineStage(UserPreferencesService preferencesService,
-                                        ThreadRepository threadRepository) {
+    public UserPreferencesPipelineStage(UserPreferencesService preferencesService) {
         this.preferencesService = preferencesService;
-        this.threadRepository = threadRepository;
     }
 
     @Override
@@ -89,7 +85,8 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         UserPreferences prefs = prefsOpt.get();
         Optional<JsonNode> adminConfig = preferencesService.loadAdminConfig();
         boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(adminConfig);
-        boolean threadHasOverride = hasThreadSystemPromptOverride(request, tenantId);
+        boolean threadHasOverride = request.messages() != null && request.messages().stream()
+                .anyMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
 
         List<String> styleFragments = new ArrayList<>();
         appendStyleFragments(styleFragments, prefs, adminConfig);
@@ -213,26 +210,6 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             return null;
         }
         return preferencesService.resolveTemplateFromConfig(adminConfig, path, defaultValue);
-    }
-
-    private boolean hasThreadSystemPromptOverride(ChatCompletionRequest request, String tenantId) {
-        if (request.auxiliaryFields() == null) {
-            return false;
-        }
-        String chatId = request.auxiliaryFields().get("chat_id");
-        if (chatId == null || chatId.isBlank()) {
-            return false;
-        }
-        try {
-            Optional<ChatThread> thread = threadRepository.findByIdAndTenantId(chatId, tenantId);
-            if (thread.isPresent()) {
-                String override = thread.get().getSystemPromptOverride();
-                return override != null && !override.isBlank();
-            }
-        } catch (Exception e) {
-            log.warn("Failed to check thread system prompt override for chat_id={}", chatId, e);
-        }
-        return false;
     }
 
     private Optional<UserPreferences> loadPreferences(String tenantId, String userId) {

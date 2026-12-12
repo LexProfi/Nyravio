@@ -48,9 +48,10 @@ public class ContextEnginePipelineStage implements PipelineStage {
     @Override
     public ChatCompletionRequest beforeModelDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
-        boolean hasEvidence = request.messages() != null
-                && request.messages().stream().anyMatch(message -> message.evidence() != null);
-        return properties.enabled() || hasEvidence ? assembler.ensureWithinBudget(request, route) : request;
+        boolean hasManagedContent = request.messages() != null
+                && request.messages().stream().anyMatch(message -> message.evidence() != null
+                        || SystemPromptProvider.SYSTEM_INSTRUCTIONS.equals(message.name()));
+        return properties.enabled() || hasManagedContent ? assembler.ensureWithinBudget(request, route) : request;
     }
 
     @Override
