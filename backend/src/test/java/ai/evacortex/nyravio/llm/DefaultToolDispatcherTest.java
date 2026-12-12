@@ -23,21 +23,17 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tool.BuiltInToolHandler;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import ai.evacortex.nyravio.tool.ToolExecutionType;
-import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
-import ai.evacortex.nyravio.toolserver.McpClient;
-import ai.evacortex.nyravio.toolserver.McpJsonRpc;
-import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
-import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
-import ai.evacortex.nyravio.toolserver.ToolApprovalService;
-import ai.evacortex.nyravio.toolserver.ToolTrustService;
-import ai.evacortex.nyravio.toolserver.TrustLevel;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import tools.jackson.databind.ObjectMapper;
 
 class DefaultToolDispatcherTest {
@@ -45,34 +41,37 @@ class DefaultToolDispatcherTest {
     private static final BuiltInToolRegistry EMPTY_REGISTRY =
             new BuiltInToolRegistry(List.of());
 
-    private final ExternalToolRegistry externalToolRegistry =
-            mock(ExternalToolRegistry.class);
-    private final PersonalToolRegistry personalToolRegistry =
-            mock(PersonalToolRegistry.class);
-    private final ToolTrustService trustService =
-            mock(ToolTrustService.class);
-    private final ToolApprovalService approvalService =
-            mock(ToolApprovalService.class);
-    private final PersonalToolServerConfigService configService =
-            mock(PersonalToolServerConfigService.class);
+    private final ExternalToolDispatchPort toolPort =
+            mock(ExternalToolDispatchPort.class);
     private final AuditService auditService =
             mock(AuditService.class);
     private final ObjectMapper objectMapper = new ObjectMapper();
+    private final ToolExecutionLedger ledger = permissiveLedger();
 
     private final DefaultToolDispatcher dispatcher =
             new DefaultToolDispatcher(
-                    EMPTY_REGISTRY, externalToolRegistry,
-                    personalToolRegistry, trustService,
-                    approvalService, configService,
-                    auditService, objectMapper);
+                    EMPTY_REGISTRY, toolPort,
+                    auditService, objectMapper, ledger);
 
     private final ToolDispatchContext context =
             new ToolDispatchContext(
                     "test-tenant", "user-1", null, "corr-1", null);
 
     DefaultToolDispatcherTest() {
-        when(externalToolRegistry.resolveClient(any(), any(), any()))
+        when(toolPort.resolveSharedClient(any(), any(), any()))
                 .thenReturn(Optional.empty());
+        when(toolPort.evaluateSharedPolicy(any(), any(), any()))
+                .thenReturn(ExternalToolDispatchPort.PolicyDecision.ALLOW);
+    }
+
+    @BeforeEach
+    void setTenantContext() {
+        TenantContext.set("test-tenant");
+    }
+
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clear();
     }
 
     @Test
@@ -210,10 +209,8 @@ class DefaultToolDispatcherTest {
 
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
-                registry, externalToolRegistry,
-                personalToolRegistry, trustService,
-                approvalService, configService,
-                auditService, objectMapper);
+                registry, toolPort,
+                auditService, objectMapper, ledger);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "remember", "{\"fact\":\"test\"}");
@@ -260,10 +257,8 @@ class DefaultToolDispatcherTest {
 
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
-                registry, externalToolRegistry,
-                personalToolRegistry, trustService,
-                approvalService, configService,
-                auditService, objectMapper);
+                registry, toolPort,
+                auditService, objectMapper, ledger);
         var call = new AccumulatedToolCall(
                 0, "c1", "test_tool", "{}");
 
@@ -303,10 +298,8 @@ class DefaultToolDispatcherTest {
 
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
-                registry, externalToolRegistry,
-                personalToolRegistry, trustService,
-                approvalService, configService,
-                auditService, objectMapper);
+                registry, toolPort,
+                auditService, objectMapper, ledger);
         var call = new AccumulatedToolCall(
                 0, "c1", "unknown_tool", "{}");
 
@@ -321,19 +314,18 @@ class DefaultToolDispatcherTest {
 
     @Test
     void externalToolDispatchedViaMcpSuccess() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        McpJsonRpc.ToolCallResult mcpResult =
-                new McpJsonRpc.ToolCallResult(
-                        List.of(new McpJsonRpc.ToolCallContent(
-                                "text", "search result")),
-                        false);
-        when(mcpClient.callTool(eq("search"), any()))
+        RichToolOutput richResult = new RichToolOutput(
+                List.of(new RichToolContent("text", "search result")),
+                false);
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        mcpResult));
+                        richResult));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "myserver::search", "{}");
@@ -349,19 +341,19 @@ class DefaultToolDispatcherTest {
 
     @Test
     void externalToolReturnsError() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        McpJsonRpc.ToolCallResult mcpResult =
-                new McpJsonRpc.ToolCallResult(
-                        List.of(new McpJsonRpc.ToolCallContent(
-                                "text", "something went wrong")),
-                        true);
-        when(mcpClient.callTool(eq("search"), any()))
+        RichToolOutput richResult = new RichToolOutput(
+                List.of(new RichToolContent(
+                        "text", "something went wrong")),
+                true);
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        mcpResult));
+                        richResult));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "myserver::search", "{}");
@@ -377,13 +369,14 @@ class DefaultToolDispatcherTest {
 
     @Test
     void externalMcpErrorWithoutContentDoesNotEvictConnection() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
-        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(Optional.of(toolClient));
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        new McpJsonRpc.ToolCallResult(null, true)));
+                        new RichToolOutput(null, true)));
 
         ToolCallResult result = dispatcher.dispatch(new AccumulatedToolCall(
                 0, "c1", "myserver::search", "{}"), context).join();
@@ -391,24 +384,32 @@ class DefaultToolDispatcherTest {
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .isEqualTo("External tool returned an error");
-        verify(externalToolRegistry, never()).evict(
+        verify(toolPort, never()).evictSharedClient(
                 eq("test-tenant"), eq("myserver"));
     }
 
     @Test
     void personalMcpErrorDoesNotLeakDiagnosticContent() {
-        McpClient mcpClient = mock(McpClient.class);
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
         String qualifiedName = "personal::MyServer::search";
-        when(trustService.getEffectiveTrust(
-                "test-tenant", "user-1", null, qualifiedName))
-                .thenReturn(TrustLevel.ALWAYS);
-        when(personalToolRegistry.resolveClient(
+        when(toolPort.isPersonalTool(qualifiedName))
+                .thenReturn(true);
+        when(toolPort.extractPersonalServerName("personal::MyServer"))
+                .thenReturn("MyServer");
+        when(toolPort.personalFingerprint(
                 eq("test-tenant"), eq("user-1"), eq("MyServer")))
-                .thenReturn(Optional.of(mcpClient));
-        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(Optional.of("fp-1"));
+        when(toolPort.evaluateTrust(
+                "test-tenant", "user-1", null, qualifiedName, "fp-1"))
+                .thenReturn(ExternalToolDispatchPort.TrustDecision.ALWAYS);
+        when(toolPort.resolvePersonalClient(
+                eq("test-tenant"), eq("user-1"), eq("MyServer")))
+                .thenReturn(Optional.of(toolClient));
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        new McpJsonRpc.ToolCallResult(
-                                List.of(new McpJsonRpc.ToolCallContent(
+                        new RichToolOutput(
+                                List.of(new RichToolContent(
                                         "text", "token=VERY_SECRET")), true)));
 
         ToolCallResult result = dispatcher.dispatch(new AccumulatedToolCall(
@@ -418,20 +419,21 @@ class DefaultToolDispatcherTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .isEqualTo("Personal tool returned an error")
                 .doesNotContain("VERY_SECRET");
-        verify(personalToolRegistry, never()).evict(
+        verify(toolPort, never()).evictPersonalClient(
                 eq("test-tenant"), eq("user-1"), eq("MyServer"));
     }
 
     @Test
     void externalMcpResultIsBoundedBeforeModelContinuation() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
-        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(Optional.of(toolClient));
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        new McpJsonRpc.ToolCallResult(
-                                List.of(new McpJsonRpc.ToolCallContent(
+                        new RichToolOutput(
+                                List.of(new RichToolContent(
                                         "text", "Z".repeat(
                                                 McpToolOutputLimiter.MAX_RESULT_CHARS + 10))),
                                 false)));
@@ -448,18 +450,26 @@ class DefaultToolDispatcherTest {
 
     @Test
     void personalMcpResultIsBoundedBeforeModelContinuation() {
-        McpClient mcpClient = mock(McpClient.class);
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
         String qualifiedName = "personal::MyServer::search";
-        when(trustService.getEffectiveTrust(
-                "test-tenant", "user-1", null, qualifiedName))
-                .thenReturn(TrustLevel.ALWAYS);
-        when(personalToolRegistry.resolveClient(
+        when(toolPort.isPersonalTool(qualifiedName))
+                .thenReturn(true);
+        when(toolPort.extractPersonalServerName("personal::MyServer"))
+                .thenReturn("MyServer");
+        when(toolPort.personalFingerprint(
                 eq("test-tenant"), eq("user-1"), eq("MyServer")))
-                .thenReturn(Optional.of(mcpClient));
-        when(mcpClient.callTool(eq("search"), any()))
+                .thenReturn(Optional.of("fp-1"));
+        when(toolPort.evaluateTrust(
+                "test-tenant", "user-1", null, qualifiedName, "fp-1"))
+                .thenReturn(ExternalToolDispatchPort.TrustDecision.ALWAYS);
+        when(toolPort.resolvePersonalClient(
+                eq("test-tenant"), eq("user-1"), eq("MyServer")))
+                .thenReturn(Optional.of(toolClient));
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        new McpJsonRpc.ToolCallResult(
-                                List.of(new McpJsonRpc.ToolCallContent(
+                        new RichToolOutput(
+                                List.of(new RichToolContent(
                                         "text", "Q".repeat(
                                                 McpToolOutputLimiter.MAX_RESULT_CHARS + 10))),
                                 false)));
@@ -489,13 +499,14 @@ class DefaultToolDispatcherTest {
     }
 
     @Test
-    void externalToolConnectionFailureReturnsFail() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+    void externalToolTransportFailureReturnsUnknown() {
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        when(mcpClient.callTool(eq("search"), any()))
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.failedFuture(
                         new RuntimeException("connection refused")));
 
@@ -508,18 +519,19 @@ class DefaultToolDispatcherTest {
         assertThat(result)
                 .isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .contains("External tool execution failed")
+                .startsWith("UNKNOWN:")
                 .doesNotContain("connection refused");
     }
 
     @Test
     void externalToolConnectionFailureEvictsCache() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        when(mcpClient.callTool(eq("search"), any()))
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.failedFuture(
                         new RuntimeException("connection refused")));
 
@@ -528,49 +540,47 @@ class DefaultToolDispatcherTest {
 
         dispatcher.dispatch(call, context).join();
 
-        verify(externalToolRegistry).evict(
+        verify(toolPort).evictSharedClient(
                 eq("test-tenant"), eq("myserver"));
     }
 
     @Test
     void externalToolAuditLogged() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        McpJsonRpc.ToolCallResult mcpResult =
-                new McpJsonRpc.ToolCallResult(
-                        List.of(new McpJsonRpc.ToolCallContent(
-                                "text", "ok")),
-                        false);
-        when(mcpClient.callTool(eq("search"), any()))
+        RichToolOutput richResult = new RichToolOutput(
+                List.of(new RichToolContent("text", "ok")),
+                false);
+        when(toolClient.callTool(eq("search"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        mcpResult));
+                        richResult));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "myserver::search", "{}");
 
         dispatcher.dispatch(call, context).join();
 
-        verify(auditService).record(any());
+        verify(auditService, org.mockito.Mockito.atLeastOnce()).record(any());
     }
 
     @Test
     void externalToolPreservesCallId() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("srv")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        McpJsonRpc.ToolCallResult mcpResult =
-                new McpJsonRpc.ToolCallResult(
-                        List.of(new McpJsonRpc.ToolCallContent(
-                                "text", "data")),
-                        false);
-        when(mcpClient.callTool(eq("fn"), any()))
+        RichToolOutput richResult = new RichToolOutput(
+                List.of(new RichToolContent("text", "data")),
+                false);
+        when(toolClient.callTool(eq("fn"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        mcpResult));
+                        richResult));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "call_ext_99", "srv::fn", "{}");
@@ -583,10 +593,11 @@ class DefaultToolDispatcherTest {
 
     @Test
     void externalToolMalformedArgumentsHandled() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "myserver::search", "not-json");
@@ -631,10 +642,8 @@ class DefaultToolDispatcherTest {
 
         var registry = new BuiltInToolRegistry(List.of(handler));
         var disp = new DefaultToolDispatcher(
-                registry, externalToolRegistry,
-                personalToolRegistry, trustService,
-                approvalService, configService,
-                auditService, objectMapper);
+                registry, toolPort,
+                auditService, objectMapper, ledger);
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "ping", "{}");
@@ -650,24 +659,21 @@ class DefaultToolDispatcherTest {
 
     @Test
     void externalToolContentConcatenated() {
-        McpClient mcpClient = mock(McpClient.class);
-        when(externalToolRegistry.resolveClient(
+        ExternalToolDispatchPort.ToolClient toolClient =
+                mock(ExternalToolDispatchPort.ToolClient.class);
+        when(toolPort.resolveSharedClient(
                 eq("test-tenant"), eq("user-1"), eq("myserver")))
-                .thenReturn(Optional.of(mcpClient));
+                .thenReturn(Optional.of(toolClient));
 
-        McpJsonRpc.ToolCallResult mcpResult =
-                new McpJsonRpc.ToolCallResult(
-                        List.of(
-                                new McpJsonRpc.ToolCallContent(
-                                        "text", "line one"),
-                                new McpJsonRpc.ToolCallContent(
-                                        "text", "line two"),
-                                new McpJsonRpc.ToolCallContent(
-                                        "text", "line three")),
-                        false);
-        when(mcpClient.callTool(eq("multi"), any()))
+        RichToolOutput richResult = new RichToolOutput(
+                List.of(
+                        new RichToolContent("text", "line one"),
+                        new RichToolContent("text", "line two"),
+                        new RichToolContent("text", "line three")),
+                false);
+        when(toolClient.callTool(eq("multi"), any()))
                 .thenReturn(CompletableFuture.completedFuture(
-                        mcpResult));
+                        richResult));
 
         AccumulatedToolCall call = new AccumulatedToolCall(
                 0, "c1", "myserver::multi", "{}");
@@ -689,5 +695,16 @@ class DefaultToolDispatcherTest {
         dispatcher.dispatch(call, context).join();
 
         verify(auditService, never()).record(any());
+    }
+
+    private static ToolExecutionLedger permissiveLedger() {
+        var mock = Mockito.mock(ToolExecutionLedger.class);
+        when(mock.reserve(any(), any())).thenReturn(
+                new ToolExecutionLedger.Reservation(
+                        "test-reservation", true,
+                        ToolExecutionLedger.State.RESERVED));
+        when(mock.markStarted(any(), any(), any())).thenReturn(true);
+        when(mock.markSucceeded(any(), any(), any())).thenReturn(true);
+        return mock;
     }
 }

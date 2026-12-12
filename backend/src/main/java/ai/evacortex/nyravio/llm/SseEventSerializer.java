@@ -78,8 +78,8 @@ public class SseEventSerializer {
                     serializeIterationComplete(iterComplete);
             case StreamEvent.MemoryEvent memoryEvent ->
                     serializeMemoryEvent(memoryEvent);
-            // Internal orchestration signal — not sent to the client.
             case StreamEvent.AgentParentResolved ignored -> null;
+            case StreamEvent.ValidatedToolsEvent ignored -> null;
         };
     }
 

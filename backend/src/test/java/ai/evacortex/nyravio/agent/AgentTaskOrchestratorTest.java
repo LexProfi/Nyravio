@@ -46,6 +46,8 @@ import ai.evacortex.nyravio.llm.ToolLoopLimits;
 import ai.evacortex.nyravio.llm.ToolLoopOrchestrator;
 import java.util.List;
 import java.util.Map;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -80,6 +82,7 @@ class AgentTaskOrchestratorTest {
 
     @BeforeEach
     void setUp() {
+        TenantContext.set(TENANT);
         when(instanceIdentity.getInstanceId()).thenReturn("test-instance-1");
 
         orchestrator = new AgentTaskOrchestrator(
@@ -106,6 +109,11 @@ class AgentTaskOrchestratorTest {
                 any(), any()))
                 .thenReturn(new ChatMessage(THREAD, TENANT,
                         MessageRole.ASSISTANT, "stub", "text/plain"));
+    }
+
+    @AfterEach
+    void clearContext() {
+        TenantContext.clear();
     }
 
     private AgentTask stubTask() {

@@ -24,6 +24,7 @@ import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.IOException;
 import java.io.InputStream;
@@ -43,6 +44,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 @Service
@@ -215,12 +217,22 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
-        return Flux.<StreamEvent>defer(() -> {
+        // Capture authoritative tenant/MDC/security context on the calling
+        // thread before the Reactor scheduler switch. The snapshot is
+        // installed inside the callable so that pipeline validation,
+        // credential lookup and MDC logging run with the correct identity.
+        AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
+        return Mono.fromCallable(snapshot.wrap(() -> {
             try {
                 ChatCompletionRequest validated = pipeline.validateFinalRequest(request, route);
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
+                java.util.Set<String> validatedTools = validated.tools() == null
+                        ? java.util.Set.of()
+                        : validated.tools().stream()
+                                .map(ToolDefinition::name)
+                                .collect(java.util.stream.Collectors.toUnmodifiableSet());
                 String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
@@ -276,8 +288,11 @@ public class CompletionService {
 
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
-                return adapter.translateStream(route, responseBody)
-                        .doFinally(signal -> closeQuietly(responseBody));
+                Flux<StreamEvent> toolsEvent = Flux.just(
+                        new StreamEvent.ValidatedToolsEvent(validatedTools));
+                return Flux.concat(toolsEvent,
+                        adapter.translateStream(route, responseBody)
+                                .doFinally(signal -> closeQuietly(responseBody)));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -311,7 +326,8 @@ public class CompletionService {
                         FinishReason.ERROR,
                         "Model provider is currently unavailable"));
             }
-        }).subscribeOn(Schedulers.boundedElastic());
+        })).<StreamEvent>flatMapMany(flux -> flux)
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     private ChatCompletionRequest resolveModel(
@@ -439,12 +455,17 @@ public class CompletionService {
             ProviderRoute route,
             ChatCompletionRequest request) {
         RequestMetadata meta = request.metadata();
+        String userId = meta != null ? meta.userId() : null;
+        if (userId == null || userId.isBlank()) {
+            throw new IllegalStateException(
+                    "User identity is required for tool dispatch");
+        }
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
         return new ToolDispatchContext(
                 route.tenantId(),
-                meta != null ? meta.userId() : null,
-                meta != null ? meta.projectId() : null,
+                userId,
+                meta.projectId(),
                 route.correlationId(),
                 chatId,
                 null,

@@ -29,6 +29,17 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * Authenticates requests bearing a JWT access token.
+ *
+ * <p><b>Tenant context:</b> this filter does NOT own the TenantContext
+ * lifecycle — that is managed by {@code TenantFilter} which runs before
+ * the security chain. When a valid JWT is present, this filter validates
+ * that the JWT's tenant claim matches the ambient TenantContext (set from
+ * the {@code X-Tenant-Id} header by TenantFilter). A mismatch is treated
+ * as an authentication failure. In single-tenant mode, the JWT sets the
+ * context if not already present (TenantFilter exempts auth paths).
+ */
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
@@ -48,7 +59,6 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                     HttpServletResponse response,
                                     FilterChain chain) throws ServletException, IOException {
         SecurityContextHolder.clearContext();
-        TenantContext.clear();
 
         try {
             String header = request.getHeader(HttpHeaders.AUTHORIZATION);
@@ -58,12 +68,26 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 if (claims != null && claims.tokenType() == TokenType.ACCESS) {
                     AuthenticationResult result = authValidator.validate(claims);
                     if (result == AuthenticationResult.VALID) {
-                        var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + claims.role().name()));
-                        var auth = new UsernamePasswordAuthenticationToken(claims.subject(), null, authorities);
-                        SecurityContextHolder.getContext().setAuthentication(auth);
-                        TenantContext.set(claims.tenantId());
+                        // Validate tenant consistency: if TenantFilter already
+                        // set the context (multi-tenant mode), the JWT claim
+                        // must match. A mismatch means the token was issued for
+                        // a different tenant than the request targets.
+                        String existing = TenantContext.get();
+                        if (existing != null && !existing.equals(claims.tenantId())) {
+                            log.warn("JWT tenant '{}' does not match request tenant '{}' — rejecting",
+                                    claims.tenantId(), existing);
+                        } else {
+                            var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + claims.role().name()));
+                            var auth = new UsernamePasswordAuthenticationToken(claims.subject(), null, authorities);
+                            SecurityContextHolder.getContext().setAuthentication(auth);
 
-                        request.setAttribute("tokenClaims", claims);
+                            // In single-tenant mode, TenantFilter skips auth
+                            // paths so context may be unset — the JWT provides it
+                            if (existing == null) {
+                                TenantContext.set(claims.tenantId());
+                            }
+                            request.setAttribute("tokenClaims", claims);
+                        }
                     } else {
                         log.debug("Token rejected: {} (jti={})", result, claims.jti());
                     }
@@ -72,7 +96,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             SecurityContextHolder.clearContext();
-            TenantContext.clear();
+            // TenantContext lifecycle is managed by TenantFilter — do not
+            // clear here. For paths exempt from TenantFilter (single-tenant
+            // auth paths), the context was set by this filter and will be
+            // cleared by the next request's TenantFilter or by the servlet
+            // container thread recycling.
         }
     }
 }

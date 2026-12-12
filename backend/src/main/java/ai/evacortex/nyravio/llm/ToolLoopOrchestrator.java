@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -73,6 +74,13 @@ public class ToolLoopOrchestrator {
             DispatchFunction dispatchFn,
             ToolLoopLimits limits) {
 
+        // Capture authoritative context snapshot once, before any thread hops.
+        // All downstream lifecycle steps use this snapshot rather than
+        // re-capturing from ambient ThreadLocal, which may be empty on
+        // Reactor continuation threads.
+        AsyncContextSnapshot authSnapshot =
+                AsyncContextSnapshot.captureRequiringTenant();
+
         int maxIter = limits != null
                 ? limits.maxIterations()
                 : properties.maxIterations();
@@ -110,7 +118,7 @@ public class ToolLoopOrchestrator {
 
             return executeIteration(request, route, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
-                    maxIter, maxCalls, perCallTimeout)
+                    maxIter, maxCalls, perCallTimeout, authSnapshot)
                     .doFinally(signal -> control.cancel());
         });
     }
@@ -125,7 +133,8 @@ public class ToolLoopOrchestrator {
             Instant deadline,
             int maxIter,
             int maxCalls,
-            long perCallTimeout) {
+            long perCallTimeout,
+            AsyncContextSnapshot snapshot) {
 
         // An ambiguous remote timeout cancels the request-wide execution.
         // Never start another provider turn after that cancellation.
@@ -157,7 +166,21 @@ public class ToolLoopOrchestrator {
         ToolCallAccumulator accumulator =
                 new ToolCallAccumulator(maxCalls);
 
-        return dispatchFn.dispatch(request, route, adapter)
+        // Install authoritative context before invoking the dispatch function.
+        // CompletionService.dispatch() captures its own snapshot internally;
+        // wrapping the call ensures that capture sees the correct tenant
+        // even when this method runs on a Reactor continuation thread.
+        Flux<StreamEvent> modelStream;
+        try {
+            modelStream = snapshot.wrap(
+                    () -> dispatchFn.dispatch(request, route, adapter)).call();
+        } catch (RuntimeException e) {
+            return Flux.error(e);
+        } catch (Exception e) {
+            return Flux.error(e);
+        }
+
+        return modelStream
                 .doOnNext(accumulator::observe)
                 .concatWith(Flux.defer(() ->
                         continueIfToolCalls(
@@ -165,7 +188,7 @@ public class ToolLoopOrchestrator {
                                 dispatchFn, accumulator,
                                 iteration, deadline,
                                 maxIter, maxCalls,
-                                perCallTimeout)));
+                                perCallTimeout, snapshot)));
     }
 
     private Flux<StreamEvent> continueIfToolCalls(
@@ -179,7 +202,8 @@ public class ToolLoopOrchestrator {
             Instant deadline,
             int maxIter,
             int maxCalls,
-            long perCallTimeout) {
+            long perCallTimeout,
+            AsyncContextSnapshot snapshot) {
 
         if (accumulator.hasMalformedToolCalls()) {
             log.warn("Provider returned an invalid tool-call envelope "
@@ -211,7 +235,18 @@ public class ToolLoopOrchestrator {
         List<AccumulatedToolCall> calls =
                 accumulator.getAccumulatedCalls();
 
-        AtomicInteger cumulative = context.toolInvocationCounters()
+        java.util.Set<String> validatedTools = accumulator.validatedToolNames();
+        if (validatedTools == null) {
+            log.warn("No validated tool set for iteration {} "
+                    + "(correlationId={})", iteration, context.correlationId());
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.ERROR,
+                    "Pipeline did not confirm tool authorization for this iteration"));
+        }
+        ToolDispatchContext iterationContext =
+                context.withAllowedToolNames(validatedTools);
+
+        AtomicInteger cumulative = iterationContext.toolInvocationCounters()
                 .computeIfAbsent(TOTAL_CALLS_KEY, ignored -> new AtomicInteger());
         while (true) {
             int used = cumulative.get();
@@ -228,7 +263,7 @@ public class ToolLoopOrchestrator {
         log.info("Tool loop iteration {} — dispatching {} "
                 + "tool call(s) (correlationId={})",
                 iteration, calls.size(),
-                context.correlationId());
+                iterationContext.correlationId());
 
         Flux<StreamEvent> statusEvents = Flux.fromIterable(calls)
                 .map(call -> new StreamEvent.StatusEvent(
@@ -237,7 +272,7 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchInitialCalls(calls, context, perCallTimeout, deadline)
+                dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline, snapshot)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
@@ -245,7 +280,8 @@ public class ToolLoopOrchestrator {
                     Flux<StreamEvent> resolveAndContinue =
                             resolveApprovalsAsync(
                                     initialResults, perCallTimeout,
-                                    context.executionControl(), deadline)
+                                    iterationContext.executionControl(), deadline,
+                                    snapshot)
                             .flatMapMany(results -> {
                                 Flux<StreamEvent> resultEvents =
                                         emitToolResults(results);
@@ -279,7 +315,8 @@ public class ToolLoopOrchestrator {
                                                 iteration + 1,
                                                 deadline,
                                                 maxIter, maxCalls,
-                                                perCallTimeout);
+                                                perCallTimeout,
+                                                snapshot);
 
                                 return Flux.concat(resultEvents,
                                         completedStatus,
@@ -311,7 +348,8 @@ public class ToolLoopOrchestrator {
             List<AccumulatedToolCall> calls,
             ToolDispatchContext context,
             long perCallTimeout,
-            Instant deadline) {
+            Instant deadline,
+            AsyncContextSnapshot snapshot) {
 
         // Limit the actual number of concurrent dispatches, not only a
         // semaphore guarding their arrival. flatMapSequential preserves the
@@ -323,8 +361,9 @@ public class ToolLoopOrchestrator {
                             && !context.executionControl().isActive()) {
                         return Mono.error(new ToolLoopDeadlineExceeded());
                     }
-                    return Mono.fromFuture(() ->
-                            dispatchWithTimeout(call, context, perCallTimeout))
+                    return Mono.fromCallable(snapshot.wrap(() ->
+                            dispatchWithTimeout(call, context, perCallTimeout)))
+                            .flatMap(Mono::fromFuture)
                             .subscribeOn(Schedulers.boundedElastic());
                 }), properties.maxConcurrentCalls(), 1)
                 .collectList();
@@ -351,15 +390,16 @@ public class ToolLoopOrchestrator {
 
     private Mono<List<ToolCallResult>> resolveApprovalsAsync(
             List<ToolCallResult> initialResults,
-            long perCallTimeout, ExecutionControl control, Instant deadline) {
+            long perCallTimeout, ExecutionControl control, Instant deadline,
+            AsyncContextSnapshot snapshot) {
         boolean hasPending = initialResults.stream()
                 .anyMatch(r -> r instanceof
                         ToolCallResult.ApprovalPending);
         if (!hasPending) {
             return Mono.just(initialResults);
         }
-        return Mono.fromCallable(() ->
-                resolveApprovals(initialResults, perCallTimeout, control, deadline))
+        return Mono.fromCallable(snapshot.wrap(() ->
+                resolveApprovals(initialResults, perCallTimeout, control, deadline)))
                 .subscribeOn(Schedulers.boundedElastic());
     }
 

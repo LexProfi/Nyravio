@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.llm;
 
-import ai.evacortex.nyravio.toolserver.McpJsonRpc;
 import java.util.List;
 
 /**
@@ -28,26 +27,21 @@ final class McpToolOutputLimiter {
     private McpToolOutputLimiter() {}
 
     /**
-     * Text fallback used for chat history and text-only LLM tool channels.
-     * Images, audio and resources are represented by provenance/metadata,
-     * never their raw base64 payload or a fetched remote URL.
-     */
-    /**
      * A plain text provider receives a bounded description of each MCP block.
      * Only text/structured JSON and embedded resource text are admitted as
      * payloads; base64 and opaque metadata never enter the model prompt.
      * resource_link is a reference, not an instruction to fetch the URI.
      */
-    static String normalize(McpJsonRpc.ToolCallResult result) {
+    static String normalize(RichToolOutput result) {
         if (result == null) return "";
-        List<McpJsonRpc.ToolCallContent> safe = new java.util.ArrayList<>();
+        List<RichToolContent> safe = new java.util.ArrayList<>();
         if (result.content() != null) {
-            for (McpJsonRpc.ToolCallContent block : result.content()) {
+            for (RichToolContent block : result.content()) {
                 if (block == null) continue;
                 String type = block.type() == null ? "unknown" : block.type();
                 var raw = block.raw();
                 if ("text".equals(type)) {
-                    safe.add(new McpJsonRpc.ToolCallContent(type,
+                    safe.add(new RichToolContent(type,
                             block.text() == null ? "" : block.text()));
                     continue;
                 }
@@ -72,12 +66,12 @@ final class McpToolOutputLimiter {
                     }
                 }
                 description.append(']');
-                safe.add(new McpJsonRpc.ToolCallContent("metadata",
+                safe.add(new RichToolContent("metadata",
                         description.toString()));
                 if ("resource".equals(type) && payload != null) {
                     var embeddedText = payload.get("text");
                     if (embeddedText != null && embeddedText.isString()) {
-                        safe.add(new McpJsonRpc.ToolCallContent("resource_text",
+                        safe.add(new RichToolContent("resource_text",
                                 embeddedText.asString()));
                     }
                 }
@@ -85,17 +79,17 @@ final class McpToolOutputLimiter {
         }
         if (result.structuredContent() != null
                 && !result.structuredContent().isNull()) {
-            safe.add(new McpJsonRpc.ToolCallContent("structuredContent",
+            safe.add(new RichToolContent("structuredContent",
                     "[MCP structuredContent] " + result.structuredContent().toString()));
         }
         return join(safe);
     }
 
     /** Bound individual blocks AND aggregate JSON material before LLM use. */
-    static McpJsonRpc.ToolCallResult boundedRich(
-            McpJsonRpc.ToolCallResult result) {
+    static RichToolOutput boundedRich(
+            RichToolOutput result) {
         if (result == null) return null;
-        List<McpJsonRpc.ToolCallContent> blocks = result.content();
+        List<RichToolContent> blocks = result.content();
         if (blocks != null && blocks.size() > 64) {
             throw new IllegalArgumentException("MCP content block count exceeded");
         }
@@ -105,7 +99,7 @@ final class McpToolOutputLimiter {
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         }
         if (blocks != null) {
-            for (McpJsonRpc.ToolCallContent block : blocks) {
+            for (RichToolContent block : blocks) {
                 if (block == null) continue;
                 if (block.raw() != null) {
                     long count = block.raw().toString()
@@ -126,13 +120,13 @@ final class McpToolOutputLimiter {
         return result;
     }
 
-    static String join(List<McpJsonRpc.ToolCallContent> blocks) {
+    static String join(List<RichToolContent> blocks) {
         if (blocks == null || blocks.isEmpty()) {
             return "";
         }
         StringBuilder output = new StringBuilder();
         boolean first = true;
-        for (McpJsonRpc.ToolCallContent block : blocks) {
+        for (RichToolContent block : blocks) {
             if (block == null) {
                 continue;
             }

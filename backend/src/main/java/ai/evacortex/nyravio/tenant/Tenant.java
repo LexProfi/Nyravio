@@ -48,6 +48,15 @@ public class Tenant {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "db_url", length = 1024)
+    private String dbUrl;
+
+    @Column(name = "db_username", length = 255)
+    private String dbUsername;
+
+    @Column(name = "db_password_ref", length = 1024)
+    private String dbPasswordRef;
+
     protected Tenant() {}
 
     public Tenant(String id, String displayName) {
@@ -63,6 +72,9 @@ public class Tenant {
     public TenantStatus getStatus() { return status; }
     public Instant getCreatedAt() { return createdAt; }
     public Instant getUpdatedAt() { return updatedAt; }
+    public String getDbUrl() { return dbUrl; }
+    public String getDbUsername() { return dbUsername; }
+    public String getDbPasswordRef() { return dbPasswordRef; }
 
     public void setStatus(TenantStatus status) {
         this.status = status;
@@ -71,6 +83,21 @@ public class Tenant {
 
     public void setDisplayName(String displayName) {
         this.displayName = displayName;
+        this.updatedAt = Instant.now();
+    }
+
+    public void setDbUrl(String dbUrl) {
+        this.dbUrl = dbUrl;
+        this.updatedAt = Instant.now();
+    }
+
+    public void setDbUsername(String dbUsername) {
+        this.dbUsername = dbUsername;
+        this.updatedAt = Instant.now();
+    }
+
+    public void setDbPasswordRef(String dbPasswordRef) {
+        this.dbPasswordRef = dbPasswordRef;
         this.updatedAt = Instant.now();
     }
 

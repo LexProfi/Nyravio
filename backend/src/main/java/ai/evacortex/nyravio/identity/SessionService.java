@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.identity;
 
-import ai.evacortex.nyravio.event.ConnectionRegistry;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +42,7 @@ public class SessionService {
     private final TokenRevocationRepository revocationRepository;
     private final TokenRevocationCacheService revocationCache;
     private final SessionExistenceCacheService sessionExistenceCache;
-    private final ConnectionRegistry connectionRegistry;
+    private final SessionInvalidationListener connectionRegistry;
     private final SessionLockService sessionLock;
     private final IdentityProperties properties;
 
@@ -51,7 +50,7 @@ public class SessionService {
                           TokenRevocationRepository revocationRepository,
                           TokenRevocationCacheService revocationCache,
                           SessionExistenceCacheService sessionExistenceCache,
-                          ConnectionRegistry connectionRegistry,
+                          SessionInvalidationListener connectionRegistry,
                           SessionLockService sessionLock,
                           IdentityProperties properties) {
         this.sessionRepository = sessionRepository;

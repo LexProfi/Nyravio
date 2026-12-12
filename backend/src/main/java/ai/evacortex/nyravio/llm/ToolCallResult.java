@@ -22,7 +22,7 @@ public sealed interface ToolCallResult {
 
     record Success(String toolCallId, String toolName,
                    String content,
-                   ai.evacortex.nyravio.toolserver.McpJsonRpc.ToolCallResult richContent)
+                   RichToolOutput richContent)
             implements ToolCallResult {
         public Success(String toolCallId, String toolName, String content) {
             this(toolCallId, toolName, content, null);
@@ -42,7 +42,7 @@ public sealed interface ToolCallResult {
     record ApprovalPending(
             String toolCallId, String toolName,
             String approvalId,
-            ai.evacortex.nyravio.toolserver.ApprovalRequest request,
+            ToolApprovalInfo request,
             java.util.concurrent.CompletableFuture<ToolCallResult> resolvedFuture)
             implements ToolCallResult {}
 }

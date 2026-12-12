@@ -22,8 +22,9 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
-import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
+
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.List;
@@ -185,19 +186,20 @@ class CompletionServiceTest {
     }
 
     private static ToolLoopOrchestrator defaultOrchestrator() {
-        ExternalToolRegistry extReg = mock(ExternalToolRegistry.class);
-        when(extReg.resolveClient(any(), any()))
-                .thenReturn(java.util.Optional.empty());
+        var ledger = mock(ToolExecutionLedger.class);
+        when(ledger.reserve(any(), any())).thenReturn(
+                new ToolExecutionLedger.Reservation(
+                        "test-reservation", true,
+                        ToolExecutionLedger.State.RESERVED));
+        when(ledger.markStarted(any(), any(), any())).thenReturn(true);
+        when(ledger.markSucceeded(any(), any(), any())).thenReturn(true);
         return new ToolLoopOrchestrator(
                 new DefaultToolDispatcher(
                         new BuiltInToolRegistry(List.of()),
-                        extReg,
-                        mock(ai.evacortex.nyravio.toolserver.PersonalToolRegistry.class),
-                        mock(ai.evacortex.nyravio.toolserver.ToolTrustService.class),
-                        mock(ai.evacortex.nyravio.toolserver.ToolApprovalService.class),
-                        mock(ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService.class),
+                        mock(ExternalToolDispatchPort.class),
                         mock(AuditService.class),
-                        new tools.jackson.databind.ObjectMapper()),
+                        new tools.jackson.databind.ObjectMapper(),
+                        ledger),
                 new ToolExecutionProperties(64, 10, 30, 120));
     }
 
@@ -205,6 +207,8 @@ class CompletionServiceTest {
         return new ChatCompletionRequest(
                 "gpt-4o",
                 List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
-                true, null, null, null, null, null, null, null, null);
+                true, null, null, null, null, null, null,
+                new RequestMetadata("test-user", null, "corr"),
+                null);
     }
 }

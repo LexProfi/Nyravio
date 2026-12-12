@@ -77,6 +77,7 @@ class BackgroundTaskServiceTest {
     @BeforeEach
     void setUp() {
         service = new BackgroundTaskService(
+                Runnable::run,
                 completionService, adminConfigService,
                 threadService, messageRepository,
                 objectMapper, eventPublisher);

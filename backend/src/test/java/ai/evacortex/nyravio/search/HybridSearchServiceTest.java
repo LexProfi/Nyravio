@@ -32,6 +32,7 @@ import ai.evacortex.nyravio.search.KeywordSearchStrategy.KeywordHit;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Executors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -65,6 +66,7 @@ class HybridSearchServiceTest {
         HybridSearchProperties props = new HybridSearchProperties(
                 30, 50, 200, 5, true, 500, 2, 20, 200, 60, 0.25, 2);
         service = new HybridSearchService(
+                Executors.newVirtualThreadPerTaskExecutor(),
                 keywordStrategy, vectorSearchService,
                 embeddingAdapterResolver, messageRepository,
                 props, snippetGenerator, threadRepository, false);
@@ -249,6 +251,7 @@ class HybridSearchServiceTest {
         HybridSearchProperties hybridProps = new HybridSearchProperties(
                 30, 50, 200, 5, true, 500, 2, 20, 200, 60, 0.25, 2);
         HybridSearchService hybridService = new HybridSearchService(
+                Executors.newVirtualThreadPerTaskExecutor(),
                 keywordStrategy, vectorSearchService,
                 embeddingAdapterResolver, messageRepository,
                 hybridProps, snippetGenerator, threadRepository, true);

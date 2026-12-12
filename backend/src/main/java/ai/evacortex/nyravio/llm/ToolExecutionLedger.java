@@ -20,6 +20,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -50,6 +51,7 @@ public class ToolExecutionLedger {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
 
+    @Autowired
     public ToolExecutionLedger(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(manager);
@@ -134,9 +136,9 @@ public class ToolExecutionLedger {
                 State.STARTED);
     }
 
-    public void markUnknown(ToolDispatchContext context, AccumulatedToolCall call,
-                            Reservation reservation) {
-        transition(context, call, reservation.id(), State.UNKNOWN, "UNDETERMINED",
+    public boolean markUnknown(ToolDispatchContext context, AccumulatedToolCall call,
+                               Reservation reservation) {
+        return transition(context, call, reservation.id(), State.UNKNOWN, "UNDETERMINED",
                 State.STARTED);
     }
 
@@ -145,6 +147,27 @@ public class ToolExecutionLedger {
                                              Reservation reservation) {
         transition(context, call, reservation.id(), State.CANCELLED,
                 "CANCELLED_BEFORE_DISPATCH", State.RESERVED);
+    }
+
+    public boolean markDeniedBeforeDispatch(ToolDispatchContext context,
+                                            AccumulatedToolCall call,
+                                            Reservation reservation) {
+        return transition(context, call, reservation.id(), State.DENIED,
+                "DENIED_BEFORE_DISPATCH", State.RESERVED);
+    }
+
+    public boolean markDenied(ToolDispatchContext context,
+                              AccumulatedToolCall call,
+                              Reservation reservation) {
+        return transition(context, call, reservation.id(), State.DENIED,
+                "AUTHORIZATION_DENIED", State.STARTED);
+    }
+
+    public boolean markFailedBeforeDispatch(ToolDispatchContext context,
+                                            AccumulatedToolCall call,
+                                            Reservation reservation) {
+        return transition(context, call, reservation.id(), State.FAILED,
+                "FAILED_BEFORE_DISPATCH", State.RESERVED);
     }
 
     public void recordDenied(ToolDispatchContext context, AccumulatedToolCall call,
@@ -179,6 +202,24 @@ public class ToolExecutionLedger {
         return State.valueOf(jdbc.queryForObject(
                 "SELECT state FROM tool_execution_ledger WHERE id = ?",
                 String.class, executionId));
+    }
+
+    /**
+     * Read the confirmed reservation state with tenant and user identity
+     * verification. Returns empty when the reservation does not exist or
+     * does not belong to the given tenant/user pair.
+     */
+    public java.util.Optional<State> confirmedState(
+            String id, ToolDispatchContext context) {
+        List<String> rows = jdbc.query(
+                "SELECT state FROM tool_execution_ledger "
+                        + "WHERE id = ? AND tenant_id = ? AND actor_id = ?",
+                (rs, row) -> rs.getString(1),
+                id, context.tenantId(), context.userId());
+        if (rows.size() != 1) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(State.valueOf(rows.getFirst()));
     }
 
     private boolean transition(ToolDispatchContext context, AccumulatedToolCall call,

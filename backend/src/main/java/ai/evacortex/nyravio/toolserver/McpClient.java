@@ -21,8 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Executor;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
@@ -71,20 +70,7 @@ public class McpClient {
     private static final String FIELD_TYPE = "type";
     private static final String FIELD_TEXT = "text";
 
-    private static final ExecutorService VIRTUAL_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
-
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return VIRTUAL_EXECUTOR; }
-
-    /** Delegates to package-private {@code McpTransport.staticExecutor()}. */
-    public static ExecutorService transportStaticExecutor() { return McpTransport.staticExecutor(); }
-
-    /** Delegates to package-private {@code McpTransport.staticWatchdog()}. */
-    public static java.util.concurrent.ScheduledExecutorService transportStaticWatchdog() {
-        return McpTransport.staticWatchdog();
-    }
-
+    private final Executor taskExecutor;
     private final McpTransport transport;
     private final ObjectMapper objectMapper;
     private final Duration initTimeout;
@@ -111,9 +97,11 @@ public class McpClient {
     private volatile String serverName;
     private volatile String serverVersion;
 
-    McpClient(McpTransport transport, ObjectMapper objectMapper,
+    McpClient(Executor taskExecutor, McpTransport transport,
+              ObjectMapper objectMapper,
               Duration initTimeout, Duration discoveryTimeout,
               Duration callTimeout) {
+        this.taskExecutor = taskExecutor;
         this.transport = transport;
         this.objectMapper = objectMapper;
         this.initTimeout = initTimeout;
@@ -137,7 +125,7 @@ public class McpClient {
             } finally {
                 initLock.unlock();
             }
-        }, VIRTUAL_EXECUTOR));
+        }, taskExecutor));
     }
 
     public CompletableFuture<List<McpJsonRpc.ToolInfo>> listTools() {

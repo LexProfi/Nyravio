@@ -14,14 +14,29 @@
  */
 package ai.evacortex.nyravio.memory;
 
-import ai.evacortex.nyravio.admin.AdminConfigEntry;
-import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
+/**
+ * Resolves personal-memory module configuration from the admin config
+ * store via the common tri-state read mechanism.
+ *
+ * <p>All controlling fields ({@code memoryModuleEnabled},
+ * {@code autoInjectionEnabled}, {@code toolExposureEnabled},
+ * {@code perConversationMemoryExtractionDefault},
+ * {@code maxFactsPerUser}) use fail-closed
+ * extraction: a present but non-boolean/non-numeric value yields the
+ * restrictive default rather than the permissive one.
+ *
+ * <p>When the config store is unavailable, stored JSON is malformed,
+ * or no tenant context is established, the resolver returns
+ * {@link #FAIL_CLOSED} — module disabled, tool exposure off, zero
+ * fact capacity.
+ */
 @Service
 public class MemoryModuleConfigResolver {
 
@@ -61,64 +76,100 @@ public class MemoryModuleConfigResolver {
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
 
-    private final AdminConfigRepository adminConfigRepository;
-    private final ObjectMapper objectMapper;
+    /**
+     * Restrictive config returned when the config store is unreachable,
+     * stored JSON is unparseable, or tenant context is missing.
+     * Safety-critical fields are closed: module disabled, tool exposure
+     * off, zero fact capacity.
+     */
+    static final MemoryModuleConfig FAIL_CLOSED = new MemoryModuleConfig(
+            false,
+            false,
+            false,
+            0,
+            DEFAULT_TOP_K,
+            DEFAULT_MIN_RELEVANCE_SCORE,
+            false,
+            DEFAULT_MEMORY_TOOL_INSTRUCTION,
+            DEFAULT_USER_PROFILE_OPENING_LINE,
+            DEFAULT_USER_PROFILE_TRAILING_LINE);
 
-    public MemoryModuleConfigResolver(AdminConfigRepository adminConfigRepository,
-                                       ObjectMapper objectMapper) {
-        this.adminConfigRepository = adminConfigRepository;
-        this.objectMapper = objectMapper;
+    private final AdminConfigService adminConfigService;
+
+    public MemoryModuleConfigResolver(AdminConfigService adminConfigService) {
+        this.adminConfigService = adminConfigService;
     }
 
-    public MemoryModuleConfig resolve(String tenantId) {
-        if (tenantId == null) {
-            return DEFAULTS;
-        }
+    /**
+     * Resolves the personal-memory configuration for the current tenant.
+     * Requires an active {@code TenantContext}.
+     */
+    public MemoryModuleConfig resolve() {
+        ConfigResult<JsonNode> result;
         try {
-            return adminConfigRepository
-                    .findByTenantIdAndConfigKey(tenantId, ADMIN_CONFIG_KEY)
-                    .map(AdminConfigEntry::getConfigValue)
-                    .map(this::parseConfig)
-                    .orElse(DEFAULTS);
+            result = adminConfigService.readSafe(ADMIN_CONFIG_KEY);
         } catch (Exception e) {
-            log.debug("Failed to read personal-memory config for tenant={}: {}",
-                    tenantId, e.getMessage());
-            return DEFAULTS;
+            // Covers transaction open/commit/close failures that escape
+            // readSafe's own catch — e.g. Spring proxy TransactionException.
+            log.warn("Config read failed for personal-memory: [{}]",
+                    e.getClass().getSimpleName());
+            return FAIL_CLOSED;
         }
+        return switch (result) {
+            case ConfigResult.Loaded<JsonNode> loaded ->
+                    parseConfig(loaded.value());
+            case ConfigResult.Absent<JsonNode> a -> DEFAULTS;
+            case ConfigResult.Unavailable<JsonNode> u -> {
+                log.warn("Personal memory config unavailable — "
+                        + "applying fail-closed defaults");
+                yield FAIL_CLOSED;
+            }
+        };
     }
 
-    private MemoryModuleConfig parseConfig(String configValue) {
-        if (configValue == null || configValue.isBlank()) {
-            return DEFAULTS;
+    private MemoryModuleConfig parseConfig(JsonNode node) {
+        if (!node.isObject()) {
+            log.warn("Personal memory config is not a JSON object — "
+                    + "applying fail-closed defaults");
+            return FAIL_CLOSED;
         }
-        try {
-            JsonNode node = objectMapper.readTree(configValue);
-            return new MemoryModuleConfig(
-                    booleanField(node, "memoryModuleEnabled", DEFAULT_ENABLED),
-                    booleanField(node, "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED),
-                    booleanField(node, "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED),
-                    intField(node, "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER),
-                    intField(node, "topKRetrieval", DEFAULT_TOP_K),
-                    doubleField(node, "minRelevanceScore", DEFAULT_MIN_RELEVANCE_SCORE),
-                    booleanField(node, "perConversationMemoryExtractionDefault",
-                            DEFAULT_PER_CONVERSATION_DEFAULT),
-                    stringField(node, "memoryToolInstruction", DEFAULT_MEMORY_TOOL_INSTRUCTION),
-                    stringField(node, "userProfileOpeningLine",
-                            DEFAULT_USER_PROFILE_OPENING_LINE),
-                    stringField(node, "userProfileTrailingLine",
-                            DEFAULT_USER_PROFILE_TRAILING_LINE));
-        } catch (Exception e) {
-            log.debug("Failed to parse personal-memory config JSON: {}", e.getMessage());
-            return DEFAULTS;
-        }
+        return new MemoryModuleConfig(
+                safeBooleanField(node, "memoryModuleEnabled",
+                        DEFAULT_ENABLED),
+                safeBooleanField(node, "autoInjectionEnabled",
+                        DEFAULT_AUTO_INJECTION_ENABLED),
+                safeBooleanField(node, "toolExposureEnabled",
+                        DEFAULT_TOOL_EXPOSURE_ENABLED),
+                safePositiveIntField(node, "maxFactsPerUser",
+                        DEFAULT_MAX_FACTS_PER_USER),
+                intField(node, "topKRetrieval", DEFAULT_TOP_K),
+                doubleField(node, "minRelevanceScore",
+                        DEFAULT_MIN_RELEVANCE_SCORE),
+                safeBooleanField(node, "perConversationMemoryExtractionDefault",
+                        DEFAULT_PER_CONVERSATION_DEFAULT),
+                stringField(node, "memoryToolInstruction",
+                        DEFAULT_MEMORY_TOOL_INSTRUCTION),
+                stringField(node, "userProfileOpeningLine",
+                        DEFAULT_USER_PROFILE_OPENING_LINE),
+                stringField(node, "userProfileTrailingLine",
+                        DEFAULT_USER_PROFILE_TRAILING_LINE));
     }
 
-    private static boolean booleanField(JsonNode node, String field, boolean defaultValue) {
+    /**
+     * Safety-critical boolean: returns {@code false} when the field is
+     * present but not a boolean (fail-closed on type mismatch).
+     */
+    private static boolean safeBooleanField(JsonNode node, String field,
+                                            boolean defaultValue) {
         JsonNode child = node.get(field);
-        return child != null && child.isBoolean() ? child.booleanValue() : defaultValue;
+        if (child == null) {
+            return defaultValue;
+        }
+        return child.isBoolean() ? child.booleanValue() : false;
     }
 
-    private static int intField(JsonNode node, String field, int defaultValue) {
+    private static int intField(JsonNode node, String field,
+                                int defaultValue) {
         JsonNode child = node.get(field);
         if (child != null && child.isNumber()) {
             int value = child.intValue();
@@ -127,12 +178,38 @@ public class MemoryModuleConfigResolver {
         return defaultValue;
     }
 
-    private static double doubleField(JsonNode node, String field, double defaultValue) {
+    /**
+     * Safety-critical positive int: returns {@code 0} when the field is
+     * present but not a number (fail-closed on type mismatch).
+     */
+    /**
+     * Safety-critical positive int: returns {@code 0} when the field is
+     * present but not a number (fail-closed on type mismatch), and
+     * {@code 0} when the value is non-positive (fail-closed on invalid
+     * capacity — never restores a permissive default).
+     */
+    private static int safePositiveIntField(JsonNode node, String field,
+                                            int defaultValue) {
         JsonNode child = node.get(field);
-        return child != null && child.isNumber() ? child.doubleValue() : defaultValue;
+        if (child == null) {
+            return defaultValue;
+        }
+        if (!child.isNumber()) {
+            return 0;
+        }
+        int value = child.intValue();
+        return value > 0 ? value : 0;
     }
 
-    private static String stringField(JsonNode node, String field, String defaultValue) {
+    private static double doubleField(JsonNode node, String field,
+                                      double defaultValue) {
+        JsonNode child = node.get(field);
+        return child != null && child.isNumber()
+                ? child.doubleValue() : defaultValue;
+    }
+
+    private static String stringField(JsonNode node, String field,
+                                      String defaultValue) {
         JsonNode child = node.get(field);
         if (child != null && child.isString()) {
             String value = child.asString();

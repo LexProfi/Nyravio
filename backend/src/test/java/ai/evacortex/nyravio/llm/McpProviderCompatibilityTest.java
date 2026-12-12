@@ -5,7 +5,6 @@
 package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import ai.evacortex.nyravio.toolserver.McpJsonRpc;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
@@ -19,7 +18,7 @@ class McpProviderCompatibilityTest {
 
     private final ObjectMapper mapper = new ObjectMapper();
 
-    private McpJsonRpc.ToolCallResult rich() {
+    private RichToolOutput rich() {
         ObjectNode image = mapper.createObjectNode();
         image.put("type", "image");
         image.put("mimeType", "image/png");
@@ -48,12 +47,12 @@ class McpProviderCompatibilityTest {
 
         ObjectNode structured = mapper.createObjectNode();
         structured.put("ok", true);
-        return new McpJsonRpc.ToolCallResult(
+        return new RichToolOutput(
                 List.of(
-                        new McpJsonRpc.ToolCallContent("image", "", image),
-                        new McpJsonRpc.ToolCallContent("audio", "", audio),
-                        new McpJsonRpc.ToolCallContent("resource", "", resource),
-                        new McpJsonRpc.ToolCallContent("resource", "", pdf)),
+                        new RichToolContent("image", "", image),
+                        new RichToolContent("audio", "", audio),
+                        new RichToolContent("resource", "", resource),
+                        new RichToolContent("resource", "", pdf)),
                 false, structured, "complete");
     }
 

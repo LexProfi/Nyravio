@@ -48,14 +48,17 @@ public class McpCredentialMigrationJob {
     @Order(2)
     public void migrateOnStartup() {
         if (!cipher.configured()) {
-            boolean personalSecrets = personal.findAll().stream()
-                    .anyMatch(server -> server.getAuthCredential() != null
-                            && !server.getAuthCredential().isBlank());
+            boolean personalSecrets = false;
             boolean sharedSecrets = false;
             String previous = TenantContext.get();
             try {
                 for (Tenant tenant : tenants.findAll()) {
                     TenantContext.set(tenant.getId());
+                    if (!personalSecrets) {
+                        personalSecrets = personal.findAll().stream()
+                                .anyMatch(server -> server.getAuthCredential() != null
+                                        && !server.getAuthCredential().isBlank());
+                    }
                     JsonNode node = config.read(ToolServerCatalogueService.CONFIG_KEY)
                             .orElse(null);
                     if (node != null && node.isArray()) {
@@ -67,7 +70,7 @@ public class McpCredentialMigrationJob {
                             }
                         }
                     }
-                    if (sharedSecrets) break;
+                    if (personalSecrets && sharedSecrets) break;
                 }
             } finally {
                 if (previous == null) TenantContext.clear();
@@ -83,12 +86,11 @@ public class McpCredentialMigrationJob {
 
         // The transactional personal service updates old rows atomically. A
         // malformed encrypted row fails boot rather than leaking plaintext.
-        personalService.rotateStoredCredentials();
-
         String previous = TenantContext.get();
         try {
             for (Tenant tenant : tenants.findAll()) {
                 TenantContext.set(tenant.getId());
+                personalService.rotateStoredCredentials();
                 // A transactional read also encrypts legacy shared JSON and
                 // rotates old key versions via AdminConfigService.
                 catalogue.getCatalogue();

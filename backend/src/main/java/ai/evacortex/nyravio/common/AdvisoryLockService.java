@@ -32,8 +32,8 @@ public class AdvisoryLockService {
 
     private final boolean postgres;
 
-    public AdvisoryLockService(DataSource dataSource) {
-        try (var conn = dataSource.getConnection()) {
+    public AdvisoryLockService(MetadataDataSourceProvider metadataDs) {
+        try (var conn = metadataDs.get().getConnection()) {
             this.postgres = "PostgreSQL".equalsIgnoreCase(
                     conn.getMetaData().getDatabaseProductName());
         } catch (SQLException e) {

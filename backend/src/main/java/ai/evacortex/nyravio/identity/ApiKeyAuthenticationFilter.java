@@ -29,6 +29,14 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * Authenticates requests bearing an API key header.
+ *
+ * <p><b>Tenant context:</b> validates that the API key's owning tenant
+ * matches the ambient TenantContext set by {@code TenantFilter}. In
+ * single-tenant mode where TenantFilter skips API paths, the API key
+ * provides the tenant identity.
+ */
 public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
 
     private static final Logger log = LoggerFactory.getLogger(ApiKeyAuthenticationFilter.class);
@@ -50,18 +58,28 @@ public class ApiKeyAuthenticationFilter extends OncePerRequestFilter {
                 && SecurityContextHolder.getContext().getAuthentication() == null) {
             User user = apiKeyService.authenticateByApiKey(apiKey);
             if (user != null) {
-                var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
-                var auth = new UsernamePasswordAuthenticationToken(user.getId(), null, authorities);
-                SecurityContextHolder.getContext().setAuthentication(auth);
-                TenantContext.set(user.getTenantId());
+                // Validate tenant consistency
+                String existing = TenantContext.get();
+                if (existing != null && !existing.equals(user.getTenantId())) {
+                    log.warn("API key tenant '{}' does not match request tenant '{}' — rejecting",
+                            user.getTenantId(), existing);
+                } else {
+                    var authorities = List.of(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()));
+                    var auth = new UsernamePasswordAuthenticationToken(user.getId(), null, authorities);
+                    SecurityContextHolder.getContext().setAuthentication(auth);
 
-                Instant expiresAt = user.getApiKeyExpiresAt() != null
-                        ? user.getApiKeyExpiresAt() : Instant.MAX;
-                var claims = new TokenClaims(user.getId(), user.getTenantId(),
-                        user.getRole(), TokenType.API_KEY, "api-key", expiresAt);
-                request.setAttribute("tokenClaims", claims);
+                    if (existing == null) {
+                        TenantContext.set(user.getTenantId());
+                    }
 
-                log.debug("API key authentication successful (userId={})", user.getId());
+                    Instant expiresAt = user.getApiKeyExpiresAt() != null
+                            ? user.getApiKeyExpiresAt() : Instant.MAX;
+                    var claims = new TokenClaims(user.getId(), user.getTenantId(),
+                            user.getRole(), TokenType.API_KEY, "api-key", expiresAt);
+                    request.setAttribute("tokenClaims", claims);
+
+                    log.debug("API key authentication successful (userId={})", user.getId());
+                }
             } else {
                 log.debug("API key authentication failed");
             }

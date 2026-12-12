@@ -14,7 +14,12 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
+import ai.evacortex.nyravio.tenant.Tenant;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.ResultSet;
 import java.sql.Statement;
@@ -42,15 +47,25 @@ class VectorIndexConfiguration {
 
     private static final Logger log = LoggerFactory.getLogger(VectorIndexConfiguration.class);
 
+    private final TenantProperties tenantProperties;
+    private final TenantRepository tenantRepository;
+
     private volatile VectorIndex vectorIndexRef;
 
+    VectorIndexConfiguration(TenantProperties tenantProperties,
+                             TenantRepository tenantRepository) {
+        this.tenantProperties = tenantProperties;
+        this.tenantRepository = tenantRepository;
+    }
+
     @Bean
-    VectorIndex vectorIndex(DataSource dataSource,
+    VectorIndex vectorIndex(MetadataDataSourceProvider metadataDs,
                             DocumentChunkRepository documentChunkRepository,
                             EmbeddingProperties embeddingProperties) {
-        if (isPgvectorAvailable(dataSource)) {
+        DataSource probeDs = metadataDs.get();
+        if (isPgvectorAvailable(probeDs)) {
             log.info("Vector index: pgvector (PostgreSQL native)");
-            validatePgvectorColumnDimensions(dataSource, embeddingProperties.dimensions());
+            validatePgvectorColumnDimensions(probeDs, embeddingProperties.dimensions());
             VectorIndex idx = new PgvectorVectorIndex(documentChunkRepository);
             vectorIndexRef = idx;
             return idx;
@@ -67,7 +82,25 @@ class VectorIndexConfiguration {
     void initializeEmbeddedIndex(ApplicationReadyEvent event) {
         VectorIndex index = event.getApplicationContext().getBean(VectorIndex.class);
         if (index instanceof EmbeddedVectorIndex embedded) {
-            embedded.initialize();
+            if (tenantProperties.singleTenant()) {
+                embedded.initialize();
+            } else {
+                embedded.initializeEmpty();
+                int loaded = 0;
+                String previous = TenantContext.get();
+                try {
+                    for (Tenant tenant : tenantRepository.findAll()) {
+                        TenantContext.set(tenant.getId());
+                        loaded += embedded.loadChunksFromRepository();
+                    }
+                } finally {
+                    if (previous == null) TenantContext.clear();
+                    else TenantContext.set(previous);
+                }
+                if (loaded > 0) {
+                    log.info("Multi-tenant embedded vector index: {} vectors loaded", loaded);
+                }
+            }
             try {
                 MeterRegistry registry = event.getApplicationContext()
                         .getBean(MeterRegistry.class);

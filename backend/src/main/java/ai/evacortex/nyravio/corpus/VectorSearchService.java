@@ -25,15 +25,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Executor;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -55,15 +55,10 @@ public class VectorSearchService {
 
     static final int MAX_RESULTS_CAP = 50;
 
-    private static final ExecutorService SEARCH_EXECUTOR =
-            Executors.newVirtualThreadPerTaskExecutor();
-
-    /** Exposed for orderly shutdown via {@code StaticExecutorShutdownHook}. */
-    public static ExecutorService staticExecutor() { return SEARCH_EXECUTOR; }
-
     // Limits real in-flight retrieval even if providers disregard interruption.
     private static final Semaphore SEARCH_PERMITS = new Semaphore(64);
 
+    private final Executor taskExecutor;
     private final EmbeddingAdapterResolver embeddingAdapterResolver;
     private final VectorIndex vectorIndex;
     private final CorpusRepository corpusRepository;
@@ -73,14 +68,17 @@ public class VectorSearchService {
     private final FileUploadRepository fileUploadRepository;
     private final KnowledgeRetrievalProperties retrievalProperties;
 
-    public VectorSearchService(EmbeddingAdapterResolver embeddingAdapterResolver,
-                               VectorIndex vectorIndex,
-                               CorpusRepository corpusRepository,
-                               CorpusBindingRepository corpusBindingRepository,
-                               ProjectAccessPolicy projectAccessPolicy,
-                               CorpusAccessPolicy corpusAccessPolicy,
-                               FileUploadRepository fileUploadRepository,
-                               KnowledgeRetrievalProperties retrievalProperties) {
+    public VectorSearchService(
+            @Qualifier("tenantTaskExecutor") Executor taskExecutor,
+            EmbeddingAdapterResolver embeddingAdapterResolver,
+            VectorIndex vectorIndex,
+            CorpusRepository corpusRepository,
+            CorpusBindingRepository corpusBindingRepository,
+            ProjectAccessPolicy projectAccessPolicy,
+            CorpusAccessPolicy corpusAccessPolicy,
+            FileUploadRepository fileUploadRepository,
+            KnowledgeRetrievalProperties retrievalProperties) {
+        this.taskExecutor = taskExecutor;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
         this.corpusRepository = corpusRepository;
@@ -174,9 +172,6 @@ public class VectorSearchService {
                                                       List<String> corpusIds,
                                                       String query, int maxResults,
                                                       EmbeddingAdapter adapter) {
-        VectorSearchResponse empty = new VectorSearchResponse(
-                List.of(), false, true, 0);
-
         int effectiveMax = Math.min(Math.max(1, maxResults), MAX_RESULTS_CAP);
         double minRelevance = retrievalProperties.minRelevance();
         int timeoutSeconds = retrievalProperties.timeoutSeconds();
@@ -184,26 +179,47 @@ public class VectorSearchService {
         // Fetch one extra to detect truncation
         int querySize = effectiveMax + 1;
 
-        Future<List<VectorSearchResult>> pending = SEARCH_EXECUTOR.submit(() -> {
-            if (!SEARCH_PERMITS.tryAcquire()) {
-                log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
-                throw new CapacityExhaustedException();
+        // Bounded admission: check capacity before creating virtual thread.
+        if (!SEARCH_PERMITS.tryAcquire()) {
+            log.warn("Vector retrieval capacity exhausted (tenant={})", tenantId);
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0,
+                    VectorSearchResponse.SearchStatus.CAPACITY_EXHAUSTED);
+        }
+
+        // FutureTask.cancel(true) interrupts the executing virtual thread,
+        // unlike CompletableFuture which cannot interrupt.
+        FutureTask<List<VectorSearchResult>> task = new FutureTask<>(() -> {
+            float[] queryVector = adapter.encode(query);
+            int expected = adapter.dimensions();
+            if (queryVector.length != expected) {
+                log.warn("Query vector dimension mismatch: expected={}, actual={}, tenant={}",
+                        expected, queryVector.length, tenantId);
+                return List.of();
             }
-            try {
-                float[] queryVector = adapter.encode(query);
-                int expected = adapter.dimensions();
-                if (queryVector.length != expected) {
-                    log.warn("Query vector dimension mismatch: expected={}, actual={}, tenant={}",
-                            expected, queryVector.length, tenantId);
-                    return List.of();
-                }
-                return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
-            } finally {
-                SEARCH_PERMITS.release();
-            }
+            return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
         });
+
+        // Permit released in outer Runnable so cancellation before start
+        // (FutureTask.run() becomes a no-op) still releases the permit.
         try {
-            List<VectorSearchResult> rawResults = pending.get(timeoutSeconds, TimeUnit.SECONDS);
+            taskExecutor.execute(() -> {
+                try {
+                    task.run();
+                } finally {
+                    SEARCH_PERMITS.release();
+                }
+            });
+        } catch (Exception e) {
+            // Executor rejected — task never started, release the permit.
+            SEARCH_PERMITS.release();
+            log.warn("Vector search task rejected: {}", e.getMessage());
+            return new VectorSearchResponse(
+                    List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
+        }
+
+        try {
+            List<VectorSearchResult> rawResults = task.get(timeoutSeconds, TimeUnit.SECONDS);
             boolean truncated = rawResults.size() > effectiveMax;
             List<VectorSearchResult> capped = truncated
                     ? rawResults.subList(0, effectiveMax) : rawResults;
@@ -215,36 +231,21 @@ public class VectorSearchService {
                     enrichWithNames(filtered), truncated, true, effectiveMax,
                     VectorSearchResponse.SearchStatus.SUCCESS);
         } catch (TimeoutException e) {
-            pending.cancel(true);
+            task.cancel(true);
             log.warn("Vector search timed out after {}s for tenant={}",
                     timeoutSeconds, tenantId);
             return new VectorSearchResponse(
                     List.of(), false, true, 0, VectorSearchResponse.SearchStatus.TIMEOUT);
         } catch (InterruptedException e) {
-            pending.cancel(true);
+            task.cancel(true);
             Thread.currentThread().interrupt();
             return new VectorSearchResponse(
                     List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
         } catch (java.util.concurrent.ExecutionException e) {
-            pending.cancel(true);
-            if (e.getCause() instanceof CapacityExhaustedException) {
-                return new VectorSearchResponse(
-                        List.of(), false, true, 0,
-                        VectorSearchResponse.SearchStatus.CAPACITY_EXHAUSTED);
-            }
-            log.warn("Vector search failed: {}", e.getMessage());
-            return new VectorSearchResponse(
-                    List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
-        } catch (Exception e) {
-            pending.cancel(true);
             log.warn("Vector search failed: {}", e.getMessage());
             return new VectorSearchResponse(
                     List.of(), false, true, 0, VectorSearchResponse.SearchStatus.ERROR);
         }
-    }
-
-    private static final class CapacityExhaustedException extends RuntimeException {
-        CapacityExhaustedException() { super("Search capacity exhausted"); }
     }
 
     private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {

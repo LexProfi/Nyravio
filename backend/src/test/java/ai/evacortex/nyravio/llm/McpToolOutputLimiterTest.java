@@ -16,14 +16,13 @@ package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import ai.evacortex.nyravio.toolserver.McpJsonRpc;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class McpToolOutputLimiterTest {
-    private static McpJsonRpc.ToolCallContent content(String value) {
-        return new McpJsonRpc.ToolCallContent("text", value);
+    private static RichToolContent content(String value) {
+        return new RichToolContent("text", value);
     }
 
     @Test

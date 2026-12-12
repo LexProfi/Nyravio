@@ -70,7 +70,7 @@ class BuiltInToolHandlerTest {
     void interfaceContractExecute() {
         var call = new AccumulatedToolCall(0, "c1", "test_tool", "{}");
         var ctx = new ToolDispatchContext(
-                "tenant", null, null, null, null);
+                "tenant", "user-1", null, null, null);
 
         ToolCallResult result = handler.execute(call, ctx).join();
 

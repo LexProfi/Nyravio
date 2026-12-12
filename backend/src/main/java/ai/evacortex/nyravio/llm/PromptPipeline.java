@@ -85,23 +85,35 @@ public class PromptPipeline {
             ChatCompletionRequest request, ProviderRoute route) {
         ChatCompletionRequest current = request;
         for (PipelineStage stage : stages) {
-            if (stage.category().isFailClosed()) {
-                try {
-                    ChatCompletionRequest next =
-                            stage.beforeModelDispatch(current, route);
-                    if (next == null) {
+            StageCategory cat = stage.category();
+            try {
+                ChatCompletionRequest next =
+                        stage.beforeModelDispatch(current, route);
+                if (next == null) {
+                    if (cat.isFailClosed()) {
                         throw new IllegalStateException(
                                 "Required validation returned null: "
                                         + stage.getClass().getSimpleName());
                     }
-                    current = next;
-                } catch (IllegalStateException e) {
-                    throw e;
-                } catch (Exception e) {
+                    log.warn("Validation stage {} (priority {}, {}) "
+                                    + "returned null, skipping",
+                            stage.getClass().getSimpleName(),
+                            stage.priority(), cat);
+                    continue;
+                }
+                current = next;
+            } catch (IllegalStateException e) {
+                throw e;
+            } catch (Exception e) {
+                if (cat.isFailClosed()) {
                     throw new IllegalStateException(
                             "Required validation stage failed: "
                                     + stage.getClass().getSimpleName(), e);
                 }
+                log.warn("Validation stage {} (priority {}, {}) "
+                                + "threw, skipping",
+                        stage.getClass().getSimpleName(),
+                        stage.priority(), cat, e);
             }
         }
         return current;

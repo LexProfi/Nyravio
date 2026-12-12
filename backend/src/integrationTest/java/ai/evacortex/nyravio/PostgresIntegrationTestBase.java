@@ -39,11 +39,22 @@ public abstract class PostgresIntegrationTestBase {
         if (envUrl == null || envUrl.isBlank()) {
             LOCAL_POSTGRES = new PostgreSQLContainer<>(
                     DockerImageName.parse("pgvector/pgvector:pg16")
-                            .asCompatibleSubstituteFor("postgres"))
-                    .withInitScript("init-pgvector.sql");
+                            .asCompatibleSubstituteFor("postgres"));
             LOCAL_POSTGRES.start();
+            initPgVector(LOCAL_POSTGRES);
         } else {
             LOCAL_POSTGRES = null;
+        }
+    }
+
+    /** Install pgvector via JDBC to avoid Testcontainers withInitScript classpath issue. */
+    private static void initPgVector(PostgreSQLContainer<?> container) {
+        try (java.sql.Connection conn = java.sql.DriverManager.getConnection(
+                     container.getJdbcUrl(), container.getUsername(), container.getPassword());
+             java.sql.Statement stmt = conn.createStatement()) {
+            stmt.execute("CREATE EXTENSION IF NOT EXISTS vector");
+        } catch (java.sql.SQLException e) {
+            throw new RuntimeException("Failed to initialize pgvector extension", e);
         }
     }
 

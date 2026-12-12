@@ -19,6 +19,8 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -28,10 +30,14 @@ class McpClientCacheTest {
     private McpClientCache cache;
     private ToolServerProperties properties;
 
+    private ScheduledExecutorService testScheduler;
+
     @BeforeEach
     void setUp() {
         properties = new ToolServerProperties(50, 15, 30, 10, 5);
-        cache = new McpClientCache(properties, new ObjectMapper());
+        testScheduler = Executors.newSingleThreadScheduledExecutor();
+        cache = new McpClientCache(Runnable::run, testScheduler,
+                properties, new ObjectMapper());
     }
 
     private ToolServerConnection connection(
