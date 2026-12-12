@@ -16,16 +16,14 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
-import ai.evacortex.nyravio.upload.FileUpload;
-import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Executor;
+import java.util.function.Function;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeoutException;
@@ -35,7 +33,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /**
  * Orchestrates vector similarity search across document corpora.
@@ -65,8 +66,9 @@ public class VectorSearchService {
     private final CorpusBindingRepository corpusBindingRepository;
     private final ProjectAccessPolicy projectAccessPolicy;
     private final CorpusAccessPolicy corpusAccessPolicy;
-    private final FileUploadRepository fileUploadRepository;
+    private final DocumentChunkRepository documentChunkRepository;
     private final KnowledgeRetrievalProperties retrievalProperties;
+    private final TransactionTemplate sourceSnapshot;
 
     public VectorSearchService(
             @Qualifier("tenantTaskExecutor") Executor taskExecutor,
@@ -76,8 +78,9 @@ public class VectorSearchService {
             CorpusBindingRepository corpusBindingRepository,
             ProjectAccessPolicy projectAccessPolicy,
             CorpusAccessPolicy corpusAccessPolicy,
-            FileUploadRepository fileUploadRepository,
-            KnowledgeRetrievalProperties retrievalProperties) {
+            DocumentChunkRepository documentChunkRepository,
+            KnowledgeRetrievalProperties retrievalProperties,
+            PlatformTransactionManager transactionManager) {
         this.taskExecutor = taskExecutor;
         this.embeddingAdapterResolver = embeddingAdapterResolver;
         this.vectorIndex = vectorIndex;
@@ -85,8 +88,11 @@ public class VectorSearchService {
         this.corpusBindingRepository = corpusBindingRepository;
         this.projectAccessPolicy = projectAccessPolicy;
         this.corpusAccessPolicy = corpusAccessPolicy;
-        this.fileUploadRepository = fileUploadRepository;
+        this.documentChunkRepository = documentChunkRepository;
         this.retrievalProperties = retrievalProperties;
+        this.sourceSnapshot = new TransactionTemplate(transactionManager);
+        sourceSnapshot.setReadOnly(true);
+        sourceSnapshot.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
     }
 
     /**
@@ -118,60 +124,46 @@ public class VectorSearchService {
     public VectorSearchResponse searchWithMeta(String tenantId, String userId,
                                                 String projectId, String query,
                                                 String corpusId, int maxResults) {
-        VectorSearchResponse empty = new VectorSearchResponse(
-                List.of(), false, true, 0);
-        if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
-            return empty;
-        }
-        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
-        if (adapterOpt.isEmpty()) {
-            log.debug("Vector search unavailable — embedding adapter not configured");
-            return empty;
-        }
-
-        List<String> corpusIds;
-        if (corpusId != null && !corpusId.isBlank()) {
-            Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
-                    .orElse(null);
-            if (corpus == null || !corpus.isEnabled()
-                    || !corpusAccessPolicy.canSearchInScope(corpus, userId, projectId)) {
-                return empty;
-            }
-            corpusIds = List.of(corpusId);
-        } else {
-            corpusIds = resolveAccessibleCorpusIds(tenantId, userId, projectId);
-        }
-
-        if (corpusIds.isEmpty()) {
-            return empty;
-        }
-
-        return executeVectorSearch(tenantId, corpusIds, query, maxResults, adapterOpt.get());
+        Set<String> filter = corpusId == null || corpusId.isBlank() ? null : Set.of(corpusId);
+        List<String> ids = resolveAccessibleCorpora(tenantId, userId, projectId, filter)
+                .stream().map(Corpus::getId).toList();
+        return searchInResolvedScope(tenantId, userId, projectId, ids, query, maxResults);
     }
 
-    /**
-     * Search with pre-resolved corpus IDs — avoids redundant authorization
-     * resolution when the caller has already determined the corpus universe.
-     */
-    public VectorSearchResponse searchWithCorpusIds(String tenantId,
-                                                     List<String> corpusIds,
-                                                     String query, int maxResults) {
-        VectorSearchResponse empty = new VectorSearchResponse(
-                List.of(), false, true, 0);
+    VectorSearchResponse searchInResolvedScope(String tenantId, String userId, String projectId,
+                                               List<String> corpusIds, String query, int maxResults) {
+        return searchCandidates(tenantId, corpusIds, query, maxResults,
+                ids -> resolveAccessibleCorpora(tenantId, userId, projectId, ids));
+    }
+
+    List<VectorSearchResult> searchManagedCorpus(String tenantId, String userId, Role role,
+                                                 Corpus corpus, String query, int maxResults) {
+        if (!corpus.isEnabled() || !tenantId.equals(corpus.getTenantId())) {
+            return List.of();
+        }
+        return searchCandidates(tenantId, List.of(corpus.getId()), query, maxResults,
+                ids -> corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(tenantId, ids)
+                        .stream().filter(c -> corpusAccessPolicy.canRead(c, userId, role))
+                        .toList()).results();
+    }
+
+    private VectorSearchResponse searchCandidates(String tenantId, List<String> corpusIds,
+                                                  String query, int maxResults,
+                                                  Function<Set<String>, List<Corpus>> authorize) {
         if (corpusIds.isEmpty()) {
-            return empty;
+            return new VectorSearchResponse(List.of(), false, true, 0);
         }
-        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
-        if (adapterOpt.isEmpty()) {
-            return empty;
-        }
-        return executeVectorSearch(tenantId, corpusIds, query, maxResults, adapterOpt.get());
+        return embeddingAdapterResolver.resolve(tenantId)
+                .map(adapter -> executeVectorSearch(tenantId, corpusIds, query,
+                        maxResults, adapter, authorize))
+                .orElseGet(() -> new VectorSearchResponse(List.of(), false, true, 0));
     }
 
     private VectorSearchResponse executeVectorSearch(String tenantId,
                                                       List<String> corpusIds,
                                                       String query, int maxResults,
-                                                      EmbeddingAdapter adapter) {
+                                                      EmbeddingAdapter adapter,
+                                                      Function<Set<String>, List<Corpus>> authorize) {
         int effectiveMax = Math.min(Math.max(1, maxResults), MAX_RESULTS_CAP);
         double minRelevance = retrievalProperties.minRelevance();
         int timeoutSeconds = retrievalProperties.timeoutSeconds();
@@ -189,6 +181,7 @@ public class VectorSearchService {
 
         // FutureTask.cancel(true) interrupts the executing virtual thread,
         // unlike CompletableFuture which cannot interrupt.
+        Set<String> requestedCorpora = Set.copyOf(corpusIds);
         FutureTask<List<VectorSearchResult>> task = new FutureTask<>(() -> {
             float[] queryVector = adapter.encode(query);
             int expected = adapter.dimensions();
@@ -197,7 +190,17 @@ public class VectorSearchService {
                         expected, queryVector.length, tenantId);
                 return List.of();
             }
-            return vectorIndex.findSimilar(tenantId, corpusIds, queryVector, querySize);
+            List<VectorSearchResult> candidates = vectorIndex
+                    .findSimilar(tenantId, corpusIds, queryVector, querySize).stream()
+                    .limit(querySize)
+                    .filter(r -> requestedCorpora.contains(r.corpusId()))
+                    .filter(r -> r.similarity() >= minRelevance)
+                    .toList();
+            if (candidates.isEmpty()) {
+                return List.of();
+            }
+            // Read source state and grants from one snapshot after the index returns.
+            return sourceSnapshot.execute(status -> validateCandidates(tenantId, candidates, authorize));
         });
 
         // Permit released in outer Runnable so cancellation before start
@@ -223,12 +226,8 @@ public class VectorSearchService {
             boolean truncated = rawResults.size() > effectiveMax;
             List<VectorSearchResult> capped = truncated
                     ? rawResults.subList(0, effectiveMax) : rawResults;
-            List<VectorSearchResult> filtered = capped.stream()
-                    .filter(r -> r.similarity() >= minRelevance)
-                    .toList();
-
             return new VectorSearchResponse(
-                    enrichWithNames(filtered), truncated, true, effectiveMax,
+                    capped, truncated, true, effectiveMax,
                     VectorSearchResponse.SearchStatus.SUCCESS);
         } catch (TimeoutException e) {
             task.cancel(true);
@@ -248,114 +247,114 @@ public class VectorSearchService {
         }
     }
 
-    private List<VectorSearchResult> enrichWithNames(List<VectorSearchResult> results) {
-        if (results.isEmpty()) {
-            return results;
+    private List<VectorSearchResult> validateCandidates(
+            String tenantId, List<VectorSearchResult> candidates,
+            Function<Set<String>, List<Corpus>> authorize) {
+        Set<String> chunkIds = candidates.stream()
+                .map(VectorSearchResult::chunkId).collect(Collectors.toSet());
+        Map<String, DocumentChunkRepository.LiveChunk> live = documentChunkRepository
+                .findLiveChunks(tenantId, chunkIds).stream()
+                .collect(Collectors.toMap(DocumentChunkRepository.LiveChunk::getChunkId, c -> c));
+        Set<String> liveCorpusIds = live.values().stream()
+                .map(DocumentChunkRepository.LiveChunk::getCorpusId).collect(Collectors.toSet());
+        if (liveCorpusIds.isEmpty()) {
+            return List.of();
         }
+        Map<String, Corpus> allowed = authorize.apply(liveCorpusIds).stream()
+                .collect(Collectors.toMap(Corpus::getId, c -> c));
 
-        Set<String> corpusIds = results.stream()
-                .map(VectorSearchResult::corpusId).collect(Collectors.toSet());
-        Set<String> fileIds = results.stream()
-                .map(VectorSearchResult::fileId).collect(Collectors.toSet());
-
-        Map<String, String> corpusNames = corpusRepository.findAllById(corpusIds).stream()
-                .collect(Collectors.toMap(Corpus::getId, Corpus::getName,
-                        (a, b) -> a));
-        Map<String, String> fileNames = fileUploadRepository.findAllById(fileIds).stream()
-                .collect(Collectors.toMap(FileUpload::getId,
-                        FileUpload::getOriginalFilename, (a, b) -> a));
-
-        return results.stream()
-                .map(r -> new VectorSearchResult(
-                        r.chunkId(), r.fileId(), r.corpusId(), r.chunkIndex(),
-                        r.textContent(), r.similarity(),
-                        corpusNames.getOrDefault(r.corpusId(), r.corpusId()),
-                        fileNames.getOrDefault(r.fileId(), r.fileId())))
-                .toList();
+        List<VectorSearchResult> validated = new ArrayList<>();
+        for (VectorSearchResult candidate : candidates) {
+            var chunk = live.get(candidate.chunkId());
+            if (chunk == null || !chunk.getCorpusId().equals(candidate.corpusId())
+                    || !chunk.getFileId().equals(candidate.fileId())) {
+                continue;
+            }
+            Corpus corpus = allowed.get(chunk.getCorpusId());
+            if (corpus != null) {
+                validated.add(new VectorSearchResult(chunk.getChunkId(), chunk.getFileId(),
+                        chunk.getCorpusId(), chunk.getChunkIndex(), chunk.getTextContent(),
+                        candidate.similarity(), corpus.getName(), chunk.getFileName()));
+            }
+        }
+        return validated;
     }
 
-    /**
-     * Resolve the complete authorization universe — all corpora the user
-     * is authorized to search in the given scope. Uses unpaginated queries
-     * to guarantee no authorized corpus is silently excluded.
-     *
-     * <p>Global scope (projectId=null):
-     * tenant-shared (enabled) + user-private (enabled).
-     *
-     * <p>Project scope (projectId non-null):
-     * tenant-shared (enabled) + project-private (enabled) +
-     * cross-scope bindings (enabled).
-     * User-private corpora are explicitly excluded in project context.
-     */
     @Transactional(readOnly = true)
-    public List<Corpus> resolveAccessibleCorpora(String tenantId, String userId,
-                                                  String projectId) {
+    public List<Corpus> resolveAccessibleCorpora(String tenantId, String userId, String projectId) {
+        return resolveAccessibleCorpora(tenantId, userId, projectId, null);
+    }
+
+    private List<Corpus> resolveAccessibleCorpora(String tenantId, String userId,
+                                                  String projectId, Set<String> filter) {
         if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
             return List.of();
         }
-        Set<String> ids = new LinkedHashSet<>();
-        List<Corpus> corpora = new ArrayList<>();
 
-        // Tenant-shared corpora (enabled) — always included
-        for (Corpus c : corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
-                tenantId, CorpusScope.TENANT_SHARED)) {
-            if (ids.add(c.getId())) corpora.add(c);
-        }
-
-        if (projectId != null) {
-            // Project scope: project-private, EXCLUDE user-private
-            for (Corpus c : corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
-                    tenantId, projectId, CorpusScope.PROJECT_PRIVATE)) {
-                if (ids.add(c.getId())) corpora.add(c);
-            }
-
-            // Cross-scope bindings: batch-load to avoid N+1
-            List<CorpusBinding> bindings = corpusBindingRepository.findAllByProjectIdAndTenantId(
-                    projectId, tenantId);
-            List<String> bindingCorpusIds = bindings.stream()
-                    .map(CorpusBinding::getCorpusId)
-                    .filter(cid -> !ids.contains(cid))
-                    .distinct()
-                    .toList();
-            if (!bindingCorpusIds.isEmpty()) {
-                Map<String, Corpus> bindingCorpora = corpusRepository
-                        .findAllById(bindingCorpusIds).stream()
-                        .filter(c -> c.getTenantId().equals(tenantId))
-                        .collect(Collectors.toMap(Corpus::getId, c -> c, (a, b) -> a));
-                Map<String, String> creatorByCorpusId = bindings.stream()
-                        .collect(Collectors.toMap(CorpusBinding::getCorpusId,
-                                CorpusBinding::getCreatedBy, (a, b) -> a));
-                for (Corpus c : bindingCorpora.values()) {
-                    if (!c.isEnabled() || ids.contains(c.getId())) continue;
-                    String creator = creatorByCorpusId.get(c.getId());
-                    boolean allowed = switch (c.getScope()) {
-                        case TENANT_SHARED -> true;
-                        case USER_PRIVATE -> creator != null && creator.equals(c.getOwnerId());
-                        case PROJECT_PRIVATE -> creator != null && projectAccessPolicy.canAccess(
-                                tenantId, creator, c.getProjectId());
-                    };
-                    if (allowed) {
-                        ids.add(c.getId());
-                        corpora.add(c);
-                    }
+        List<Corpus> direct = new ArrayList<>();
+        List<Corpus> possibleBindings;
+        if (filter != null) {
+            var candidates = corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(tenantId, filter);
+            possibleBindings = new ArrayList<>();
+            for (Corpus candidate : candidates) {
+                if (corpusAccessPolicy.canSearchInScope(candidate, userId, projectId)) {
+                    direct.add(candidate);
+                } else {
+                    possibleBindings.add(candidate);
                 }
             }
-        } else if (userId != null) {
-            // Global scope: user-private
-            for (Corpus c : corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
-                    tenantId, userId, CorpusScope.USER_PRIVATE)) {
-                if (ids.add(c.getId())) corpora.add(c);
+        } else {
+            direct.addAll(corpusRepository.findAllByTenantIdAndScopeAndEnabledTrue(
+                    tenantId, CorpusScope.TENANT_SHARED));
+            if (projectId != null) {
+                direct.addAll(corpusRepository.findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
+                        tenantId, projectId, CorpusScope.PROJECT_PRIVATE));
+            } else if (userId != null) {
+                direct.addAll(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                        tenantId, userId, CorpusScope.USER_PRIVATE));
             }
+            possibleBindings = null;
         }
 
-        return corpora;
-    }
+        if (projectId == null || (possibleBindings != null && possibleBindings.isEmpty())) {
+            return direct.stream().distinct().toList();
+        }
+        List<CorpusBinding> bindings;
+        if (possibleBindings == null) {
+            bindings = corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, tenantId);
+            Set<String> directIds = direct.stream().map(Corpus::getId).collect(Collectors.toSet());
+            Set<String> externalIds = bindings.stream().map(CorpusBinding::getCorpusId)
+                    .filter(id -> !directIds.contains(id)).collect(Collectors.toSet());
+            if (externalIds.isEmpty()) {
+                return direct.stream().distinct().toList();
+            }
+            possibleBindings = corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(
+                    tenantId, externalIds);
+        } else {
+            bindings = corpusBindingRepository.findAllByProjectIdAndTenantIdAndCorpusIdIn(
+                    projectId, tenantId, possibleBindings.stream().map(Corpus::getId).toList());
+        }
 
-    List<String> resolveAccessibleCorpusIds(String tenantId, String userId,
-                                            String projectId) {
-        return resolveAccessibleCorpora(tenantId, userId, projectId).stream()
-                .map(Corpus::getId)
-                .toList();
+        Map<String, String> creators = bindings.stream().collect(Collectors.toMap(
+                CorpusBinding::getCorpusId, CorpusBinding::getCreatedBy));
+        List<ProjectAccessPolicy.ProjectGrant> grants = possibleBindings.stream()
+                .filter(c -> c.getScope() == CorpusScope.PROJECT_PRIVATE
+                        && c.getProjectId() != null && creators.containsKey(c.getId()))
+                .map(c -> new ProjectAccessPolicy.ProjectGrant(c.getProjectId(), creators.get(c.getId())))
+                .distinct().toList();
+        Set<ProjectAccessPolicy.ProjectGrant> allowedGrants = grants.isEmpty()
+                ? Set.of() : projectAccessPolicy.filterAccessible(tenantId, grants);
+        for (Corpus corpus : possibleBindings) {
+            String creator = creators.get(corpus.getId());
+            if (creator == null) continue;
+            boolean allowed = switch (corpus.getScope()) {
+                case TENANT_SHARED -> true;
+                case USER_PRIVATE -> creator.equals(corpus.getOwnerId());
+                case PROJECT_PRIVATE -> allowedGrants.contains(
+                        new ProjectAccessPolicy.ProjectGrant(corpus.getProjectId(), creator));
+            };
+            if (allowed) direct.add(corpus);
+        }
+        return direct.stream().distinct().toList();
     }
-
 }

@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -51,7 +53,8 @@ class BridgeStage {
                 JobStatus.COMPLETED, PageRequest.of(0, config.batchSize()));
 
         int created = 0;
-        for (ParseJob parseJob : completed) {
+        for (ParseJob parseJob : completed.stream()
+                .sorted(Comparator.comparing(ParseJob::getFileId)).toList()) {
             try {
                 if (bridgeJob(parseJob)) {
                     created++;
@@ -66,14 +69,16 @@ class BridgeStage {
 
     private boolean bridgeJob(ParseJob parseJob) {
         Optional<FileUpload> fileOpt = fileUploadRepository
-                .findByIdAndTenantId(parseJob.getFileId(), parseJob.getTenantId());
+                .findByIdAndTenantIdForUpdate(parseJob.getFileId(), parseJob.getTenantId());
         if (fileOpt.isEmpty()) {
             log.warn("Bridge: file record not found for parseJob={}", parseJob.getId());
             return false;
         }
         FileUpload file = fileOpt.get();
 
-        if (file.getCorpusId() == null) {
+        if (file.getStatus() != FileUploadStatus.READY || file.getCorpusId() == null
+                || !parseJobRepository.existsByIdAndStatusAndGeneration(
+                        parseJob.getId(), JobStatus.COMPLETED, parseJob.getGeneration())) {
             return false;
         }
 

@@ -173,25 +173,24 @@ class IngestStage {
 
         int gen = job.getGeneration();
         int[] embeddedCount = {0};
+        boolean[] published = {false};
         tx.executeWithoutResult(status -> {
-            int updated = ingestJobRepository.completeIfGeneration(
-                    job.getId(), gen, Instant.now());
+            // Serialize publication with file deletion and reassignment.
+            FileUpload liveFile = fileUploadRepository
+                    .findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId()).orElse(null);
+            if (liveFile == null || liveFile.getStatus() != FileUploadStatus.READY
+                    || !job.getCorpusId().equals(liveFile.getCorpusId())) {
+                ingestJobRepository.failIfGeneration(
+                        job.getId(), gen, "Source is no longer attached", Instant.now());
+                return;
+            }
+
+            int updated = ingestJobRepository.completeIfGeneration(job.getId(), gen, Instant.now());
             if (updated == 0) {
                 log.warn("Fenced write rejected for ingest job {} — generation changed", job.getId());
                 return;
             }
-
-            // Late execution fence: verify the file is still alive and bound
-            // to the same corpus/tenant before writing chunks.
-            FileUpload liveFile = fileUploadRepository.findById(job.getFileId()).orElse(null);
-            if (liveFile == null
-                    || liveFile.getStatus() == FileUploadStatus.DELETED
-                    || !job.getCorpusId().equals(liveFile.getCorpusId())
-                    || !job.getTenantId().equals(liveFile.getTenantId())) {
-                log.warn("Ingest aborted — file deleted or reassigned: fileId={}, corpusId={}",
-                        job.getFileId(), job.getCorpusId());
-                return;
-            }
+            published[0] = true;
 
             vectorIndex.afterFileChunksDeleted(job.getFileId());
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
@@ -236,6 +235,9 @@ class IngestStage {
                     job.getFileId(), expectedCurrent, targetStatus);
         });
 
+        if (!published[0]) {
+            return false;
+        }
         boolean allEmbedded = embeddingAdapterConfigured
                 && embeddedCount[0] == totalChunks;
         log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}, status={}",
@@ -317,6 +319,7 @@ class IngestStage {
         int gen = job.getGeneration();
         String bounded = reason != null && reason.length() > 2000 ? reason.substring(0, 2000) : reason;
         tx.executeWithoutResult(status -> {
+            fileUploadRepository.findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId());
             int updated = ingestJobRepository.failIfGeneration(
                     job.getId(), gen, bounded, Instant.now());
             if (updated == 0) {

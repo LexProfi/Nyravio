@@ -15,14 +15,20 @@
 package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.function.IntSupplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 
 /**
@@ -45,6 +51,9 @@ class IngestionPipelineScheduler {
     private final IngestJobRepository ingestJobRepository;
     private final FileUploadRepository fileUploadRepository;
     private final IngestionProperties config;
+    private final TenantProperties tenants;
+    private final TenantRepository tenantRepository;
+    private final TransactionTemplate tx;
 
     IngestionPipelineScheduler(ExtractStage extractStage,
                                BridgeStage bridgeStage,
@@ -52,7 +61,10 @@ class IngestionPipelineScheduler {
                                ParseJobRepository parseJobRepository,
                                IngestJobRepository ingestJobRepository,
                                FileUploadRepository fileUploadRepository,
-                               IngestionProperties config) {
+                               IngestionProperties config,
+                               TenantProperties tenants,
+                               TenantRepository tenantRepository,
+                               TransactionTemplate tx) {
         this.extractStage = extractStage;
         this.bridgeStage = bridgeStage;
         this.ingestStage = ingestStage;
@@ -60,50 +72,47 @@ class IngestionPipelineScheduler {
         this.ingestJobRepository = ingestJobRepository;
         this.fileUploadRepository = fileUploadRepository;
         this.config = config;
+        this.tenants = tenants;
+        this.tenantRepository = tenantRepository;
+        this.tx = tx;
     }
 
     @Scheduled(fixedDelayString = "${nyravio.ingestion.tick-interval-ms:5000}",
                initialDelayString = "${nyravio.ingestion.extract-initial-delay-ms:10000}")
     void runExtractStage() {
-        try {
+        forEachTenant("extract", () -> {
             int count = extractStage.processBatch();
             if (count > 0) {
                 log.info("Extract stage processed {} job(s)", count);
             }
-        } catch (Exception e) {
-            log.warn("Extract stage tick failed: {}", e.getMessage());
-        }
+        });
     }
 
     @Scheduled(fixedDelayString = "${nyravio.ingestion.tick-interval-ms:5000}",
                initialDelayString = "${nyravio.ingestion.bridge-initial-delay-ms:12000}")
     void runBridgeStage() {
-        try {
+        forEachTenant("bridge", () -> {
             int count = bridgeStage.processBatch();
             if (count > 0) {
                 log.info("Bridge stage created {} ingest job(s)", count);
             }
-        } catch (Exception e) {
-            log.warn("Bridge stage tick failed: {}", e.getMessage());
-        }
+        });
     }
 
     @Scheduled(fixedDelayString = "${nyravio.ingestion.tick-interval-ms:5000}",
                initialDelayString = "${nyravio.ingestion.ingest-initial-delay-ms:15000}")
     void runIngestStage() {
-        try {
+        forEachTenant("ingest", () -> {
             int count = ingestStage.processBatch();
             if (count > 0) {
                 log.info("Ingest stage processed {} job(s)", count);
             }
-        } catch (Exception e) {
-            log.warn("Ingest stage tick failed: {}", e.getMessage());
-        }
+        });
     }
 
     @Scheduled(fixedDelay = 60_000, initialDelay = 60_000)
     void recoverStuckJobs() {
-        try {
+        forEachTenant("recovery", () -> {
             // Phase 1: fail jobs exceeding max document processing time
             Instant processingCutoff = Instant.now().minus(
                     config.maxDocumentProcessingTimeMinutes(), ChronoUnit.MINUTES);
@@ -121,8 +130,26 @@ class IngestionPipelineScheduler {
             if (recovered > 0) {
                 log.info("Stuck job recovery: reset {} job(s)", recovered);
             }
-        } catch (Exception e) {
-            log.warn("Stuck job recovery failed: {}", e.getMessage());
+        });
+    }
+
+    private void forEachTenant(String phase, Runnable action) {
+        List<String> tenantIds = tenants.singleTenant()
+                ? List.of(tenants.defaultId()) : tenantRepository.findIdsByStatus(TenantStatus.ACTIVE);
+        String previous = TenantContext.get();
+        for (String tenantId : tenantIds) {
+            try {
+                TenantContext.set(tenantId);
+                action.run();
+            } catch (Exception e) {
+                log.warn("Ingestion {} failed for tenant {}", phase, tenantId, e);
+            } finally {
+                if (previous == null) {
+                    TenantContext.clear();
+                } else {
+                    TenantContext.set(previous);
+                }
+            }
         }
     }
 
@@ -139,10 +166,9 @@ class IngestionPipelineScheduler {
             for (ParseJob job : batch) {
                 String msg = "Document processing exceeded maximum time limit ("
                         + config.maxDocumentProcessingTimeMinutes() + " minutes)";
-                int updated = parseJobRepository.failIfInProgress(
-                        job.getId(), job.getGeneration(), msg, Instant.now());
-                if (updated > 0) {
-                    markFileIngestionFailed(job.getFileId(), job.getTenantId());
+                if (failAndMarkFile(job.getFileId(), job.getTenantId(),
+                        () -> parseJobRepository.failIfInProgress(
+                                job.getId(), job.getGeneration(), msg, Instant.now()))) {
                     log.warn("Failed overdue parse job: id={}, startedAt={}",
                             job.getId(), job.getStartedAt());
                     count++;
@@ -165,10 +191,9 @@ class IngestionPipelineScheduler {
             for (IngestJob job : batch) {
                 String msg = "Document processing exceeded maximum time limit ("
                         + config.maxDocumentProcessingTimeMinutes() + " minutes)";
-                int updated = ingestJobRepository.failIfInProgress(
-                        job.getId(), job.getGeneration(), msg, Instant.now());
-                if (updated > 0) {
-                    markFileIngestionFailed(job.getFileId(), job.getTenantId());
+                if (failAndMarkFile(job.getFileId(), job.getTenantId(),
+                        () -> ingestJobRepository.failIfInProgress(
+                                job.getId(), job.getGeneration(), msg, Instant.now()))) {
                     log.warn("Failed overdue ingest job: id={}, startedAt={}",
                             job.getId(), job.getStartedAt());
                     count++;
@@ -200,10 +225,9 @@ class IngestionPipelineScheduler {
                 } else {
                     String msg = "Stuck job exceeded retry limit after "
                             + config.stuckJobMaxResets() + " resets";
-                    int updated = parseJobRepository.failIfInProgress(
-                            job.getId(), job.getGeneration(), msg, Instant.now());
-                    if (updated > 0) {
-                        markFileIngestionFailed(job.getFileId(), job.getTenantId());
+                    if (failAndMarkFile(job.getFileId(), job.getTenantId(),
+                            () -> parseJobRepository.failIfInProgress(
+                                    job.getId(), job.getGeneration(), msg, Instant.now()))) {
                         log.warn("Failed stuck parse job (max resets): id={}", job.getId());
                         count++;
                     }
@@ -235,10 +259,9 @@ class IngestionPipelineScheduler {
                 } else {
                     String msg = "Stuck job exceeded retry limit after "
                             + config.stuckJobMaxResets() + " resets";
-                    int updated = ingestJobRepository.failIfInProgress(
-                            job.getId(), job.getGeneration(), msg, Instant.now());
-                    if (updated > 0) {
-                        markFileIngestionFailed(job.getFileId(), job.getTenantId());
+                    if (failAndMarkFile(job.getFileId(), job.getTenantId(),
+                            () -> ingestJobRepository.failIfInProgress(
+                                    job.getId(), job.getGeneration(), msg, Instant.now()))) {
                         log.warn("Failed stuck ingest job (max resets): id={}", job.getId());
                         count++;
                     }
@@ -248,7 +271,14 @@ class IngestionPipelineScheduler {
         return count;
     }
 
-    private void markFileIngestionFailed(String fileId, String tenantId) {
-        fileUploadRepository.markIngestionFailedIfNotDone(fileId, tenantId);
+    private boolean failAndMarkFile(String fileId, String tenantId, IntSupplier failJob) {
+        return Boolean.TRUE.equals(tx.execute(status -> {
+            fileUploadRepository.findByIdAndTenantIdForUpdate(fileId, tenantId);
+            if (failJob.getAsInt() == 0) {
+                return false;
+            }
+            fileUploadRepository.markIngestionFailedIfNotDone(fileId, tenantId);
+            return true;
+        }));
     }
 }

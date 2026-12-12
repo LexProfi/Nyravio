@@ -71,6 +71,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Security
 
+- Chat and tool retrieval limit explicit collection filters to the current search scope. Collection management search honors collection read permissions.
+- Search verifies current document and collection access against the database before returning indexed content. Deleting a document from either the upload API or its collection removes its search chunks and ingestion jobs. Scheduled ingestion and recovery run in each active tenant's database.
+
 - Cross-tab auth state uses a shared monotonic revision (`nyravio_auth_rev` in localStorage), updated under the Web Lock, instead of tab-local counters — prevents a tab with a high local counter from rejecting legitimate credentials from a newer session in another tab.
 - Cross-tab credential broadcast includes absolute `tokenExpiresAt` from the sender — prevents artificially extending token lifetime when broadcast delivery is delayed.
 - Session identity changes (user or session ID) via any source (login, broadcast, auth failure) consistently abort in-flight requests and clear session-scoped stores — prevents data from a previous session leaking into a new one.

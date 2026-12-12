@@ -65,6 +65,7 @@ class CorpusServiceTest {
     @Mock private AdvisoryLockService advisoryLockService;
 
     private CorpusService service;
+    private DocumentDeletionService documentDeletion;
 
     @BeforeEach
     void setUp() {
@@ -76,12 +77,14 @@ class CorpusServiceTest {
                         inv.getArgument(2), inv.getArgument(1)));
         CorpusAccessPolicy corpusAccessPolicy =
                 new CorpusAccessPolicy(projectAccessPolicy);
+        documentDeletion = new DocumentDeletionService(fileUploadRepository,
+                documentChunkRepository, ingestJobRepository, parseJobRepository, vectorIndex);
         service = new CorpusService(corpusRepository, corpusBindingRepository,
                 fileUploadRepository,
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
                 vectorIndex, projectMemberRepository, projectAccessPolicy,
                 corpusAccessPolicy, auditService,
-                advisoryLockService, new CorpusProperties(0, 0));
+                advisoryLockService, new CorpusProperties(0, 0), documentDeletion);
     }
 
     @Test
@@ -225,8 +228,7 @@ class CorpusServiceTest {
 
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(fileUploadRepository.findByIdAndTenantIdAndOwnerIdAndStatus(
-                eq("file-1"), eq(TENANT_ID), eq(USER_ID), eq(FileUploadStatus.READY)))
+        when(fileUploadRepository.findByIdAndTenantIdForUpdate("file-1", TENANT_ID))
                 .thenReturn(Optional.of(file));
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -251,8 +253,7 @@ class CorpusServiceTest {
 
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(fileUploadRepository.findByIdAndTenantIdAndOwnerIdAndStatus(
-                eq("file-1"), eq(TENANT_ID), eq(USER_ID), eq(FileUploadStatus.READY)))
+        when(fileUploadRepository.findByIdAndTenantIdForUpdate("file-1", TENANT_ID))
                 .thenReturn(Optional.of(file));
         when(fileUploadRepository.save(any(FileUpload.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -279,7 +280,7 @@ class CorpusServiceTest {
 
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(fileUploadRepository.findByIdAndTenantId("file-1", TENANT_ID))
+        when(fileUploadRepository.findByIdAndTenantIdForUpdate("file-1", TENANT_ID))
                 .thenReturn(Optional.of(file));
         when(parseJobRepository.findByFileId("file-1"))
                 .thenReturn(Optional.of(parseJob));
@@ -330,18 +331,10 @@ class CorpusServiceTest {
                 "doc.txt", "/path/doc.txt", 100L, "text/plain");
         file.assignToCorpus(corpus.getId());
 
-        ParseJob parseJob = new ParseJob(TENANT_ID, "file-1");
-        parseJob.markCompleted("old text");
-        IngestJob ingestJob = new IngestJob(TENANT_ID, "file-1", corpus.getId());
-
         when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID))
                 .thenReturn(Optional.of(corpus));
-        when(fileUploadRepository.findByIdAndTenantId("file-1", TENANT_ID))
+        when(fileUploadRepository.findByIdAndTenantIdForUpdate("file-1", TENANT_ID))
                 .thenReturn(Optional.of(file));
-        when(parseJobRepository.findByFileId("file-1"))
-                .thenReturn(Optional.of(parseJob));
-        when(ingestJobRepository.findByFileId("file-1"))
-                .thenReturn(Optional.of(ingestJob));
         when(fileUploadRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         service.deleteFileFromCorpus(TENANT_ID, USER_ID, Role.USER,
@@ -349,8 +342,8 @@ class CorpusServiceTest {
 
         verify(vectorIndex).afterFileChunksDeleted("file-1");
         verify(documentChunkRepository).deleteAllByFileId("file-1", TENANT_ID);
-        verify(ingestJobRepository).delete(ingestJob);
-        verify(parseJobRepository).delete(parseJob);
+        verify(ingestJobRepository).deleteByFileAndTenant("file-1", TENANT_ID);
+        verify(parseJobRepository).deleteByFileAndTenant("file-1", TENANT_ID);
         assertThat(file.getCorpusId()).isNull();
         assertThat(file.getStatus()).isEqualTo(FileUploadStatus.DELETED);
         assertThat(file.getDeletedAt()).isNotNull();
@@ -389,7 +382,7 @@ class CorpusServiceTest {
                 parseJobRepository, ingestJobRepository, documentChunkRepository,
                 vectorIndex, projectMemberRepository, projectAccessPolicy,
                 new CorpusAccessPolicy(projectAccessPolicy), auditService,
-                advisoryLockService, customProps);
+                advisoryLockService, customProps, documentDeletion);
 
         when(corpusRepository.countByTenantIdAndOwnerIdAndScope(
                 TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE)).thenReturn(5L);

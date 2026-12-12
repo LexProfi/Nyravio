@@ -61,11 +61,11 @@ class CorpusControllerSearchTest {
 
     @Test
     void searchCorpus_returnsHits() {
-        Corpus corpus = new Corpus(TENANT_ID, USER_ID, null, "Test", null,
-                CorpusScope.USER_PRIVATE);
+        Corpus corpus = new Corpus(TENANT_ID, USER_ID, "project-1", "Test", null,
+                CorpusScope.PROJECT_PRIVATE);
         when(corpusService.getCorpus(TENANT_ID, USER_ID, Role.USER, CORPUS_ID))
                 .thenReturn(corpus);
-        when(vectorSearchService.search(eq(TENANT_ID), eq(USER_ID), eq("hello"), eq(CORPUS_ID), eq(10)))
+        when(vectorSearchService.searchManagedCorpus(TENANT_ID, USER_ID, Role.USER, corpus, "hello", 10))
                 .thenReturn(List.of(
                         new VectorSearchResult("chunk-1", FILE_ID, CORPUS_ID,
                                 0, "Hello world content", 0.85, "Test Corpus", "doc.txt")));
@@ -87,7 +87,7 @@ class CorpusControllerSearchTest {
                 CorpusScope.USER_PRIVATE);
         when(corpusService.getCorpus(TENANT_ID, USER_ID, Role.USER, CORPUS_ID))
                 .thenReturn(corpus);
-        when(vectorSearchService.search(any(), any(), any(), any(), eq(10)))
+        when(vectorSearchService.searchManagedCorpus(any(), any(), any(), any(), any(), eq(10)))
                 .thenReturn(List.of());
 
         ResponseEntity<SemanticSearchResponse> response = controller.searchCorpus(
@@ -105,7 +105,7 @@ class CorpusControllerSearchTest {
                 CorpusScope.USER_PRIVATE);
         when(corpusService.getCorpus(TENANT_ID, USER_ID, Role.USER, CORPUS_ID))
                 .thenReturn(corpus);
-        when(vectorSearchService.search(eq(TENANT_ID), eq(USER_ID), eq("test"), eq(CORPUS_ID), eq(50)))
+        when(vectorSearchService.searchManagedCorpus(TENANT_ID, USER_ID, Role.USER, corpus, "test", 50))
                 .thenReturn(List.of());
 
         controller.searchCorpus(CORPUS_ID, "test", 100, authenticatedRequest());

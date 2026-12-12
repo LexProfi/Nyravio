@@ -34,6 +34,29 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
 
     long countByCorpusIdAndTenantId(String corpusId, String tenantId);
 
+    interface LiveChunk {
+        String getChunkId();
+        String getCorpusId();
+        String getFileId();
+        int getChunkIndex();
+        String getTextContent();
+        String getFileName();
+    }
+
+    @Query("""
+            SELECT c.id AS chunkId, c.corpusId AS corpusId, c.fileId AS fileId,
+                   c.chunkIndex AS chunkIndex, c.textContent AS textContent,
+                   f.originalFilename AS fileName
+            FROM DocumentChunk c
+            JOIN FileUpload f ON f.id = c.fileId AND f.tenantId = c.tenantId
+                AND f.corpusId = c.corpusId
+            WHERE c.tenantId = :tenantId AND c.id IN :chunkIds AND c.embedding IS NOT NULL
+                AND f.status = ai.evacortex.nyravio.upload.FileUploadStatus.READY
+                AND f.ingestionStatus IN ('INDEXED', 'PARTIALLY_INDEXED')
+            """)
+    List<LiveChunk> findLiveChunks(@Param("tenantId") String tenantId,
+                                  @Param("chunkIds") Collection<String> chunkIds);
+
     long countByFileId(String fileId);
 
     @Query("SELECT c.corpusId, COUNT(c) FROM DocumentChunk c "

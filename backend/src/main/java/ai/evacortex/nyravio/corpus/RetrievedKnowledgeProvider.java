@@ -147,8 +147,9 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         // Execute search using already-resolved corpus IDs (avoids
         // redundant authorization universe resolution)
         List<String> corpusIds = corpora.stream().map(Corpus::getId).toList();
-        VectorSearchResponse searchResponse = vectorSearchService.searchWithCorpusIds(
-                context.tenantId(), corpusIds, query, properties.topCount());
+        VectorSearchResponse searchResponse = vectorSearchService.searchInResolvedScope(
+                context.tenantId(), context.userId(), context.projectId(),
+                corpusIds, query, properties.topCount());
         List<VectorSearchResult> results = searchResponse.results();
 
         List<MessageEntry> messages = new ArrayList<>();

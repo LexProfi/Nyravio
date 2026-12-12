@@ -26,6 +26,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface IngestJobRepository extends JpaRepository<IngestJob, String> {
 
+    @Modifying
+    @Query("DELETE FROM IngestJob j WHERE j.fileId = :fileId AND j.tenantId = :tenantId")
+    int deleteByFileAndTenant(@Param("fileId") String fileId, @Param("tenantId") String tenantId);
+
     Optional<IngestJob> findByFileId(String fileId);
 
     boolean existsByFileId(String fileId);

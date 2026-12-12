@@ -165,8 +165,8 @@ class RetrievedKnowledgeProviderTest {
         String corpusId = corpus.getId();
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
                 .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("chunk-1", "doc-42", corpusId,
                                 0, "Deploy with kubectl apply", 0.85)),
@@ -205,8 +205,8 @@ class RetrievedKnowledgeProviderTest {
         Corpus policies = createCorpus("Company Policies");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
                 .thenReturn(List.of(wiki, policies));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", wiki.getId(),
                                 0, "Wiki content", 0.9),
@@ -234,8 +234,8 @@ class RetrievedKnowledgeProviderTest {
         Corpus corpus = createCorpus("Wiki");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
                 .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(
                         List.of(), false, true, 5));
 
@@ -257,8 +257,8 @@ class RetrievedKnowledgeProviderTest {
         when(vectorSearchService.resolveAccessibleCorpora(
                 TENANT, USER, PROJECT))
                 .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), eq(PROJECT), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1",
                                 0, "Project doc", 0.8)),
@@ -267,8 +267,8 @@ class RetrievedKnowledgeProviderTest {
         ContentBlock block = provider.provide(projectContext(), 5000);
 
         assertThat(block.included()).isTrue();
-        verify(vectorSearchService).searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5));
+        verify(vectorSearchService).searchInResolvedScope(
+                eq(TENANT), eq(USER), eq(PROJECT), anyList(), eq(QUERY), eq(5));
     }
 
     @Test
@@ -279,8 +279,8 @@ class RetrievedKnowledgeProviderTest {
         Corpus corpus = createCorpus("Docs");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
                 .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1",
                                 0, "Content", 0.8)),
@@ -364,8 +364,8 @@ class RetrievedKnowledgeProviderTest {
                 .thenReturn(List.of(corpus));
 
         String longText = "Very detailed technical documentation content. ".repeat(50);
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1", 0,
                                 longText, 0.9),
@@ -390,8 +390,8 @@ class RetrievedKnowledgeProviderTest {
         Corpus corpus = createCorpus("Docs");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
                 .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "only", "document", corpus.getId(), 0,
                         "This is a relevant fact. ".repeat(1000), 0.92)),
@@ -414,8 +414,8 @@ class RetrievedKnowledgeProviderTest {
         Corpus corpus = createCorpus("Long Collection Name");
         when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
                 .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchInResolvedScope(
+                eq(TENANT), eq(USER), isNull(), anyList(), eq(QUERY), eq(5)))
                 .thenReturn(new VectorSearchResponse(
                         List.of(), false, true, 5));
 

@@ -76,7 +76,7 @@ class IngestStageTest {
                 "test.txt", "/storage/test.txt", 100L, "text/plain");
         liveFile.assignToCorpus(CORPUS_ID);
         org.mockito.Mockito.lenient()
-                .when(fileUploadRepository.findById(FILE_ID))
+                .when(fileUploadRepository.findByIdAndTenantIdForUpdate(FILE_ID, TENANT_ID))
                 .thenReturn(Optional.of(liveFile));
 
         IngestionProperties config = new IngestionProperties(

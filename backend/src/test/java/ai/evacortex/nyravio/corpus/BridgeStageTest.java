@@ -66,8 +66,10 @@ class BridgeStageTest {
         when(parseJobRepository.findUnbridgedByStatus(
                 JobStatus.COMPLETED, PageRequest.of(0, 10)))
                 .thenReturn(List.of(parseJob));
-        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID))
+        when(fileUploadRepository.findByIdAndTenantIdForUpdate(FILE_ID, TENANT_ID))
                 .thenReturn(Optional.of(file));
+        when(parseJobRepository.existsByIdAndStatusAndGeneration(
+                parseJob.getId(), JobStatus.COMPLETED, parseJob.getGeneration())).thenReturn(true);
         when(ingestJobRepository.save(any(IngestJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
 
@@ -93,7 +95,7 @@ class BridgeStageTest {
         when(parseJobRepository.findUnbridgedByStatus(
                 JobStatus.COMPLETED, PageRequest.of(0, 10)))
                 .thenReturn(List.of(parseJob));
-        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID))
+        when(fileUploadRepository.findByIdAndTenantIdForUpdate(FILE_ID, TENANT_ID))
                 .thenReturn(Optional.of(file));
 
         int created = stage.processBatch();

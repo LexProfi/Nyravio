@@ -14,6 +14,14 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
+import java.util.ArrayList;
+import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionTemplate;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -36,6 +44,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 @ExtendWith(MockitoExtension.class)
 class IngestionPipelineSchedulerTest {
 
+    @Mock private TenantRepository tenantRepository;
+    @Mock private TransactionTemplate tx;
+
     private static final String TENANT_ID = "tenant-1";
     private static final String FILE_ID = "file-1";
 
@@ -51,13 +62,60 @@ class IngestionPipelineSchedulerTest {
 
     @BeforeEach
     void setUp() {
+        org.mockito.Mockito.lenient().when(tx.execute(any()))
+                .thenAnswer(invocation -> invocation.<TransactionCallback<?>>getArgument(0)
+                        .doInTransaction(null));
         config = new IngestionProperties(
                 5000, 10000, 12000, 15000, 10, 30, 3, 3, 2000,
                 1500, 200, "sentences", 60, "auto", false, 10);
         scheduler = new IngestionPipelineScheduler(
                 extractStage, bridgeStage, ingestStage,
                 parseJobRepository, ingestJobRepository,
-                fileUploadRepository, config);
+                fileUploadRepository, config,
+                new TenantProperties(true, TENANT_ID, null), tenantRepository, tx);
+    }
+
+    @Test
+    void schedulesEveryStageAndRecoveryInActiveTenantContextAndRestoresCaller() {
+        scheduler = new IngestionPipelineScheduler(extractStage, bridgeStage, ingestStage,
+                parseJobRepository, ingestJobRepository, fileUploadRepository, config,
+                new TenantProperties(false, null, null), tenantRepository, tx);
+        when(tenantRepository.findIdsByStatus(TenantStatus.ACTIVE)).thenReturn(List.of("a", "b"));
+        List<String> stages = new ArrayList<>();
+        when(extractStage.processBatch()).thenAnswer(invocation -> {
+            String tenant = TenantContext.require();
+            stages.add("extract:" + tenant);
+            if ("a".equals(tenant)) {
+                throw new IllegalStateException("unavailable tenant");
+            }
+            return 0;
+        });
+        when(bridgeStage.processBatch()).thenAnswer(invocation -> {
+            stages.add("bridge:" + TenantContext.require());
+            return 0;
+        });
+        when(ingestStage.processBatch()).thenAnswer(invocation -> {
+            stages.add("ingest:" + TenantContext.require());
+            return 0;
+        });
+        when(parseJobRepository.findStuckAfter(any(), any(), any(), any())).thenAnswer(invocation -> {
+            stages.add("recovery:" + TenantContext.require());
+            return List.of();
+        });
+
+        TenantContext.set("caller");
+        try {
+            scheduler.runExtractStage();
+            scheduler.runBridgeStage();
+            scheduler.runIngestStage();
+            scheduler.recoverStuckJobs();
+            org.assertj.core.api.Assertions.assertThat(TenantContext.get()).isEqualTo("caller");
+        } finally {
+            TenantContext.clear();
+        }
+        org.assertj.core.api.Assertions.assertThat(stages).containsExactly(
+                "extract:a", "extract:b", "bridge:a", "bridge:b", "ingest:a", "ingest:b",
+                "recovery:a", "recovery:a", "recovery:b", "recovery:b");
     }
 
     @Test

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.project;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Pageable;
@@ -27,6 +28,9 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, St
     List<ProjectMember> findAllByProjectId(String projectId, Pageable pageable);
 
     Optional<ProjectMember> findByProjectIdAndUserId(String projectId, String userId);
+
+    List<ProjectMember> findAllByProjectIdInAndUserIdIn(
+            Collection<String> projectIds, Collection<String> userIds);
 
     boolean existsByProjectIdAndUserId(String projectId, String userId);
 
