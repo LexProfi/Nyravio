@@ -1136,12 +1136,13 @@ class ToolLoopOrchestratorTest {
                     if (t == 0) {
                         return Flux.just(
                                 new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
-                                new StreamEvent.ValidatedAuxEvent(
-                                        java.util.Map.of(
+                                new StreamEvent.ValidatedAuxEvent(new ChatCompletionRequest(
+                                        "gpt-4o", List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                                        true, null, 512, List.of(new ToolDefinition("fn", "validated schema", "{}")),
+                                        null, null, null, null, java.util.Map.of(
                                                 "nyravio.memory_excluded_fact_ids", "f2",
                                                 "nyravio.memory_fact_ids", "f1:1",
-                                                "nyravio.memory_facts_count", "1"),
-                                        List.of(new MessageEntry(LlmRole.USER, "Hello", null, null))),
+                                                "nyravio.memory_facts_count", "1"))),
                                 new StreamEvent.ToolCallDelta(
                                         0, "c1", "fn", "{}"),
                                 new StreamEvent.FinishEvent(
@@ -1157,7 +1158,8 @@ class ToolLoopOrchestratorTest {
         ChatCompletionRequest original = new ChatCompletionRequest(
                 "gpt-4o",
                 List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
-                true, null, null, null, null, null, null, null,
+                true, null, null, List.of(new ToolDefinition("fn", "original", "{}"),
+                        new ToolDefinition("excluded", "removed", "{}")), null, null, null, null,
                 java.util.Map.of(
                         "nyravio.memory_fact_ids", "f1:1,f2:1",
                         "nyravio.memory_facts_count", "2"));
@@ -1170,6 +1172,8 @@ class ToolLoopOrchestratorTest {
 
         ChatCompletionRequest followUp = captured.get();
         assertThat(followUp).isNotNull();
+        assertThat(followUp.tools()).containsExactly(new ToolDefinition("fn", "validated schema", "{}"));
+        assertThat(followUp.maxOutputTokens()).isEqualTo(512);
         // Follow-up should use validated aux (f2 excluded), not original
         assertThat(followUp.auxiliaryFields().get("nyravio.memory_excluded_fact_ids"))
                 .isEqualTo("f2");

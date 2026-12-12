@@ -249,9 +249,7 @@ public class CompletionService {
                 // from post-validation state, not pre-validation assembly metadata
                 List<StreamEvent> preamble = new ArrayList<>();
                 preamble.add(new StreamEvent.ValidatedToolsEvent(validatedTools));
-                preamble.add(new StreamEvent.ValidatedAuxEvent(
-                        validated.auxiliaryFields(),
-                        validated.messages()));
+                preamble.add(new StreamEvent.ValidatedAuxEvent(validated));
                 // Memory event on first dispatch only (no TOOL messages = first turn)
                 boolean firstDispatch = request.messages().stream()
                         .noneMatch(m -> m.role() == LlmRole.TOOL);
@@ -331,6 +329,8 @@ public class CompletionService {
                 }
                 return Flux.concat(Flux.fromIterable(preamble),
                         stream.doFinally(signal -> closeQuietly(responseBody)));
+            } catch (java.util.concurrent.CancellationException e) {
+                throw e;
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -350,12 +350,7 @@ public class CompletionService {
                         "Provider endpoint is not reachable"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                log.warn("Provider dispatch interrupted for {} connection {}",
-                        route.connection().providerType(),
-                        route.connection().connectionIndex());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Model provider is currently unavailable"));
+                throw new java.util.concurrent.CancellationException("Provider dispatch interrupted");
             } catch (IOException e) {
                 log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),

@@ -66,16 +66,13 @@ public class MemoryFactRevalidationStage implements PipelineStage {
     private final UserFactRepository factRepository;
     private final MemoryOperationPolicy operationPolicy;
     private final ProjectAccessPolicy projectAccessPolicy;
-    private final ContextAssembler contextAssembler;
 
     public MemoryFactRevalidationStage(UserFactRepository factRepository,
                                        MemoryOperationPolicy operationPolicy,
-                                       ProjectAccessPolicy projectAccessPolicy,
-                                       ContextAssembler contextAssembler) {
+                                       ProjectAccessPolicy projectAccessPolicy) {
         this.factRepository = factRepository;
         this.operationPolicy = operationPolicy;
         this.projectAccessPolicy = projectAccessPolicy;
-        this.contextAssembler = contextAssembler;
     }
 
     @Override
@@ -242,11 +239,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             return stripMemoryMessage(request, memoryIdx, excluded);
         }
 
-        // Partial invalidation: rebuild memory block from remaining valid facts.
-        // Re-verify budget after rebuild to enforce output reserve invariant.
-        ChatCompletionRequest rebuilt =
-                rebuildMemoryBlock(request, memoryIdx, validFacts, excluded);
-        return contextAssembler.ensureWithinBudget(rebuilt, route);
+        return rebuildMemoryBlock(request, memoryIdx, validFacts, excluded);
     }
 
     /**

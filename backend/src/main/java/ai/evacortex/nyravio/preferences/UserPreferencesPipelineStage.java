@@ -18,7 +18,6 @@ import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
-import ai.evacortex.nyravio.llm.MessageInsertion;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.tenant.TenantContext;
@@ -106,8 +105,9 @@ public class UserPreferencesPipelineStage implements PipelineStage {
 
         List<MessageEntry> entries = new ArrayList<>(2);
         if (!styleFragments.isEmpty()) {
-            String combined = String.join("\n\n", styleFragments);
-            entries.add(new MessageEntry(LlmRole.SYSTEM, combined, null, null,
+            String combined = "Use these style preferences unless the conversation or current request specifies otherwise.\n\n"
+                    + String.join("\n\n", styleFragments);
+            entries.add(new MessageEntry(LlmRole.USER, combined, null, null,
                     null, STYLE_PREFERENCES_BLOCK_NAME));
         }
         if (userInstructions != null) {
@@ -118,12 +118,22 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             entries.add(new MessageEntry(LlmRole.USER, bounded, null, null,
                     null, CUSTOM_INSTRUCTIONS_BLOCK_NAME));
         }
-        List<MessageEntry> newMessages = MessageInsertion.insertAfterLastSystem(
-                request.messages(), entries);
+        List<MessageEntry> source = request.messages() == null ? List.of() : request.messages();
+        int insertion = 0;
+        while (insertion < source.size()) {
+            MessageEntry message = source.get(insertion);
+            if (message.role() != LlmRole.SYSTEM && message.role() != LlmRole.DEVELOPER
+                    && !SystemPromptProvider.PROJECT_INSTRUCTIONS.equals(message.name())) {
+                break;
+            }
+            insertion++;
+        }
+        List<MessageEntry> newMessages = new ArrayList<>(source);
+        newMessages.addAll(insertion, entries);
 
         return new ChatCompletionRequest(
                 request.modelIdentifier(),
-                newMessages,
+                List.copyOf(newMessages),
                 request.streaming(),
                 request.samplingParameters(),
                 request.maxOutputTokens(),

@@ -174,6 +174,24 @@ class PromptPipelineTest {
     }
 
     @Test
+    void optionalIllegalStateIsSkippedButCancellationIsPropagated() {
+        PipelineStage optional = new PipelineStage() {
+            @Override public int priority() { return 1; }
+            @Override public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute route) {
+                throw new IllegalStateException("optional discovery failed");
+            }
+            @Override public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+                throw new java.util.concurrent.CancellationException("cancelled");
+            }
+        };
+        var pipeline = new PromptPipeline(List.of(optional));
+        var request = minimalRequest("gpt-4o");
+        assertThat(pipeline.applyPreDispatch(request, testRoute())).isSameAs(request);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(request, testRoute()))
+                .isInstanceOf(java.util.concurrent.CancellationException.class);
+    }
+
+    @Test
     void requiredStageFailureIsNotSuppressed() {
         PipelineStage required = new PipelineStage() {
             @Override public int priority() { return 1; }

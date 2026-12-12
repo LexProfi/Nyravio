@@ -154,6 +154,21 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
+    void discoveryFailureWithholdsCallerDefinitionsAndUnavailableExternalTools() {
+        var external = emptyExternalRegistry();
+        var discovered = new ToolDefinition("server::lookup", "Use server", "{}");
+        when(external.getToolDefinitions(any(), any())).thenReturn(List.of(discovered))
+                .thenThrow(new IllegalStateException("discovery unavailable"));
+        var injection = stage(true, List.of(stubHandler("approved")), external);
+        var original = requestWithTools(List.of(new ToolDefinition("caller", "Unapproved", "{}")));
+
+        var prepared = injection.preDispatch(original, ROUTE);
+        assertThat(prepared.tools()).extracting(ToolDefinition::name).containsExactly("approved", "server::lookup");
+        assertThat(injection.beforeModelDispatch(prepared, ROUTE).tools())
+                .extracting(ToolDefinition::name).containsExactly("approved");
+    }
+
+    @Test
     void priorityIsTen() {
         var stg = stage(true, List.of());
         assertThat(stg.priority())

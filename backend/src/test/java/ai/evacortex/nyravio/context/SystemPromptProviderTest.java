@@ -174,12 +174,14 @@ class SystemPromptProviderTest {
         var prepared = pipeline.applyPreDispatch(request, route);
         var dispatch = pipeline.validateFinalRequest(prepared, route);
         var continuation = pipeline.validateFinalRequest(dispatch, route);
-        assertThat(continuation.messages()).isEqualTo(dispatch.messages()).hasSize(3);
+        assertThat(continuation.messages()).isEqualTo(dispatch.messages()).hasSize(4);
         assertThat(dispatch.messages().getFirst().content())
-                .contains(SystemPromptProvider.PLATFORM_BASE_PROMPT, TENANT_PROMPT, MODEL_PROMPT, PROJECT_PROMPT)
+                .contains(SystemPromptProvider.PLATFORM_BASE_PROMPT, TENANT_PROMPT, MODEL_PROMPT)
                 .doesNotContain(THREAD_OVERRIDE);
         assertThat(dispatch.messages().get(1).role()).isEqualTo(LlmRole.USER);
-        assertThat(dispatch.messages().get(1).content()).contains(THREAD_OVERRIDE);
+        assertThat(dispatch.messages().get(1).content()).contains(PROJECT_PROMPT);
+        assertThat(dispatch.messages().get(2).role()).isEqualTo(LlmRole.USER);
+        assertThat(dispatch.messages().get(2).content()).contains(THREAD_OVERRIDE);
         verify(adminConfigService).read(SystemPromptProvider.ADMIN_CONFIG_KEY);
         verify(projectRepository).findByIdAndTenantId(PROJECT_ID, TENANT_ID);
         org.mockito.Mockito.verifyNoInteractions(threadRepository);
@@ -502,7 +504,7 @@ class SystemPromptProviderTest {
 
     @Test
     void assembleMethodPlatformOnlyWhenNoSources() {
-        String result = provider.assemble(null, null, null, null, false);
+        String result = provider.assemble(null, null, null, false);
 
         assertThat(result)
                 .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
@@ -511,7 +513,7 @@ class SystemPromptProviderTest {
     @Test
     void assembleMethodConcatenatesAllSources() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, null, false);
+                TENANT_PROMPT, MODEL_PROMPT, null, false);
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                 + SystemPromptProvider.SOURCE_SEPARATOR + TENANT_PROMPT
@@ -522,7 +524,7 @@ class SystemPromptProviderTest {
     @Test
     void assembleMethodReplaceModePlatformPlusOverride() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, THREAD_OVERRIDE, false);
+                TENANT_PROMPT, MODEL_PROMPT, THREAD_OVERRIDE, false);
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                ;
@@ -532,7 +534,7 @@ class SystemPromptProviderTest {
     @Test
     void assembleMethodAppendModeAllSources() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, THREAD_OVERRIDE, true);
+                TENANT_PROMPT, MODEL_PROMPT, THREAD_OVERRIDE, true);
 
         assertThat(result)
                 .contains(SystemPromptProvider.PLATFORM_BASE_PROMPT)
@@ -648,7 +650,7 @@ class SystemPromptProviderTest {
     @Test
     void threadOverrideWithReplaceModeOnlyShowsPlatformAndOverride() {
         String result = provider.assemble(
-                "tenant", "model", "project", "override", false);
+                "tenant", "model", "override", false);
 
         assertThat(result).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
@@ -843,36 +845,16 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProjectNoChat(), 500);
 
-        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
-                .collect(java.util.stream.Collectors.joining("\n\n"));
-        String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
-                + SystemPromptProvider.SOURCE_SEPARATOR
-                + PROJECT_PROMPT;
-        assertThat(content).isEqualTo(expected);
-    }
-
-    @Test
-    void assembleWithAllFiveSources() {
-        String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, PROJECT_PROMPT,
-                THREAD_OVERRIDE, true);
-
-        int platformPos = result.indexOf(
-                SystemPromptProvider.PLATFORM_BASE_PROMPT);
-        int tenantPos = result.indexOf(TENANT_PROMPT);
-        int modelPos = result.indexOf(MODEL_PROMPT);
-        int projectPos = result.indexOf(PROJECT_PROMPT);
-
-        assertThat(platformPos).isLessThan(tenantPos);
-        assertThat(tenantPos).isLessThan(modelPos);
-        assertThat(modelPos).isLessThan(projectPos);
-        assertThat(result).doesNotContain(THREAD_OVERRIDE);
+        assertThat(block.messages()).hasSize(2);
+        assertThat(block.messages().getFirst().content()).isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        assertThat(block.messages().getLast().role()).isEqualTo(LlmRole.USER);
+        assertThat(block.messages().getLast().content()).contains(PROJECT_PROMPT);
     }
 
     @Test
     void assembleProjectPromptSkippedWhenNull() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, null, false);
+                TENANT_PROMPT, MODEL_PROMPT, null, false);
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                 + SystemPromptProvider.SOURCE_SEPARATOR + TENANT_PROMPT
@@ -890,7 +872,7 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProjectNoChat(), 500);
 
-        assertThat(block.messages().getFirst().content())
+        assertThat(block.messages().getLast().content())
                 .contains(multiline);
     }
 

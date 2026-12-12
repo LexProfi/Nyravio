@@ -1,0 +1,60 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.context;
+
+import ai.evacortex.nyravio.llm.*;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class FinalRequestValidationStageTest {
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void terminalValidationRemovesMalformedChainsAndBudgetsAfterLateContentChanges(boolean enabled) {
+        var props = new ContextEngineProperties(enabled, 1200, 100, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), List.of(), null);
+        var route = new ProviderRoute(null, "tenant", "request");
+        var late = new PipelineStage() {
+            @Override public int priority() { return 98; }
+            @Override public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute target) {
+                return request;
+            }
+            @Override public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute target) {
+                var messages = new java.util.ArrayList<>(request.messages());
+                messages.addFirst(new MessageEntry(LlmRole.SYSTEM, "Bound system instructions. ".repeat(55), null, null));
+                return new ChatCompletionRequest(request.modelIdentifier(), messages, true, null, 100,
+                        List.of(), null, null, null, null, Map.of());
+            }
+        };
+        var request = new ChatCompletionRequest("model", List.of(
+                new MessageEntry(LlmRole.USER, "Historical question. ".repeat(140), null, null),
+                new MessageEntry(LlmRole.ASSISTANT, "Discard malformed call", null, "not-json"),
+                new MessageEntry(LlmRole.TOOL, "Orphan tool result", "orphan", null),
+                new MessageEntry(LlmRole.USER, "Current question", null, null)),
+                true, null, 100, List.of(), null, null, null, null, Map.of());
+        var pipeline = new PromptPipeline(List.of(new ContextEnginePipelineStage(props, assembler), late,
+                new FinalRequestValidationStage(assembler)));
+
+        var validated = pipeline.validateFinalRequest(request, route);
+        assertThat(validated.messages()).extracting(MessageEntry::role)
+                .containsExactly(LlmRole.SYSTEM, LlmRole.USER);
+        assertThat(validated.messages().getLast().content()).isEqualTo("Current question");
+        assertThat(TokenEstimator.estimate(validated.messages())).isLessThanOrEqualTo(1100);
+    }
+}

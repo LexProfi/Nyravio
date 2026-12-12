@@ -207,7 +207,7 @@ class UserPreferencesPipelineStageTest {
             ChatCompletionRequest result = stage.preDispatch(makeRequest(List.of()), dummyRoute());
 
             assertThat(result.messages()).hasSize(1);
-            assertThat(result.messages().get(0).content()).isEqualTo("Explain thoroughly.");
+            assertThat(result.messages().get(0).content()).contains("Explain thoroughly.");
         }
 
         @Test
@@ -302,7 +302,7 @@ class UserPreferencesPipelineStageTest {
             ChatCompletionRequest result = stage.preDispatch(makeRequest(List.of()), dummyRoute());
 
             assertThat(result.messages()).hasSize(2);
-            assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
+            assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.USER);
             assertThat(result.messages().get(0).content()).contains("Be brief.");
             assertThat(result.messages().get(0).content()).contains("Always respond in Japanese.");
             assertThat(result.messages().get(0).content()).doesNotContain("My rules");

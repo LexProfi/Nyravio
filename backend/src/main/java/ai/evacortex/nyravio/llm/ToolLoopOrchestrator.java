@@ -302,14 +302,11 @@ public class ToolLoopOrchestrator {
                                                 .IterationComplete(
                                                 iteration));
 
-                                ChatCompletionRequest followUp =
-                                        buildFollowUpRequest(
-                                                request, calls,
-                                                results,
-                                                accumulator
-                                                        .validatedAux(),
-                                                accumulator
-                                                        .validatedMessages());
+                                ChatCompletionRequest validated = accumulator.validatedRequest();
+                                ChatCompletionRequest followUp = validated != null
+                                        ? buildFollowUpRequest(validated, calls, results)
+                                        : buildFollowUpRequest(withValidatedTools(request, validatedTools), calls, results,
+                                                accumulator.validatedAux(), accumulator.validatedMessages());
 
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
@@ -532,6 +529,14 @@ public class ToolLoopOrchestrator {
                             result.toolCallId(), content));
                     return events;
                 });
+    }
+
+    private static ChatCompletionRequest withValidatedTools(ChatCompletionRequest request, java.util.Set<String> names) {
+        var tools = request.tools() == null ? List.<ToolDefinition>of()
+                : request.tools().stream().filter(tool -> names.contains(tool.name())).toList();
+        return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
     }
 
     ChatCompletionRequest buildFollowUpRequest(

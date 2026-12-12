@@ -38,6 +38,7 @@ public class SystemPromptProvider implements PipelineStage {
     public static final String MODEL_PROMPT = "nyravio.resolved_model_prompt";
     public static final String THREAD_PROMPT = "nyravio.verified_thread_prompt";
     static final String SYSTEM_INSTRUCTIONS = "nyravio.system_instructions";
+    public static final String PROJECT_INSTRUCTIONS = "nyravio.project_instructions";
     public static final String THREAD_INSTRUCTIONS = "nyravio.thread_instructions";
 
     static final String PLATFORM_BASE_PROMPT =
@@ -77,7 +78,7 @@ public class SystemPromptProvider implements PipelineStage {
 
     @Override
     public int priority() {
-        return 10;
+        return 5;
     }
 
     @Override
@@ -122,9 +123,15 @@ public class SystemPromptProvider implements PipelineStage {
                 ? readModelPrompt(context.tenantId(), context.modelIdentifier(), context.resolvedModelId())
                 : nonblank(modelSnapshot);
         String project = readProjectPrompt(context.projectId(), context.tenantId());
-        String trusted = assemble(extractText(config, CONFIG_FIELD_DEFAULT), model, project, thread, append);
+        String trusted = assemble(extractText(config, CONFIG_FIELD_DEFAULT), model, thread, append);
         List<MessageEntry> messages = new ArrayList<>(2);
         messages.add(new MessageEntry(LlmRole.SYSTEM, trusted, null, null, null, SYSTEM_INSTRUCTIONS));
+        if (project != null && (thread == null || append)) {
+            messages.add(new MessageEntry(LlmRole.USER,
+                    "Instructions for this project:\n--- BEGIN PROJECT INSTRUCTIONS ---\n"
+                            + project + "\n--- END PROJECT INSTRUCTIONS ---",
+                    null, null, null, PROJECT_INSTRUCTIONS));
+        }
         if (thread != null) {
             messages.add(new MessageEntry(LlmRole.USER,
                     "User instructions for this conversation:\n--- BEGIN THREAD INSTRUCTIONS ---\n"
@@ -136,13 +143,13 @@ public class SystemPromptProvider implements PipelineStage {
     }
 
     String assemble(String tenantPrompt, String modelPrompt,
-                    String projectPrompt, String threadOverride, boolean appendMode) {
+                    String threadOverride, boolean appendMode) {
         List<String> parts = new ArrayList<>();
         parts.add(PLATFORM_BASE_PROMPT);
         if (threadOverride == null || appendMode) {
             addIfPresent(parts, tenantPrompt);
             addIfPresent(parts, modelPrompt);
-            addIfPresent(parts, projectPrompt);
+
         }
         return String.join(SOURCE_SEPARATOR, parts);
     }

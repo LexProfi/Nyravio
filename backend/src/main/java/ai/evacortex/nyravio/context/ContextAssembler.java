@@ -51,6 +51,7 @@ public class ContextAssembler {
     static final String UNKNOWN_MODEL = "unknown";
     static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
     /** Prefix for all service-injected message names. */
+    public static final String DISPATCH_CONTEXT_WINDOW = "nyravio.dispatch_context_window";
     static final String SERVICE_NAME_PREFIX = "nyravio.";
 
     /**
@@ -63,7 +64,8 @@ public class ContextAssembler {
             RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME,
             DurableUserFactsProvider.MEMORY_BLOCK_NAME,
             "nyravio.custom_instructions",
-            "nyravio.style_preferences", SystemPromptProvider.THREAD_INSTRUCTIONS);
+            "nyravio.style_preferences", SystemPromptProvider.PROJECT_INSTRUCTIONS,
+            SystemPromptProvider.THREAD_INSTRUCTIONS);
 
     /**
      * Subset of re-injected content that carries user-defined instructions.
@@ -73,7 +75,8 @@ public class ContextAssembler {
      */
     static final Set<String> INSTRUCTION_SERVICE_NAMES = Set.of(
             "nyravio.custom_instructions",
-            "nyravio.style_preferences", SystemPromptProvider.THREAD_INSTRUCTIONS);
+            "nyravio.style_preferences", SystemPromptProvider.PROJECT_INSTRUCTIONS,
+            SystemPromptProvider.THREAD_INSTRUCTIONS);
 
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -386,6 +389,7 @@ public class ContextAssembler {
                 int start = i;
                 while (start > fromIndex
                         && messages.get(start - 1).role() == LlmRole.USER
+                        && isServiceContent(messages.get(start - 1))
                         && !isReinjectedServiceContent(
                                 messages.get(start - 1))) {
                     start--;
@@ -800,10 +804,8 @@ public class ContextAssembler {
      *  nulls maxOutputTokens. */
     static int effectiveOutputReserve(ChatCompletionRequest request,
                                        int configuredReserve) {
-        int requested = (request.maxOutputTokens() != null
-                ? request.maxOutputTokens() : 0)
-                + (request.thinkingBudget() != null
-                        ? request.thinkingBudget() : 0);
+        long requested = (request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens()))
+                + (request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget()));
         if (request.auxiliaryFields() != null) {
             String reasoning = request.auxiliaryFields()
                     .get("reasoning.max_completion_tokens");
@@ -816,7 +818,7 @@ public class ContextAssembler {
                 }
             }
         }
-        return Math.max(configuredReserve, requested);
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, requested));
     }
 
     List<List<MessageEntry>> groupIntoTurns(
@@ -935,11 +937,18 @@ public class ContextAssembler {
         }
         int outputReserve = effectiveOutputReserve(
                 request, properties.reservedOutputBudget());
-        int budget = Math.max(0, resolveContextBudget(
-                route.tenantId(), request.modelIdentifier(),
-                request.auxiliaryFields() != null
-                        ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null)
-                - outputReserve);
+        var auxiliary = request.auxiliaryFields();
+        String checkedWindow = auxiliary == null ? null : auxiliary.get(DISPATCH_CONTEXT_WINDOW);
+        int window;
+        if (checkedWindow != null) {
+            int declared = checkedWindow.isEmpty() ? 0 : Integer.parseInt(checkedWindow);
+            window = declared > 0 ? Math.min(declared, properties.totalContextBudget())
+                    : properties.totalContextBudget();
+        } else {
+            window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
+                    auxiliary == null ? null : auxiliary.get("nyravio.resolved_model_id"));
+        }
+        int budget = Math.max(0, window - outputReserve);
         int toolTokens = TokenEstimator.estimateToolDefinitions(request.tools());
         List<MessageEntry> messages = new ArrayList<>(request.messages());
         int used = TokenEstimator.estimate(messages) + toolTokens;
