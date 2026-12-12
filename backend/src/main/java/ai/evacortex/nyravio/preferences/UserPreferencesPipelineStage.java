@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.preferences;
 
 import ai.evacortex.nyravio.context.SystemPromptProvider;
+import ai.evacortex.nyravio.admin.ConfigResult;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -82,8 +83,10 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         }
 
         UserPreferences prefs = prefsOpt.get();
-        Optional<JsonNode> adminConfig = preferencesService.loadAdminConfig();
-        boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(adminConfig);
+        var policy = preferencesService.loadAdminConfig();
+        boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(policy);
+        Optional<JsonNode> adminConfig = policy instanceof ConfigResult.Loaded<JsonNode> loaded
+                ? Optional.of(loaded.value()) : Optional.empty();
         boolean threadHasOverride = request.messages() != null && request.messages().stream()
                 .anyMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
 

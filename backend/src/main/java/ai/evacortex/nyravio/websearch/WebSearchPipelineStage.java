@@ -55,13 +55,13 @@ public class WebSearchPipelineStage implements PipelineStage {
                 return request;
             }
 
-            WebSearchConfig config = webSearchService.resolveConfig();
-            if (!config.pipelineModeEnabled()) {
+            String query = extractLatestUserMessage(request);
+            if (query == null || query.isBlank()) {
                 return request;
             }
 
-            String query = extractLatestUserMessage(request);
-            if (query == null || query.isBlank()) {
+            WebSearchConfig config = webSearchService.resolveConfig();
+            if (!config.pipelineModeEnabled()) {
                 return request;
             }
 
@@ -118,11 +118,11 @@ public class WebSearchPipelineStage implements PipelineStage {
         }
         for (int i = request.messages().size() - 1; i >= 0; i--) {
             MessageEntry msg = request.messages().get(i);
-            if (msg.role() == LlmRole.USER
-                    && msg.content() != null
-                    && !msg.content().isBlank()) {
-                return msg.content();
+            // Named sources are inserted by the pipeline, never by the conversation user.
+            if (msg.name() != null || msg.role() == LlmRole.SYSTEM || msg.role() == LlmRole.DEVELOPER) {
+                continue;
             }
+            return msg.role() == LlmRole.USER ? msg.content() : null;
         }
         return null;
     }

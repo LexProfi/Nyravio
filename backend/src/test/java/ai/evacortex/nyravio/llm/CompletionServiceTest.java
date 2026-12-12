@@ -65,13 +65,26 @@ class CompletionServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "thread", "project"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "thread", "project", "disabled", "missing", "other-tenant"})
     void dispatchRechecksModelProjectAndConversationBeforeSendingAContinuation(String revoked) throws Exception {
         var models = mock(ai.evacortex.nyravio.model.ModelRepository.class);
         var modelService = mock(ai.evacortex.nyravio.model.ModelService.class);
         var threads = mock(ai.evacortex.nyravio.chat.ThreadService.class);
         var projects = mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class);
         var users = mock(ai.evacortex.nyravio.identity.UserRepository.class);
+        var principal = new ai.evacortex.nyravio.identity.User("test-tenant", "user@example.test", "User",
+                "hash", ai.evacortex.nyravio.identity.Role.USER);
+        var disabled = new ai.evacortex.nyravio.identity.User("test-tenant", "user@example.test", "User",
+                "hash", ai.evacortex.nyravio.identity.Role.USER);
+        disabled.setEnabled(false);
+        var nextPrincipal = switch (revoked) {
+            case "disabled" -> java.util.Optional.of(disabled);
+            case "missing" -> java.util.Optional.<ai.evacortex.nyravio.identity.User>empty();
+            case "other-tenant" -> java.util.Optional.of(new ai.evacortex.nyravio.identity.User(
+                    "another-tenant", "user@example.test", "User", "hash", ai.evacortex.nyravio.identity.Role.USER));
+            default -> java.util.Optional.of(principal);
+        };
+        when(users.findById("user")).thenReturn(java.util.Optional.of(principal), nextPrincipal);
         var model = new ai.evacortex.nyravio.model.RegisteredModel(
                 "test-tenant", "user", "Model", "provider-model");
         var thread = mock(ai.evacortex.nyravio.chat.ChatThread.class);
@@ -105,12 +118,13 @@ class CompletionServiceTest {
                 "test-tenant", "test-request");
         var initial = new ChatCompletionRequest("provider-model",
                 List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, null, List.of(),
-                null, null, null, new RequestMetadata("user", "project", "test-request"),
+                null, null, null, new RequestMetadata("user", "project", "test-request", ai.evacortex.nyravio.identity.Role.ADMIN),
                 java.util.Map.of("chat_id", "thread", "nyravio.resolved_model_id", "model"));
 
         var events = service.dispatch(initial, route, adapter).collectList().block(java.time.Duration.ofSeconds(10));
         assertThat(events).anyMatch(event -> event instanceof StreamEvent.ValidatedAuxEvent state
-                && state.request() != null && state.request().messages().equals(initial.messages()));
+                && state.request() != null && state.request().messages().equals(initial.messages())
+                && state.request().metadata().role() == ai.evacortex.nyravio.identity.Role.USER);
         var continuation = defaultOrchestrator().buildFollowUpRequest(initial,
                 List.of(new AccumulatedToolCall(0, "call", "lookup", "{}")),
                 List.of(new ToolCallResult.Success("call", "lookup", "result")));
@@ -119,10 +133,25 @@ class CompletionServiceTest {
                         && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
         org.mockito.Mockito.verify(http).send(any(), any());
-        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times("model".equals(revoked) ? 1 : 2))
+        boolean rejectedPrincipal = List.of("disabled", "missing", "other-tenant").contains(revoked);
+        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times("model".equals(revoked) || rejectedPrincipal ? 1 : 2))
                 .getThread("thread", "test-tenant", "user");
-        org.mockito.Mockito.verify(modelService, org.mockito.Mockito.times(2))
+        org.mockito.Mockito.verify(modelService, org.mockito.Mockito.times(rejectedPrincipal ? 1 : 2))
                 .getModel("model", "test-tenant", "user", ai.evacortex.nyravio.identity.Role.USER);
+    }
+
+    @Test
+    void unscopedInternalDispatchDoesNotNeedAUserAccount() {
+        var users = mock(ai.evacortex.nyravio.identity.UserRepository.class);
+        var stage = new DispatchAuthorizationStage(mock(ai.evacortex.nyravio.model.ModelRepository.class),
+                mock(ai.evacortex.nyravio.model.ModelService.class), mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class), users);
+        var request = new ChatCompletionRequest("internal-model",
+                List.of(new MessageEntry(LlmRole.USER, "Summarize", null, null)), true,
+                null, null, List.of(), null, null, null, null, null);
+        assertThat(stage.beforeModelDispatch(request, new ProviderRoute(null, "test-tenant", "internal"))
+                .metadata()).isNull();
+        org.mockito.Mockito.verifyNoInteractions(users);
     }
 
     @Test

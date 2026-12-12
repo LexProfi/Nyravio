@@ -79,6 +79,19 @@ class UserPreferencesPipelineStageTest {
         return new ProviderRoute(null, null, null);
     }
 
+    @Test
+    void unavailableTenantPolicyWithholdsCustomInstructions() {
+        var preferences = new UserPreferences(TENANT, USER_ID);
+        preferences.setCustomInstructions("Arbitrary user instructions");
+        when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(preferences));
+        when(preferencesService.loadAdminConfig()).thenReturn(
+                new ai.evacortex.nyravio.admin.ConfigResult.Unavailable<>("config unavailable"));
+        when(preferencesService.checkCustomInstructionsEnabled(any())).thenCallRealMethod();
+        var request = makeRequest(List.of(new MessageEntry(LlmRole.USER, "Current query", null, null)));
+
+        assertThat(stage.preDispatch(request, dummyRoute())).isSameAs(request);
+    }
+
     @Nested
     class Guards {
 

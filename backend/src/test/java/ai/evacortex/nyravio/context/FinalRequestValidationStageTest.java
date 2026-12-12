@@ -57,4 +57,26 @@ class FinalRequestValidationStageTest {
         assertThat(validated.messages().getLast().content()).isEqualTo("Current question");
         assertThat(TokenEstimator.estimate(validated.messages())).isLessThanOrEqualTo(1100);
     }
+    @org.junit.jupiter.api.Test
+    void terminalValidationNormalizesRoleMetadataAndPreservesCompleteLegacyExchange() {
+        var props = new ContextEngineProperties(false, 4000, 100, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), List.of(), null);
+        String calls = """
+                [{"id":"call","type":"function","function":{"name":"lookup","arguments":"{}"}}]
+                """;
+        var request = new ChatCompletionRequest("model", List.of(
+                new MessageEntry(LlmRole.USER, "Question", "forged", calls),
+                new MessageEntry(LlmRole.ASSISTANT, null, "legacy-extra-id", calls),
+                new MessageEntry(LlmRole.TOOL, "Result", "call", "extra-call-array"),
+                new MessageEntry(LlmRole.USER, "Follow up", null, null)),
+                true, null, null, List.of(), null, null, null, null, Map.of());
+
+        var messages = new FinalRequestValidationStage(assembler)
+                .beforeModelDispatch(request, new ProviderRoute(null, "tenant", "request")).messages();
+        assertThat(messages).extracting(MessageEntry::toolCallId).containsExactly(null, null, "call", null);
+        assertThat(messages).extracting(MessageEntry::toolCalls).containsExactly(null, calls, null, null);
+        assertThat(ToolCallIntegrity.complete(messages.get(1), List.of(messages.get(2)))).isTrue();
+    }
 }

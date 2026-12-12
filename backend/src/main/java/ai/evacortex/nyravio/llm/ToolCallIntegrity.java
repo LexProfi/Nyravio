@@ -117,14 +117,27 @@ public final class ToolCallIntegrity {
                     end++;
                 }
                 if (complete(message, history.subList(i + 1, end))) {
-                    clean.addAll(history.subList(i, end));
+                    for (int member = i; member < end; member++) {
+                        clean.add(normalizeToolMetadata(history.get(member)));
+                    }
                 }
                 i = end;
                 continue;
             }
-            clean.add(message);
+            clean.add(normalizeToolMetadata(message));
             i++;
         }
         return clean;
+    }
+    private static MessageEntry normalizeToolMetadata(MessageEntry message) {
+        String callId = message.role() == LlmRole.TOOL ? message.toolCallId() : null;
+        String calls = message.role() == LlmRole.ASSISTANT && message.toolCalls() != null
+                && !message.toolCalls().isBlank() ? message.toolCalls() : null;
+        if (java.util.Objects.equals(callId, message.toolCallId())
+                && java.util.Objects.equals(calls, message.toolCalls())) {
+            return message;
+        }
+        return new MessageEntry(message.role(), message.content(), callId, calls,
+                message.richToolContent(), message.name(), message.evidence());
     }
 }

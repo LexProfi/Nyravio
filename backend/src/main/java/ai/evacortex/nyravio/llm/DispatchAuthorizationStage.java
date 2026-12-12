@@ -69,16 +69,21 @@ final class DispatchAuthorizationStage implements PipelineStage {
         String project = metadata == null ? null : metadata.projectId();
         String modelId = aux.get("nyravio.resolved_model_id");
         String chatId = aux.get("chat_id");
-        if ((modelId != null || chatId != null || project != null) && (user == null || user.isBlank())) {
+        Role role = null;
+        if (user != null && !user.isBlank()) {
+            var account = users.findById(user)
+                    .filter(candidate -> tenant.equals(candidate.getTenantId()) && candidate.isEnabled())
+                    .orElseThrow(() -> new IllegalStateException("Model dispatch principal is unavailable"));
+            role = account.getRole();
+            if (role == null) {
+                throw new IllegalStateException("Model dispatch principal role is unavailable");
+            }
+            metadata = new RequestMetadata(user, project, metadata.correlationId(), role);
+        } else if (user != null || modelId != null || chatId != null || project != null) {
             throw new IllegalStateException("Model dispatch principal is unavailable");
         }
         Integer contextWindow = null;
         if (modelId != null) {
-            Role role = metadata.role() == null ? Role.USER : metadata.role();
-            if (role == Role.ADMIN || role == Role.SYSTEM_ADMIN) {
-                role = users.findById(user).filter(account -> tenant.equals(account.getTenantId()))
-                        .orElseThrow(() -> new IllegalStateException("Model dispatch principal is unavailable")).getRole();
-            }
             var model = modelService.getModel(modelId, tenant, user, role);
             contextWindow = model.getContextWindow();
             if ((model.getBaseModelId() != null && !Objects.equals(model.getBaseModelId(), request.modelIdentifier()))
@@ -104,6 +109,6 @@ final class DispatchAuthorizationStage implements PipelineStage {
                 contextWindow == null ? "" : contextWindow.toString());
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
-                request.thinkingBudget(), request.routingHints(), request.metadata(), Map.copyOf(validatedAux));
+                request.thinkingBudget(), request.routingHints(), metadata, Map.copyOf(validatedAux));
     }
 }
