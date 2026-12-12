@@ -187,6 +187,7 @@ public class EmbeddingAdapterResolver {
                 embeddingProperties.timeoutSeconds(),
                 embeddingProperties.maxRetries(),
                 objectMapper,
-                transport.newRestClient(serviceUrls.allowPrivateNetworks()));
+                transport.newRestClient(serviceUrls.allowPrivateNetworks()),
+                embeddingProperties.spaceRevision());
     }
 }

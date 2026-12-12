@@ -61,6 +61,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Changed
 
+- **Document retrieval**: Chat, the knowledge tool, and collection search combine lexical matches and compatible embeddings using reciprocal rank fusion. Text remains searchable when embedding is unconfigured, unavailable, or incompatible. Collection search now reports availability and can return a null similarity for text-only matches.
+- **Embedding upgrades**: Existing document vectors lack an embedding-space identity and require re-ingestion for dense search. Set `nyravio.embedding.space-revision` to the installed encoder revision when using a mutable model alias, and update it whenever the vectors change. Endpoint-only changes can retain the revision when they serve the same encoder.
+- **Dense relevance settings**: The new default is 0.65 on the normalized scale. Existing explicit pgvector settings retain their legacy raw-cosine interpretation unless `nyravio.knowledge-retrieval.dense-score-profile` is set to `normalized-v1`. For example, legacy pgvector 0.30 is equivalent to normalized 0.65. Existing embedded settings already use the normalized scale. Setting `min-relevance` to 0 disables dense filtering. Lexical ranking is independent of this setting.
+
 - **Auth tokens**: `refreshToken` and `trustedDeviceToken` are no longer returned in login/refresh JSON response bodies. They are now set as `HttpOnly`, `Secure`, `SameSite=Lax` cookies by the backend. Frontend clients should not store or manage these tokens — the browser handles them automatically.
 - **CSRF token**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend must send this as the `X-CSRF-Token` header on authenticated state-changing requests (the existing `X-Requested-With: Nyravio` header remains a valid fallback).
 - **Setup wizard**: Setup now creates a full session record and returns a CSRF token, enabling immediate authenticated use after initial setup without re-login.

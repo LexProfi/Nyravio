@@ -17,6 +17,8 @@ package ai.evacortex.nyravio.corpus;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.PostgresIntegrationTestBase;
@@ -36,6 +38,10 @@ import ai.evacortex.nyravio.upload.FileUploadStatus;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +51,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
 
 @TestPropertySource(properties = {
@@ -61,7 +68,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     @Autowired private ParseJobRepository parseJobs;
     @Autowired private IngestJobRepository ingestJobs;
     @Autowired private DocumentChunkRepository chunks;
-    @Autowired private VectorIndex pgvector;
+    @MockitoSpyBean private VectorIndex pgvector;
     @Autowired private VectorSearchService search;
     @Autowired private CorpusService corpusService;
     @Autowired private FileUploadService uploads;
@@ -70,6 +77,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     @Autowired private CorpusAccessPolicy corpusAccess;
     @Autowired private EmbeddingProperties embeddingProperties;
     @Autowired private KnowledgeRetrievalProperties retrievalProperties;
+    @Autowired private LexicalDocumentSearch lexicalSearch;
     @Autowired private PlatformTransactionManager transactionManager;
     @MockitoBean private EmbeddingAdapterResolver embeddings;
 
@@ -92,6 +100,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         vector[0] = 1;
         adapter = mock(EmbeddingAdapter.class);
         when(embeddings.resolve(tenant)).thenReturn(Optional.of(adapter));
+        when(adapter.compatibilityKey()).thenReturn("test-embedding-v1");
         when(adapter.dimensions()).thenReturn(vector.length);
         when(adapter.encode("query")).thenReturn(vector);
     }
@@ -112,7 +121,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
             // Keep this independent index copy stale deliberately.
             embedded.afterChunksStored(List.of(chunk));
             var embeddedSearch = new VectorSearchService(Runnable::run, embeddings, embedded,
-                    corpora, bindings, projectAccess, corpusAccess, chunks, retrievalProperties, transactionManager);
+                    corpora, bindings, projectAccess, corpusAccess, chunks, retrievalProperties, transactionManager, lexicalSearch);
             assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).hasSize(1);
             assertThat(embeddedSearch.search(tenant, user, "query", corpus.getId(), 10)).hasSize(1);
 
@@ -128,7 +137,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
             assertThat(parseJobs.findByFileId(file.getId())).isEmpty();
             assertThat(ingestJobs.findByFileId(file.getId())).isEmpty();
             assertThat(chunks.findById(chunk.getId())).isEmpty();
-            assertThat(embedded.findSimilar(tenant, List.of(corpus.getId()), vector, 10)).hasSize(1);
+            assertThat(embedded.findSimilar(tenant, List.of(corpus.getId()), vector, "test-embedding-v1", 10)).hasSize(1);
             assertThat(embeddedSearch.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
             assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
         } finally {
@@ -153,7 +162,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         bindings.delete(binding);
         assertThat(search.search(tenant, user, project.getId(), "query", corpus.getId(), 10)).isEmpty();
         jdbc.update("UPDATE file_uploads SET corpus_id = NULL WHERE id = ?", chunk.getFileId());
-        assertThat(pgvector.findSimilar(tenant, List.of(corpus.getId()), vector, 10)).hasSize(1);
+        assertThat(pgvector.findSimilar(tenant, List.of(corpus.getId()), vector, "test-embedding-v1", 10)).isEmpty();
         assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
     }
 
@@ -167,7 +176,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         bindings.save(new CorpusBinding(tenant, target.getId(), corpus.getId(), user));
 
         assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
-        assertThat(search.searchManagedCorpus(tenant, user, Role.USER, corpus, "query", 10)).hasSize(1);
+        assertThat(search.searchManagedCorpus(tenant, user, Role.USER, corpus.getId(), "query", 10).results()).hasSize(1);
         assertThat(search.search(tenant, user, target.getId(), "query", corpus.getId(), 10)).hasSize(1);
 
         String owner = UUID.randomUUID().toString();
@@ -177,7 +186,9 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
                 """, owner, tenant, owner + "@example.test");
         jdbc.update("UPDATE projects SET owner_id = ? WHERE id = ?", owner, source.getId());
 
-        assertThat(search.searchManagedCorpus(tenant, user, Role.USER, corpus, "query", 10)).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                search.searchManagedCorpus(tenant, user, Role.USER, corpus.getId(), "query", 10))
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
         assertThat(search.search(tenant, user, target.getId(), "query", corpus.getId(), 10)).isEmpty();
     }
 
@@ -221,6 +232,161 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
     }
 
+    @Test
+    void lexicalSearchSurvivesMissingFailingAndIncompatibleEncoders() {
+        Corpus corpus = privateCorpus();
+        var technical = indexedDocument(corpus, "Compare retryBudgetMicros before dispatch.", null, null);
+        var legacy = indexedDocument(corpus, "Legacy retryBudgetMicros setting.", null, vector);
+        var compatible = indexedDocument(corpus, "A compatible manual.", "test-embedding-v1", vector);
+        var wrongSpace = indexedDocument(corpus, "An unrelated guide.", "another-space", vector);
+        when(adapter.encode("retryBudgetMicros")).thenReturn(vector);
+
+        var hybrid = search.searchWithMeta(tenant, user, null, "retryBudgetMicros", corpus.getId(), 10);
+        assertThat(hybrid.status()).isEqualTo(VectorSearchResponse.SearchStatus.OK);
+        assertThat(hybrid.results()).extracting(VectorSearchResult::chunkId)
+                .containsExactlyInAnyOrder(technical.getId(), legacy.getId(), compatible.getId())
+                .doesNotContain(wrongSpace.getId());
+        assertThat(hybrid.results().stream().filter(h -> h.chunkId().equals(legacy.getId())).findFirst().orElseThrow())
+                .satisfies(hit -> {
+                    assertThat(hit.similarity()).isNull();
+                    assertThat(hit.lexicalRank()).isPositive();
+                });
+
+        when(adapter.encode("retryBudgetMicros")).thenThrow(new IllegalStateException("encoder unavailable"));
+        var degraded = search.searchWithMeta(tenant, user, null, "retryBudgetMicros", corpus.getId(), 10);
+        assertThat(degraded.status()).isEqualTo(VectorSearchResponse.SearchStatus.PARTIAL);
+        assertThat(degraded.diagnostic()).isEqualTo("dense_failed");
+        assertThat(degraded.results()).hasSize(2);
+
+        when(adapter.compatibilityKey()).thenReturn("incompatible");
+        var incompatible = search.searchWithMeta(tenant, user, null, "retryBudgetMicros", corpus.getId(), 10);
+        assertThat(incompatible.diagnostic()).isEqualTo("dense_incompatible");
+        assertThat(incompatible.results()).hasSize(2);
+
+        when(embeddings.resolve(tenant)).thenReturn(Optional.empty());
+        var lexical = search.searchWithMeta(tenant, user, null, "retryBudgetMicros", corpus.getId(), 10);
+        assertThat(lexical.status()).isEqualTo(VectorSearchResponse.SearchStatus.OK);
+        assertThat(lexical.results()).hasSize(2).allMatch(hit -> hit.similarity() == null);
+        verify(adapter, org.mockito.Mockito.times(2)).encode("retryBudgetMicros");
+    }
+
+    @Test
+    void corpusDeletionWaitsForPublicationAndRemovesItsCommittedChunks() throws Exception {
+        Corpus corpus = privateCorpus();
+        FileUpload file = file(corpus, FileIngestionStatus.PROCESSING);
+        ParseJob parse = new ParseJob(tenant, file.getId());
+        parse.markCompleted("An in-flight publication.");
+        parseJobs.save(parse);
+        ingestJobs.save(new IngestJob(tenant, file.getId(), corpus.getId()));
+        when(adapter.encodeBatch(anyList())).thenReturn(List.of(vector));
+        CountDownLatch publishing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch deleting = new CountDownLatch(1);
+        doAnswer(invocation -> {
+            publishing.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Test did not release publication");
+            }
+            return null;
+        }).when(pgvector).afterChunksStored(anyList());
+
+        try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var ingestion = workers.submit(inTenant(ingest::processBatch));
+            try {
+                assertThat(publishing.await(10, TimeUnit.SECONDS)).isTrue();
+                var deletion = workers.submit(inTenant(() -> {
+                    deleting.countDown();
+                    return corpusService.deleteCorpus(tenant, user, Role.USER, corpus.getId());
+                }));
+                assertThat(deleting.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThatThrownByTimeout(deletion);
+                release.countDown();
+                assertThat(ingestion.get(10, TimeUnit.SECONDS)).isEqualTo(1);
+                assertThat(deletion.get(10, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                release.countDown();
+            }
+        }
+        assertThat(files.findById(file.getId()).orElseThrow().getCorpusId()).isNull();
+        assertThat(chunks.countByFileId(file.getId())).isZero();
+        assertThat(ingestJobs.findByFileId(file.getId())).isEmpty();
+    }
+
+    private static void assertThatThrownByTimeout(java.util.concurrent.Future<Boolean> deletion) {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> deletion.get(200, TimeUnit.MILLISECONDS))
+                .isInstanceOf(java.util.concurrent.TimeoutException.class);
+    }
+
+    private <T> Callable<T> inTenant(Callable<T> action) {
+        return () -> {
+            TenantContext.set(tenant);
+            try {
+                return action.call();
+            } finally {
+                TenantContext.clear();
+            }
+        };
+    }
+
+    @Test
+    void compactTechnicalCorpusPreservesSemanticCoverageAndImprovesExactTermCoverage() {
+        Corpus corpus = privateCorpus();
+        float[] security = basis(0);
+        float[] availability = basis(1);
+        float[] vocabularyMismatch = basis(2);
+        var tokenDoc = indexedDocument(corpus, "Rotate aged authentication tokens.", "test-embedding-v1", security);
+        var rolloutDoc = indexedDocument(corpus, "Distribute traffic across healthy instances during upgrades.",
+                "test-embedding-v1", availability);
+        var fenceDoc = indexedDocument(corpus, "ERR_FENCE_271 signals an expired job generation.",
+                "test-embedding-v1", vocabularyMismatch);
+        var retryDoc = indexedDocument(corpus, "retryBudgetMicros defines the backoff allowance.",
+                "test-embedding-v1", vocabularyMismatch);
+        var exact = List.of(new BenchmarkQuery("ERR_FENCE_271", security, fenceDoc.getId()),
+                new BenchmarkQuery("retryBudgetMicros", availability, retryDoc.getId()));
+        var semantic = List.of(new BenchmarkQuery("Refresh stale credentials", security, tokenDoc.getId()),
+                new BenchmarkQuery("Keep deployments online", availability, rolloutDoc.getId()));
+
+        assertThat(coverage(corpus, exact))
+                .containsExactly(0, 2);
+        assertThat(coverage(corpus, semantic))
+                .containsExactly(2, 2);
+
+        when(adapter.encode("ERR_FENCE_271")).thenReturn(vocabularyMismatch);
+        var first = search.searchWithMeta(tenant, user, null, "ERR_FENCE_271", corpus.getId(), 10);
+        var second = search.searchWithMeta(tenant, user, null, "ERR_FENCE_271", corpus.getId(), 10);
+        assertThat(first.results()).isEqualTo(second.results()).extracting(VectorSearchResult::chunkId)
+                .doesNotHaveDuplicates().startsWith(fenceDoc.getId());
+        assertThat(first.results().getFirst().fusionScore()).isGreaterThan(1.0 / 61);
+    }
+
+    private record BenchmarkQuery(String text, float[] vector, String expected) {}
+
+    private List<Integer> coverage(Corpus corpus, List<BenchmarkQuery> queries) {
+        int dense = 0;
+        int hybrid = 0;
+        for (BenchmarkQuery query : queries) {
+            when(adapter.encode(query.text())).thenReturn(query.vector());
+            var denseHits = pgvector.findSimilar(tenant, List.of(corpus.getId()), query.vector(), "test-embedding-v1", 2);
+            var hybridHits = search.search(tenant, user, query.text(), corpus.getId(), 2);
+            if (denseHits.stream().anyMatch(hit -> hit.similarity() >= 0.65
+                    && hit.chunkId().equals(query.expected()))) {
+                dense++;
+            }
+            if (hybridHits.stream().anyMatch(hit -> hit.chunkId().equals(query.expected()))) {
+                hybrid++;
+            }
+        }
+        System.out.printf("Document retrieval recall@2: dense=%d/%d hybrid=%d/%d%n",
+                dense, queries.size(), hybrid, queries.size());
+        return List.of(dense, hybrid);
+    }
+
+    private float[] basis(int i) {
+        float[] values = new float[embeddingProperties.dimensions()];
+        values[i] = 1;
+        return values;
+    }
+
     private Corpus privateCorpus() {
         return corpora.save(new Corpus(tenant, user, null, "Documents", null, CorpusScope.USER_PRIVATE));
     }
@@ -234,16 +400,23 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     }
 
     private DocumentChunk indexedDocument(Corpus corpus) {
+        return indexedDocument(corpus, "Example text", "test-embedding-v1", vector);
+    }
+
+    private DocumentChunk indexedDocument(Corpus corpus, String text, String spaceKey, float[] embedding) {
         FileUpload file = file(corpus, FileIngestionStatus.INDEXED);
         ParseJob parse = new ParseJob(tenant, file.getId());
-        parse.markCompleted("Example text");
+        parse.markCompleted(text);
         parseJobs.save(parse);
         IngestJob indexed = new IngestJob(tenant, file.getId(), corpus.getId());
         indexed.markCompleted();
         ingestJobs.save(indexed);
         var chunk = new DocumentChunk(tenant, file.getId(), corpus.getId(), indexed.getId(),
-                0, "Example text", 0, 12);
-        chunk.setEmbedding(VectorSerializer.serialize(vector));
+                0, text, 0, text.length());
+        if (embedding != null) {
+            chunk.setEmbedding(VectorSerializer.serialize(embedding));
+            chunk.setEmbeddingSpaceKey(spaceKey);
+        }
         return chunks.save(chunk);
     }
 }

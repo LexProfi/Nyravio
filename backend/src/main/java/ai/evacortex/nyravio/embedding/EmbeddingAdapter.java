@@ -56,4 +56,24 @@ public interface EmbeddingAdapter {
      * @return the model identifier used by this adapter for encoding
      */
     String modelId();
+
+    default String spaceRevision() {
+        return modelId();
+    }
+
+    default String compatibilityKey() {
+        String model = modelId();
+        if (model == null || model.isBlank() || dimensions() <= 0) {
+            return null;
+        }
+        String identity = getClass().getName() + "\n" + model + "\n" + dimensions()
+                + "\n" + spaceRevision();
+        try {
+            byte[] digest = java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

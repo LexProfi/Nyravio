@@ -54,11 +54,10 @@ class KnowledgeRetrievalModeResolverTest {
         RegisteredModel model = createModelWithCapabilities(
                 "{\"knowledgeRetrievalMode\":\"BOTH\"}");
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenReturn(Optional.of(model));
 
-        assertThat(resolver.resolve(TENANT, MODEL))
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
                 .isEqualTo(KnowledgeRetrievalMode.BOTH);
     }
 
@@ -67,33 +66,27 @@ class KnowledgeRetrievalModeResolverTest {
         RegisteredModel model = createModelWithCapabilities(
                 "{\"retrievalDisabled\":true}");
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenReturn(Optional.of(model));
 
-        assertThat(resolver.resolve(TENANT, MODEL))
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
                 .isEqualTo(KnowledgeRetrievalMode.OFF);
     }
 
     @Test
-    void perModelDisableTakesPrecedenceOverExplicitMode() {
+    void perModelExplicitModeTakesPrecedenceOverDisable() {
         RegisteredModel model = createModelWithCapabilities(
                 "{\"retrievalDisabled\":true,\"knowledgeRetrievalMode\":\"TOOL\"}");
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenReturn(Optional.of(model));
 
-        assertThat(resolver.resolve(TENANT, MODEL))
-                .isEqualTo(KnowledgeRetrievalMode.OFF);
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
+                .isEqualTo(KnowledgeRetrievalMode.TOOL);
     }
 
     @Test
     void perTenantConfigUsedWhenNoModelOverride() {
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
-                .thenReturn(Optional.empty());
         setupTenantMode("BOTH");
 
         assertThat(resolver.resolve(TENANT, MODEL))
@@ -102,10 +95,6 @@ class KnowledgeRetrievalModeResolverTest {
 
     @Test
     void tenantConfigJsonFormat() {
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
-                .thenReturn(Optional.empty());
         AdminConfigEntry entry = new AdminConfigEntry(TENANT,
                 KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY);
         entry.setConfigValue("{\"mode\":\"tool\"}");
@@ -119,10 +108,6 @@ class KnowledgeRetrievalModeResolverTest {
 
     @Test
     void defaultWhenNoOverride() {
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
-                .thenReturn(Optional.empty());
         when(adminConfigRepository.findByTenantIdAndConfigKey(
                 TENANT, KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY))
                 .thenReturn(Optional.empty());
@@ -133,10 +118,6 @@ class KnowledgeRetrievalModeResolverTest {
 
     @Test
     void invalidModeIgnored_fallsToDefault() {
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
-                .thenReturn(Optional.empty());
         AdminConfigEntry entry = new AdminConfigEntry(TENANT,
                 KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY);
         entry.setConfigValue("NONEXISTENT_MODE");
@@ -145,13 +126,13 @@ class KnowledgeRetrievalModeResolverTest {
                 .thenReturn(Optional.of(entry));
 
         assertThat(resolver.resolve(TENANT, MODEL))
-                .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
+                .isNull();
     }
 
     @Test
     void nullTenantId_returnsDefault() {
         assertThat(resolver.resolve(null, MODEL))
-                .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
+                .isNull();
     }
 
     @Test
@@ -166,10 +147,6 @@ class KnowledgeRetrievalModeResolverTest {
 
     @Test
     void caseInsensitiveModeMatching() {
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
-                .thenReturn(Optional.empty());
         setupTenantMode("both");
 
         assertThat(resolver.resolve(TENANT, MODEL))
@@ -180,14 +157,13 @@ class KnowledgeRetrievalModeResolverTest {
     void perModelEmptyCapabilities_fallsThrough() {
         RegisteredModel model = createModelWithCapabilities(null);
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenReturn(Optional.of(model));
         when(adminConfigRepository.findByTenantIdAndConfigKey(
                 TENANT, KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY))
                 .thenReturn(Optional.empty());
 
-        assertThat(resolver.resolve(TENANT, MODEL))
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
                 .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
     }
 
@@ -195,43 +171,31 @@ class KnowledgeRetrievalModeResolverTest {
     void perModelInvalidJson_fallsThrough() {
         RegisteredModel model = createModelWithCapabilities("not-json");
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenReturn(Optional.of(model));
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.empty());
 
-        assertThat(resolver.resolve(TENANT, MODEL))
-                .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
+                .isNull();
     }
 
     @Test
     void modelRepositoryException_fallsThrough() {
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenThrow(new RuntimeException("db error"));
-        when(adminConfigRepository.findByTenantIdAndConfigKey(
-                TENANT, KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY))
-                .thenReturn(Optional.empty());
 
-        assertThat(resolver.resolve(TENANT, MODEL))
-                .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
+                .isNull();
     }
 
     @Test
     void tenantConfigException_fallsToDefault() {
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
-                .thenReturn(Optional.empty());
         when(adminConfigRepository.findByTenantIdAndConfigKey(
                 TENANT, KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY))
                 .thenThrow(new RuntimeException("db error"));
 
         assertThat(resolver.resolve(TENANT, MODEL))
-                .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
+                .isNull();
     }
 
     @Test
@@ -239,11 +203,10 @@ class KnowledgeRetrievalModeResolverTest {
         RegisteredModel model = createModelWithCapabilities(
                 "{\"knowledgeRetrievalMode\":\"TOOL\"}");
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT, MODEL))
+                .findByIdAndTenantId("resolved", TENANT))
                 .thenReturn(Optional.of(model));
 
-        assertThat(resolver.resolve(TENANT, MODEL))
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
                 .isEqualTo(KnowledgeRetrievalMode.TOOL);
     }
 

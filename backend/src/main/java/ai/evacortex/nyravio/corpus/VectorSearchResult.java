@@ -14,22 +14,25 @@
  */
 package ai.evacortex.nyravio.corpus;
 
-/**
- * A single result from a vector similarity search against document chunks.
- */
 public record VectorSearchResult(
         String chunkId,
         String fileId,
         String corpusId,
         int chunkIndex,
         String textContent,
-        double similarity,
+        Double similarity,
         String corpusName,
-        String fileName
+        String fileName,
+        Integer lexicalRank,
+        Double fusionScore
 ) {
+    public VectorSearchResult(String chunkId, String fileId, String corpusId, int chunkIndex,
+                              String textContent, Double similarity, String corpusName, String fileName) {
+        this(chunkId, fileId, corpusId, chunkIndex, textContent, similarity, corpusName, fileName, null, null);
+    }
 
-    public VectorSearchResult(String chunkId, String fileId, String corpusId,
-                               int chunkIndex, String textContent, double similarity) {
+    public VectorSearchResult(String chunkId, String fileId, String corpusId, int chunkIndex,
+                              String textContent, Double similarity) {
         this(chunkId, fileId, corpusId, chunkIndex, textContent, similarity, null, null);
     }
 }

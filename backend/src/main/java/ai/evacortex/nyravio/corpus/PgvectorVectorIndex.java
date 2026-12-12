@@ -36,10 +36,10 @@ class PgvectorVectorIndex implements VectorIndex {
 
     @Override
     public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
-                                                 float[] queryVector, int maxResults) {
+                                                 float[] queryVector, String spaceKey, int maxResults) {
         String queryVectorStr = VectorSerializer.serialize(queryVector);
         List<Object[]> rows = documentChunkRepository.findSimilarChunks(
-                tenantId, corpusIds, queryVectorStr, maxResults);
+                tenantId, corpusIds, queryVectorStr, spaceKey, maxResults);
         return mapResults(rows);
     }
 
@@ -61,13 +61,16 @@ class PgvectorVectorIndex implements VectorIndex {
     private List<VectorSearchResult> mapResults(List<Object[]> rows) {
         List<VectorSearchResult> results = new ArrayList<>(rows.size());
         for (Object[] row : rows) {
-            double similarity = row[11] instanceof Number n ? n.doubleValue() : 0.0;
+            if (!(row[4] instanceof Number n) || !Double.isFinite(n.doubleValue())) {
+                continue;
+            }
+            double similarity = Math.clamp(n.doubleValue(), 0, 1);
             results.add(new VectorSearchResult(
                     (String) row[0],  // id (chunkId)
-                    (String) row[2],  // file_id
-                    (String) row[3],  // corpus_id
-                    row[5] instanceof Number n ? n.intValue() : 0,  // chunk_index
-                    (String) row[6],  // text_content
+                    (String) row[1],  // file_id
+                    (String) row[2],  // corpus_id
+                    ((Number) row[3]).intValue(),  // chunk_index
+                    null,
                     similarity));
         }
         return results;

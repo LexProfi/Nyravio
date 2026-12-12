@@ -78,14 +78,20 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
 
+        KnowledgeRetrievalMode mode = resolveKnowledgeMode(route, request);
+        var auxiliary = new java.util.HashMap<>(request.auxiliaryFields() == null
+                ? java.util.Map.<String, String>of() : request.auxiliaryFields());
+        auxiliary.put(KnowledgeRetrievalModeResolver.REQUEST_MODE,
+                mode == null ? KnowledgeRetrievalModeResolver.UNAVAILABLE : mode.name());
+        request = new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(), request.streaming(), request.samplingParameters(),
+                request.maxOutputTokens(), request.tools(), request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(), java.util.Collections.unmodifiableMap(auxiliary));
         if (!properties.enabled()) {
             return withoutCallerToolDefinitions(request);
         }
 
-        List<ToolDefinition> builtIn = filterByWebSearchMode(
-                filterByKnowledgeMode(
-                        registry.toolDefinitions(), route, request),
-                route);
+        List<ToolDefinition> builtIn = filterByWebSearchMode(registry.toolDefinitions(), route);
         List<ToolDefinition> external = loadExternalTools(route, request);
         List<ToolDefinition> personal = loadPersonalTools(
                 route, request);
@@ -97,8 +103,8 @@ public class ToolInjectionPipelineStage implements PipelineStage {
             return withoutCallerToolDefinitions(request);
         }
 
-        List<ToolDefinition> merged = mergeTools(
-                builtIn, external, personal, callerTools);
+        List<ToolDefinition> merged = filterByKnowledgeMode(
+                mergeTools(builtIn, external, personal, callerTools), mode);
 
         if (merged.isEmpty()) {
             return withoutCallerToolDefinitions(request);
@@ -132,30 +138,34 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.auxiliaryFields());
     }
 
-    private List<ToolDefinition> filterByKnowledgeMode(
-            List<ToolDefinition> builtIn,
-            ProviderRoute route,
-            ChatCompletionRequest request) {
-        try {
-            String resolvedModelId = request.auxiliaryFields() != null
-                    ? request.auxiliaryFields()
-                            .get("nyravio.resolved_model_id") : null;
-            KnowledgeRetrievalMode mode = modeResolver.resolve(
-                    route.tenantId(), request.modelIdentifier(),
-                    resolvedModelId);
-            if (!mode.includesToolMode()) {
-                return builtIn.stream()
-                        .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME
-                                .equals(t.name()))
-                        .toList();
-            }
-        } catch (Exception e) {
-            log.warn("Failed to resolve knowledge retrieval mode; withholding tool");
-            return builtIn.stream()
-                    .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME.equals(t.name()))
-                    .toList();
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+        if (request.tools() == null || request.tools().stream()
+                .noneMatch(tool -> SearchKnowledgeToolHandler.TOOL_NAME.equals(tool.name()))) {
+            return request;
         }
-        return builtIn;
+        List<ToolDefinition> tools = filterByKnowledgeMode(request.tools(), resolveKnowledgeMode(route, request));
+        return tools == request.tools() ? request : new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(), request.streaming(), request.samplingParameters(),
+                request.maxOutputTokens(), tools, request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private KnowledgeRetrievalMode resolveKnowledgeMode(ProviderRoute route, ChatCompletionRequest request) {
+        String resolvedModelId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.resolved_model_id");
+        try {
+            return modeResolver.resolve(route.tenantId(), request.modelIdentifier(), resolvedModelId);
+        } catch (RuntimeException e) {
+            log.warn("Knowledge retrieval policy unavailable before model dispatch");
+            return null;
+        }
+    }
+
+    private static List<ToolDefinition> filterByKnowledgeMode(
+            List<ToolDefinition> tools, KnowledgeRetrievalMode mode) {
+        return mode != null && mode.includesToolMode() ? tools : tools.stream()
+                .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME.equals(t.name())).toList();
     }
 
     private List<ToolDefinition> filterByWebSearchMode(

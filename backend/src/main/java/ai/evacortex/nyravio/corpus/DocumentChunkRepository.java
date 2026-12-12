@@ -41,16 +41,18 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
         int getChunkIndex();
         String getTextContent();
         String getFileName();
+        String getEmbeddingSpaceKey();
     }
 
     @Query("""
             SELECT c.id AS chunkId, c.corpusId AS corpusId, c.fileId AS fileId,
                    c.chunkIndex AS chunkIndex, c.textContent AS textContent,
-                   f.originalFilename AS fileName
+                   f.originalFilename AS fileName,
+                   CASE WHEN c.embedding IS NOT NULL THEN c.embeddingSpaceKey ELSE null END AS embeddingSpaceKey
             FROM DocumentChunk c
             JOIN FileUpload f ON f.id = c.fileId AND f.tenantId = c.tenantId
                 AND f.corpusId = c.corpusId
-            WHERE c.tenantId = :tenantId AND c.id IN :chunkIds AND c.embedding IS NOT NULL
+            WHERE c.tenantId = :tenantId AND c.id IN :chunkIds
                 AND f.status = ai.evacortex.nyravio.upload.FileUploadStatus.READY
                 AND f.ingestionStatus IN ('INDEXED', 'PARTIALLY_INDEXED')
             """)
@@ -82,33 +84,67 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     void deleteAllByIngestJobId(@Param("ingestJobId") String ingestJobId,
                                 @Param("tenantId") String tenantId);
 
-    /**
-     * Cosine similarity search using pgvector's {@code <=>} operator.
-     *
-     * <p>Returns chunks ordered by descending similarity (1 - cosine distance)
-     * from corpora accessible to the caller. Only chunks with a non-null
-     * embedding are considered.
-     *
-     * <p><strong>PostgreSQL-only</strong> — requires the pgvector extension.
-     * For H2 tests, this method is not invoked (mocked at the service layer).
-     */
+    String LIVE_DOCUMENTS = """
+            JOIN file_uploads f ON f.id = dc.file_id AND f.tenant_id = dc.tenant_id
+                AND f.corpus_id = dc.corpus_id AND f.status = 'READY'
+                AND f.ingestion_status IN ('INDEXED', 'PARTIALLY_INDEXED')
+            JOIN corpora co ON co.id = dc.corpus_id AND co.tenant_id = dc.tenant_id AND co.enabled = true
+            WHERE dc.tenant_id = :tenantId AND dc.corpus_id IN (:corpusIds)
+            """;
+
     @Query(value = """
-            SELECT dc.id, dc.tenant_id, dc.file_id, dc.corpus_id,
-                   dc.ingest_job_id, dc.chunk_index, dc.text_content,
-                   dc.char_offset, dc.char_length, dc.embedding, dc.created_at,
-                   1 - (dc.embedding <=> cast(:queryVector AS vector)) AS similarity
+            SELECT dc.id, dc.file_id, dc.corpus_id, dc.chunk_index,
+                   (2 - (dc.embedding <=> cast(:queryVector AS vector))) / 2 AS similarity
             FROM document_chunks dc
-            WHERE dc.tenant_id = :tenantId
-              AND dc.corpus_id IN (:corpusIds)
+            """ + LIVE_DOCUMENTS + """
               AND dc.embedding IS NOT NULL
-            ORDER BY dc.embedding <=> cast(:queryVector AS vector)
+              AND dc.embedding_space_key = :spaceKey
+            ORDER BY dc.embedding <=> cast(:queryVector AS vector),
+                     dc.file_id, dc.chunk_index, dc.id
             LIMIT :maxResults
             """, nativeQuery = true)
-    List<Object[]> findSimilarChunks(
-            @Param("tenantId") String tenantId,
-            @Param("corpusIds") List<String> corpusIds,
-            @Param("queryVector") String queryVector,
-            @Param("maxResults") int maxResults);
+    List<Object[]> findSimilarChunks(@Param("tenantId") String tenantId,
+                                     @Param("corpusIds") List<String> corpusIds,
+                                     @Param("queryVector") String queryVector,
+                                     @Param("spaceKey") String spaceKey,
+                                     @Param("maxResults") int maxResults);
+
+    @Query(value = """
+            SELECT dc.id, dc.file_id, dc.corpus_id, dc.chunk_index, NULL
+            FROM document_chunks dc
+            """ + LIVE_DOCUMENTS + """
+              AND to_tsvector('simple', dc.text_content) @@ websearch_to_tsquery('simple', :terms)
+            ORDER BY ts_rank(to_tsvector('simple', dc.text_content), websearch_to_tsquery('simple', :terms))
+                     DESC, dc.file_id, dc.chunk_index, dc.id
+            LIMIT :maxResults
+            """, nativeQuery = true)
+    List<Object[]> findLexicalPostgres(@Param("tenantId") String tenantId,
+                                      @Param("corpusIds") List<String> corpusIds,
+                                      @Param("terms") String terms,
+                                      @Param("maxResults") int maxResults);
+
+    String ELIGIBLE_CHUNKS = """
+            FROM DocumentChunk c
+            JOIN FileUpload f ON f.id = c.fileId AND f.tenantId = c.tenantId
+                AND f.corpusId = c.corpusId
+            JOIN Corpus co ON co.id = c.corpusId AND co.tenantId = c.tenantId
+            WHERE c.tenantId = :tenantId AND c.corpusId IN :corpusIds AND co.enabled = true
+                AND f.status = ai.evacortex.nyravio.upload.FileUploadStatus.READY
+                AND f.ingestionStatus IN ('INDEXED', 'PARTIALLY_INDEXED')
+            """;
+
+    @Query("SELECT c.id " + ELIGIBLE_CHUNKS + """
+            AND c.embedding IS NOT NULL AND c.embeddingSpaceKey = :spaceKey
+            """)
+    List<String> findCompatibleChunk(@Param("tenantId") String tenantId,
+                                     @Param("corpusIds") List<String> corpusIds,
+                                     @Param("spaceKey") String spaceKey, Pageable pageable);
+
+    @Query("SELECT c.id, c.fileId, c.corpusId, c.chunkIndex, c.textContent " + ELIGIBLE_CHUNKS + """
+            ORDER BY c.fileId, c.chunkIndex, c.id
+            """)
+    List<Object[]> findLexicalWindow(@Param("tenantId") String tenantId,
+                                     @Param("corpusIds") List<String> corpusIds, Pageable pageable);
 
     /**
      * Update a single chunk's embedding. Used for incremental re-embedding
@@ -116,7 +152,7 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
      */
     @Modifying
     @Transactional
-    @Query(value = "UPDATE document_chunks SET embedding = cast(:embedding AS vector) "
+    @Query(value = "UPDATE document_chunks SET embedding = cast(:embedding AS vector), embedding_space_key = NULL "
             + "WHERE id = :id AND tenant_id = :tenantId", nativeQuery = true)
     void updateEmbedding(@Param("id") String id,
                          @Param("tenantId") String tenantId,

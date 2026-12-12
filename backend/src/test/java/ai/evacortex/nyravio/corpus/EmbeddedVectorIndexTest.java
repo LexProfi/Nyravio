@@ -89,7 +89,7 @@ class EmbeddedVectorIndexTest {
     void findSimilar_returnsEmptyBeforeInitialization() {
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.1f, 0.2f, 0.3f, 0.4f}, 10);
+                new float[]{0.1f, 0.2f, 0.3f, 0.4f}, "test-space", 10);
 
         assertThat(results).isEmpty();
     }
@@ -110,7 +110,7 @@ class EmbeddedVectorIndexTest {
         // Query close to c1's vector
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.85f, 0.15f, 0.0f, 0.0f}, 10);
+                new float[]{0.85f, 0.15f, 0.0f, 0.0f}, "test-space", 10);
 
         assertThat(results).isNotEmpty();
         // The result closest to query should be c1
@@ -134,7 +134,7 @@ class EmbeddedVectorIndexTest {
         // Search only in corpus-1
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.9f, 0.1f, 0.0f, 0.0f}, 10);
+                new float[]{0.9f, 0.1f, 0.0f, 0.0f}, "test-space", 10);
 
         assertThat(results).allMatch(r -> r.corpusId().equals("corpus-1"));
     }
@@ -155,7 +155,7 @@ class EmbeddedVectorIndexTest {
 
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, 2);
+                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, "test-space", 2);
 
         assertThat(results).hasSizeLessThanOrEqualTo(2);
     }
@@ -178,7 +178,7 @@ class EmbeddedVectorIndexTest {
         // Verify searchable
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, 10);
+                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, "test-space", 10);
         assertThat(results).hasSize(1);
         assertThat(results.get(0).chunkId()).isEqualTo("c1");
     }
@@ -241,7 +241,7 @@ class EmbeddedVectorIndexTest {
         // Verify only corpus-1 chunks are searchable
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1", "corpus-2"),
-                new float[]{0.0f, 0.9f, 0.1f, 0.0f}, 10);
+                new float[]{0.0f, 0.9f, 0.1f, 0.0f}, "test-space", 10);
         assertThat(results).allMatch(r -> r.corpusId().equals("corpus-1"));
     }
 
@@ -308,7 +308,7 @@ class EmbeddedVectorIndexTest {
         // Verify surviving chunk is still searchable after compaction
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.9f, 0.1f, 0.0f, 0.0f}, 10);
+                new float[]{0.9f, 0.1f, 0.0f, 0.0f}, "test-space", 10);
         assertThat(results).hasSize(1);
         assertThat(results.get(0).chunkId()).isEqualTo("c1");
     }
@@ -330,7 +330,7 @@ class EmbeddedVectorIndexTest {
         // findSimilar returns empty after shutdown
         List<VectorSearchResult> results = index.findSimilar(
                 TENANT_ID, List.of("corpus-1"),
-                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, 10);
+                new float[]{0.5f, 0.3f, 0.1f, 0.1f}, "test-space", 10);
         assertThat(results).isEmpty();
     }
 
@@ -355,6 +355,7 @@ class EmbeddedVectorIndexTest {
         }
         if (embedding != null) {
             chunk.setEmbedding(VectorSerializer.serialize(embedding));
+            chunk.setEmbeddingSpaceKey("test-space");
         }
         return chunk;
     }

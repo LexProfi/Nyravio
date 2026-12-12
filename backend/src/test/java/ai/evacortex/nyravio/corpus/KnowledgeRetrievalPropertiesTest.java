@@ -25,8 +25,8 @@ class KnowledgeRetrievalPropertiesTest {
         var props = new KnowledgeRetrievalProperties(null, 0, -1.0, 0, 0, null, 0);
         assertThat(props.mode()).isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
         assertThat(props.topCount()).isEqualTo(5);
-        assertThat(props.minRelevance()).isEqualTo(0.3);
-        assertThat(props.timeoutSeconds()).isEqualTo(3);
+        assertThat(props.minRelevance()).isEqualTo(0.65);
+        assertThat(props.timeoutSeconds()).isEqualTo(5);
         assertThat(props.invocationCap()).isEqualTo(3);
         assertThat(props.attributionTemplate()).isEqualTo("From \"%s\" [%s]: %s");
         assertThat(props.maxAccessibleCorpora()).isEqualTo(500);
@@ -55,10 +55,10 @@ class KnowledgeRetrievalPropertiesTest {
     @Test
     void outOfRangeMinRelevance_usesDefault() {
         var above = new KnowledgeRetrievalProperties(null, 5, 1.5, 3, 3, null, 0);
-        assertThat(above.minRelevance()).isEqualTo(0.3);
+        assertThat(above.minRelevance()).isEqualTo(0.65);
 
         var below = new KnowledgeRetrievalProperties(null, 5, -0.1, 3, 3, null, 0);
-        assertThat(below.minRelevance()).isEqualTo(0.3);
+        assertThat(below.minRelevance()).isEqualTo(0.65);
     }
 
     @Test

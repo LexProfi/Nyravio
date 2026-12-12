@@ -52,6 +52,7 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
     private final String model;
     private final int dimensions;
     private final int maxRetries;
+    private final String spaceRevision;
 
     OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
                                      int timeoutSeconds, int maxRetries,
@@ -73,12 +74,19 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         this.model = model;
         this.dimensions = dimensions;
         this.maxRetries = maxRetries;
+        this.spaceRevision = model;
     }
 
     OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
                                      int timeoutSeconds, int maxRetries,
                                      ObjectMapper objectMapper,
                                      RestClient safeRestClient) {
+        this(baseUrl, model, dimensions, timeoutSeconds, maxRetries, objectMapper, safeRestClient, null);
+    }
+
+    OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
+                                     int timeoutSeconds, int maxRetries, ObjectMapper objectMapper,
+                                     RestClient safeRestClient, String spaceRevision) {
         this.restClient = safeRestClient.mutate()
                 .baseUrl(baseUrl)
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
@@ -88,6 +96,12 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         this.model = model;
         this.dimensions = dimensions;
         this.maxRetries = maxRetries;
+        this.spaceRevision = spaceRevision == null || spaceRevision.isBlank() ? model : spaceRevision.strip();
+    }
+
+    @Override
+    public String spaceRevision() {
+        return spaceRevision;
     }
 
     @Override

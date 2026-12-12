@@ -80,14 +80,20 @@ export interface SemanticSearchHit {
 	corpusId: string;
 	chunkIndex: number;
 	textContent: string;
-	similarity: number;
+	similarity: number | null;
+	lexical_rank?: number | null;
+	fusion_score?: number | null;
 	fileName: string;
 }
+
+export type RetrievalStatus = 'disabled' | 'ok' | 'partial' | 'unavailable';
 
 export interface SemanticSearchResponse {
 	hits: SemanticSearchHit[];
 	total: number;
 	query: string;
+	status?: RetrievalStatus;
+	diagnostic?: string | null;
 }
 
 export interface DocumentChunk {

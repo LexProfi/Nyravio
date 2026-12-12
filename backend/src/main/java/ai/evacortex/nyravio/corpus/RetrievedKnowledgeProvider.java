@@ -22,7 +22,6 @@ import ai.evacortex.nyravio.context.TokenEstimator;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -87,70 +86,36 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
 
     @Override
     public boolean isApplicable(AssemblyContext context) {
-        if (!vectorSearchService.isAvailable(context.tenantId())) {
-            return false;
-        }
-        KnowledgeRetrievalMode mode = modeResolver.resolve(
-                context.tenantId(), context.modelIdentifier(),
-                context.resolvedModelId());
-        return mode != KnowledgeRetrievalMode.OFF
-                && mode != KnowledgeRetrievalMode.TOOL;
+        return context.userId() != null && !context.userId().isBlank()
+                && context.currentQuery() != null && !context.currentQuery().isBlank()
+                && (context.retrievalMode() == null
+                        || "AUTOMATIC".equals(context.retrievalMode()) || "BOTH".equals(context.retrievalMode()));
     }
 
     @Override
     public ContentBlock provide(AssemblyContext context, int budgetTokens) {
-        // Skip: no embedding adapter
-        if (!vectorSearchService.isAvailable(context.tenantId())) {
-            return emptyBlock("embedding adapter not configured");
+        if (!isApplicable(context)) {
+            return emptyBlock("retrieval disabled or no query");
+        }
+        if (context.retrievalMode() == null) {
+            var mode = modeResolver.resolve(context.tenantId(), context.modelIdentifier(), context.resolvedModelId());
+            if (mode == null || mode == KnowledgeRetrievalMode.OFF || mode == KnowledgeRetrievalMode.TOOL) {
+                return emptyBlock(mode == null ? "retrieval policy unavailable" : "retrieval disabled");
+            }
         }
 
-        KnowledgeRetrievalMode mode = modeResolver.resolve(
-                context.tenantId(), context.modelIdentifier(),
-                context.resolvedModelId());
-
-        // Skip: mode is OFF
-        if (mode == KnowledgeRetrievalMode.OFF) {
-            return emptyBlock("mode is OFF");
-        }
-
-        // Skip: TOOL mode — pre-retrieval not needed
-        if (mode == KnowledgeRetrievalMode.TOOL) {
-            return emptyBlock("mode is TOOL (no pre-retrieval)");
-        }
-
-        // Skip: no user identity
-        if (context.userId() == null || context.userId().isBlank()) {
-            return emptyBlock("no user identity");
-        }
-
-        // Skip: no query
-        String query = context.currentQuery();
-        if (query == null || query.isBlank()) {
-            return emptyBlock("empty query");
-        }
-
-        // Resolve accessible corpora for scope and attribution
-        List<Corpus> corpora = vectorSearchService.resolveAccessibleCorpora(
-                context.tenantId(), context.userId(), context.projectId());
-
-        // Skip: no collections in scope
-        if (corpora.isEmpty()) {
+        VectorSearchResponse searchResponse = vectorSearchService.searchAutomatically(context.tenantId(),
+                context.userId(), context.projectId(), context.currentQuery(), properties.topCount());
+        if (searchResponse.status() == VectorSearchResponse.SearchStatus.DISABLED) {
             return emptyBlock("no collections in scope");
         }
-
-        // Build corpus name map for attribution
-        Map<String, String> corpusNames = new HashMap<>();
-        for (Corpus c : corpora) {
-            corpusNames.put(c.getId(), c.getName() != null ? c.getName() : c.getId());
-        }
-
-        // Execute search using already-resolved corpus IDs (avoids
-        // redundant authorization universe resolution)
-        List<String> corpusIds = corpora.stream().map(Corpus::getId).toList();
-        VectorSearchResponse searchResponse = vectorSearchService.searchInResolvedScope(
-                context.tenantId(), context.userId(), context.projectId(),
-                corpusIds, query, properties.topCount());
         List<VectorSearchResult> results = searchResponse.results();
+        Map<String, String> corpusNames = new java.util.LinkedHashMap<>(searchResponse.sourceNames());
+        for (VectorSearchResult hit : results) {
+            corpusNames.putIfAbsent(hit.corpusId(), hit.corpusName() == null ? hit.corpusId() : hit.corpusName());
+        }
+        String corpusListing = corpusNames.isEmpty() ? "" : KNOWLEDGE_SOURCES_HEADER
+                + "\n- " + String.join("\n- ", corpusNames.values());
 
         List<MessageEntry> messages = new ArrayList<>();
 
@@ -158,29 +123,15 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
                 LlmRole.DEVELOPER, KNOWLEDGE_SOURCES_GUIDANCE, null, null,
                 null, RETRIEVAL_GUIDANCE_BLOCK_NAME));
 
-        String corpusListing = buildCorpusListing(corpora);
-        String retrievedSection;
-        if (searchResponse.status() != VectorSearchResponse.SearchStatus.SUCCESS) {
-            retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
-                    + RETRIEVAL_BEGIN + "\n"
-                    + corpusListing + "\n"
-                    + "[Knowledge retrieval " + searchResponse.status().name().toLowerCase()
-                    + " — results may be incomplete]\n"
-                    + RETRIEVAL_END;
-        } else if (!results.isEmpty()) {
-            String formattedChunks = formatChunksWithAttribution(
-                    results, corpusNames);
-            retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
-                    + RETRIEVAL_BEGIN + "\n"
-                    + corpusListing + "\n"
-                    + formattedChunks + "\n"
-                    + RETRIEVAL_END;
-        } else {
-            retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
-                    + RETRIEVAL_BEGIN + "\n"
-                    + corpusListing + "\n"
-                    + RETRIEVAL_END;
-        }
+        String diagnostic = switch (searchResponse.status()) {
+            case PARTIAL -> "[Knowledge retrieval partial]\n";
+            case UNAVAILABLE -> "[Knowledge retrieval unavailable]\n";
+            default -> "";
+        };
+        String retrievedSection = RETRIEVAL_BOUNDARY_PREFIX + "\n"
+                + RETRIEVAL_BEGIN + "\n" + diagnostic + corpusListing + "\n"
+                + (results.isEmpty() ? "" : formatChunksWithAttribution(results, corpusNames) + "\n")
+                + RETRIEVAL_END;
         messages.add(new MessageEntry(
                 LlmRole.USER, retrievedSection, null, null,
                 null, RETRIEVAL_BLOCK_NAME));
@@ -198,20 +149,16 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
                 messages,
                 totalTokens,
                 results.size(),
-                results.isEmpty() ? 0.0
-                        : results.getFirst().similarity(),
+                results.isEmpty() || results.getFirst().similarity() == null
+                        ? 0.0 : results.getFirst().similarity(),
                 totalTokens > budgetTokens
                         ? "budget exceeded" : null,
                 !messages.isEmpty());
     }
 
-    String buildCorpusListing(List<Corpus> corpora) {
-        StringBuilder sb = new StringBuilder(KNOWLEDGE_SOURCES_HEADER);
-        for (Corpus c : corpora) {
-            sb.append("\n- ").append(
-                    c.getName() != null ? c.getName() : c.getId());
-        }
-        return sb.toString();
+    private static String scoreLabel(VectorSearchResult result) {
+        return result.similarity() == null ? ""
+                : String.format(java.util.Locale.ROOT, "\n[Similarity: %.2f]", result.similarity());
     }
 
     /**
@@ -229,8 +176,7 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             sb.append('\n').append(String.format(
                     properties.attributionTemplate(),
                     corpusName, fileLabel, r.textContent()));
-            sb.append(String.format(java.util.Locale.ROOT,
-                    "\n[Similarity: %.2f]", r.similarity()));
+            sb.append(scoreLabel(r));
         }
         return sb.toString();
     }
@@ -263,8 +209,7 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
             String chunk = String.format(
                     "\n" + properties.attributionTemplate(),
                     corpusName, fileLabel, r.textContent())
-                    + String.format(java.util.Locale.ROOT,
-                    "\n[Similarity: %.2f]", r.similarity());
+                    + scoreLabel(r);
             String candidate = chunks.toString() + chunk;
             if (fitsWithIntro(guidanceEntry, candidate, budgetTokens)) {
                 chunks.append(chunk);

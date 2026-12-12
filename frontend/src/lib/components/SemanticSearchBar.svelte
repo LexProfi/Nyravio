@@ -155,6 +155,11 @@
 		</div>
 	{/if}
 
+	{#if corpusStore.searchStatus === 'partial'}
+		<div class="semantic-search-empty" role="status">Some search results may be missing.</div>
+	{:else if corpusStore.searchStatus === 'unavailable'}
+		<div class="semantic-search-empty" role="status">Search is temporarily unavailable.</div>
+	{/if}
 	{#if corpusStore.searchResults.length > 0}
 		<div class="semantic-search-results">
 			<span class="results-count"
@@ -164,16 +169,20 @@
 				<button type="button" class="search-hit" onclick={() => navigateToFile(hit)}>
 					<div class="hit-header">
 						<span class="hit-filename">{hit.fileName}</span>
-						<span class="hit-relevance relevance-{relevanceTier(hit.similarity)}">
-							{RELEVANCE_LABELS[relevanceTier(hit.similarity)]}
-						</span>
+						{#if hit.similarity != null}
+							<span class="hit-relevance relevance-{relevanceTier(hit.similarity)}">
+								{RELEVANCE_LABELS[relevanceTier(hit.similarity)]}
+							</span>
+						{:else}
+							<span class="hit-relevance">Text match</span>
+						{/if}
 					</div>
 					<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 					<p class="hit-excerpt">{@html highlightSnippet(hit.textContent, inputValue)}</p>
 				</button>
 			{/each}
 		</div>
-	{:else if !corpusStore.isSearching && corpusStore.semanticSearchQuery && corpusStore.searchTotal === 0}
+	{:else if !corpusStore.isSearching && corpusStore.semanticSearchQuery && corpusStore.searchTotal === 0 && corpusStore.searchStatus !== 'unavailable'}
 		<div class="semantic-search-empty">No matching passages found</div>
 	{/if}
 </div>

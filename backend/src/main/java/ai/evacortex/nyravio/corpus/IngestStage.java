@@ -166,9 +166,11 @@ class IngestStage {
             return true;
         }
 
-        List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());
+        EmbeddingAdapter adapter = resolveEmbeddingAdapter(job.getTenantId());
+        String spaceKey = adapter == null ? null : adapter.compatibilityKey();
+        List<float[]> embeddings = adapter == null ? null : encodeChunks(chunks, adapter);
         int totalChunks = chunks.size();
-        boolean embeddingAdapterConfigured = embeddingAdapterResolver.resolve(job.getTenantId()).isPresent();
+        boolean embeddingAdapterConfigured = adapter != null;
         int expectedDimensions = embeddingProperties.dimensions();
 
         int gen = job.getGeneration();
@@ -211,6 +213,7 @@ class IngestStage {
                                 expectedDimensions, vec.length, i);
                     } else {
                         entity.setEmbedding(VectorSerializer.serialize(vec));
+                        entity.setEmbeddingSpaceKey(spaceKey);
                         embeddedCount[0]++;
                     }
                 }
@@ -252,13 +255,16 @@ class IngestStage {
      * to encode (partial indexing). Large chunk lists are split into batches
      * sized by {@link IngestionProperties#batchSize()} to respect API limits.
      */
-    private List<float[]> encodeChunks(List<TextChunk> chunks, String tenantId) {
-        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
-        if (adapterOpt.isEmpty()) {
+    private EmbeddingAdapter resolveEmbeddingAdapter(String tenantId) {
+        try {
+            return embeddingAdapterResolver.resolve(tenantId).orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("Embedding adapter unavailable during ingestion; publishing text: tenant={}", tenantId);
             return null;
         }
+    }
 
-        EmbeddingAdapter adapter = adapterOpt.get();
+    private List<float[]> encodeChunks(List<TextChunk> chunks, EmbeddingAdapter adapter) {
         List<String> texts = chunks.stream().map(TextChunk::content).toList();
         int batchSize = embeddingProperties.batchSize();
 

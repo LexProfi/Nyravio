@@ -15,44 +15,30 @@
 package ai.evacortex.nyravio.corpus;
 
 import java.util.List;
+import java.util.Map;
 
-/**
- * Wraps vector search results with metadata about result completeness.
- *
- * <p>Distinguishes two independent completeness dimensions:
- * <ul>
- *   <li>{@code truncated} — the vector search itself had more candidates
- *       than the requested cap (retrieval candidate budget).</li>
- *   <li>{@code scopeComplete} — the full authorization universe was
- *       searched. When false, some authorized corpora were excluded
- *       (e.g., due to an operational budget or safety cap).</li>
- * </ul>
- *
- * @param results       the search results (ranked by similarity)
- * @param truncated     true if more results were available but excluded by the cap
- * @param scopeComplete true if all authorized corpora were included in the search
- * @param requestedMax  the effective result cap that was applied
- * @param status        the operational status of the search
- */
 public record VectorSearchResponse(
         List<VectorSearchResult> results,
         boolean truncated,
         boolean scopeComplete,
         int requestedMax,
-        SearchStatus status) {
+        SearchStatus status,
+        String diagnostic,
+        Map<String, String> sourceNames
+) {
+    public enum SearchStatus { DISABLED, OK, PARTIAL, UNAVAILABLE }
 
-    public enum SearchStatus {
-        SUCCESS,
-        TIMEOUT,
-        ERROR,
-        CAPACITY_EXHAUSTED
+    public VectorSearchResponse(List<VectorSearchResult> results, boolean truncated,
+                                boolean scopeComplete, int requestedMax) {
+        this(results, truncated, scopeComplete, requestedMax, SearchStatus.OK, null, Map.of());
     }
 
-    /**
-     * Backwards-compatible constructor for callers that don't specify status.
-     */
-    public VectorSearchResponse(List<VectorSearchResult> results,
-                                boolean truncated, boolean scopeComplete, int requestedMax) {
-        this(results, truncated, scopeComplete, requestedMax, SearchStatus.SUCCESS);
+    public VectorSearchResponse(List<VectorSearchResult> results, boolean truncated,
+                                boolean scopeComplete, int requestedMax, SearchStatus status) {
+        this(results, truncated, scopeComplete, requestedMax, status, null, Map.of());
+    }
+    public VectorSearchResponse(List<VectorSearchResult> results, boolean truncated,
+                                boolean scopeComplete, int requestedMax, SearchStatus status, String diagnostic) {
+        this(results, truncated, scopeComplete, requestedMax, status, diagnostic, Map.of());
     }
 }

@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.corpus;
 
 import java.util.List;
+import com.fasterxml.jackson.annotation.JsonProperty;
 
 /**
  * Response DTO for semantic search within a single corpus.
@@ -22,7 +23,9 @@ import java.util.List;
 public record SemanticSearchResponse(
         List<Hit> hits,
         int total,
-        String query
+        String query,
+        String status,
+        String diagnostic
 ) {
 
     /**
@@ -34,7 +37,9 @@ public record SemanticSearchResponse(
             String corpusId,
             int chunkIndex,
             String textContent,
-            double similarity,
-            String fileName
+            Double similarity,
+            String fileName,
+            @JsonProperty("lexical_rank") Integer lexicalRank,
+            @JsonProperty("fusion_score") Double fusionScore
     ) {}
 }

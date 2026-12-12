@@ -92,7 +92,7 @@ class EmbeddedVectorIndex implements VectorIndex {
     private final ReentrantReadWriteLock indexLock = new ReentrantReadWriteLock();
 
     record ChunkMeta(String chunkId, String tenantId, String corpusId,
-                     String fileId, int chunkIndex, String textContent) {}
+                     String fileId, int chunkIndex, String textContent, String spaceKey) {}
 
     EmbeddedVectorIndex(DocumentChunkRepository documentChunkRepository,
                         int dimensions) {
@@ -164,7 +164,7 @@ class EmbeddedVectorIndex implements VectorIndex {
             }
 
             for (DocumentChunk chunk : chunkPage) {
-                if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
+                if (chunk.getEmbeddingSpaceKey() == null || chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
                     continue;
                 }
                 float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
@@ -173,7 +173,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                 }
                 addToIndex(chunk.getId(), chunk.getTenantId(),
                         chunk.getCorpusId(), chunk.getFileId(),
-                        chunk.getChunkIndex(), chunk.getTextContent(), vec);
+                        chunk.getChunkIndex(), chunk.getTextContent(), chunk.getEmbeddingSpaceKey(), vec);
                 loaded++;
             }
 
@@ -204,7 +204,7 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     @Override
     public List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
-                                                 float[] queryVector, int maxResults) {
+                                                 float[] queryVector, String spaceKey, int maxResults) {
         indexLock.readLock().lock();
         try {
             if (!initialized || metaByOrdinal.isEmpty()) {
@@ -218,7 +218,8 @@ class EmbeddedVectorIndex implements VectorIndex {
                 ChunkMeta meta = metaByOrdinal.get(ordinal);
                 return meta != null
                         && tenantId.equals(meta.tenantId())
-                        && corpusIdSet.contains(meta.corpusId());
+                        && corpusIdSet.contains(meta.corpusId())
+                        && spaceKey != null && spaceKey.equals(meta.spaceKey());
             };
 
             // Over-sample to account for corpus filtering
@@ -235,18 +236,19 @@ class EmbeddedVectorIndex implements VectorIndex {
             // Map JVector results to VectorSearchResult
             List<VectorSearchResult> results = new ArrayList<>();
             for (SearchResult.NodeScore ns : result.getNodes()) {
-                if (results.size() >= maxResults) {
-                    break;
-                }
                 ChunkMeta meta = metaByOrdinal.get(ns.node);
                 if (meta == null) {
                     continue;
                 }
                 results.add(new VectorSearchResult(
                         meta.chunkId, meta.fileId, meta.corpusId,
-                        meta.chunkIndex, meta.textContent, ns.score));
+                        meta.chunkIndex, meta.textContent, Math.clamp((double) ns.score, 0, 1)));
             }
-            return results;
+            return results.stream().sorted(java.util.Comparator
+                    .comparingDouble((VectorSearchResult resultItem) -> resultItem.similarity()).reversed()
+                    .thenComparing(VectorSearchResult::fileId)
+                    .thenComparingInt(VectorSearchResult::chunkIndex)
+                    .thenComparing(VectorSearchResult::chunkId)).limit(maxResults).toList();
         } finally {
             indexLock.readLock().unlock();
         }
@@ -258,10 +260,10 @@ class EmbeddedVectorIndex implements VectorIndex {
         // detached or recycled after the transaction boundary.
         record ChunkSnapshot(String id, String tenantId, String corpusId,
                              String fileId, int chunkIndex, String textContent,
-                             float[] vector) {}
+                             String spaceKey, float[] vector) {}
         List<ChunkSnapshot> snapshots = new ArrayList<>();
         for (DocumentChunk chunk : chunks) {
-            if (chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
+            if (chunk.getEmbeddingSpaceKey() == null || chunk.getEmbedding() == null || chunk.getEmbedding().isBlank()) {
                 continue;
             }
             float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
@@ -270,7 +272,7 @@ class EmbeddedVectorIndex implements VectorIndex {
             }
             snapshots.add(new ChunkSnapshot(chunk.getId(), chunk.getTenantId(),
                     chunk.getCorpusId(), chunk.getFileId(),
-                    chunk.getChunkIndex(), chunk.getTextContent(), vec));
+                    chunk.getChunkIndex(), chunk.getTextContent(), chunk.getEmbeddingSpaceKey(), vec));
         }
         if (snapshots.isEmpty()) {
             return;
@@ -283,7 +285,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                     if (ordinalByChunkId.containsKey(snap.id())) continue;
                     addToIndex(snap.id(), snap.tenantId(), snap.corpusId(),
                             snap.fileId(), snap.chunkIndex(),
-                            snap.textContent(), snap.vector());
+                            snap.textContent(), snap.spaceKey(), snap.vector());
                 }
             } finally {
                 indexLock.readLock().unlock();
@@ -452,12 +454,12 @@ class EmbeddedVectorIndex implements VectorIndex {
 
     private void addToIndex(String chunkId, String tenantId, String corpusId,
                             String fileId, int chunkIndex, String textContent,
-                            float[] vec) {
+                            String spaceKey, float[] vec) {
         int ordinal = nextOrdinal.getAndIncrement();
         VectorFloat<?> vf = VTS.createFloatVector(vec);
         vectors.put(ordinal, vf);
         metaByOrdinal.put(ordinal, new ChunkMeta(
-                chunkId, tenantId, corpusId, fileId, chunkIndex, textContent));
+                chunkId, tenantId, corpusId, fileId, chunkIndex, textContent, spaceKey));
         ordinalByChunkId.put(chunkId, ordinal);
         graphBuilder.addGraphNode(ordinal, vf);
     }

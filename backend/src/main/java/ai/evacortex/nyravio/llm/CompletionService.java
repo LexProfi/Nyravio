@@ -492,7 +492,8 @@ public class CompletionService {
                         ? request.auxiliaryFields().get("nyravio.request_id")
                         : route.correlationId(),
                 preparedMessageId,
-                preparedMessageRevision);
+                preparedMessageRevision,
+                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get("nyravio.resolved_model_id"));
     }
 
     /** Headers that custom provider configuration must never override. */

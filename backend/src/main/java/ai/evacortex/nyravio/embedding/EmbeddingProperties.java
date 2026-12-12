@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.embedding;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 /**
  * Configuration properties for the embedding adapter.
@@ -30,7 +31,8 @@ public record EmbeddingProperties(
         int timeoutSeconds,
         int maxRetries,
         int batchSize,
-        int cacheTtlSeconds
+        int cacheTtlSeconds,
+        String spaceRevision
 ) {
 
     static final int DEFAULT_DIMENSIONS = 1536;
@@ -40,6 +42,12 @@ public record EmbeddingProperties(
     static final int DEFAULT_BATCH_SIZE = 100;
     static final int DEFAULT_CACHE_TTL_SECONDS = 300;
 
+    public EmbeddingProperties(int dimensions, String model, int timeoutSeconds, int maxRetries,
+                               int batchSize, int cacheTtlSeconds) {
+        this(dimensions, model, timeoutSeconds, maxRetries, batchSize, cacheTtlSeconds, null);
+    }
+
+    @ConstructorBinding
     public EmbeddingProperties {
         if (dimensions <= 0) {
             dimensions = DEFAULT_DIMENSIONS;

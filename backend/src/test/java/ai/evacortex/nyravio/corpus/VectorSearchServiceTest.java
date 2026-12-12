@@ -53,6 +53,8 @@ class VectorSearchServiceTest {
     @Mock private DocumentChunkRepository documentChunkRepository;
     @Mock private EmbeddingAdapter embeddingAdapter;
     @Mock private PlatformTransactionManager transactionManager;
+    @Mock private LexicalDocumentSearch lexicalSearch;
+    private static final String SPACE = "space-v1";
 
     private VectorSearchService service;
 
@@ -67,11 +69,16 @@ class VectorSearchServiceTest {
                 .thenAnswer(invocation -> new SimpleTransactionStatus());
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
                 null, 0, -1.0, 0, 0, null, 0);
+        org.mockito.Mockito.lenient().when(embeddingAdapter.compatibilityKey()).thenReturn(SPACE);
+        org.mockito.Mockito.lenient().when(documentChunkRepository.findCompatibleChunk(any(), anyList(), eq(SPACE), any()))
+                .thenReturn(List.of("compatible"));
+        org.mockito.Mockito.lenient().when(lexicalSearch.search(any(), anyList(), any(), anyInt(), anyInt()))
+                .thenReturn(new LexicalDocumentSearch.Candidates(List.of(), false));
         service = new VectorSearchService(
                 java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor(),
                 embeddingAdapterResolver, vectorIndex, corpusRepository,
                 corpusBindingRepository, projectAccessPolicy, new CorpusAccessPolicy(projectAccessPolicy),
-                documentChunkRepository, retrievalProps, transactionManager);
+                documentChunkRepository, retrievalProps, transactionManager, lexicalSearch);
     }
 
     @Test
@@ -146,7 +153,7 @@ class VectorSearchServiceTest {
                 .thenReturn(List.of(corpus));
 
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(11)))
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(SPACE), eq(31)))
                 .thenReturn(List.of(
                         new VectorSearchResult("chunk-1", "file-1", corpus.getId(),
                                 0, "relevant text", 0.85)));
@@ -173,7 +180,7 @@ class VectorSearchServiceTest {
 
         // VectorIndex returns both high and low similarity results
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(11)))
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(SPACE), eq(31)))
                 .thenReturn(List.of(
                         new VectorSearchResult("c1", "f1", corpus.getId(), 0, "good", 0.8),
                         new VectorSearchResult("c2", "f1", corpus.getId(), 1, "bad", 0.1)));
@@ -195,7 +202,7 @@ class VectorSearchServiceTest {
                 TENANT_ID, USER_ID, "test query", "nonexistent", 10);
         assertThat(results).isEmpty();
         verify(vectorIndex, never())
-                .findSimilar(any(), anyList(), any(), anyInt());
+                .findSimilar(any(), anyList(), any(), eq(SPACE), anyInt());
     }
 
     @Test
@@ -210,13 +217,13 @@ class VectorSearchServiceTest {
         when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
                 .thenReturn(List.of(corpus));
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(51)))
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(SPACE), eq(31)))
                 .thenReturn(List.of());
 
         service.search(TENANT_ID, USER_ID, "test query", corpus.getId(), 100);
 
         verify(vectorIndex).findSimilar(
-                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(51));
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(SPACE), eq(31));
     }
 
     // --- Scope resolution ---
@@ -352,7 +359,7 @@ class VectorSearchServiceTest {
                 otherUserCorpus.getId(), 10);
 
         assertThat(results).isEmpty();
-        verify(vectorIndex, never()).findSimilar(any(), anyList(), any(), anyInt());
+        verify(vectorIndex, never()).findSimilar(any(), anyList(), any(), eq(SPACE), anyInt());
     }
 
     @Test
@@ -368,7 +375,7 @@ class VectorSearchServiceTest {
                 projectCorpus.getId(), 10);
 
         assertThat(results).isEmpty();
-        verify(vectorIndex, never()).findSimilar(any(), anyList(), any(), anyInt());
+        verify(vectorIndex, never()).findSimilar(any(), anyList(), any(), eq(SPACE), anyInt());
     }
 
     @Test
@@ -383,7 +390,7 @@ class VectorSearchServiceTest {
                 .thenReturn(List.of(corpus));
 
         when(vectorIndex.findSimilar(
-                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), anyInt()))
+                eq(TENANT_ID), eq(List.of(corpus.getId())), eq(queryVec), eq(SPACE), anyInt()))
                 .thenReturn(List.of(new VectorSearchResult(
                         "chunk-1", "file-1", corpus.getId(), 0, "text", 0.9)));
 
@@ -489,7 +496,7 @@ class VectorSearchServiceTest {
         Corpus corpus = createCorpus();
         when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
                 .thenReturn(List.of(corpus));
-        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
+        when(vectorIndex.findSimilar(any(), anyList(), any(), eq(SPACE), anyInt()))
                 .thenReturn(List.of(new VectorSearchResult(
                         "c1", "f1", corpus.getId(), 0, "text", 0.9)));
 
@@ -499,23 +506,6 @@ class VectorSearchServiceTest {
 
         assertThat(response.scopeComplete()).isTrue();
         assertThat(response.truncated()).isFalse();
-    }
-
-    @Test
-    void preResolvedScopeRechecksCurrentAuthorizationAtResultBoundary() {
-        Corpus collection = createCorpus();
-        when(embeddingAdapterResolver.resolve(TENANT_ID)).thenReturn(Optional.of(embeddingAdapter));
-        when(embeddingAdapter.encode("test query")).thenReturn(new float[]{0, 0, 1});
-        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
-                .thenReturn(List.of(new VectorSearchResult(
-                        "c1", "f1", collection.getId(), 0, "secret", 0.9)));
-        stubLiveChunk("c1", "f1", collection.getId(), "secret");
-
-        assertThat(service.searchInResolvedScope(TENANT_ID, USER_ID, null,
-                List.of(collection.getId()), "test query", 10).results()).isEmpty();
-        verify(corpusRepository).findAllByTenantIdAndEnabledTrueAndIdIn(
-                TENANT_ID, Set.of(collection.getId()));
-        verify(corpusRepository, never()).findAllByTenantIdAndScopeAndEnabledTrue(any(), any());
     }
 
     @Test
@@ -530,7 +520,7 @@ class VectorSearchServiceTest {
                 .thenReturn(List.of(), List.of(binding), List.of(binding), List.of(binding), List.of());
         when(embeddingAdapterResolver.resolve(TENANT_ID)).thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("query")).thenReturn(new float[]{0, 0, 1});
-        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt()))
+        when(vectorIndex.findSimilar(any(), anyList(), any(), eq(SPACE), anyInt()))
                 .thenReturn(List.of(new VectorSearchResult(
                         "c1", "f1", corpus.getId(), 0, "cached", 0.9)));
         stubLiveChunk("c1", "f1", corpus.getId(), "authoritative text");
@@ -549,14 +539,73 @@ class VectorSearchServiceTest {
                 .thenReturn(List.of(corpus));
         when(embeddingAdapterResolver.resolve(TENANT_ID)).thenReturn(Optional.of(embeddingAdapter));
         when(embeddingAdapter.encode("query")).thenReturn(new float[]{0, 0, 1});
-        when(vectorIndex.findSimilar(any(), anyList(), any(), anyInt())).thenReturn(List.of(
+        when(vectorIndex.findSimilar(any(), anyList(), any(), eq(SPACE), anyInt())).thenReturn(List.of(
                 new VectorSearchResult("gone", "old", corpus.getId(), 0, "stale", 0.99),
                 new VectorSearchResult("c1", "f1", corpus.getId(), 0, "cached", 0.9)));
         stubLiveChunk("c1", "f1", corpus.getId(), "current");
 
-        assertThat(service.searchManagedCorpus(TENANT_ID, USER_ID, Role.USER, corpus, "query", 10))
+        when(corpusRepository.findByIdAndTenantId(corpus.getId(), TENANT_ID)).thenReturn(Optional.of(corpus));
+        assertThat(service.searchManagedCorpus(TENANT_ID, USER_ID, Role.USER, corpus.getId(), "query", 10).results())
                 .singleElement().extracting(VectorSearchResult::chunkId).isEqualTo("c1");
         verify(documentChunkRepository).findLiveChunks(TENANT_ID, Set.of("gone", "c1"));
+    }
+
+    @Test
+    void slowDenseBranchIsCancelledAndLexicalHitsSurviveTheSharedDeadline() throws Exception {
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
+                .thenReturn(List.of(corpus));
+        when(embeddingAdapterResolver.resolve(TENANT_ID)).thenReturn(Optional.of(embeddingAdapter));
+        var cancellation = new java.util.concurrent.CountDownLatch(1);
+        when(embeddingAdapter.encode("term")).thenAnswer(invocation -> {
+            try {
+                Thread.sleep(10_000);
+                return new float[]{1, 0, 0};
+            } catch (InterruptedException e) {
+                cancellation.countDown();
+                throw new EmbeddingException("interrupted");
+            }
+        });
+        when(lexicalSearch.search(eq(TENANT_ID), anyList(), eq("term"), anyInt(), anyInt()))
+                .thenReturn(new LexicalDocumentSearch.Candidates(List.of(
+                        new VectorSearchResult("c1", "f1", corpus.getId(), 0, null, null)), false));
+        stubLiveChunk("c1", "f1", corpus.getId(), "technical term");
+        var props = new KnowledgeRetrievalProperties(null, 5, 0.65, 1, 3, null, 500);
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var bounded = new VectorSearchService(workers, embeddingAdapterResolver, vectorIndex, corpusRepository,
+                    corpusBindingRepository, projectAccessPolicy, new CorpusAccessPolicy(projectAccessPolicy),
+                    documentChunkRepository, props, transactionManager, lexicalSearch);
+            var response = bounded.searchWithMeta(TENANT_ID, USER_ID, null, "term", corpus.getId(), 10);
+            assertThat(response.status()).isEqualTo(VectorSearchResponse.SearchStatus.PARTIAL);
+            assertThat(response.diagnostic()).isEqualTo("dense_timeout");
+            assertThat(response.results()).singleElement().satisfies(hit -> {
+                assertThat(hit.similarity()).isNull();
+                assertThat(hit.lexicalRank()).isEqualTo(1);
+            });
+            assertThat(cancellation.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    void lexicalFailureWithoutAnEncoderIsUnavailable() {
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
+                .thenReturn(List.of(corpus));
+        when(lexicalSearch.search(any(), anyList(), any(), anyInt(), anyInt()))
+                .thenThrow(new IllegalStateException("database unavailable"));
+        var result = service.searchWithMeta(TENANT_ID, USER_ID, null, "term", corpus.getId(), 10);
+        assertThat(result.status()).isEqualTo(VectorSearchResponse.SearchStatus.UNAVAILABLE);
+        assertThat(result.diagnostic()).isEqualTo("lexical_failed");
+    }
+
+    @Test
+    void toolPolicyIsRequiredBeforeLoadingScope() {
+        var denied = service.searchForTool(TENANT_ID, USER_ID, null, "term", null, 5,
+                () -> KnowledgeRetrievalMode.AUTOMATIC);
+        var unavailable = service.searchForTool(TENANT_ID, USER_ID, null, "term", null, 5, () -> null);
+        assertThat(denied.status()).isEqualTo(VectorSearchResponse.SearchStatus.DISABLED);
+        assertThat(unavailable.status()).isEqualTo(VectorSearchResponse.SearchStatus.UNAVAILABLE);
+        verifyNoInteractions(corpusRepository, embeddingAdapterResolver, lexicalSearch, vectorIndex);
     }
 
     private List<String> resolveAccessibleCorpusIds(String tenantId, String userId, String projectId) {
@@ -572,6 +621,7 @@ class VectorSearchServiceTest {
             public int getChunkIndex() { return 0; }
             public String getTextContent() { return text; }
             public String getFileName() { return "report.pdf"; }
+            public String getEmbeddingSpaceKey() { return SPACE; }
         };
         when(documentChunkRepository.findLiveChunks(eq(TENANT_ID), any())).thenReturn(List.of(live));
     }

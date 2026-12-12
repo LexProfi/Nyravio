@@ -297,21 +297,20 @@ public class CorpusController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        // Validate read access
-        Corpus corpus = corpusService.getCorpus(
-                claims.tenantId(), claims.subject(), claims.role(), corpusId);
-        if (corpus == null) {
+        VectorSearchResponse response;
+        try {
+            response = vectorSearchService.searchManagedCorpus(claims.tenantId(), claims.subject(),
+                    claims.role(), corpusId, q, Math.min(Math.max(maxResults, 1), 50));
+        } catch (ai.evacortex.nyravio.error.EntityNotFoundException e) {
             return ResponseEntity.notFound().build();
         }
-        int capped = Math.min(Math.max(maxResults, 1), 50);
-        List<VectorSearchResult> results = vectorSearchService.searchManagedCorpus(
-                claims.tenantId(), claims.subject(), claims.role(), corpus, q, capped);
-        List<SemanticSearchResponse.Hit> hits = results.stream()
-                .map(r -> new SemanticSearchResponse.Hit(
-                        r.chunkId(), r.fileId(), r.corpusId(),
-                        r.chunkIndex(), r.textContent(), r.similarity(), r.fileName()))
+        List<SemanticSearchResponse.Hit> hits = response.results().stream()
+                .map(r -> new SemanticSearchResponse.Hit(r.chunkId(), r.fileId(), r.corpusId(),
+                        r.chunkIndex(), r.textContent(), r.similarity(), r.fileName(),
+                        r.lexicalRank(), r.fusionScore()))
                 .toList();
-        return ResponseEntity.ok(new SemanticSearchResponse(hits, hits.size(), q));
+        return ResponseEntity.ok(new SemanticSearchResponse(hits, hits.size(), q,
+                response.status().name().toLowerCase(java.util.Locale.ROOT), response.diagnostic()));
     }
 
     @GetMapping("/{corpusId}/files/{fileId}/chunks")

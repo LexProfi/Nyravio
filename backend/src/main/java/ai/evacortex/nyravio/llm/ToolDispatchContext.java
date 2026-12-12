@@ -28,8 +28,17 @@ public record ToolDispatchContext(
         ExecutionControl executionControl,
         String executionId,
         String preparedUserMessageId,
-        Integer preparedUserMessageRevision
+        Integer preparedUserMessageRevision,
+        String resolvedModelId
 ) {
+
+    public ToolDispatchContext(String tenantId, String userId, String projectId, String correlationId,
+                               String conversationId, Map<String, AtomicInteger> counters,
+                               java.util.Set<String> allowedToolNames, ExecutionControl executionControl,
+                               String executionId, String preparedUserMessageId, Integer preparedUserMessageRevision) {
+        this(tenantId, userId, projectId, correlationId, conversationId, counters, allowedToolNames,
+                executionControl, executionId, preparedUserMessageId, preparedUserMessageRevision, null);
+    }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId,
                                String correlationId, String conversationId) {
@@ -91,41 +100,41 @@ public record ToolDispatchContext(
         return new ToolDispatchContext(
                 tenantId, userId, projectId, correlationId,
                 conversationId, counters, allowedToolNames, executionControl,
-                executionId, preparedUserMessageId, preparedUserMessageRevision);
+                executionId, preparedUserMessageId, preparedUserMessageRevision, resolvedModelId);
     }
 
     public ToolDispatchContext withExecutionControl(ExecutionControl control) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, control, executionId, preparedUserMessageId,
-                preparedUserMessageRevision);
+                preparedUserMessageRevision, resolvedModelId);
     }
 
     public ToolDispatchContext withExecutionId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, id, preparedUserMessageId,
-                preparedUserMessageRevision);
+                preparedUserMessageRevision, resolvedModelId);
     }
 
     public ToolDispatchContext withAllowedToolNames(java.util.Set<String> names) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 names, executionControl, executionId, preparedUserMessageId,
-                preparedUserMessageRevision);
+                preparedUserMessageRevision, resolvedModelId);
     }
 
     public ToolDispatchContext withPreparedUserMessageId(String messageId) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId, messageId,
-                preparedUserMessageRevision);
+                preparedUserMessageRevision, resolvedModelId);
     }
 
     public ToolDispatchContext withPreparedUserMessageRevision(Integer revision) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, revision);
+                preparedUserMessageId, revision, resolvedModelId);
     }
 }

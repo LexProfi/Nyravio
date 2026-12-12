@@ -73,6 +73,9 @@ public class DocumentChunk {
     @Column(name = "char_length", nullable = false)
     private int charLength;
 
+    @Column(name = "embedding_space_key", length = 64)
+    private String embeddingSpaceKey;
+
     @JdbcType(EmbeddingJdbcType.class)
     @Column(name = "embedding", columnDefinition = "TEXT")
     private String embedding;
@@ -116,6 +119,10 @@ public class DocumentChunk {
     public String getTextContent() { return textContent; }
     public int getCharOffset() { return charOffset; }
     public int getCharLength() { return charLength; }
+    public String getEmbeddingSpaceKey() { return embeddingSpaceKey; }
+
+    public void setEmbeddingSpaceKey(String key) { this.embeddingSpaceKey = key; }
+
     public String getEmbedding() { return embedding; }
     public Instant getCreatedAt() { return createdAt; }
 

@@ -212,7 +212,10 @@ public class ContextAssembler {
                 effectiveOutputReserve,
                 chatId,
                 currentQuery,
-                resolvedModelId);
+                resolvedModelId,
+                request.auxiliaryFields() == null ? null
+                        : request.auxiliaryFields().get(
+                                ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE));
     }
 
     /**

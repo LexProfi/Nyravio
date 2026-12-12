@@ -264,12 +264,15 @@ public class CorpusService {
 
     @Transactional
     public boolean deleteCorpus(String tenantId, String userId, Role role, String corpusId) {
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null || !hasWriteAccess(corpus, userId, role)) {
             return false;
         }
 
+        // Publication and recovery lock the file before updating its jobs or chunks.
+        fileUploadRepository.lockFilesInCorpus(tenantId, corpusId);
         vectorIndex.afterCorpusChunksDeleted(corpusId);
         documentChunkRepository.deleteAllByCorpusId(corpusId, tenantId);
         ingestJobRepository.deleteAllByCorpusIdBulk(corpusId, tenantId);
@@ -313,6 +316,7 @@ public class CorpusService {
     @Transactional
     public FileUpload assignFileToCorpus(String tenantId, String userId, Role role,
                                           String fileId, String corpusId) {
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null) {
@@ -337,7 +341,6 @@ public class CorpusService {
             throw new ConflictException(
                     "File is already assigned to another collection");
         }
-        advisoryLockService.acquireLock("corpus_doc", corpusId);
         long docCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
         if (docCount >= corpusProperties.maxDocumentsPerCorpus()) {
             throw new ConflictException(

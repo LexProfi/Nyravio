@@ -187,25 +187,25 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
-    void disabledReturnsRequestUnchanged() {
+    void disabledRecordsPolicyWithoutExposingTools() {
         var stg = stage(false, List.of(stubHandler("remember")));
         var request = requestWithTools(List.of());
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.tools()).isEqualTo(request.tools());
     }
 
     @Test
-    void enabledWithNoHandlersReturnsUnchanged() {
+    void enabledWithNoHandlersKeepsToolsEmpty() {
         var stg = stage(true, List.of());
         var request = requestWithTools(List.of());
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.tools()).isEqualTo(request.tools());
     }
 
     @Test
@@ -437,7 +437,7 @@ class ToolInjectionPipelineStageTest {
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.tools()).isEqualTo(request.tools());
     }
 
     @Test
@@ -571,6 +571,20 @@ class ToolInjectionPipelineStageTest {
         assertThat(result.tools())
                 .extracting(ToolDefinition::name)
                 .containsExactly("remember", "search_knowledge");
+    }
+
+    @Test
+    void laterDispatchWithholdsKnowledgeToolWhenPolicyChanges() {
+        var resolver = mock(KnowledgeRetrievalModeResolver.class);
+        when(resolver.resolve(any(), any(), any())).thenReturn(
+                KnowledgeRetrievalMode.BOTH, KnowledgeRetrievalMode.OFF);
+        var stage = stage(true, List.of(stubHandler("remember"), stubHandler("search_knowledge")), resolver);
+        var initial = stage.preDispatch(requestWithTools(List.of()), ROUTE);
+        assertThat(initial.auxiliaryFields()).containsEntry(KnowledgeRetrievalModeResolver.REQUEST_MODE, "BOTH");
+        assertThat(initial.tools()).extracting(ToolDefinition::name).contains("search_knowledge");
+
+        var subsequent = stage.beforeModelDispatch(initial, ROUTE);
+        assertThat(subsequent.tools()).extracting(ToolDefinition::name).containsExactly("remember");
     }
 
     @Test

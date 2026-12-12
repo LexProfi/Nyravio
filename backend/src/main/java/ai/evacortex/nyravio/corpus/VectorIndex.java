@@ -44,7 +44,7 @@ public interface VectorIndex {
      * @return ranked results with similarity scores; empty if unavailable
      */
     List<VectorSearchResult> findSimilar(String tenantId, List<String> corpusIds,
-                                         float[] queryVector, int maxResults);
+                                         float[] queryVector, String spaceKey, int maxResults);
 
     /**
      * Called after document chunks (with embeddings) are persisted to the
