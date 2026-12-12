@@ -136,7 +136,11 @@ describe('filterModels', () => {
 	});
 
 	it('matches a base model ID case-insensitively and trims the query', () => {
-		const model = makeModel({ id: 'local', displayName: 'Local Coder', baseModelId: 'qwen3-coder' });
+		const model = makeModel({
+			id: 'local',
+			displayName: 'Local Coder',
+			baseModelId: 'qwen3-coder'
+		});
 		expect(filterModels([model], ' QWEN3 ')).toEqual([model]);
 	});
 
@@ -146,7 +150,11 @@ describe('filterModels', () => {
 	});
 
 	it('returns a model once when the query matches both fields', () => {
-		const model = makeModel({ id: 'custom', displayName: 'Qwen3 Coder', baseModelId: 'qwen3-coder' });
+		const model = makeModel({
+			id: 'custom',
+			displayName: 'Qwen3 Coder',
+			baseModelId: 'qwen3-coder'
+		});
 		expect(filterModels([model], 'qwen3')).toEqual([model]);
 	});
 

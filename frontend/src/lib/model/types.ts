@@ -96,8 +96,7 @@ export function filterModels(models: ModelInfo[], query: string): ModelInfo[] {
 	if (!q) return models;
 	return models.filter(
 		(m) =>
-			m.displayName.toLowerCase().includes(q) ||
-			(m.baseModelId?.toLowerCase().includes(q) ?? false)
+			m.displayName.toLowerCase().includes(q) || (m.baseModelId?.toLowerCase().includes(q) ?? false)
 	);
 }
 

@@ -51,9 +51,7 @@
 		highlightSearchMatch(model.displayName, highlightQuery)
 	);
 	const matchingBaseModelId = $derived(
-		!highlight &&
-			model.baseModelId &&
-			highlightSearchMatch(model.baseModelId, highlightQuery)
+		!highlight && model.baseModelId && highlightSearchMatch(model.baseModelId, highlightQuery)
 			? model.baseModelId
 			: null
 	);
