@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -56,6 +57,14 @@ class RetrievedKnowledgeProviderTest {
                 KnowledgeRetrievalMode.AUTOMATIC, 5, 0.3, 3, 3, null, 0);
         lenient().when(modeResolver.resolve(any(), any(), any()))
                 .thenReturn(KnowledgeRetrievalMode.AUTOMATIC);
+        lenient().when(vectorSearchService.searchAutomatically(any(), any(), any(), any(), anyInt(),
+                org.mockito.ArgumentMatchers.anyBoolean(), any())).thenAnswer(invocation -> {
+            var policy = invocation.<java.util.function.Supplier<KnowledgeRetrievalMode>>getArgument(6);
+            var mode = policy == null ? null : policy.get();
+            return new VectorSearchResponse(List.of(), false, true, 0, mode == null
+                    ? VectorSearchResponse.SearchStatus.UNAVAILABLE : VectorSearchResponse.SearchStatus.DISABLED,
+                    mode == null ? "policy_unavailable" : "policy_disabled");
+        });
         provider = new RetrievedKnowledgeProvider(
                 vectorSearchService, defaultProps, modeResolver);
     }
@@ -143,7 +152,8 @@ class RetrievedKnowledgeProviderTest {
     @Test
     void skipWhenNoCorporaInScope() {
 
-        when(vectorSearchService.searchAutomatically(TENANT, USER, null, QUERY, 5))
+        when(vectorSearchService.searchAutomatically(eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5),
+                org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 0,
                         VectorSearchResponse.SearchStatus.DISABLED));
         ContentBlock block = provider.provide(globalContext(), 1000);
@@ -158,7 +168,7 @@ class RetrievedKnowledgeProviderTest {
         Corpus corpus = createCorpus("Engineering Wiki");
         String corpusId = corpus.getId();
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("chunk-1", "doc-42", corpusId,
                                 0, "Deploy with kubectl apply", 0.85, corpus.getName(), "doc-42")),
@@ -195,7 +205,7 @@ class RetrievedKnowledgeProviderTest {
         Corpus wiki = createCorpus("Engineering Wiki");
         Corpus policies = createCorpus("Company Policies");
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", wiki.getId(),
                                 0, "Wiki content", 0.9, wiki.getName(), "d1"),
@@ -221,7 +231,7 @@ class RetrievedKnowledgeProviderTest {
     void provideWithNoResults_includesGuidanceAndCorpusListing() {
         Corpus corpus = createCorpus("Wiki");
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(
                         List.of(), false, true, 5, VectorSearchResponse.SearchStatus.OK, null,
                                 java.util.Map.of(corpus.getId(), corpus.getName())));
@@ -241,7 +251,7 @@ class RetrievedKnowledgeProviderTest {
     void projectScope_passesProjectIdToSearch() {
         Corpus corpus = createCorpus("Project Docs");
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), eq(PROJECT), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), eq(PROJECT), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1",
                                 0, "Project doc", 0.8)),
@@ -251,16 +261,14 @@ class RetrievedKnowledgeProviderTest {
 
         assertThat(block.included()).isTrue();
         verify(vectorSearchService).searchAutomatically(
-                eq(TENANT), eq(USER), eq(PROJECT), eq(QUERY), eq(5));
+                eq(TENANT), eq(USER), eq(PROJECT), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
     @Test
     void bothMode_includesPreRetrieval() {
-        when(modeResolver.resolve(eq(TENANT), eq(MODEL), isNull()))
-                .thenReturn(KnowledgeRetrievalMode.BOTH);
         Corpus corpus = createCorpus("Docs");
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1",
                                 0, "Content", 0.8)),
@@ -316,7 +324,7 @@ class RetrievedKnowledgeProviderTest {
 
         String longText = "Very detailed technical documentation content. ".repeat(50);
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1", 0,
                                 longText, 0.9),
@@ -339,7 +347,7 @@ class RetrievedKnowledgeProviderTest {
     void singleOversizedRetrievalResultIsBoundedByBudget() {
         Corpus corpus = createCorpus("Docs");
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "only", "document", corpus.getId(), 0,
                         "This is a relevant fact. ".repeat(1000), 0.92)),
@@ -360,7 +368,7 @@ class RetrievedKnowledgeProviderTest {
     void noRetrievalInstructionIsEmittedWhenBudgetIsTooSmall() {
         Corpus corpus = createCorpus("Long Collection Name");
         when(vectorSearchService.searchAutomatically(
-                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5)))
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(
                         List.of(), false, true, 5));
 

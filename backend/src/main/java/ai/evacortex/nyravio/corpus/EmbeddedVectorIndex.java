@@ -168,7 +168,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                     continue;
                 }
                 float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
-                if (vec == null || vec.length != dimensions) {
+                if (!VectorSerializer.isValid(vec, dimensions)) {
                     continue;
                 }
                 addToIndex(chunk.getId(), chunk.getTenantId(),
@@ -267,7 +267,7 @@ class EmbeddedVectorIndex implements VectorIndex {
                 continue;
             }
             float[] vec = VectorSerializer.deserialize(chunk.getEmbedding());
-            if (vec == null || vec.length != dimensions) {
+            if (!VectorSerializer.isValid(vec, dimensions)) {
                 continue;
             }
             snapshots.add(new ChunkSnapshot(chunk.getId(), chunk.getTenantId(),

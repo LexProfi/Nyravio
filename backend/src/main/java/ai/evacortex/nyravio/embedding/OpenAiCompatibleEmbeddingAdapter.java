@@ -14,20 +14,19 @@
  */
 package ai.evacortex.nyravio.embedding;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
-import java.io.InputStream;
-import java.net.http.HttpClient;
-import java.nio.charset.StandardCharsets;
+import ai.evacortex.nyravio.net.SsrfSafeTransport;
+import java.net.URI;
+import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.Consumer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -47,56 +46,31 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
     private static final long BASE_RETRY_DELAY_MS = 1_000L;
     private static final long MAX_RETRY_DELAY_MS = 30_000L;
 
-    private final RestClient restClient;
+    private final URI endpoint;
+    private final SsrfSafeTransport transport;
+    private final ScheduledExecutorService scheduler;
+    private final boolean allowPrivateNetworks;
     private final ObjectMapper objectMapper;
     private final String model;
     private final int dimensions;
     private final int maxRetries;
+    private final long timeoutNanos;
     private final String spaceRevision;
 
     OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
-                                     int timeoutSeconds, int maxRetries,
-                                     ObjectMapper objectMapper) {
-        HttpClient httpClient = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(Duration.ofSeconds(Math.min(timeoutSeconds, 30)))
-                .build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(Duration.ofSeconds(timeoutSeconds));
-
-        this.restClient = RestClient.builder()
-                .baseUrl(baseUrl)
-                .requestFactory(requestFactory)
-                .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
-                .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
-                .build();
-        this.objectMapper = objectMapper;
-        this.model = model;
-        this.dimensions = dimensions;
-        this.maxRetries = maxRetries;
-        this.spaceRevision = model;
-    }
-
-    OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
-                                     int timeoutSeconds, int maxRetries,
-                                     ObjectMapper objectMapper,
-                                     RestClient safeRestClient) {
-        this(baseUrl, model, dimensions, timeoutSeconds, maxRetries, objectMapper, safeRestClient, null);
-    }
-
-    OpenAiCompatibleEmbeddingAdapter(String baseUrl, String model, int dimensions,
                                      int timeoutSeconds, int maxRetries, ObjectMapper objectMapper,
-                                     RestClient safeRestClient, String spaceRevision) {
-        this.restClient = safeRestClient.mutate()
-                .baseUrl(baseUrl)
-                .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
-                .defaultHeader("Accept", MediaType.APPLICATION_JSON_VALUE)
-                .build();
+                                     SsrfSafeTransport transport, ScheduledExecutorService scheduler,
+                                     boolean allowPrivateNetworks, String spaceRevision) {
+        this.endpoint = URI.create(baseUrl.replaceFirst("/+$", "") + "/v1/embeddings");
+        this.transport = transport;
+        this.scheduler = scheduler;
+        this.allowPrivateNetworks = allowPrivateNetworks;
         this.objectMapper = objectMapper;
         this.model = model;
         this.dimensions = dimensions;
         this.maxRetries = maxRetries;
-        this.spaceRevision = spaceRevision == null || spaceRevision.isBlank() ? model : spaceRevision.strip();
+        this.timeoutNanos = TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        this.spaceRevision = spaceRevision;
     }
 
     @Override
@@ -106,22 +80,37 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
 
     @Override
     public float[] encode(String text) {
-        List<float[]> results = encodeBatch(List.of(text));
-        if (results.isEmpty() || results.getFirst() == null) {
-            throw new EmbeddingException("Encoding returned no result");
+        return encode(text, System.nanoTime() + timeoutNanos, ignored -> {});
+    }
+
+    @Override
+    public float[] encode(String text, long deadlineNanos, Consumer<Runnable> onCancel) {
+        long now = System.nanoTime();
+        long deadline = now + Math.min(deadlineNanos - now, timeoutNanos);
+        float[] result = encodeBatch(List.of(text), deadline, onCancel).getFirst();
+        if (result == null) {
+            throw new EmbeddingException("Encoding returned no valid vector");
         }
-        return results.getFirst();
+        return result;
     }
 
     @Override
     public List<float[]> encodeBatch(List<String> texts) {
+        return encodeBatch(texts, System.nanoTime() + timeoutNanos, ignored -> {});
+    }
+
+    private List<float[]> encodeBatch(List<String> texts, long deadline, Consumer<Runnable> onCancel) {
         if (texts.isEmpty()) {
             return List.of();
         }
-
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        onCancel.accept(() -> cancelled.set(true));
+        requireActive(deadline, cancelled);
         String requestBody = buildRequestBody(texts);
-        String responseBody = callWithRetry(requestBody);
-        return parseResponse(responseBody, texts.size());
+        String responseBody = callWithRetry(requestBody, deadline, onCancel, cancelled);
+        var vectors = parseResponse(responseBody, texts.size());
+        requireActive(deadline, cancelled);
+        return vectors;
     }
 
     @Override
@@ -154,40 +143,58 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         return objectMapper.writeValueAsString(root);
     }
 
-    private String callWithRetry(String requestBody) {
+    private String callWithRetry(String requestBody, long deadline, Consumer<Runnable> onCancel,
+                                 java.util.concurrent.atomic.AtomicBoolean cancelled) {
         Exception lastException = null;
-
         for (int attempt = 0; attempt <= maxRetries; attempt++) {
+            long remaining = requireActive(deadline, cancelled);
+            var request = HttpRequest.newBuilder(endpoint).timeout(Duration.ofNanos(remaining))
+                    .header("Content-Type", "application/json").header("Accept", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(requestBody)).build();
             try {
-                String response;
-                try (InputStream is = restClient.post()
-                        .uri("/v1/embeddings")
-                        .body(requestBody)
-                        .retrieve()
-                        .body(InputStream.class)) {
-                    response = is == null ? null
-                            : new String(BoundedBodyHandler.bounded(is, 2_097_152)
-                                    .readAllBytes(), StandardCharsets.UTF_8);
+                var response = transport.sendBoundedUntil(request, deadline, 2_097_152,
+                        allowPrivateNetworks, scheduler, onCancel);
+                requireActive(deadline, cancelled);
+                int status = response.statusCode();
+                if (status >= 200 && status < 300 && !response.body().isBlank()) {
+                    return response.body();
                 }
-
-                if (response == null || response.isBlank()) {
-                    throw new EmbeddingException("Empty response from embedding service");
+                if (status >= 400 && status < 500 && status != 429) {
+                    throw new EmbeddingException("Embedding endpoint rejected the request");
                 }
-                return response;
-            } catch (Exception e) {
+                lastException = new java.io.IOException("Unexpected embedding HTTP response: " + status);
+            } catch (java.io.IOException e) {
                 lastException = e;
-                if (attempt < maxRetries) {
-                    long delay = calculateRetryDelay(attempt);
-                    log.warn("Embedding call failed (attempt {}/{}), retrying in {}ms: {}",
-                            attempt + 1, maxRetries + 1, delay, e.getMessage());
-                    sleepQuietly(delay);
+                for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+                    if (cause instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                }
+            }
+            remaining = requireActive(deadline, cancelled);
+            if (attempt < maxRetries) {
+                long delay = TimeUnit.MILLISECONDS.toNanos(calculateRetryDelay(attempt));
+                if (delay >= remaining) {
+                    break;
+                }
+                try {
+                    Thread.sleep(Duration.ofNanos(delay));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new EmbeddingException("Embedding interrupted during retry", e);
                 }
             }
         }
+        throw new EmbeddingException("Embedding call failed", lastException);
+    }
 
-        throw new EmbeddingException(
-                "Embedding call failed after " + (maxRetries + 1) + " attempts",
-                lastException);
+    private static long requireActive(long deadline, java.util.concurrent.atomic.AtomicBoolean cancelled) {
+        long remaining = deadline - System.nanoTime();
+        if (cancelled.get() || Thread.currentThread().isInterrupted() || remaining <= 0) {
+            throw new EmbeddingException("Embedding cancelled or expired");
+        }
+        return remaining;
     }
 
     private List<float[]> parseResponse(String responseBody, int expectedCount) {
@@ -211,7 +218,9 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
                 Collections.nCopies(expectedCount, null));
 
         for (JsonNode item : dataArray) {
-            int index = item.has("index") ? item.get("index").intValue() : -1;
+            JsonNode indexNode = item.get("index");
+            int index = indexNode != null && indexNode.isIntegralNumber() && indexNode.canConvertToInt()
+                    ? indexNode.intValue() : -1;
             JsonNode embeddingNode = item.get("embedding");
 
             if (index < 0 || index >= expectedCount || embeddingNode == null
@@ -219,18 +228,17 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
                 continue;
             }
 
-            float[] vector = new float[embeddingNode.size()];
-            for (int i = 0; i < embeddingNode.size(); i++) {
-                vector[i] = embeddingNode.get(i).floatValue();
-            }
-
-            if (vector.length != dimensions) {
-                log.warn("Embedding dimension mismatch: expected={}, actual={}, index={}",
-                        dimensions, vector.length, index);
+            if (embeddingNode.size() != dimensions) {
                 continue;
             }
-
-            results.set(index, vector);
+            float[] vector = new float[dimensions];
+            for (int i = 0; i < dimensions; i++) {
+                JsonNode value = embeddingNode.get(i);
+                vector[i] = value.isNumber() ? value.numberValue().floatValue() : Float.NaN;
+            }
+            if (VectorSerializer.isValid(vector, dimensions)) {
+                results.set(index, vector);
+            }
         }
 
         return results;
@@ -246,11 +254,4 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         return Math.min((long) (base * factor), MAX_RETRY_DELAY_MS);
     }
 
-    private static void sleepQuietly(long millis) {
-        try {
-            Thread.sleep(Duration.ofMillis(millis));
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-    }
 }

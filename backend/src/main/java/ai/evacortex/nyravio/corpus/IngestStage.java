@@ -168,10 +168,10 @@ class IngestStage {
 
         EmbeddingAdapter adapter = resolveEmbeddingAdapter(job.getTenantId());
         String spaceKey = adapter == null ? null : adapter.compatibilityKey();
-        List<float[]> embeddings = adapter == null ? null : encodeChunks(chunks, adapter);
-        int totalChunks = chunks.size();
-        boolean embeddingAdapterConfigured = adapter != null;
         int expectedDimensions = embeddingProperties.dimensions();
+        List<float[]> embeddings = spaceKey != null && adapter.dimensions() == expectedDimensions
+                ? encodeChunks(chunks, adapter) : List.of();
+        int totalChunks = chunks.size();
 
         int gen = job.getGeneration();
         int[] embeddedCount = {0};
@@ -205,17 +205,10 @@ class IngestStage {
                         job.getId(), chunk.index(), chunk.content(),
                         chunk.charOffset(), chunk.charLength());
 
-                if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
-                    float[] vec = embeddings.get(i);
-                    if (vec.length != expectedDimensions) {
-                        log.warn("Embedding dimension mismatch: expected={}, actual={}, "
-                                + "chunkIndex={}. Skipping embedding for this chunk.",
-                                expectedDimensions, vec.length, i);
-                    } else {
-                        entity.setEmbedding(VectorSerializer.serialize(vec));
-                        entity.setEmbeddingSpaceKey(spaceKey);
-                        embeddedCount[0]++;
-                    }
+                if (i < embeddings.size() && VectorSerializer.isValid(embeddings.get(i), expectedDimensions)) {
+                    entity.setEmbedding(VectorSerializer.serialize(embeddings.get(i)));
+                    entity.setEmbeddingSpaceKey(spaceKey);
+                    embeddedCount[0]++;
                 }
                 entities.add(entity);
             }
@@ -227,8 +220,7 @@ class IngestStage {
             ingestJobRepository.updateCheckpoint(
                     job.getId(), gen, cursor, entities.size());
 
-            boolean allEmbedded = embeddingAdapterConfigured
-                    && embeddedCount[0] == totalChunks;
+            boolean allEmbedded = embeddedCount[0] == totalChunks;
             FileIngestionStatus targetStatus = allEmbedded
                     ? FileIngestionStatus.INDEXED
                     : FileIngestionStatus.PARTIALLY_INDEXED;
@@ -241,8 +233,7 @@ class IngestStage {
         if (!published[0]) {
             return false;
         }
-        boolean allEmbedded = embeddingAdapterConfigured
-                && embeddedCount[0] == totalChunks;
+        boolean allEmbedded = embeddedCount[0] == totalChunks;
         log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}, status={}",
                 job.getFileId(), job.getCorpusId(), chunkConfig.strategy(),
                 totalChunks, embeddedCount[0], allEmbedded ? "INDEXED" : "PARTIALLY_INDEXED");
@@ -268,36 +259,20 @@ class IngestStage {
         List<String> texts = chunks.stream().map(TextChunk::content).toList();
         int batchSize = embeddingProperties.batchSize();
 
-        if (texts.size() <= batchSize) {
-            return encodeSingleBatch(adapter, texts);
-        }
-
-        // Split into batches and merge results
         List<float[]> allEmbeddings = new ArrayList<>(texts.size());
-        for (int start = 0; start < texts.size(); start += batchSize) {
-            int end = Math.min(start + batchSize, texts.size());
-            List<String> batch = texts.subList(start, end);
-            List<float[]> batchResult = encodeSingleBatch(adapter, batch);
-            if (batchResult != null) {
-                allEmbeddings.addAll(batchResult);
-            } else {
-                // Fill with nulls for this failed batch (partial indexing)
-                for (int i = 0; i < batch.size(); i++) {
-                    allEmbeddings.add(null);
-                }
+        for (int start = 0; start < texts.size() && !Thread.currentThread().isInterrupted(); start += batchSize) {
+            int end = Math.min(texts.size(), start + batchSize);
+            List<float[]> result = null;
+            try {
+                result = adapter.encodeBatch(texts.subList(start, end));
+            } catch (RuntimeException e) {
+                log.debug("Batch embedding failed; publishing text for {} chunks", end - start, e);
+            }
+            for (int offset = 0; offset < end - start; offset++) {
+                allEmbeddings.add(result != null && offset < result.size() ? result.get(offset) : null);
             }
         }
         return allEmbeddings;
-    }
-
-    private List<float[]> encodeSingleBatch(EmbeddingAdapter adapter, List<String> texts) {
-        try {
-            return adapter.encodeBatch(texts);
-        } catch (Exception e) {
-            log.warn("Batch embedding failed for {} chunks, storing without vectors: {}",
-                    texts.size(), e.getMessage());
-            return null;
-        }
     }
 
     private void handleJobError(IngestJob job, Exception e) {

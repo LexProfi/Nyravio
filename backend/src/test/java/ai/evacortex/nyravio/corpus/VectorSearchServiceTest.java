@@ -69,6 +69,8 @@ class VectorSearchServiceTest {
                 .thenAnswer(invocation -> new SimpleTransactionStatus());
         KnowledgeRetrievalProperties retrievalProps = new KnowledgeRetrievalProperties(
                 null, 0, -1.0, 0, 0, null, 0);
+        org.mockito.Mockito.lenient().when(embeddingAdapter.encode(any(), org.mockito.ArgumentMatchers.anyLong(), any()))
+                .thenAnswer(invocation -> embeddingAdapter.encode(invocation.<String>getArgument(0)));
         org.mockito.Mockito.lenient().when(embeddingAdapter.compatibilityKey()).thenReturn(SPACE);
         org.mockito.Mockito.lenient().when(documentChunkRepository.findCompatibleChunk(any(), anyList(), eq(SPACE), any()))
                 .thenReturn(List.of("compatible"));
@@ -601,11 +603,86 @@ class VectorSearchServiceTest {
     @Test
     void toolPolicyIsRequiredBeforeLoadingScope() {
         var denied = service.searchForTool(TENANT_ID, USER_ID, null, "term", null, 5,
-                () -> KnowledgeRetrievalMode.AUTOMATIC);
-        var unavailable = service.searchForTool(TENANT_ID, USER_ID, null, "term", null, 5, () -> null);
+                () -> KnowledgeRetrievalMode.AUTOMATIC, null);
+        var unavailable = service.searchForTool(TENANT_ID, USER_ID, null, "term", null, 5, () -> null, null);
         assertThat(denied.status()).isEqualTo(VectorSearchResponse.SearchStatus.DISABLED);
         assertThat(unavailable.status()).isEqualTo(VectorSearchResponse.SearchStatus.UNAVAILABLE);
         verifyNoInteractions(corpusRepository, embeddingAdapterResolver, lexicalSearch, vectorIndex);
+    }
+
+    @Test
+    void lexicalOnlyKeepsNativeOrderAndDeduplicatesWithoutFusionScores() {
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
+                .thenReturn(List.of(corpus));
+        var first = new VectorSearchResult("c2", "z-file", corpus.getId(), 0, null, null);
+        var second = new VectorSearchResult("c1", "a-file", corpus.getId(), 0, null, null);
+        when(lexicalSearch.search(any(), anyList(), any(), anyInt(), anyInt()))
+                .thenReturn(new LexicalDocumentSearch.Candidates(List.of(first, first, second), false));
+        when(documentChunkRepository.findLiveChunks(eq(TENANT_ID), any())).thenReturn(List.of(
+                liveChunk("c1", "a-file", corpus.getId(), "a"),
+                liveChunk("c2", "z-file", corpus.getId(), "z")));
+
+        var results = service.search(TENANT_ID, USER_ID, "term", corpus.getId(), 10);
+        assertThat(results).extracting(VectorSearchResult::chunkId).containsExactly("c2", "c1");
+        assertThat(results).extracting(VectorSearchResult::lexicalRank).containsExactly(1, 2);
+        assertThat(results).allMatch(hit -> hit.similarity() == null && hit.fusionScore() == null);
+    }
+
+    @Test
+    void toolAndAutomaticResultsAreDiscardedIfPolicyChangesDuringRetrieval() {
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
+                .thenReturn(List.of(corpus));
+        when(corpusRepository.findAllByTenantIdAndOwnerIdAndScopeAndEnabledTrue(
+                TENANT_ID, USER_ID, CorpusScope.USER_PRIVATE)).thenReturn(List.of(corpus));
+        var mode = new java.util.concurrent.atomic.AtomicReference<>(KnowledgeRetrievalMode.BOTH);
+        when(lexicalSearch.search(any(), anyList(), any(), anyInt(), anyInt())).thenAnswer(invocation -> {
+            mode.set(KnowledgeRetrievalMode.OFF);
+            return new LexicalDocumentSearch.Candidates(List.of(new VectorSearchResult(
+                    "chunk", "file", corpus.getId(), 0, null, null)), false);
+        });
+        stubLiveChunk("chunk", "file", corpus.getId(), "text");
+        var tool = service.searchForTool(TENANT_ID, USER_ID, null, "term", corpus.getId(), 10, mode::get, null);
+        mode.set(KnowledgeRetrievalMode.BOTH);
+        var automatic = service.searchAutomatically(TENANT_ID, USER_ID, null, "term", 10, true, mode::get);
+        assertThat(List.of(tool, automatic)).allSatisfy(response -> {
+            assertThat(response.status()).isEqualTo(VectorSearchResponse.SearchStatus.DISABLED);
+            assertThat(response.diagnostic()).isEqualTo("policy_disabled");
+            assertThat(response.results()).isEmpty();
+            assertThat(response.sourceNames()).isEmpty();
+        });
+    }
+
+    @Test
+    void cancellingToolRequestInterruptsTheRetrievalBranch() throws Exception {
+        Corpus corpus = createCorpus();
+        when(corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(TENANT_ID, Set.of(corpus.getId())))
+                .thenReturn(List.of(corpus));
+        var started = new java.util.concurrent.CountDownLatch(1);
+        var interrupted = new java.util.concurrent.CountDownLatch(1);
+        when(lexicalSearch.search(any(), anyList(), any(), anyInt(), anyInt())).thenAnswer(invocation -> {
+            started.countDown();
+            try {
+                Thread.sleep(15_000);
+            } catch (InterruptedException e) {
+                interrupted.countDown();
+                Thread.currentThread().interrupt();
+            }
+            return new LexicalDocumentSearch.Candidates(List.of(), false);
+        });
+        var parent = new ai.evacortex.nyravio.llm.ExecutionControl(java.time.Instant.now().plusSeconds(10));
+        try (var workers = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var response = workers.submit(() -> service.searchForTool(TENANT_ID, USER_ID, null,
+                    "term", corpus.getId(), 10, () -> KnowledgeRetrievalMode.TOOL, parent));
+            try {
+                assertThat(started.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            } finally {
+                parent.cancel();
+            }
+            assertThat(response.get(2, java.util.concurrent.TimeUnit.SECONDS).diagnostic()).isEqualTo("cancelled");
+            assertThat(interrupted.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        }
     }
 
     private List<String> resolveAccessibleCorpusIds(String tenantId, String userId, String projectId) {
@@ -614,7 +691,13 @@ class VectorSearchServiceTest {
     }
 
     private void stubLiveChunk(String chunkId, String fileId, String corpusId, String text) {
-        var live = new DocumentChunkRepository.LiveChunk() {
+        when(documentChunkRepository.findLiveChunks(eq(TENANT_ID), any()))
+                .thenReturn(List.of(liveChunk(chunkId, fileId, corpusId, text)));
+    }
+
+    private static DocumentChunkRepository.LiveChunk liveChunk(
+            String chunkId, String fileId, String corpusId, String text) {
+        return new DocumentChunkRepository.LiveChunk() {
             public String getChunkId() { return chunkId; }
             public String getCorpusId() { return corpusId; }
             public String getFileId() { return fileId; }
@@ -623,7 +706,6 @@ class VectorSearchServiceTest {
             public String getFileName() { return "report.pdf"; }
             public String getEmbeddingSpaceKey() { return SPACE; }
         };
-        when(documentChunkRepository.findLiveChunks(eq(TENANT_ID), any())).thenReturn(List.of(live));
     }
 
     private Corpus createCorpus() {

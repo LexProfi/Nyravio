@@ -61,6 +61,7 @@ public record EmbeddingProperties(
         if (maxRetries < 0) {
             maxRetries = DEFAULT_MAX_RETRIES;
         }
+        maxRetries = Math.min(maxRetries, 8);
         if (batchSize <= 0) {
             batchSize = DEFAULT_BATCH_SIZE;
         }

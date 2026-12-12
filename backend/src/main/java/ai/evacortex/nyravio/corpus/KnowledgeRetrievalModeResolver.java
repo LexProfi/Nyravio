@@ -68,6 +68,8 @@ public class KnowledgeRetrievalModeResolver {
                 if (modelMode != null) {
                     return modelMode;
                 }
+            } else if (modelRepository.existsByTenantIdAndDeletedFalse(tenantId)) {
+                return null;
             }
             var configured = adminConfigRepository.findByTenantIdAndConfigKey(tenantId, ADMIN_CONFIG_KEY);
             return configured.isEmpty() ? properties.mode() : tenantMode(configured.get().getConfigValue());

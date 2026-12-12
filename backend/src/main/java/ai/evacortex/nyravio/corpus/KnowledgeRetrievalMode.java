@@ -30,6 +30,10 @@ public enum KnowledgeRetrievalMode {
     BOTH,
     OFF;
 
+    public boolean includesAutomaticMode() {
+        return this == AUTOMATIC || this == BOTH;
+    }
+
     public boolean includesToolMode() {
         return this == TOOL || this == BOTH;
     }

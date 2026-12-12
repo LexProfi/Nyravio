@@ -62,14 +62,18 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     private final KnowledgeRetrievalProperties retrievalProperties;
     private final ObjectMapper objectMapper;
     private final KnowledgeRetrievalModeResolver modeResolver;
+    private final java.util.concurrent.Executor taskExecutor;
 
     public SearchKnowledgeToolHandler(VectorSearchService vectorSearchService,
                                       KnowledgeRetrievalProperties retrievalProperties,
-                                      ObjectMapper objectMapper, KnowledgeRetrievalModeResolver modeResolver) {
+                                      ObjectMapper objectMapper, KnowledgeRetrievalModeResolver modeResolver,
+                                      @org.springframework.beans.factory.annotation.Qualifier("tenantTaskExecutor")
+                                      java.util.concurrent.Executor taskExecutor) {
         this.vectorSearchService = vectorSearchService;
         this.retrievalProperties = retrievalProperties;
         this.objectMapper = objectMapper;
         this.modeResolver = modeResolver;
+        this.taskExecutor = taskExecutor;
     }
 
     @Override
@@ -92,18 +96,26 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
         try {
+            // Return promptly so the dispatcher's start guard does not hold the cancellation lock.
+            return CompletableFuture.supplyAsync(() -> executeSearch(call, context), taskExecutor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Knowledge search capacity exhausted"));
+        }
+    }
+
+    private ToolCallResult executeSearch(AccumulatedToolCall call, ToolDispatchContext context) {
+        try {
             Map<String, AtomicInteger> counters = context.toolInvocationCounters();
             if (counters != null) {
                 int count = counters
                         .computeIfAbsent(TOOL_NAME, k -> new AtomicInteger(0))
                         .incrementAndGet();
                 if (count > retrievalProperties.invocationCap()) {
-                    return CompletableFuture.completedFuture(
-                            new ToolCallResult.Failure(
-                                    call.toolCallId(), call.name(),
-                                    "Knowledge search invocation limit reached ("
-                                            + retrievalProperties.invocationCap()
-                                            + " per turn)"));
+                    return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                            "Knowledge search invocation limit reached ("
+                                    + retrievalProperties.invocationCap() + " per turn)");
                 }
             }
 
@@ -111,10 +123,9 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
 
             JsonNode queryNode = args.get("query");
             if (queryNode == null || queryNode.isNull() || queryNode.asString().isBlank()) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Failure(
-                                call.toolCallId(), call.name(),
-                                "Missing required parameter: query"));
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Missing required parameter: query");
             }
 
             String query = queryNode.asString();
@@ -126,26 +137,25 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
                     context.tenantId(), context.userId(),
                     context.projectId(),
                     query, collectionId, retrievalProperties.topCount(),
-                    () -> modeResolver.resolve(context.tenantId(), null, context.resolvedModelId()));
+                    () -> modeResolver.resolve(context.tenantId(), null, context.resolvedModelId()), context.executionControl());
 
             List<VectorSearchResult> results = searchResponse.results();
             if (searchResponse.status() == VectorSearchResponse.SearchStatus.UNAVAILABLE
                     || (searchResponse.status() == VectorSearchResponse.SearchStatus.PARTIAL && results.isEmpty())) {
-                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
-                        call.toolCallId(), call.name(), "Knowledge search unavailable: " + searchResponse.diagnostic()));
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Knowledge search unavailable: " + searchResponse.diagnostic());
             }
 
             if ("policy_disabled".equals(searchResponse.diagnostic())) {
-                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
-                        call.toolCallId(), call.name(), "Knowledge retrieval is disabled for this model"));
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Knowledge retrieval is disabled for this model");
             }
             if (results.isEmpty()) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Success(
-                                call.toolCallId(), call.name(),
-                                searchResponse.status() == VectorSearchResponse.SearchStatus.DISABLED
-                                    ? "Knowledge retrieval disabled for this request."
-                                    : "No relevant knowledge found for the query."));
+                return new ToolCallResult.Success(
+                        call.toolCallId(), call.name(),
+                        searchResponse.status() == VectorSearchResponse.SearchStatus.DISABLED
+                                ? "Knowledge retrieval disabled for this request."
+                                : "No relevant knowledge found for the query.");
             }
 
             String formatted = formatResults(results,
@@ -154,15 +164,12 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
                 formatted = objectMapper.writeValueAsString(Map.of("status", "partial",
                         "reason", searchResponse.diagnostic(), "content", formatted));
             }
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Success(call.toolCallId(), call.name(), formatted));
+            return new ToolCallResult.Success(call.toolCallId(), call.name(), formatted);
 
         } catch (Exception ex) {
             log.error("Failed to execute search_knowledge tool", ex);
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Internal error processing knowledge search"));
+            return new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Internal error processing knowledge search");
         }
     }
 

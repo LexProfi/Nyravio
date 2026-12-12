@@ -432,15 +432,19 @@ public class CompletionService {
 
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
-        if (request.routingHints() == null) {
+        var aux = request.auxiliaryFields();
+        if (aux != null && aux.containsKey("nyravio.resolved_model_id")) {
+            aux = new java.util.HashMap<>(aux);
+            aux.remove("nyravio.resolved_model_id");
+        }
+        if (request.routingHints() == null && aux == request.auxiliaryFields()) {
             return request;
         }
         return new ChatCompletionRequest(
                 request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(),
-                request.thinkingBudget(), null, request.metadata(),
-                request.auxiliaryFields());
+                request.thinkingBudget(), null, request.metadata(), aux);
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {

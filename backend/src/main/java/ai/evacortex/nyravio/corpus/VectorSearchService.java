@@ -14,7 +14,13 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.embedding.VectorSerializer;
+import ai.evacortex.nyravio.llm.ExecutionControl;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.concurrent.CancellationException;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.util.ArrayList;
@@ -23,6 +29,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.RejectedExecutionException;
@@ -112,10 +119,15 @@ public class VectorSearchService {
     }
 
     VectorSearchResponse searchAutomatically(String tenantId, String userId, String projectId,
-                                             String query, int maxResults) {
-        return search(tenantId, query, maxResults, true,
-                () -> resolveAccessibleCorpora(tenantId, userId, projectId, null),
-                ids -> resolveAccessibleCorpora(tenantId, userId, projectId, ids));
+                                             String query, int maxResults, boolean alreadyAuthorized,
+                                             Supplier<KnowledgeRetrievalMode> currentMode) {
+        Runnable checkPolicy = () -> requireMode(currentMode.get(), false);
+        return search(tenantId, query, maxResults, true, () -> {
+            if (!alreadyAuthorized) {
+                checkPolicy.run();
+            }
+            return resolveAccessibleCorpora(tenantId, userId, projectId, null);
+        }, ids -> resolveAccessibleCorpora(tenantId, userId, projectId, ids), checkPolicy, null);
     }
 
     public List<VectorSearchResult> search(String tenantId, String userId, String query,
@@ -130,28 +142,32 @@ public class VectorSearchService {
 
     public VectorSearchResponse searchWithMeta(String tenantId, String userId, String projectId,
                                                String query, String corpusId, int maxResults) {
-        return searchChatScope(tenantId, userId, projectId, query, corpusId, maxResults, null);
+        return searchChatScope(tenantId, userId, projectId, query, corpusId, maxResults, null, null);
     }
 
     public VectorSearchResponse searchForTool(String tenantId, String userId, String projectId,
                                               String query, String corpusId, int maxResults,
-                                              Supplier<KnowledgeRetrievalMode> currentMode) {
-        return searchChatScope(tenantId, userId, projectId, query, corpusId, maxResults, currentMode);
+                                              Supplier<KnowledgeRetrievalMode> currentMode, ExecutionControl parent) {
+        return searchChatScope(tenantId, userId, projectId, query, corpusId, maxResults, currentMode, parent);
     }
 
     private VectorSearchResponse searchChatScope(String tenantId, String userId, String projectId,
                                                  String query, String corpusId, int maxResults,
-                                                 Supplier<KnowledgeRetrievalMode> currentMode) {
+                                                 Supplier<KnowledgeRetrievalMode> currentMode, ExecutionControl parent) {
         Set<String> filter = corpusId == null || corpusId.isBlank() ? null : Set.of(corpusId);
+        Runnable checkPolicy = currentMode == null ? null : () -> requireMode(currentMode.get(), true);
         return search(tenantId, query, maxResults, false, () -> {
-            if (currentMode != null) {
-                var mode = currentMode.get();
-                if (mode == null || !mode.includesToolMode()) {
-                    throw new RetrievalPolicyException(mode != null);
-                }
+            if (checkPolicy != null) {
+                checkPolicy.run();
             }
             return resolveAccessibleCorpora(tenantId, userId, projectId, filter);
-        }, ids -> resolveAccessibleCorpora(tenantId, userId, projectId, ids));
+        }, ids -> resolveAccessibleCorpora(tenantId, userId, projectId, ids), checkPolicy, parent);
+    }
+
+    private static void requireMode(KnowledgeRetrievalMode mode, boolean tool) {
+        if (mode == null || !(tool ? mode.includesToolMode() : mode.includesAutomaticMode())) {
+            throw new RetrievalPolicyException(mode != null);
+        }
     }
 
     private static class RetrievalPolicyException extends RuntimeException {
@@ -170,7 +186,7 @@ public class VectorSearchService {
                     .orElseThrow(() -> new EntityNotFoundException("Collection", corpusId));
             return corpus.isEnabled() ? List.of(corpus) : List.of();
         }, ids -> corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(tenantId, ids)
-                .stream().filter(c -> corpusAccessPolicy.canRead(c, userId, role)).toList());
+                .stream().filter(c -> corpusAccessPolicy.canRead(c, userId, role)).toList(), null, null);
     }
 
     private record Branch(List<VectorSearchResult> hits, boolean capped, String spaceKey,
@@ -184,8 +200,17 @@ public class VectorSearchService {
 
     private VectorSearchResponse search(String tenantId, String query, int maxResults, boolean includeScope,
                                         Supplier<List<Corpus>> scope,
-                                        Function<Set<String>, List<Corpus>> authorize) {
-        long budget = TimeUnit.SECONDS.toNanos(retrievalProperties.timeoutSeconds());
+                                        Function<Set<String>, List<Corpus>> authorize, Runnable checkPolicy,
+                                        ExecutionControl parent) {
+        Instant started = Instant.now();
+        Instant expires = started.plusSeconds(retrievalProperties.timeoutSeconds());
+        if (parent != null && parent.deadline().isBefore(expires)) {
+            expires = parent.deadline();
+        }
+        if (!expires.isAfter(started) || (parent != null && !parent.isActive())) {
+            return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "cancelled");
+        }
+        long budget = Duration.between(started, expires).toNanos();
         long deadline = System.nanoTime() + budget;
         long branchDeadline = deadline - Math.min(TimeUnit.MILLISECONDS.toNanos(500), budget / 5);
         int limit = Math.min(Math.max(1, maxResults), MAX_RESULTS_CAP);
@@ -193,10 +218,14 @@ public class VectorSearchService {
             return empty(VectorSearchResponse.SearchStatus.DISABLED, null);
         }
         String boundedQuery = query.length() > MAX_QUERY_CHARS ? query.substring(0, MAX_QUERY_CHARS) : query;
+        var cancellation = new ExecutionControl(expires);
+        if (parent != null) {
+            parent.onCancel(cancellation::cancel);
+        }
         try {
             List<String> ids = await(submit(() -> readWithin(branchDeadline, false,
                     () -> scope.get().stream().map(Corpus::getId).toList()),
-                    SEARCH_PERMITS), branchDeadline);
+                    SEARCH_PERMITS, cancellation), branchDeadline);
             if (ids.isEmpty()) {
                 return empty(VectorSearchResponse.SearchStatus.DISABLED, null);
             }
@@ -206,8 +235,9 @@ public class VectorSearchService {
                         boundedQuery, retrievalProperties.lexicalDepth(), retrievalProperties.embeddedScanLimit()));
                 return new Branch(candidates.results(), candidates.capped(), null,
                         candidates.scanLimited() ? "lexical_scan_limit" : null, true);
-            }, SEARCH_PERMITS);
-            FutureTask<Branch> dense = startBranch(() -> denseSearch(tenantId, ids, boundedQuery, branchDeadline), DENSE_PERMITS);
+            }, SEARCH_PERMITS, cancellation);
+            FutureTask<Branch> dense = startBranch(() -> denseSearch(
+                    tenantId, ids, boundedQuery, branchDeadline, cancellation), DENSE_PERMITS, cancellation);
             try {
                 Branch lexicalResult = readBranch(lexical, branchDeadline, "lexical");
                 Branch denseResult = readBranch(dense, branchDeadline, "dense");
@@ -215,10 +245,26 @@ public class VectorSearchService {
                 if (!lexicalResult.operational() && !denseResult.operational()) {
                     return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, diagnostic);
                 }
-                RankedResults result = !includeScope && lexicalResult.hits().isEmpty() && denseResult.hits().isEmpty()
-                        ? new RankedResults(List.of(), Map.of()) : await(submit(() -> readWithin(deadline, true, () ->
-                                validateAndRank(tenantId, ids, lexicalResult, denseResult, includeScope, authorize)),
-                                SEARCH_PERMITS), deadline);
+                boolean validateSources = includeScope || !lexicalResult.hits().isEmpty()
+                        || !denseResult.hits().isEmpty();
+                RankedResults result = !validateSources && checkPolicy == null
+                        ? new RankedResults(List.of(), Map.of()) : await(submit(() -> {
+                            RankedResults validated = validateSources
+                                    ? readWithin(deadline, true, () -> validateAndRank(
+                                            tenantId, ids, lexicalResult, denseResult, includeScope, authorize))
+                                    : new RankedResults(List.of(), Map.of());
+                            if (checkPolicy != null) {
+                                // A fresh transaction sees changes committed during source validation.
+                                readWithin(deadline, false, () -> {
+                                    checkPolicy.run();
+                                    return null;
+                                });
+                            }
+                            return validated;
+                        }, SEARCH_PERMITS, cancellation), deadline);
+                if (!cancellation.isActive()) {
+                    return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "cancelled");
+                }
                 List<VectorSearchResult> ranked = result.hits();
                 boolean truncated = ranked.size() > limit || denseResult.capped() || lexicalResult.capped();
                 int cap = Math.min(limit, retrievalProperties.fusedDepth());
@@ -232,6 +278,8 @@ public class VectorSearchService {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "cancelled");
+        } catch (CancellationException e) {
             return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "cancelled");
         } catch (TimeoutException e) {
             return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "deadline_exceeded");
@@ -247,12 +295,15 @@ public class VectorSearchService {
             return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "retrieval_failed");
         } catch (RejectedExecutionException e) {
             return empty(VectorSearchResponse.SearchStatus.UNAVAILABLE, "capacity_exhausted");
+        } finally {
+            cancellation.cancel();
         }
     }
 
-    private record Encoder(ai.evacortex.nyravio.embedding.EmbeddingAdapter adapter, String key, boolean compatible) {}
+    private record Encoder(EmbeddingAdapter adapter, String key, boolean compatible) {}
 
-    private Branch denseSearch(String tenantId, List<String> ids, String query, long deadline) {
+    private Branch denseSearch(String tenantId, List<String> ids, String query, long deadline,
+                               ExecutionControl cancellation) {
         Encoder encoder = readWithin(deadline, false, () -> {
             var adapter = embeddingAdapterResolver.resolve(tenantId).orElse(null);
             if (adapter == null) {
@@ -271,15 +322,8 @@ public class VectorSearchService {
             return Branch.failed("dense_incompatible");
         }
         String key = encoder.key();
-        float[] queryVector = adapter.encode(query);
-        double norm = 0;
-        if (queryVector == null || queryVector.length != adapter.dimensions()) {
-            return Branch.failed("dense_invalid_vector");
-        }
-        for (float value : queryVector) {
-            norm += (double) value * value;
-        }
-        if (norm == 0 || !Double.isFinite(norm)) {
+        float[] queryVector = adapter.encode(query, deadline, cancellation::onCancel);
+        if (!VectorSerializer.isValid(queryVector, adapter.dimensions())) {
             return Branch.failed("dense_invalid_vector");
         }
         int depth = retrievalProperties.denseDepth();
@@ -311,9 +355,9 @@ public class VectorSearchService {
         return new VectorSearchResponse(List.of(), false, true, 0, status, diagnostic);
     }
 
-    private FutureTask<Branch> startBranch(Callable<Branch> action, Semaphore permits) {
+    private FutureTask<Branch> startBranch(Callable<Branch> action, Semaphore permits, ExecutionControl cancellation) {
         try {
-            return submit(action, permits);
+            return submit(action, permits, cancellation);
         } catch (RejectedExecutionException e) {
             return null;
         }
@@ -329,7 +373,8 @@ public class VectorSearchService {
         } catch (TimeoutException e) {
             return Branch.failed(name + "_timeout");
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof org.springframework.transaction.TransactionTimedOutException) {
+            if (deadline - System.nanoTime() <= 0
+                    || e.getCause() instanceof org.springframework.transaction.TransactionTimedOutException) {
                 return Branch.failed(name + "_timeout");
             }
             log.debug("{} retrieval branch failed", name, e);
@@ -337,11 +382,12 @@ public class VectorSearchService {
         }
     }
 
-    private <T> FutureTask<T> submit(Callable<T> action, Semaphore permits) {
+    private <T> FutureTask<T> submit(Callable<T> action, Semaphore permits, ExecutionControl cancellation) {
         if (!permits.tryAcquire()) {
             throw new RejectedExecutionException("Document retrieval capacity exhausted");
         }
         var task = new FutureTask<>(action);
+        cancellation.onCancel(() -> task.cancel(true));
         try {
             taskExecutor.execute(() -> {
                 try {
@@ -394,25 +440,28 @@ public class VectorSearchService {
 
         var denseRanks = rankBranch(dense, live, allowed, true);
         var lexicalRanks = rankBranch(lexical, live, allowed, false);
-        Set<String> validated = new java.util.HashSet<>(denseRanks.keySet());
+        boolean fused = !denseRanks.isEmpty() && !lexicalRanks.isEmpty();
+        Set<String> validated = new LinkedHashSet<>(denseRanks.keySet());
         validated.addAll(lexicalRanks.keySet());
         List<VectorSearchResult> ranked = new ArrayList<>();
-        int smoothing = retrievalProperties.rrfConstant();
+        double smoothing = retrievalProperties.rrfConstant();
         for (String id : validated) {
             var chunk = live.get(id);
             RankedCandidate denseHit = denseRanks.get(id);
             RankedCandidate lexicalHit = lexicalRanks.get(id);
-            double fusion = (denseHit == null ? 0 : 1.0 / (smoothing + (double) denseHit.rank()))
-                    + (lexicalHit == null ? 0 : 1.0 / (smoothing + (double) lexicalHit.rank()));
+            Double fusion = fused ? (denseHit == null ? 0 : 1 / (smoothing + denseHit.rank()))
+                    + (lexicalHit == null ? 0 : 1 / (smoothing + lexicalHit.rank())) : null;
             ranked.add(new VectorSearchResult(id, chunk.getFileId(), chunk.getCorpusId(),
                     chunk.getChunkIndex(), chunk.getTextContent(),
                     denseHit == null ? null : denseHit.candidate().similarity(),
                     allowed.get(chunk.getCorpusId()).getName(), chunk.getFileName(),
                     lexicalHit == null ? null : lexicalHit.rank(), fusion));
         }
-        ranked.sort(Comparator.comparingDouble((VectorSearchResult hit) -> hit.fusionScore()).reversed()
-                .thenComparing(VectorSearchResult::fileId).thenComparingInt(VectorSearchResult::chunkIndex)
-                .thenComparing(VectorSearchResult::chunkId));
+        if (fused) {
+            ranked.sort(Comparator.comparingDouble((VectorSearchResult hit) -> hit.fusionScore()).reversed()
+                    .thenComparing(VectorSearchResult::fileId).thenComparingInt(VectorSearchResult::chunkIndex)
+                    .thenComparing(VectorSearchResult::chunkId));
+        }
         return new RankedResults(ranked, names);
     }
 

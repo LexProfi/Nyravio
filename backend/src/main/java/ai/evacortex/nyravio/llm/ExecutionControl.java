@@ -94,6 +94,8 @@ public final class ExecutionControl {
         }
     }
 
+    public Instant deadline() { return deadline; }
+
     public boolean isActive() {
         return !cancelled.get() && Instant.now().isBefore(deadline);
     }

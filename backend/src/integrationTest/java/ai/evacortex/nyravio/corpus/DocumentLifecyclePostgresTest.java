@@ -100,6 +100,8 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         vector[0] = 1;
         adapter = mock(EmbeddingAdapter.class);
         when(embeddings.resolve(tenant)).thenReturn(Optional.of(adapter));
+        when(adapter.encode(org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyLong(),
+                org.mockito.ArgumentMatchers.any())).thenAnswer(invocation -> adapter.encode(invocation.<String>getArgument(0)));
         when(adapter.compatibilityKey()).thenReturn("test-embedding-v1");
         when(adapter.dimensions()).thenReturn(vector.length);
         when(adapter.encode("query")).thenReturn(vector);

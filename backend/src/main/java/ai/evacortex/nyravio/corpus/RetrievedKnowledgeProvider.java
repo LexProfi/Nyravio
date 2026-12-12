@@ -97,17 +97,16 @@ public class RetrievedKnowledgeProvider implements ContentProvider {
         if (!isApplicable(context)) {
             return emptyBlock("retrieval disabled or no query");
         }
-        if (context.retrievalMode() == null) {
-            var mode = modeResolver.resolve(context.tenantId(), context.modelIdentifier(), context.resolvedModelId());
-            if (mode == null || mode == KnowledgeRetrievalMode.OFF || mode == KnowledgeRetrievalMode.TOOL) {
-                return emptyBlock(mode == null ? "retrieval policy unavailable" : "retrieval disabled");
-            }
-        }
-
         VectorSearchResponse searchResponse = vectorSearchService.searchAutomatically(context.tenantId(),
-                context.userId(), context.projectId(), context.currentQuery(), properties.topCount());
+                context.userId(), context.projectId(), context.currentQuery(), properties.topCount(),
+                context.retrievalMode() != null,
+                () -> modeResolver.resolve(context.tenantId(), context.modelIdentifier(), context.resolvedModelId()));
         if (searchResponse.status() == VectorSearchResponse.SearchStatus.DISABLED) {
-            return emptyBlock("no collections in scope");
+            return emptyBlock("policy_disabled".equals(searchResponse.diagnostic())
+                    ? "retrieval disabled" : "no collections in scope");
+        }
+        if ("policy_unavailable".equals(searchResponse.diagnostic())) {
+            return emptyBlock("retrieval policy unavailable");
         }
         List<VectorSearchResult> results = searchResponse.results();
         Map<String, String> corpusNames = new java.util.LinkedHashMap<>(searchResponse.sourceNames());

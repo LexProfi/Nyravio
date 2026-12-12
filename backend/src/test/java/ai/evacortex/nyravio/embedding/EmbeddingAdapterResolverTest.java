@@ -29,7 +29,6 @@ import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.startup.ExternalServiceUrlProperties;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
-import org.springframework.web.client.RestClient;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -44,22 +43,15 @@ class EmbeddingAdapterResolverTest {
     @Mock private AdminConfigRepository adminConfigRepository;
     @Mock private SsrfSafeTransport transport;
 
-    private final OutboundEndpointValidator endpointValidator =
-            new OutboundEndpointValidator();
+    @Mock private OutboundEndpointValidator endpointValidator;
+    @Mock private java.util.concurrent.ScheduledExecutorService deadlineScheduler;
 
     private EmbeddingAdapterResolver resolver;
 
     @BeforeEach
     void setUp() {
-        RestClient mockRestClient = mock(RestClient.class);
-        RestClient.Builder mockBuilder = mock(RestClient.Builder.class);
-        lenient().when(mockRestClient.mutate()).thenReturn(mockBuilder);
-        lenient().when(mockBuilder.baseUrl(anyString())).thenReturn(mockBuilder);
-        lenient().when(mockBuilder.defaultHeader(anyString(), any(String[].class)))
-                .thenReturn(mockBuilder);
-        lenient().when(mockBuilder.build()).thenReturn(mock(RestClient.class));
-        lenient().when(transport.newRestClient(anyBoolean()))
-                .thenReturn(mockRestClient);
+        lenient().when(endpointValidator.validate(anyString(), anyBoolean()))
+                .thenAnswer(invocation -> java.net.URI.create(invocation.getArgument(0)));
         ExternalServiceUrlProperties serviceUrls =
                 new ExternalServiceUrlProperties(null, null, null,
                         "http://embedding:8080", null, true);
@@ -67,7 +59,7 @@ class EmbeddingAdapterResolverTest {
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         resolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, serviceUrls, props, new ObjectMapper(),
-                endpointValidator, transport);
+                endpointValidator, transport, deadlineScheduler);
     }
 
     @Test
@@ -101,7 +93,7 @@ class EmbeddingAdapterResolverTest {
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, noUrls, props, new ObjectMapper(),
-                endpointValidator, transport);
+                endpointValidator, transport, deadlineScheduler);
 
         when(adminConfigRepository.findByTenantIdAndConfigKey(
                 TENANT_ID, EmbeddingAdapterResolver.CONFIG_KEY))
@@ -124,7 +116,7 @@ class EmbeddingAdapterResolverTest {
                 1536, "text-embedding-3-small", 60, 2, 100, 300);
         EmbeddingAdapterResolver noUrlResolver = new EmbeddingAdapterResolver(
                 adminConfigRepository, noUrls, props, new ObjectMapper(),
-                endpointValidator, transport);
+                endpointValidator, transport, deadlineScheduler);
         assertThat(noUrlResolver.isConfigured()).isFalse();
     }
 
@@ -155,7 +147,7 @@ class EmbeddingAdapterResolverTest {
     }
 
     @Test
-    void invalidJsonConfig_fallsBackToSystemUrl() {
+    void invalidJsonConfigDoesNotSilentlySelectAnotherEncoder() {
         AdminConfigEntry entry = new AdminConfigEntry(TENANT_ID,
                 EmbeddingAdapterResolver.CONFIG_KEY);
         entry.setConfigValue("{invalid json");
@@ -163,8 +155,45 @@ class EmbeddingAdapterResolverTest {
                 TENANT_ID, EmbeddingAdapterResolver.CONFIG_KEY))
                 .thenReturn(Optional.of(entry));
 
-        Optional<EmbeddingAdapter> adapter = resolver.resolve(TENANT_ID);
-        assertThat(adapter).isPresent();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> resolver.resolve(TENANT_ID))
+                .isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void tenantRevisionAndDimensionsDefineSpaceWhileEndpointOnlyChangesReuseIdentity() {
+        var entry = new AdminConfigEntry(TENANT_ID, EmbeddingAdapterResolver.CONFIG_KEY);
+        when(adminConfigRepository.findByTenantIdAndConfigKey(TENANT_ID, EmbeddingAdapterResolver.CONFIG_KEY))
+                .thenReturn(Optional.of(entry));
+        entry.setConfigValue("""
+                {"url":"https://encoder.example.test","model":"custom","dimensions":1536,"spaceRevision":"rev-1"}
+                """);
+        var first = resolver.resolve(TENANT_ID).orElseThrow();
+        assertThat(first.compatibilityKey()).isNotBlank();
+        assertThat(resolver.resolve(TENANT_ID).orElseThrow()).isSameAs(first);
+
+        entry.setConfigValue("""
+                {"url":"https://replacement.example.test","model":"custom","dimensions":1536,"spaceRevision":"rev-1"}
+                """);
+        var moved = resolver.resolve(TENANT_ID).orElseThrow();
+        assertThat(moved).isNotSameAs(first);
+        assertThat(moved.compatibilityKey()).isEqualTo(first.compatibilityKey());
+
+        entry.setConfigValue("""
+                {"url":"https://replacement.example.test","model":"custom","dimensions":1536,"spaceRevision":"rev-2"}
+                """);
+        var upgraded = resolver.resolve(TENANT_ID).orElseThrow();
+        assertThat(upgraded).isNotSameAs(moved);
+        assertThat(upgraded.compatibilityKey()).isNotEqualTo(moved.compatibilityKey());
+
+        entry.setConfigValue("""
+                {"url":"https://replacement.example.test","model":"custom","dimensions":128,"spaceRevision":"rev-2"}
+                """);
+        var reshaped = resolver.resolve(TENANT_ID).orElseThrow();
+        assertThat(reshaped.dimensions()).isEqualTo(128);
+        assertThat(reshaped.compatibilityKey()).isNotEqualTo(upgraded.compatibilityKey());
+
+        entry.setConfigValue("https://replacement.example.test");
+        assertThat(resolver.resolve(TENANT_ID).orElseThrow().compatibilityKey()).isNull();
     }
 
     @Test

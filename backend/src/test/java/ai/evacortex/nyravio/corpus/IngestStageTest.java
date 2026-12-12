@@ -379,6 +379,8 @@ class IngestStageTest {
         parseJob.markCompleted("Some text content.");
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
+        when(mockAdapter.compatibilityKey()).thenReturn("configured-encoder");
+        when(mockAdapter.dimensions()).thenReturn(3);
         float[] mockVector = new float[]{0.1f, 0.2f, 0.3f};
         when(mockAdapter.encodeBatch(any())).thenReturn(List.of(mockVector));
 
@@ -450,7 +452,7 @@ class IngestStageTest {
     }
 
     @Test
-    void partialNullEmbeddings_onlyEncodedChunksGetVectors() {
+    void invalidEmbeddingPublishesTextAndPreservesOtherVectors() {
         IngestJob job = new IngestJob(TENANT_ID, FILE_ID, CORPUS_ID);
         ParseJob parseJob = new ParseJob(TENANT_ID, FILE_ID);
         // Use FIXED_WINDOW with small chunk size to guarantee multiple chunks
@@ -458,14 +460,16 @@ class IngestStageTest {
         parseJob.markCompleted(longText);
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
+        when(mockAdapter.compatibilityKey()).thenReturn("configured-encoder");
+        when(mockAdapter.dimensions()).thenReturn(3);
         float[] vec = {0.1f, 0.2f, 0.3f};
         when(mockAdapter.encodeBatch(any())).thenAnswer(inv -> {
             @SuppressWarnings("unchecked")
             List<String> texts = inv.getArgument(0);
             java.util.List<float[]> result = new java.util.ArrayList<>();
             for (int i = 0; i < texts.size(); i++) {
-                // Null out the second chunk to simulate partial failure
-                result.add(i == 1 ? null : vec);
+                // Only the second chunk has an invalid vector.
+                result.add(i == 1 ? new float[]{Float.NaN, 1, 0} : vec);
             }
             return result;
         });
@@ -499,7 +503,7 @@ class IngestStageTest {
         assertThat(savedChunks).hasSizeGreaterThanOrEqualTo(3);
         // First chunk should have embedding
         assertThat(savedChunks.get(0).getEmbedding()).isNotNull();
-        // Second chunk (index 1) should be null — partial failure
+        // The invalid vector does not prevent its text from being stored.
         assertThat(savedChunks.get(1).getEmbedding()).isNull();
         // Third chunk should have embedding
         assertThat(savedChunks.get(2).getEmbedding()).isNotNull();
@@ -512,6 +516,8 @@ class IngestStageTest {
         parseJob.markCompleted("Some text content.");
 
         EmbeddingAdapter mockAdapter = org.mockito.Mockito.mock(EmbeddingAdapter.class);
+        when(mockAdapter.compatibilityKey()).thenReturn("configured-encoder");
+        when(mockAdapter.dimensions()).thenReturn(3);
         when(mockAdapter.encodeBatch(any()))
                 .thenThrow(new RuntimeException("Embedding service unavailable"));
 

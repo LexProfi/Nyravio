@@ -23,6 +23,8 @@ import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ScheduledExecutorService;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -37,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
  * admin config key. Falls back to the system-wide
  * {@link ExternalServiceUrlProperties#embeddingUrl()}.
  *
- * <p>Adapter instances are cached per base URL to reuse HTTP clients.
+ * <p>Adapter instances are cached by their effective encoder and transport settings.
  * A missing URL (both per-tenant and system-wide) means the built-in
  * retrieval tier is unavailable — this is not an error.
  */
@@ -55,9 +57,13 @@ public class EmbeddingAdapterResolver {
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
     private final SsrfSafeTransport transport;
+    private final ScheduledExecutorService deadlineScheduler;
 
-    private final ConcurrentHashMap<String, CachedAdapter> adapterCache =
+    private final ConcurrentHashMap<EncoderConfig, CachedAdapter> adapterCache =
             new ConcurrentHashMap<>();
+
+    private record EncoderConfig(String url, String model, int dimensions, String revision,
+                                 boolean allowPrivateNetworks) {}
 
     record CachedAdapter(EmbeddingAdapter adapter, Instant createdAt) {}
 
@@ -67,13 +73,15 @@ public class EmbeddingAdapterResolver {
                                     EmbeddingProperties embeddingProperties,
                                     ObjectMapper objectMapper,
                                     OutboundEndpointValidator endpointValidator,
-                                    SsrfSafeTransport transport) {
+                                    SsrfSafeTransport transport,
+                                    @Qualifier("deadlineScheduler") ScheduledExecutorService deadlineScheduler) {
         this.adminConfigRepository = adminConfigRepository;
         this.serviceUrls = serviceUrls;
         this.embeddingProperties = embeddingProperties;
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
         this.transport = transport;
+        this.deadlineScheduler = deadlineScheduler;
     }
 
     /**
@@ -82,18 +90,18 @@ public class EmbeddingAdapterResolver {
      * @return the adapter, or empty if embedding is not configured
      */
     public Optional<EmbeddingAdapter> resolve(String tenantId) {
-        String effectiveUrl = resolveUrl(tenantId);
-        if (effectiveUrl == null || effectiveUrl.isBlank()) {
+        EncoderConfig effective = resolveEncoder(tenantId);
+        if (effective.url() == null || effective.url().isBlank()) {
             return Optional.empty();
         }
 
         long ttlSeconds = embeddingProperties.cacheTtlSeconds();
-        CachedAdapter cached = adapterCache.compute(effectiveUrl, (url, existing) -> {
+        CachedAdapter cached = adapterCache.compute(effective, (config, existing) -> {
             if (existing != null && existing.createdAt()
                     .plusSeconds(ttlSeconds).isAfter(Instant.now())) {
                 return existing;
             }
-            return new CachedAdapter(createAdapter(url), Instant.now());
+            return new CachedAdapter(createAdapter(config), Instant.now());
         });
         if (adapterCache.size() > MAX_CACHED_ADAPTERS) {
             evictExpired();
@@ -130,64 +138,52 @@ public class EmbeddingAdapterResolver {
         return embeddingProperties.dimensions();
     }
 
-    private String resolveUrl(String tenantId) {
-        try {
-            Optional<AdminConfigEntry> entry = adminConfigRepository
-                    .findByTenantIdAndConfigKey(tenantId, CONFIG_KEY);
-            if (entry.isPresent()) {
-                String override = extractUrl(entry.get().getConfigValue());
-                if (override != null && !override.isBlank()) {
-                    if (!endpointValidator.isSafe(override)) {
-                        log.warn("Per-tenant embedding URL blocked (private/reserved address): tenant={}",
-                                tenantId);
-                        return serviceUrls.embeddingUrl();
-                    }
-                    return override;
-                }
-            }
-        } catch (Exception e) {
-            log.warn("Failed to read per-tenant embedding config for {}: {}",
-                    tenantId, e.getMessage());
+    private EncoderConfig resolveEncoder(String tenantId) {
+        var override = adminConfigRepository.findByTenantIdAndConfigKey(tenantId, CONFIG_KEY);
+        if (override.isEmpty()) {
+            return new EncoderConfig(serviceUrls.embeddingUrl(), embeddingProperties.model(),
+                    embeddingProperties.dimensions(), embeddingProperties.spaceRevision(),
+                    serviceUrls.allowPrivateNetworks());
         }
-        return serviceUrls.embeddingUrl();
+        String value = override.get().getConfigValue();
+        if (value == null || value.isBlank()) {
+            throw new EmbeddingException("Invalid tenant embedding endpoint");
+        }
+        String config = value.strip();
+        if (!config.startsWith("{")) {
+            return new EncoderConfig(config, embeddingProperties.model(), embeddingProperties.dimensions(), null, false);
+        }
+        JsonNode node = objectMapper.readTree(config);
+        String url = optionalString(node, "url");
+        String model = optionalString(node, "model");
+        String revision = optionalString(node, "spaceRevision");
+        JsonNode dimensions = node.get("dimensions");
+        if (url == null || (dimensions != null && (!dimensions.isIntegralNumber()
+                || !dimensions.canConvertToInt() || dimensions.intValue() < 1 || dimensions.intValue() > 16_384))) {
+            throw new EmbeddingException("Invalid tenant embedding encoder configuration");
+        }
+        return new EncoderConfig(url, model == null ? embeddingProperties.model() : model,
+                dimensions == null ? embeddingProperties.dimensions() : dimensions.intValue(), revision, false);
     }
 
-    private String extractUrl(String configValue) {
-        if (configValue == null || configValue.isBlank()) {
+    private static String optionalString(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        if (value == null) {
             return null;
         }
-        // Config value is either a plain URL string or a JSON object with a "url" field
-        String trimmed = configValue.strip();
-        if (trimmed.startsWith("{")) {
-            try {
-                JsonNode node = objectMapper.readTree(trimmed);
-                JsonNode urlNode = node.get("url");
-                if (urlNode != null && urlNode.isString()) {
-                    return urlNode.asString();
-                }
-            } catch (Exception e) {
-                log.warn("Failed to parse embedding config JSON: {}", e.getMessage());
-            }
-            return null;
+        if (!value.isString() || value.asString().isBlank()) {
+            throw new EmbeddingException("Invalid tenant embedding field: " + field);
         }
-        // Treat as plain URL if it looks like one
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            return trimmed;
-        }
-        return null;
+        return value.asString().strip();
     }
 
-    private EmbeddingAdapter createAdapter(String baseUrl) {
-        endpointValidator.validate(baseUrl, serviceUrls.allowPrivateNetworks());
-        log.info("Creating embedding adapter for endpoint: {}", baseUrl);
-        return new OpenAiCompatibleEmbeddingAdapter(
-                baseUrl,
-                embeddingProperties.model(),
-                embeddingProperties.dimensions(),
-                embeddingProperties.timeoutSeconds(),
-                embeddingProperties.maxRetries(),
-                objectMapper,
-                transport.newRestClient(serviceUrls.allowPrivateNetworks()),
-                embeddingProperties.spaceRevision());
+    private EmbeddingAdapter createAdapter(EncoderConfig config) {
+        var endpoint = endpointValidator.validate(config.url(), config.allowPrivateNetworks());
+        if (endpoint.getRawQuery() != null) {
+            throw new EmbeddingException("Embedding base URL must not contain a query");
+        }
+        return new OpenAiCompatibleEmbeddingAdapter(config.url(), config.model(), config.dimensions(),
+                embeddingProperties.timeoutSeconds(), embeddingProperties.maxRetries(), objectMapper,
+                transport, deadlineScheduler, config.allowPrivateNetworks(), config.revision());
     }
 }

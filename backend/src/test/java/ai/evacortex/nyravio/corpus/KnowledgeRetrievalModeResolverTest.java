@@ -211,6 +211,13 @@ class KnowledgeRetrievalModeResolverTest {
     }
 
     @Test
+    void missingResolvedIdentityFailsClosedWhenTenantUsesRegisteredModels() {
+        when(modelRepository.existsByTenantIdAndDeletedFalse(TENANT)).thenReturn(true);
+        assertThat(resolver.resolve(TENANT, MODEL, null)).isNull();
+        org.mockito.Mockito.verifyNoInteractions(adminConfigRepository);
+    }
+
+    @Test
     void includesToolMode_toolAndBothReturnTrue() {
         assertThat(KnowledgeRetrievalMode.TOOL.includesToolMode()).isTrue();
         assertThat(KnowledgeRetrievalMode.BOTH.includesToolMode()).isTrue();

@@ -57,7 +57,7 @@ class SearchKnowledgeToolHandlerTest {
     @BeforeEach
     void setUp() {
         handler = new SearchKnowledgeToolHandler(
-                vectorSearchService, retrievalProperties, new ObjectMapper(), modeResolver);
+                vectorSearchService, retrievalProperties, new ObjectMapper(), modeResolver, Runnable::run);
     }
 
     @Test
@@ -87,7 +87,7 @@ class SearchKnowledgeToolHandlerTest {
 
     @Test
     void executeReturnsFailure_whenPolicyUnavailable() {
-        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), any(), isNull(), eq(5), any()))
+        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), any(), isNull(), eq(5), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 0,
                         VectorSearchResponse.SearchStatus.UNAVAILABLE, "policy_unavailable"));
 
@@ -106,7 +106,7 @@ class SearchKnowledgeToolHandlerTest {
 
     @Test
     void unavailableRetrievalReturnsToolFailure() {
-        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), eq("test"), isNull(), eq(5), any()))
+        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), eq("test"), isNull(), eq(5), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 0,
                         VectorSearchResponse.SearchStatus.UNAVAILABLE, "deadline_exceeded"));
         var call = new AccumulatedToolCall(0, "c1", "search_knowledge", """
@@ -119,7 +119,7 @@ class SearchKnowledgeToolHandlerTest {
 
     @Test
     void partialLexicalResultReportsDiagnosticWithoutInventedSimilarity() {
-        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), eq("test"), isNull(), eq(5), any()))
+        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), eq("test"), isNull(), eq(5), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "chunk", "file", "corpus", 0, "Matching text", null)),
                         false, true, 5, VectorSearchResponse.SearchStatus.PARTIAL, "dense_timeout"));
@@ -136,7 +136,7 @@ class SearchKnowledgeToolHandlerTest {
     void executeReturnsSuccess_withResults() {
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("deployment process"), any(), anyInt(), any()))
+                eq("deployment process"), any(), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "chunk-1", "file-1", "corpus-1", 0,
                         "Deployment is done via CI/CD pipeline.", 0.85)), false, true, 5));
@@ -158,7 +158,7 @@ class SearchKnowledgeToolHandlerTest {
     void executeReturnsSuccess_noResults() {
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("obscure topic"), any(), anyInt(), any()))
+                eq("obscure topic"), any(), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 5));
 
         var call = new AccumulatedToolCall(
@@ -191,7 +191,7 @@ class SearchKnowledgeToolHandlerTest {
     void executeWithCollectionId() {
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("test"), eq("corpus-42"), anyInt(), any()))
+                eq("test"), eq("corpus-42"), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "c1", "f1", "corpus-42", 0, "Result text", 0.9)), false, true, 5));
 
@@ -209,7 +209,7 @@ class SearchKnowledgeToolHandlerTest {
 
     @Test
     void executePreservesCallId() {
-        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), any(), isNull(), eq(5), any()))
+        when(vectorSearchService.searchForTool(eq("tenant"), eq("user"), isNull(), any(), isNull(), eq(5), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 0,
                         VectorSearchResponse.SearchStatus.UNAVAILABLE, "policy_unavailable"));
 
@@ -229,7 +229,7 @@ class SearchKnowledgeToolHandlerTest {
                 "tenant", "user", "proj-1", "corr", null);
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), eq("proj-1"),
-                eq("test query"), isNull(), anyInt(), any()))
+                eq("test query"), isNull(), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "c1", "f1", "corpus-1", 0, "Content", 0.9)), false, true, 5));
 
@@ -243,14 +243,14 @@ class SearchKnowledgeToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         verify(vectorSearchService).searchForTool(
                 eq("tenant"), eq("user"), eq("proj-1"),
-                eq("test query"), isNull(), anyInt(), any());
+                eq("test query"), isNull(), anyInt(), any(), isNull());
     }
 
     @Test
     void executeWithNullProjectId_passesNull() {
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("test"), isNull(), anyInt(), any()))
+                eq("test"), isNull(), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 5));
 
         var call = new AccumulatedToolCall(
@@ -261,7 +261,7 @@ class SearchKnowledgeToolHandlerTest {
 
         verify(vectorSearchService).searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("test"), isNull(), anyInt(), any());
+                eq("test"), isNull(), anyInt(), any(), isNull());
     }
 
     @Test
@@ -291,7 +291,7 @@ class SearchKnowledgeToolHandlerTest {
 
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("test"), isNull(), anyInt(), any()))
+                eq("test"), isNull(), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(), false, true, 5));
 
         var call = new AccumulatedToolCall(
@@ -308,7 +308,7 @@ class SearchKnowledgeToolHandlerTest {
     void resultsIncludeAttribution() {
         when(vectorSearchService.searchForTool(
                 eq("tenant"), eq("user"), isNull(),
-                eq("test"), isNull(), anyInt(), any()))
+                eq("test"), isNull(), anyInt(), any(), isNull()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "c1", "f1", "corpus-1", 0, "Answer text", 0.9,
                         "Company KB", "guide.pdf")), false, true, 5));
