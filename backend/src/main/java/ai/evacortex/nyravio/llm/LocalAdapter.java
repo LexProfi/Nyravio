@@ -35,7 +35,7 @@ public class LocalAdapter implements LlmAdapter {
     private static final Logger log =
             LoggerFactory.getLogger(LocalAdapter.class);
     private static final String ENDPOINT = "/v1/chat/completions";
-    private static final String DATA_PREFIX = "data: ";
+    private static final String DATA_PREFIX = "data:";
     private static final String DONE_MARKER = "[DONE]";
 
     private final ObjectMapper objectMapper;
@@ -76,7 +76,7 @@ public class LocalAdapter implements LlmAdapter {
     @Override
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
-        return Flux.create(sink -> {
+        return LlmAdapter.normalizeTurn(Flux.<StreamEvent>create(sink -> {
             // Cancelling a Reactor subscription must also interrupt a blocking
             // SSE read. Checking isCancelled() after readLine() is too late
             // when a provider stops sending bytes.
@@ -90,6 +90,7 @@ public class LocalAdapter implements LlmAdapter {
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
+                boolean terminated = false;
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (sink.isCancelled()) {
@@ -104,9 +105,13 @@ public class LocalAdapter implements LlmAdapter {
                     String payload =
                             line.substring(DATA_PREFIX.length()).trim();
                     if (payload.equals(DONE_MARKER)) {
+                        terminated = true;
                         break;
                     }
                     parseAndEmit(payload, sink);
+                }
+                if (!terminated && !sink.isCancelled()) {
+                    throw new IllegalStateException("Missing provider terminal marker");
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
@@ -117,7 +122,7 @@ public class LocalAdapter implements LlmAdapter {
                 }
             }
             sink.complete();
-        });
+        }));
     }
 
     private void parseAndEmit(
@@ -125,10 +130,13 @@ public class LocalAdapter implements LlmAdapter {
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
+            if (chunk == null || !chunk.isObject() || chunk.has("error")) {
+                throw new IllegalStateException("Invalid provider response");
+            }
             emitUsage(chunk, sink);
             emitChoiceEvents(chunk, sink);
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from LOCAL provider, skipping");
+            throw new IllegalStateException("Malformed provider response");
         }
     }
 
@@ -144,21 +152,28 @@ public class LocalAdapter implements LlmAdapter {
         int outputTokens =
                 usage.path("completion_tokens").asInt(0);
         sink.next(new StreamEvent.UsageReport(
-                inputTokens, outputTokens, null, null, null));
+                inputTokens, outputTokens,
+                nullableInt(usage.path("completion_tokens_details"), "reasoning_tokens"),
+                nullableInt(usage.path("prompt_tokens_details"), "cached_tokens"),
+                nullableInt(usage, "cache_write_tokens")));
     }
 
     private void emitChoiceEvents(
             JsonNode chunk,
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode choices = chunk.get("choices");
-        if (choices == null || !choices.isArray()
-                || choices.isEmpty()) {
+        if (choices != null && !choices.isArray()) {
+            throw new IllegalStateException("Invalid choices");
+        }
+        if (choices == null || choices.isEmpty()) {
             return;
         }
         JsonNode choice = choices.get(0);
+        if (!choice.isObject()) throw new IllegalStateException("Invalid choice");
         JsonNode delta = choice.get("delta");
 
-        if (delta != null) {
+        if (delta != null && !delta.isNull()) {
+            if (!delta.isObject()) throw new IllegalStateException("Invalid delta");
             emitContentDelta(delta, sink);
             emitThinkingDelta(delta, sink);
             emitToolCallDeltas(delta, sink);
@@ -195,9 +210,8 @@ public class LocalAdapter implements LlmAdapter {
             JsonNode delta,
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode toolCalls = delta.get("tool_calls");
-        if (toolCalls == null || !toolCalls.isArray()) {
-            return;
-        }
+        if (toolCalls == null || toolCalls.isNull()) return;
+        if (!toolCalls.isArray()) throw new IllegalStateException("Invalid tool calls");
         for (JsonNode tc : toolCalls) {
             int index = tc.has("index")
                     ? tc.get("index").asInt(0) : 0;
@@ -303,16 +317,21 @@ public class LocalAdapter implements LlmAdapter {
         }
     }
 
+    private Integer nullableInt(JsonNode node, String field) {
+        JsonNode value = node.get(field);
+        return value == null || value.isNull() ? null : Integer.valueOf(value.asInt());
+    }
+
     private FinishReason mapFinishReason(String reason) {
         if (reason == null) {
-            return FinishReason.STOP;
+            return FinishReason.ERROR;
         }
         return switch (reason.toLowerCase(Locale.ROOT)) {
             case "stop" -> FinishReason.STOP;
             case "length" -> FinishReason.LENGTH;
             case "tool_calls" -> FinishReason.TOOL_CALL;
             case "content_filter" -> FinishReason.CONTENT_FILTER;
-            default -> FinishReason.STOP;
+            default -> FinishReason.ERROR;
         };
     }
 }

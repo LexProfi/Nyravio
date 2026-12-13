@@ -140,9 +140,15 @@ public final class ResponseAccumulator {
         return new StreamEvent.UsageReport(
                 existing.inputTokens() + incoming.inputTokens(),
                 existing.outputTokens() + incoming.outputTokens(),
-                incoming.reasoningTokens() != null ? incoming.reasoningTokens() : existing.reasoningTokens(),
-                incoming.cacheReadTokens() != null ? incoming.cacheReadTokens() : existing.cacheReadTokens(),
-                incoming.cacheWriteTokens() != null ? incoming.cacheWriteTokens() : existing.cacheWriteTokens());
+                sumOptional(existing.reasoningTokens(), incoming.reasoningTokens()),
+                sumOptional(existing.cacheReadTokens(), incoming.cacheReadTokens()),
+                sumOptional(existing.cacheWriteTokens(), incoming.cacheWriteTokens()));
+    }
+
+    private static Integer sumOptional(Integer left, Integer right) {
+        if (left == null) return right;
+        if (right == null) return left;
+        return Math.addExact(left, right);
     }
 
     public record AccumulatedArtifact(

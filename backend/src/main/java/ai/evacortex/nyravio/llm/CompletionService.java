@@ -323,7 +323,7 @@ public class CompletionService {
                 evidence.record(validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
-                Flux<StreamEvent> stream = adapter.translateStream(route, responseBody);
+                Flux<StreamEvent> stream = LlmAdapter.normalizeTurn(adapter.translateStream(route, responseBody));
                 if (documentCitations != null && validated.metadata() != null) {
                     stream = evidence.validateCitations(stream, route.tenantId(), validated.metadata(), documentCitations);
                 }

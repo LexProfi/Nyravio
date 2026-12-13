@@ -280,23 +280,24 @@ class AgentTaskOrchestratorTest {
     }
 
     @Test
-    void emptyInnerStreamEmitsFinalizingState() {
-        stubTask();
+    void emptyInnerStreamFailsWithoutSuccessfulCompletion() {
+        AgentTask task = stubTask();
 
         when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.empty());
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Incomplete provider response"))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
-                    assertThat(tsc.state()).isEqualTo("finalizing");
+                    assertThat(tsc.state()).isEqualTo("failed");
                 })
                 .verifyComplete();
 
-        // Task completion is deferred to ChatCompletionHandler persistence gate
+        verify(taskService).failTask(task, "provider_execution_failed");
         verify(taskService, never()).completeTask(any());
     }
 

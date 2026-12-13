@@ -29,6 +29,58 @@ public interface LlmAdapter {
     Flux<StreamEvent> translateStream(ProviderRoute route,
                                       InputStream responseStream);
 
+    /** Normalize one provider turn, retaining usage after the provider's finish frame. */
+    static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source) {
+        return Flux.defer(() -> {
+            class Turn {
+                StreamEvent.FinishEvent finish;
+                StreamEvent.UsageReport usage;
+                boolean invalid;
+
+                Integer maximum(Integer previous, Integer next) {
+                    if (previous == null) return next;
+                    if (next == null) return previous;
+                    return Math.max(previous, next);
+                }
+
+                void usage(StreamEvent.UsageReport next) {
+                    if (next.inputTokens() < 0 || next.outputTokens() < 0
+                            || next.reasoningTokens() != null && next.reasoningTokens() < 0
+                            || next.cacheReadTokens() != null && next.cacheReadTokens() < 0
+                            || next.cacheWriteTokens() != null && next.cacheWriteTokens() < 0) {
+                        invalid = true;
+                        return;
+                    }
+                    usage = usage == null ? next : new StreamEvent.UsageReport(
+                            Math.max(usage.inputTokens(), next.inputTokens()),
+                            Math.max(usage.outputTokens(), next.outputTokens()),
+                            maximum(usage.reasoningTokens(), next.reasoningTokens()),
+                            maximum(usage.cacheReadTokens(), next.cacheReadTokens()),
+                            maximum(usage.cacheWriteTokens(), next.cacheWriteTokens()));
+                }
+            }
+            Turn turn = new Turn();
+            Flux<StreamEvent> content = source.<StreamEvent>handle((event, sink) -> {
+                if (event instanceof StreamEvent.UsageReport usage) {
+                    turn.usage(usage);
+                } else if (event instanceof StreamEvent.FinishEvent finish) {
+                    if (turn.finish != null || finish.reason() == null) turn.invalid = true;
+                    turn.finish = finish;
+                } else if (turn.finish != null) {
+                    turn.invalid = true;
+                } else {
+                    sink.next(event);
+                }
+            });
+            return content.concatWith(Flux.defer(() -> {
+                StreamEvent.FinishEvent terminal = turn.invalid || turn.finish == null
+                        ? new StreamEvent.FinishEvent(FinishReason.ERROR, "Invalid or incomplete provider response")
+                        : turn.finish;
+                return turn.usage == null ? Flux.just(terminal) : Flux.just(turn.usage, terminal);
+            }));
+        });
+    }
+
     default Map<String, String> defaultHeaders() {
         return Map.of();
     }

@@ -187,9 +187,8 @@ public class ChatCompletionHandler {
                         if (finalReason == FinishReason.ERROR
                                 || finalReason == FinishReason.LIMIT_REACHED
                                 || finalReason == FinishReason.CONTENT_FILTER
-                                || (managedRequestId != null
-                                    && (finalReason == null
-                                        || finalReason == FinishReason.TOOL_CALL))) {
+                                || finalReason == null
+                                || finalReason == FinishReason.TOOL_CALL) {
                             // A failed provider/tool loop must not publish a
                             // partial assistant branch as a completed answer.
                             // Managed-history failure handling restores the

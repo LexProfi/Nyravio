@@ -131,6 +131,8 @@ public class AgentTaskOrchestrator {
                 new java.util.concurrent.atomic.AtomicReference<>(Instant.now());
         java.util.concurrent.atomic.AtomicReference<FinishReason> terminalFailure =
                 new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<FinishReason> lastFinish =
+                new java.util.concurrent.atomic.AtomicReference<>();
         Instant executionStart = Instant.now();
 
         AgentTaskMessageProducer messageProducer =
@@ -166,6 +168,9 @@ public class AgentTaskOrchestrator {
                     handleEvent(task, stepCounter, messageProducer, event);
                     recordTranscript(task, transcriptSeq, event);
                     maybeRenewLease(task, lastLeaseRenewal);
+                    if (event instanceof StreamEvent.FinishEvent finishEvent) {
+                        lastFinish.set(finishEvent.reason());
+                    }
                     if (event instanceof StreamEvent.FinishEvent finish
                             && (finish.reason() == FinishReason.LIMIT_REACHED
                                 || finish.reason() == FinishReason.ERROR
@@ -180,6 +185,10 @@ public class AgentTaskOrchestrator {
                     // chains to it without a racy DB query.
                     String resolvedParent = messageProducer.getLastParentId();
                     FinishReason terminal = terminalFailure.get();
+                    if (terminal == null && (lastFinish.get() == null
+                            || lastFinish.get() == FinishReason.TOOL_CALL)) {
+                        terminal = FinishReason.ERROR;
+                    }
                     if (terminal != null) {
                         String code = switch (terminal) {
                             case LIMIT_REACHED -> "execution_limit_reached";
@@ -192,12 +201,16 @@ public class AgentTaskOrchestrator {
                             log.debug("failTask CAS lost for task {} (concurrent cancel?)",
                                     task.getId());
                         }
-                        return Flux.just(
+                        Flux<StreamEvent> failureEvents = Flux.just(
                                 new StreamEvent.AgentParentResolved(resolvedParent),
                                 new StreamEvent.TaskStateChange(
                                         task.getId(), "failed", code, stepCounter.get(),
                                         java.time.Duration.between(executionStart,
                                                 Instant.now()).toMillis()));
+                        return terminalFailure.get() == null
+                                ? Flux.concat(Flux.just(new StreamEvent.FinishEvent(
+                                        FinishReason.ERROR, "Incomplete provider response")), failureEvents)
+                                : failureEvents;
                     }
                     // If any intermediate tool-call/result persistence failed
                     // during the stream, the transcript is incomplete. Fail the

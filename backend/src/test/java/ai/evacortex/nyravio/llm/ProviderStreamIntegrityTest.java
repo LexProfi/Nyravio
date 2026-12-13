@@ -1,0 +1,150 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.llm;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import java.io.ByteArrayInputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
+
+class ProviderStreamIntegrityTest {
+    private List<StreamEvent> read(LlmAdapter adapter, String... frames) {
+        String wire = java.util.Arrays.stream(frames).map(frame -> "data: " + frame + "\n\n")
+                .collect(java.util.stream.Collectors.joining());
+        return adapter.translateStream(null, new ByteArrayInputStream(wire.getBytes(StandardCharsets.UTF_8)))
+                .collectList().block();
+    }
+
+    @Test
+    void malformedChoicesCannotBeHiddenByLaterSuccessfulFinish() {
+        for (var adapter : List.of(new OpenAiAdapter(new ObjectMapper()), new LocalAdapter(new ObjectMapper()))) {
+            var events = read(adapter, "{\"choices\":\"corrupted\"}",
+                    "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}", "[DONE]");
+            assertThat(events).containsExactly(new StreamEvent.FinishEvent(FinishReason.ERROR, "Stream interrupted"));
+        }
+        assertThat(read(new AnthropicAdapter(new ObjectMapper()), "{\"type\":\"error\"}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}",
+                "{\"type\":\"message_stop\"}"))
+                .containsExactly(new StreamEvent.FinishEvent(FinishReason.ERROR, "Stream interrupted"));
+    }
+
+    @Test
+    void unknownProviderReasonsAreErrors() {
+        for (var adapter : adapters()) {
+            String frame = switch (adapter.providerType()) {
+                case ANTHROPIC -> "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"unexpected\"}}";
+                case GOOGLE -> "{\"candidates\":[{\"finishReason\":\"unexpected\"}]}";
+                default -> "{\"choices\":[{\"delta\":{},\"finish_reason\":\"unexpected\"}]}";
+            };
+            String marker = adapter.providerType() == ProviderType.ANTHROPIC
+                    ? "{\"type\":\"message_stop\"}" : "[DONE]";
+            var events = adapter.providerType() == ProviderType.GOOGLE
+                    ? read(adapter, frame) : read(adapter, frame, marker);
+            assertThat(events).containsExactly(new StreamEvent.FinishEvent(FinishReason.ERROR, null));
+        }
+    }
+
+    @Test
+    void anthropicUsageSnapshotsDoNotDoubleCountOutput() {
+        var events = read(new AnthropicAdapter(new ObjectMapper()),
+                "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":1}}}",
+                "{\"type\":\"message_delta\",\"usage\":{\"output_tokens\":3}}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}",
+                "{\"type\":\"message_stop\"}");
+        assertThat(events).containsExactly(new StreamEvent.UsageReport(12, 5, null, null, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
+
+    @Test
+    void duplicateFinishAndContentAfterFinishAreInvalid() {
+        var stop = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        for (StreamEvent extra : List.of(stop, new StreamEvent.ContentDelta("late"))) {
+            var events = LlmAdapter.normalizeTurn(reactor.core.publisher.Flux.just(
+                    new StreamEvent.ContentDelta("visible"), stop, extra)).collectList().block();
+            assertThat(events).hasSize(2);
+            assertThat(events.getFirst()).isEqualTo(new StreamEvent.ContentDelta("visible"));
+            assertThat(events.getLast()).isInstanceOfSatisfying(StreamEvent.FinishEvent.class,
+                    finish -> assertThat(finish.reason()).isEqualTo(FinishReason.ERROR));
+        }
+    }
+
+    @Test
+    void unknownFinishCannotAuthorizeGoogleFunctionCalls() {
+        var events = read(new GoogleAdapter(new ObjectMapper()),
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":{\"name\":\"lookup\",\"args\":{}}}]},\"finishReason\":\"UNKNOWN\"}]}");
+        var calls = new ToolCallAccumulator(10);
+        events.forEach(calls::observe);
+        assertThat(calls.hasToolCalls()).isFalse();
+        assertThat(calls.finishReason()).isEqualTo(FinishReason.ERROR);
+    }
+
+    @Test
+    void cumulativeUsageAndTrailingUsageAreEmittedOnceBeforeFinish() {
+        var events = read(new OpenAiAdapter(new ObjectMapper()),
+                "{\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":2}}",
+                "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                "{\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"prompt_tokens_details\":{\"cached_tokens\":4}}}",
+                "[DONE]");
+        assertThat(events).containsExactly(new StreamEvent.UsageReport(10, 5, null, 4, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
+
+    @Test
+    void missingTransportMarkerAndConflictingFinishInvalidateToolTurn() {
+        String call = "{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}";
+        for (String[] frames : List.of(new String[]{call}, new String[]{call,
+                "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}", "[DONE]"},
+                new String[]{call, "{broken", "[DONE]"})) {
+            var calls = new ToolCallAccumulator(10);
+            var events = read(new OpenAiAdapter(new ObjectMapper()), frames);
+            events.forEach(calls::observe);
+            assertThat(calls.hasToolCalls()).isFalse();
+            assertThat(calls.finishReason()).isEqualTo(FinishReason.ERROR);
+        }
+    }
+
+    @Test
+    void optionalUsageAddsAcrossTurnsAndPreservesUnknownFields() {
+        var response = new ResponseAccumulator();
+        response.observe(new StreamEvent.UsageReport(10, 5, 2, 3, null));
+        response.observe(new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null));
+        response.observe(new StreamEvent.UsageReport(20, 7, 4, 5, null));
+        response.observe(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        assertThat(response.getUsageReport()).isEqualTo(new StreamEvent.UsageReport(30, 12, 6, 8, null));
+    }
+
+    private List<LlmAdapter> adapters() {
+        var json = new ObjectMapper();
+        return List.of(new OpenAiAdapter(json), new LocalAdapter(json),
+                new AnthropicAdapter(json), new GoogleAdapter(json));
+    }
+
+    @Test
+    void emptyAndMalformedStreamsCannotCompleteSuccessfully() {
+        for (var adapter : adapters()) {
+            for (String wire : List.of("", "data: {broken\n\n", "data: {\"error\":{\"message\":\"secret\"}}\n\n")) {
+                var events = adapter.translateStream(null, new ByteArrayInputStream(
+                        wire.getBytes(StandardCharsets.UTF_8))).collectList().block();
+                assertThat(events).last().isInstanceOfSatisfying(StreamEvent.FinishEvent.class,
+                        finish -> {
+                            assertThat(finish.reason()).isEqualTo(FinishReason.ERROR);
+                            assertThat(finish.errorDetail()).doesNotContain("secret");
+                        });
+            }
+        }
+    }
+}
