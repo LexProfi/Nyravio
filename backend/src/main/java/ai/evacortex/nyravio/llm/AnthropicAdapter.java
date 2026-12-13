@@ -196,14 +196,18 @@ public class AnthropicAdapter implements LlmAdapter {
         String blockType = block.has("type")
                 ? block.get("type").asString() : null;
         if ("tool_use".equals(blockType)) {
-            int index = chunk.has("index")
-                    ? chunk.get("index").asInt(0) : 0;
+            int index = LlmAdapter.toolIndex(chunk);
             String id = block.has("id")
-                    ? block.get("id").asString() : null;
+                    ? LlmAdapter.toolString(block, "id") : null;
             String name = block.has("name")
-                    ? block.get("name").asString() : null;
+                    ? LlmAdapter.toolString(block, "name") : null;
+            if (id == null || id.isBlank() || name == null || name.isBlank()) {
+                throw new IllegalArgumentException("Missing tool-call identity");
+            }
+            JsonNode input = block.get("input");
+            if (input != null && !input.isObject()) throw new IllegalArgumentException("Invalid tool input");
             sink.next(new StreamEvent.ToolCallDelta(
-                    index, id, name, ""));
+                    index, id, name, input != null && !input.isEmpty() ? input.toString() : ""));
         }
     }
 
@@ -235,10 +239,9 @@ public class AnthropicAdapter implements LlmAdapter {
                 }
             }
             case "input_json_delta" -> {
-                int index = chunk.has("index")
-                        ? chunk.get("index").asInt(0) : 0;
+                int index = LlmAdapter.toolIndex(chunk);
                 String partial = delta.has("partial_json")
-                        ? delta.get("partial_json").asString() : null;
+                        ? LlmAdapter.toolString(delta, "partial_json") : null;
                 if (partial == null) throw new IllegalStateException("Missing tool arguments delta");
                 if (partial != null) {
                     sink.next(new StreamEvent.ToolCallDelta(

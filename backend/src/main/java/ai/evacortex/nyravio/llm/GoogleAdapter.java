@@ -195,8 +195,12 @@ public class GoogleAdapter implements LlmAdapter {
                 }
             } else if (part.has("functionCall")) {
                 JsonNode fc = part.get("functionCall");
-                String name = fc.has("name")
-                        ? fc.get("name").asString() : null;
+                if (!fc.isObject()) throw new IllegalArgumentException("Invalid function call");
+                String name = LlmAdapter.toolString(fc, "name");
+                if (name == null || name.isBlank()) throw new IllegalArgumentException("Missing function name");
+                if (fc.has("args") && !fc.get("args").isObject()) {
+                    throw new IllegalArgumentException("Invalid function arguments");
+                }
                 String args = fc.has("args")
                         ? fc.get("args").toString() : null;
                 int index = callSequence.getAndIncrement();

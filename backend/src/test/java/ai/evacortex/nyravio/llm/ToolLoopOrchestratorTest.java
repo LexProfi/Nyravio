@@ -55,6 +55,21 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void continuousProviderOutputCannotExtendExecutionDeadline() throws Exception {
+        var cancelled = new java.util.concurrent.CountDownLatch(1);
+        var loop = defaultOrchestrator();
+        reactor.test.StepVerifier.create(loop.execute(minimalRequest(), null, null,
+                minimalContext(), (request, route, adapter) -> Flux.interval(Duration.ofMillis(100))
+                        .map(ignored -> (StreamEvent) new StreamEvent.ContentDelta("x"))
+                        .doOnCancel(cancelled::countDown), new ToolLoopLimits(5, 5, 10, 1)))
+                .thenConsumeWhile(event -> event instanceof StreamEvent.ContentDelta)
+                .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.LIMIT_REACHED)
+                .verifyComplete();
+        assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
     void serializeToolCallsForHistory_singleCall() {
         List<AccumulatedToolCall> calls = List.of(
                 new AccumulatedToolCall(0, "call_1", "get_weather",
@@ -824,7 +839,7 @@ class ToolLoopOrchestratorTest {
         assertThat(((StreamEvent.FinishEvent) last).reason())
                 .isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(((StreamEvent.FinishEvent) last).errorDetail())
-                .contains("cancelled or deadline exceeded");
+                .contains("deadline exceeded");
     }
 
     @Test

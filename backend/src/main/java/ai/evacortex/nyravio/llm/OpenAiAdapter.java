@@ -210,14 +210,15 @@ public class OpenAiAdapter implements LlmAdapter {
         if (toolCalls == null || toolCalls.isNull()) return;
         if (!toolCalls.isArray()) throw new IllegalStateException("Invalid tool calls");
         for (JsonNode tc : toolCalls) {
-            int index = tc.has("index") ? tc.get("index").asInt(0) : 0;
-            String id = tc.has("id") ? tc.get("id").asString() : null;
+            int index = LlmAdapter.toolIndex(tc);
+            String id = LlmAdapter.toolString(tc, "id");
             JsonNode fn = tc.get("function");
             String name = null;
             String args = null;
             if (fn != null) {
-                name = fn.has("name") ? fn.get("name").asString() : null;
-                args = fn.has("arguments") ? fn.get("arguments").asString() : null;
+                if (!fn.isObject()) throw new IllegalArgumentException("Invalid tool function");
+                name = LlmAdapter.toolString(fn, "name");
+                args = LlmAdapter.toolString(fn, "arguments");
             }
             sink.next(new StreamEvent.ToolCallDelta(index, id, name, args));
         }

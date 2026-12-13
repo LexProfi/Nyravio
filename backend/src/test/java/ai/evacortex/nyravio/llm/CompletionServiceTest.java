@@ -232,6 +232,73 @@ class CompletionServiceTest {
     }
 
     @Test
+    void continuousOutputCannotExtendProviderCompletionTimeout() throws Exception {
+        var cancelled = new java.util.concurrent.CountDownLatch(1);
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        var body = new java.io.ByteArrayInputStream(new byte[0]) {
+            @Override public void close() { closed.countDown(); }
+        };
+        var response = mock(java.net.http.HttpResponse.class);
+        when(response.body()).thenReturn(body);
+        when(response.statusCode()).thenReturn(200);
+        var http = mock(java.net.http.HttpClient.class);
+        when(http.send(any(), any())).thenReturn(response);
+        var adapter = new StubLlmAdapter() {
+            @Override public reactor.core.publisher.Flux<StreamEvent> translateStream(ProviderRoute route,
+                    java.io.InputStream stream) {
+                return reactor.core.publisher.Flux.interval(java.time.Duration.ofMillis(20))
+                        .map(ignored -> (StreamEvent) new StreamEvent.ContentDelta("x"))
+                        .doOnCancel(cancelled::countDown);
+            }
+        };
+        var service = new CompletionService(catalogueService, router, List.of(adapter), authenticator,
+                new PromptPipeline(List.of()), defaultOrchestrator(), null, null, null, http);
+        var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
+                "http://localhost:11434", null, AuthStrategy.NONE, true,
+                null, null, null, new ConnectionTimeouts(1L, 1L, null)), "test-tenant", "timeout");
+        var events = service.dispatch(minimalRequest(), route, adapter).collectList().block(java.time.Duration.ofSeconds(5));
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.ContentDelta);
+        assertThat(events.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"));
+        assertThat(cancelled.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(closed.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void cancellationClosesResponseAcquiredAfterSubscriberHasGone() throws Exception {
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        var body = new java.io.ByteArrayInputStream(new byte[0]) {
+            @Override public void close() { closed.countDown(); }
+        };
+        var response = mock(java.net.http.HttpResponse.class);
+        when(response.body()).thenReturn(body);
+        var http = mock(java.net.http.HttpClient.class);
+        when(http.send(any(), any())).thenAnswer(ignored -> {
+            entered.countDown();
+            boolean interrupted = false;
+            while (true) {
+                try { release.await(); break; }
+                catch (InterruptedException cancelled) { interrupted = true; }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            return response;
+        });
+        var adapter = new StubLlmAdapter();
+        var service = new CompletionService(catalogueService, router, List.of(adapter), authenticator,
+                new PromptPipeline(List.of()), defaultOrchestrator(), null, null, null, http);
+        var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
+                "http://localhost:11434", null, AuthStrategy.NONE, true,
+                null, null, null, null), "test-tenant", "cancel-race");
+        var subscription = service.dispatch(minimalRequest(), route, adapter).subscribe();
+        try {
+            assertThat(entered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            subscription.dispose();
+        } finally { release.countDown(); }
+        assertThat(closed.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
     void dispatchAppliesReadTimeoutFromConnection() throws Exception {
         var timeouts = new ConnectionTimeouts(5L, 45L, null);
         catalogueService.saveCatalogue(List.of(

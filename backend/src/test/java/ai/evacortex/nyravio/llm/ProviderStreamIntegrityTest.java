@@ -30,6 +30,39 @@ class ProviderStreamIntegrityTest {
     }
 
     @Test
+    void malformedAnthropicIndicesAndGoogleFunctionFieldsAreRejected() {
+        var json = new ObjectMapper();
+        for (String index : List.of("", "\"index\":null,", "\"index\":0.5,", "\"index\":\"0\",")) {
+            var events = read(new AnthropicAdapter(json), "{\"type\":\"content_block_start\"," + index
+                    + "\"content_block\":{\"type\":\"tool_use\",\"id\":\"call\",\"name\":\"lookup\",\"input\":{}}}",
+                    "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}",
+                    "{\"type\":\"message_stop\"}");
+            assertThat(events.getLast()).isInstanceOfSatisfying(StreamEvent.FinishEvent.class,
+                    finish -> assertThat(finish.reason()).isEqualTo(FinishReason.ERROR));
+        }
+        for (String function : List.of("{\"name\":12,\"args\":{}}", "{\"name\":\"lookup\",\"args\":[]}")) {
+            var events = read(new GoogleAdapter(json), "{\"candidates\":[{\"content\":{\"parts\":[{\"functionCall\":"
+                    + function + "}]},\"finishReason\":\"STOP\"}]}");
+            assertThat(events.getLast()).isInstanceOfSatisfying(StreamEvent.FinishEvent.class,
+                    finish -> assertThat(finish.reason()).isEqualTo(FinishReason.ERROR));
+        }
+    }
+
+    @Test
+    void malformedToolIndicesCannotExecuteCalls() {
+        for (var adapter : List.of(new OpenAiAdapter(new ObjectMapper()), new LocalAdapter(new ObjectMapper()))) {
+            for (String index : List.of("", "\"index\":null,", "\"index\":-1,", "\"index\":0.5,", "\"index\":\"0\",")) {
+                var events = read(adapter, "{\"choices\":[{\"delta\":{\"tool_calls\":[{" + index
+                        + "\"id\":\"call\",\"function\":{\"name\":\"lookup\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}", "[DONE]");
+                var calls = new ToolCallAccumulator(10);
+                events.forEach(calls::observe);
+                assertThat(calls.hasToolCalls()).isFalse();
+                assertThat(calls.finishReason()).isEqualTo(FinishReason.ERROR);
+            }
+        }
+    }
+
+    @Test
     void malformedChoicesCannotBeHiddenByLaterSuccessfulFinish() {
         for (var adapter : List.of(new OpenAiAdapter(new ObjectMapper()), new LocalAdapter(new ObjectMapper()))) {
             var events = read(adapter, "{\"choices\":\"corrupted\"}",

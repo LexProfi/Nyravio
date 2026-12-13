@@ -116,9 +116,19 @@ public class ToolLoopOrchestrator {
                             new ConcurrentHashMap<String, AtomicInteger>()))
                     .withExecutionControl(control);
 
+            AtomicBoolean completed = new AtomicBoolean();
+            Duration remaining = Duration.between(Instant.now(), deadline);
             return executeIteration(request, route, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
                     maxIter, maxCalls, perCallTimeout, authSnapshot)
+                    .doOnComplete(() -> completed.set(true))
+                    .take(remaining.isNegative() ? Duration.ZERO : remaining)
+                    .concatWith(Flux.defer(() -> {
+                        if (completed.get()) return Flux.empty();
+                        control.cancel();
+                        return Flux.just(new StreamEvent.FinishEvent(
+                                FinishReason.LIMIT_REACHED, "Execution deadline exceeded"));
+                    }))
                     .doFinally(signal -> control.cancel());
         });
     }

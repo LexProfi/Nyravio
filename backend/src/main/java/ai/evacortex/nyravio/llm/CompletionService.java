@@ -233,7 +233,10 @@ public class CompletionService {
         // installed inside the callable so that pipeline validation,
         // credential lookup and MDC logging run with the correct identity.
         AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
-        return Mono.fromCallable(snapshot.wrap(() -> {
+        return Flux.defer(() -> {
+            var responseOwner = reactor.core.Disposables.swap();
+            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            return Mono.fromCallable(snapshot.wrap(() -> {
             try {
                 ChatCompletionRequest validated = pipeline.validateFinalRequest(evidence.exclude(request), route);
                 if (validated == null) {
@@ -296,6 +299,9 @@ public class CompletionService {
 
                 applyCustomHeaders(requestBuilder, route.connection());
 
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new java.util.concurrent.CancellationException("Provider dispatch cancelled");
+                }
                 HttpResponse<InputStream> response;
                 if (transport != null) {
                     response = transport.send(
@@ -306,6 +312,10 @@ public class CompletionService {
                             HttpResponse.BodyHandlers.ofInputStream());
                 }
 
+                responseOwner.update(() -> closeQuietly(response.body()));
+                if (Thread.currentThread().isInterrupted() || responseOwner.isDisposed()) {
+                    throw new java.util.concurrent.CancellationException("Provider dispatch cancelled");
+                }
                 if (response.statusCode() >= 400) {
                     // Never write provider error bodies to logs or SSE.
                     // A provider may echo confidential prompts or credentials.
@@ -360,7 +370,13 @@ public class CompletionService {
                         "Model provider is currently unavailable"));
             }
         })).<StreamEvent>flatMapMany(flux -> flux)
-                .subscribeOn(Schedulers.boundedElastic());
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnComplete(() -> completed.set(true))
+                .take(resolveReadTimeout(route.connection()))
+                .concatWith(Flux.defer(() -> completed.get() ? Flux.empty() : Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"))))
+                .doFinally(signal -> responseOwner.dispose());
+        });
     }
 
     private ChatCompletionRequest resolveModel(

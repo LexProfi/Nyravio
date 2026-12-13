@@ -72,6 +72,15 @@ public class AgentTaskService {
         this.eventPublisher = eventPublisher;
     }
 
+    private final ai.evacortex.nyravio.llm.ExecutionControl.Cancellations cancellations =
+            new ai.evacortex.nyravio.llm.ExecutionControl.Cancellations();
+
+    public reactor.core.publisher.Mono<Void> cancellationSignal(AgentTask task, java.time.Duration checkInterval) {
+        return cancellations.watch(task.getTenantId(), task.getOwnerId(), task.getId(),
+                () -> taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), task.getTenantId(), task.getOwnerId())
+                        .map(current -> ACTIVE_STATES.contains(current.getState())).orElse(false), checkInterval);
+    }
+
     // ---- Task lifecycle ----
 
     @Transactional
@@ -242,9 +251,20 @@ public class AgentTaskService {
 
     @Transactional
     public AgentTask failTask(AgentTask task, String errorDetail) {
+        return failTask(task, errorDetail, TaskState.RUNNING);
+    }
+
+    @Transactional
+    public void failInitialization(AgentTask task, String errorDetail) {
+        taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), task.getTenantId(), task.getOwnerId())
+                .filter(current -> !current.getState().isTerminal())
+                .ifPresent(current -> failTask(current, errorDetail, current.getState()));
+    }
+
+    private AgentTask failTask(AgentTask task, String errorDetail, TaskState expectedState) {
         Instant now = Instant.now();
         int rows = taskRepository.failWithError(
-                task.getId(), TaskState.RUNNING, truncate(errorDetail, 2000), now,
+                task.getId(), expectedState, truncate(errorDetail, 2000), now,
                 task.getGeneration());
         if (rows == 0) {
             throw new AgentTaskCasFailedException(task.getId(),
@@ -292,6 +312,7 @@ public class AgentTaskService {
 
         publishStateChangeEvent(task.getTenantId(), task.getOwnerId(),
                 task.getId(), TaskState.CANCELLED.name(), reason);
+        cancellations.afterCommit(task.getTenantId(), task.getOwnerId(), task.getId());
         log.info("Agent task cancelled (id={}, reason={})", task.getId(),
                 truncate(reason, 100));
         return task;
@@ -324,6 +345,7 @@ public class AgentTaskService {
 
             publishStateChangeEvent(tenantId, ownerId, taskId,
                     TaskState.CANCELLED.name(), reason);
+            cancellations.afterCommit(tenantId, ownerId, taskId);
             log.info("Agent task cancelled via API (id={}, reason={})", taskId,
                     truncate(reason, 100));
             return true;

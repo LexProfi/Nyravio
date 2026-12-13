@@ -87,6 +87,18 @@ public class AgentTaskOrchestrator {
                                      ToolDispatchContext context,
                                      ToolLoopOrchestrator.DispatchFunction dispatchFn) {
 
+        AsyncContextSnapshot entrySnapshot = AsyncContextSnapshot.captureRequiringTenant();
+        var subscribed = new java.util.concurrent.atomic.AtomicBoolean();
+        return Flux.defer(() -> {
+            if (!subscribed.compareAndSet(false, true)) {
+                return Flux.error(new IllegalStateException("Agent execution is single-use"));
+            }
+            return withContext(entrySnapshot, () -> executeSubscribed(request, route, adapter, context, dispatchFn));
+        });
+    }
+
+    private Flux<StreamEvent> executeSubscribed(ChatCompletionRequest request, ProviderRoute route,
+            LlmAdapter adapter, ToolDispatchContext context, ToolLoopOrchestrator.DispatchFunction dispatchFn) {
         String tenantId = context.tenantId();
         String userId = context.userId();
         String threadId = context.conversationId();
@@ -108,6 +120,8 @@ public class AgentTaskOrchestrator {
                 request.modelIdentifier(), TaskExecutionMode.INLINE,
                 maxIterations, wallClockSeconds, maxToolCalls);
 
+        var heartbeat = new java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>>();
+        try {
         Instant leaseExpiry = Instant.now().plusSeconds(LEASE_DURATION_SECONDS);
         taskService.startTask(task, instanceIdentity.getInstanceId(), leaseExpiry);
 
@@ -125,6 +139,7 @@ public class AgentTaskOrchestrator {
                 }),
                 LEASE_RENEWAL_INTERVAL_SECONDS, LEASE_RENEWAL_INTERVAL_SECONDS, TimeUnit.SECONDS);
 
+        heartbeat.set(heartbeatFuture);
         AtomicInteger stepCounter = new AtomicInteger(0);
         AtomicInteger transcriptSeq = new AtomicInteger(0);
         java.util.concurrent.atomic.AtomicReference<Instant> lastLeaseRenewal =
@@ -230,6 +245,7 @@ public class AgentTaskOrchestrator {
                         long failDuration = Instant.now().toEpochMilli()
                                 - executionStart.toEpochMilli();
                         return Flux.just(
+                                new StreamEvent.FinishEvent(FinishReason.ERROR, "Agent transcript persistence failed"),
                                 new StreamEvent.AgentParentResolved(resolvedParent),
                                 new StreamEvent.TaskStateChange(
                                         task.getId(), "failed", failReason,
@@ -285,12 +301,29 @@ public class AgentTaskOrchestrator {
                             stepCounter.get(), safeFailure);
                     long totalDuration = Instant.now().toEpochMilli()
                             - executionStart.toEpochMilli();
-                    return Flux.just(new StreamEvent.TaskStateChange(
+                    return Flux.just(new StreamEvent.FinishEvent(FinishReason.ERROR, safeFailure),
+                            new StreamEvent.TaskStateChange(
                             task.getId(), "failed", safeFailure,
                             stepCounter.get(), totalDuration));
                 }));
 
-        return Flux.concat(Flux.just(startedEvent), intercepted);
+        return Flux.concat(Flux.just(startedEvent), intercepted)
+                .transform(source -> ai.evacortex.nyravio.llm.ExecutionControl.untilCancelled(source,
+                        taskService.cancellationSignal(task, java.time.Duration.ofSeconds(LEASE_RENEWAL_INTERVAL_SECONDS))))
+                .onErrorResume(java.util.concurrent.CancellationException.class, ignored -> Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, "Agent execution cancelled"),
+                        new StreamEvent.TaskStateChange(task.getId(), "cancelled", "Execution cancelled",
+                                stepCounter.get(), java.time.Duration.between(executionStart, Instant.now()).toMillis())))
+                .doFinally(signal -> heartbeatFuture.cancel(false));
+        } catch (Exception initializationFailure) {
+            var scheduled = heartbeat.get();
+            if (scheduled != null) scheduled.cancel(false);
+            try { taskService.failInitialization(task, "Agent initialization failed"); }
+            catch (AgentTaskCasFailedException concurrentTransition) {
+                log.debug("Agent initialization cleanup lost state transition for {}", task.getId());
+            }
+            return Flux.just(new StreamEvent.FinishEvent(FinishReason.ERROR, "Agent initialization failed"));
+        }
     }
 
     private void handleEvent(AgentTask task,
@@ -489,8 +522,7 @@ public class AgentTaskOrchestrator {
             taskService.recordTranscript(task.getId(), task.getTenantId(),
                     transcriptSeq.incrementAndGet(), type, payload);
         } catch (Exception e) {
-            log.warn("Failed to record transcript for task {}: {}",
-                    task.getId(), e.getMessage());
+            throw new IllegalStateException("Agent transcript persistence failed", e);
         }
     }
 

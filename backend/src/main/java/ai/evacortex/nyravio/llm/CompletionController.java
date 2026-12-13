@@ -194,6 +194,9 @@ public class CompletionController {
                             ? Flux.<StreamEvent>empty()
                             : Flux.<StreamEvent>error(new IllegalStateException(
                                     "Provider stream ended without a final completion status"))))
+                    .transform(source -> ExecutionControl.untilCancelled(source, managedHistory.cancellationSignal(
+                            managedRequestId, claims.tenantId(), claims.subject(),
+                            Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()))))
                     .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
                             claims.tenantId(), claims.subject(),
                             terminalFinishReceived.get() && !providerFailed.get()))

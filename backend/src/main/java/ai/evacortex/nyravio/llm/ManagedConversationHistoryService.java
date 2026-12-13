@@ -48,6 +48,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ManagedConversationHistoryService {
 
+    private final ExecutionControl.Cancellations cancellations = new ExecutionControl.Cancellations();
+
+    public reactor.core.publisher.Mono<Void> cancellationSignal(String id, String tenant, String owner, Duration checkInterval) {
+        return cancellations.watch(tenant, owner, id, () -> operations != null
+                && operations.existsByIdAndTenantIdAndOwnerIdAndStatus(id, tenant, owner, "IN_PROGRESS"), checkInterval);
+    }
+
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ThreadRepository threadRepository;
@@ -418,6 +425,7 @@ public class ManagedConversationHistoryService {
         }
         if (operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
                 requestId, tenantId, ownerId, "FAILED")) {
+            cancellations.afterCommit(tenantId, ownerId, requestId);
             return true; // Already cancelled, idempotent.
         }
         if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
@@ -430,6 +438,7 @@ public class ManagedConversationHistoryService {
         }
         operation.finish(false);
         operations.save(operation);
+        cancellations.afterCommit(tenantId, ownerId, requestId);
         return true;
     }
 

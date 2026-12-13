@@ -63,6 +63,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Changed
 
+- Completion and tool execution deadlines now remain effective during continuous streaming. Explicit cancellation stops active execution, agent tasks start on subscription, and provider response bodies are released when cancellation races with HTTP completion.
+
 - Provider streams now reject incomplete or malformed responses before tool execution. Token usage is normalized once per provider turn and aggregated across tool continuations, including reasoning and cache counts when available.
 
 - **Document retrieval**: Chat, the knowledge tool, and collection search combine lexical matches and compatible embeddings using reciprocal rank fusion. Text remains searchable when embedding is unconfigured, unavailable, or incompatible. Collection search reports availability and can return a null similarity for text-only matches. A fusion score is present when both branches contribute and rank fusion runs.

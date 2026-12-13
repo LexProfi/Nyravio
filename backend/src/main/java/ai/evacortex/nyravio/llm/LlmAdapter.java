@@ -29,6 +29,21 @@ public interface LlmAdapter {
     Flux<StreamEvent> translateStream(ProviderRoute route,
                                       InputStream responseStream);
 
+    static int toolIndex(tools.jackson.databind.JsonNode frame) {
+        var index = frame.get("index");
+        if (index == null || !index.isIntegralNumber() || !index.canConvertToInt() || index.asInt() < 0) {
+            throw new IllegalArgumentException("Invalid tool-call index");
+        }
+        return index.asInt();
+    }
+
+    static String toolString(tools.jackson.databind.JsonNode frame, String field) {
+        var value = frame.get(field);
+        if (value == null) return null;
+        if (!value.isString()) throw new IllegalArgumentException("Invalid tool-call field");
+        return value.asString();
+    }
+
     /** Normalize one provider turn, retaining usage after the provider's finish frame. */
     static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source) {
         return Flux.defer(() -> {
