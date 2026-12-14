@@ -206,6 +206,55 @@ class MessageInsertionTest {
         assertThat(result).isSameAs(messages);
     }
 
+    // ── insertBeforeLastUser regressions ──
+
+    @Test
+    void insertBeforeLastUserPlacesEntryAdjacentToQuery() {
+        List<MessageEntry> messages = List.of(
+                msg(LlmRole.SYSTEM, "sys"),
+                msg(LlmRole.USER, "first question"),
+                msg(LlmRole.ASSISTANT, "answer"),
+                msg(LlmRole.USER, "current query"));
+        MessageEntry search = msg(LlmRole.USER, "search results");
+        List<MessageEntry> result =
+                MessageInsertion.insertBeforeLastUser(messages, search);
+        assertThat(result).hasSize(5);
+        assertThat(result.get(3).content()).isEqualTo("search results");
+        assertThat(result.get(4).content()).isEqualTo("current query");
+    }
+
+    @Test
+    void insertBeforeLastUserSkipsNamedServiceMessages() {
+        MessageEntry serviceMsg = new MessageEntry(
+                LlmRole.USER, "memory facts", null, null,
+                null, "nyravio.memory_facts");
+        List<MessageEntry> messages = List.of(
+                msg(LlmRole.SYSTEM, "sys"),
+                serviceMsg,
+                msg(LlmRole.USER, "current query"));
+        MessageEntry entry = msg(LlmRole.USER, "injected");
+        List<MessageEntry> result =
+                MessageInsertion.insertBeforeLastUser(messages, entry);
+        // Should insert before "current query" (the genuine user msg),
+        // not before the named service message
+        assertThat(result.get(result.size() - 1).content())
+                .isEqualTo("current query");
+        assertThat(result.get(result.size() - 2).content())
+                .isEqualTo("injected");
+    }
+
+    @Test
+    void insertBeforeLastUserFallsBackToAfterSystemWhenNoUserMessage() {
+        List<MessageEntry> messages = List.of(
+                msg(LlmRole.SYSTEM, "sys"),
+                msg(LlmRole.ASSISTANT, "hello"));
+        MessageEntry entry = msg(LlmRole.USER, "injected");
+        List<MessageEntry> result =
+                MessageInsertion.insertBeforeLastUser(messages, entry);
+        assertThat(result).hasSize(3);
+        assertThat(result.get(1).content()).isEqualTo("injected");
+    }
+
     private static MessageEntry msg(LlmRole role, String content) {
         return new MessageEntry(role, content, null, null);
     }

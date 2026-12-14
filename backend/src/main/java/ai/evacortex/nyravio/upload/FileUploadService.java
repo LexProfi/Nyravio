@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.upload;
 
+import ai.evacortex.nyravio.corpus.DocumentDeletionService;
+
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.storage.ContentTypeDetector;
@@ -45,15 +47,18 @@ public class FileUploadService {
     private final FileUploadRepository repository;
     private final FileStorageProperties storageProperties;
     private final EventPublisher eventPublisher;
+    private final DocumentDeletionService documentDeletion;
 
     public FileUploadService(FileStorageService storageService,
                              FileUploadRepository repository,
                              FileStorageProperties storageProperties,
-                             EventPublisher eventPublisher) {
+                             EventPublisher eventPublisher,
+                             DocumentDeletionService documentDeletion) {
         this.storageService = storageService;
         this.repository = repository;
         this.storageProperties = storageProperties;
         this.eventPublisher = eventPublisher;
+        this.documentDeletion = documentDeletion;
     }
 
     public FileUploadResponse upload(MultipartFile file, String tenantId, String userId) {
@@ -136,9 +141,11 @@ public class FileUploadService {
 
     @Transactional
     public void softDelete(String fileId, String tenantId, String userId) {
-        FileUpload entity = findActiveFile(fileId, tenantId, userId);
-        entity.markDeleted();
-        repository.save(entity);
+        FileUpload entity = repository.findByIdAndTenantIdForUpdate(fileId, tenantId)
+                .filter(file -> file.getStatus() == FileUploadStatus.READY
+                        && file.getOwnerId().equals(userId))
+                .orElseThrow(() -> new FileNotFoundException(fileId));
+        documentDeletion.deleteLockedFile(entity);
     }
 
     @Transactional(readOnly = true)

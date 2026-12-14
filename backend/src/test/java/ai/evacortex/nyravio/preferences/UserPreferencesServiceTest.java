@@ -23,6 +23,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigResult;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditService;
 import java.util.Optional;
@@ -714,31 +715,24 @@ class UserPreferencesServiceTest {
         void loadAdminConfigReturnsConfig() {
             ObjectNode config = objectMapper.createObjectNode();
             config.put("customInstructionsEnabled", true);
-            when(adminConfigService.read(UserPreferencesService.ADMIN_CONFIG_KEY))
-                    .thenReturn(Optional.of(config));
+            when(adminConfigService.readSafe(UserPreferencesService.ADMIN_CONFIG_KEY))
+                    .thenReturn(new ConfigResult.Loaded<>(config));
 
-            Optional<JsonNode> result = service.loadAdminConfig();
-
-            assertThat(result).isPresent();
+            assertThat(service.loadAdminConfig()).isEqualTo(new ConfigResult.Loaded<>(config));
         }
 
         @Test
-        void loadAdminConfigReturnsEmptyOnException() {
-            when(adminConfigService.read(any())).thenThrow(new RuntimeException("fail"));
+        void loadAdminConfigReportsFailureAsUnavailable() {
+            when(adminConfigService.readSafe(any())).thenThrow(new RuntimeException("fail"));
 
-            Optional<JsonNode> result = service.loadAdminConfig();
-
-            assertThat(result).isEmpty();
+            assertThat(service.loadAdminConfig()).isInstanceOf(ConfigResult.Unavailable.class);
         }
 
         @Test
-        void checkCustomInstructionsEnabledDefaultsTrueForNullConfig() {
-            assertThat(service.checkCustomInstructionsEnabled(null)).isTrue();
-        }
-
-        @Test
-        void checkCustomInstructionsEnabledDefaultsTrueForEmptyConfig() {
-            assertThat(service.checkCustomInstructionsEnabled(Optional.empty())).isTrue();
+        void customInstructionsDefaultToAllowedOnlyForAbsentConfiguration() {
+            assertThat(service.checkCustomInstructionsEnabled(new ConfigResult.Absent<>())).isTrue();
+            assertThat(service.checkCustomInstructionsEnabled(new ConfigResult.Unavailable<>("unavailable"))).isFalse();
+            assertThat(service.checkCustomInstructionsEnabled(null)).isFalse();
         }
 
         @Test
@@ -766,8 +760,8 @@ class UserPreferencesServiceTest {
 
         @Test
         void returnsTrueByDefault() {
-            when(adminConfigService.read(eq(UserPreferencesService.ADMIN_CONFIG_KEY)))
-                    .thenReturn(Optional.empty());
+            when(adminConfigService.readSafe(eq(UserPreferencesService.ADMIN_CONFIG_KEY)))
+                    .thenReturn(new ConfigResult.Absent<>());
 
             assertThat(service.isCustomInstructionsEnabled(TENANT)).isTrue();
         }
@@ -776,8 +770,8 @@ class UserPreferencesServiceTest {
         void readsFalseFromAdminConfig() {
             ObjectNode config = objectMapper.createObjectNode();
             config.put("customInstructionsEnabled", false);
-            when(adminConfigService.read(eq(UserPreferencesService.ADMIN_CONFIG_KEY)))
-                    .thenReturn(Optional.of(config));
+            when(adminConfigService.readSafe(eq(UserPreferencesService.ADMIN_CONFIG_KEY)))
+                    .thenReturn(new ConfigResult.Loaded<>(config));
 
             assertThat(service.isCustomInstructionsEnabled(TENANT)).isFalse();
         }
@@ -786,17 +780,17 @@ class UserPreferencesServiceTest {
         void readsTrueFromAdminConfig() {
             ObjectNode config = objectMapper.createObjectNode();
             config.put("customInstructionsEnabled", true);
-            when(adminConfigService.read(eq(UserPreferencesService.ADMIN_CONFIG_KEY)))
-                    .thenReturn(Optional.of(config));
+            when(adminConfigService.readSafe(eq(UserPreferencesService.ADMIN_CONFIG_KEY)))
+                    .thenReturn(new ConfigResult.Loaded<>(config));
 
             assertThat(service.isCustomInstructionsEnabled(TENANT)).isTrue();
         }
 
         @Test
-        void defaultsTrueOnException() {
-            when(adminConfigService.read(any())).thenThrow(new RuntimeException("fail"));
+        void defaultsToDisabledOnPolicyResolutionFailure() {
+            when(adminConfigService.readSafe(any())).thenThrow(new RuntimeException("fail"));
 
-            assertThat(service.isCustomInstructionsEnabled(TENANT)).isTrue();
+            assertThat(service.isCustomInstructionsEnabled(TENANT)).isFalse();
         }
     }
 

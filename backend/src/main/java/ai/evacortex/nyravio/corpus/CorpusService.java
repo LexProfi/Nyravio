@@ -60,6 +60,7 @@ public class CorpusService {
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
     private final CorpusProperties corpusProperties;
+    private final DocumentDeletionService documentDeletion;
 
     public CorpusService(CorpusRepository corpusRepository,
                          CorpusBindingRepository corpusBindingRepository,
@@ -73,7 +74,8 @@ public class CorpusService {
                          CorpusAccessPolicy corpusAccessPolicy,
                          AuditService auditService,
                          AdvisoryLockService advisoryLockService,
-                         CorpusProperties corpusProperties) {
+                         CorpusProperties corpusProperties,
+                         DocumentDeletionService documentDeletion) {
         this.corpusRepository = corpusRepository;
         this.corpusBindingRepository = corpusBindingRepository;
         this.fileUploadRepository = fileUploadRepository;
@@ -87,6 +89,7 @@ public class CorpusService {
         this.auditService = auditService;
         this.advisoryLockService = advisoryLockService;
         this.corpusProperties = corpusProperties;
+        this.documentDeletion = documentDeletion;
     }
 
     @Transactional
@@ -261,12 +264,15 @@ public class CorpusService {
 
     @Transactional
     public boolean deleteCorpus(String tenantId, String userId, Role role, String corpusId) {
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null || !hasWriteAccess(corpus, userId, role)) {
             return false;
         }
 
+        // Publication and recovery lock the file before updating its jobs or chunks.
+        fileUploadRepository.lockFilesInCorpus(tenantId, corpusId);
         vectorIndex.afterCorpusChunksDeleted(corpusId);
         documentChunkRepository.deleteAllByCorpusId(corpusId, tenantId);
         ingestJobRepository.deleteAllByCorpusIdBulk(corpusId, tenantId);
@@ -310,6 +316,7 @@ public class CorpusService {
     @Transactional
     public FileUpload assignFileToCorpus(String tenantId, String userId, Role role,
                                           String fileId, String corpusId) {
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
         Corpus corpus = corpusRepository.findByIdAndTenantId(corpusId, tenantId)
                 .orElse(null);
         if (corpus == null) {
@@ -319,9 +326,9 @@ public class CorpusService {
             throw new ForbiddenOperationException("Access denied to this collection");
         }
 
-        Optional<FileUpload> found = fileUploadRepository
-                .findByIdAndTenantIdAndOwnerIdAndStatus(fileId, tenantId, userId,
-                        FileUploadStatus.READY);
+        Optional<FileUpload> found = fileUploadRepository.findByIdAndTenantIdForUpdate(fileId, tenantId)
+                .filter(file -> file.getStatus() == FileUploadStatus.READY
+                        && userId.equals(file.getOwnerId()));
         if (found.isEmpty()) {
             throw new EntityNotFoundException("File", fileId);
         }
@@ -334,7 +341,6 @@ public class CorpusService {
             throw new ConflictException(
                     "File is already assigned to another collection");
         }
-        advisoryLockService.acquireLock("corpus_doc", corpusId);
         long docCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
         if (docCount >= corpusProperties.maxDocumentsPerCorpus()) {
             throw new ConflictException(
@@ -446,9 +452,10 @@ public class CorpusService {
             throw new ForbiddenOperationException("Access denied to this collection");
         }
 
-        FileUpload file = fileUploadRepository.findByIdAndTenantId(fileId, tenantId)
+        FileUpload file = fileUploadRepository.findByIdAndTenantIdForUpdate(fileId, tenantId)
                 .orElse(null);
-        if (file == null || !corpusId.equals(file.getCorpusId())) {
+        if (file == null || file.getStatus() != FileUploadStatus.READY
+                || !corpusId.equals(file.getCorpusId())) {
             throw new EntityNotFoundException("File", fileId);
         }
 
@@ -489,7 +496,7 @@ public class CorpusService {
             throw new ForbiddenOperationException("Access denied to this collection");
         }
 
-        FileUpload file = fileUploadRepository.findByIdAndTenantId(fileId, tenantId)
+        FileUpload file = fileUploadRepository.findByIdAndTenantIdForUpdate(fileId, tenantId)
                 .orElse(null);
         if (file == null) {
             throw new EntityNotFoundException("File", fileId);
@@ -502,15 +509,7 @@ public class CorpusService {
             throw new EntityNotFoundException("File", fileId);
         }
 
-        vectorIndex.afterFileChunksDeleted(fileId);
-        documentChunkRepository.deleteAllByFileId(fileId, tenantId);
-
-        ingestJobRepository.findByFileId(fileId).ifPresent(ingestJobRepository::delete);
-        parseJobRepository.findByFileId(fileId).ifPresent(parseJobRepository::delete);
-
-        file.assignToCorpus(null);
-        file.markDeleted();
-        fileUploadRepository.save(file);
+        documentDeletion.deleteLockedFile(file);
 
         auditService.record(
                 AuditEntry.builder(tenantId, AuditAction.CORPUS_FILE_DELETED,

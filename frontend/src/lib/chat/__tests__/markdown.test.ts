@@ -383,6 +383,14 @@ describe('tables', () => {
 	});
 });
 
+it('renders only well-formed document citation paths as local links', () => {
+	const path = `/api/corpora/citations/example.${'a'.repeat(43)}`;
+	expect(renderMarkdown(`[Document source](${path})`).html).toContain(`href="${path}"`);
+	expect(
+		renderMarkdown('[Document source](/api/corpora/citations/example.invalid)').html
+	).not.toContain('href=');
+});
+
 describe('citation markers', () => {
 	it('renders [1] as citation superscript', () => {
 		const { html } = renderMarkdown('According to sources [1], this is true.');

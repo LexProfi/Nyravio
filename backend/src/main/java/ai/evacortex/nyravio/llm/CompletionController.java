@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.prompt.PromptInjectionPipelineStage;
+import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
 import ai.evacortex.nyravio.error.NyravioException;
@@ -192,6 +194,9 @@ public class CompletionController {
                             ? Flux.<StreamEvent>empty()
                             : Flux.<StreamEvent>error(new IllegalStateException(
                                     "Provider stream ended without a final completion status"))))
+                    .transform(source -> ExecutionControl.untilCancelled(source, managedHistory.cancellationSignal(
+                            managedRequestId, claims.tenantId(), claims.subject(),
+                            Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()))))
                     .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
                             claims.tenantId(), claims.subject(),
                             terminalFinishReceived.get() && !providerFailed.get()))
@@ -278,10 +283,15 @@ public class CompletionController {
                 && body.chatId() != null && !body.chatId().isBlank();
         // Project permissions must be checked BEFORE any managed turn writes.
         String verifiedProjectId = null;
+        String verifiedThreadPrompt = null;
+        String promptComponent = body.auxiliaryFields() == null ? null : body.auxiliaryFields().get(
+                PromptInjectionPipelineStage.AUX_KEY);
+        PromptInjectionPipelineStage.validateComponent(promptComponent);
         if (body.chatId() != null && !body.chatId().isBlank()) {
             var thread = threadService.getThread(
                     body.chatId(), claims.tenantId(), claims.subject());
             verifiedProjectId = thread.getProjectId();
+            verifiedThreadPrompt = java.util.Objects.toString(thread.getSystemPromptOverride(), "");
             if (verifiedProjectId != null && !projectAccessPolicy.canAccess(
                     claims.tenantId(), claims.subject(), verifiedProjectId)) {
                 throw new ForbiddenOperationException("Not authorized for this project");
@@ -296,6 +306,7 @@ public class CompletionController {
 
         List<MessageEntry> messages;
         String preparedUserMessageId = null;
+        int preparedUserMessageRevision = 0;
         String managedRequestId = null;
         if (managed) {
             if (body.chatId() == null || body.chatId().isBlank()
@@ -319,6 +330,7 @@ public class CompletionController {
                     body.fileIds());
             messages = prepared.messages();
             preparedUserMessageId = prepared.assistantParentId();
+            preparedUserMessageRevision = prepared.assistantParentEditCount();
             if (!prepared.restoredFileIds().isEmpty()) {
                 // Resolve only server-owned files from the original USER turn.
                 // A failed extraction must release the reserved operation.
@@ -366,6 +378,12 @@ public class CompletionController {
                 || (body.fileIds() != null && !body.fileIds().isEmpty())
                 || (body.auxiliaryFields() != null && !body.auxiliaryFields().isEmpty())) {
             auxiliaryFields = new HashMap<>();
+            if (verifiedThreadPrompt != null) {
+                auxiliaryFields.put(SystemPromptProvider.THREAD_PROMPT, verifiedThreadPrompt);
+            }
+            if (promptComponent != null && !promptComponent.isBlank()) {
+                auxiliaryFields.put(PromptInjectionPipelineStage.AUX_KEY, promptComponent);
+            }
             if (verifiedLegacy) {
                 // Produced only after verification against the stored transcript.
                 auxiliaryFields.put("nyravio.verified_legacy_prefix", "true");
@@ -376,6 +394,8 @@ public class CompletionController {
                 if (preparedUserMessageId != null) {
                     auxiliaryFields.put("nyravio.prepared_user_message_id",
                             preparedUserMessageId);
+                    auxiliaryFields.put("nyravio.prepared_user_message_revision",
+                            String.valueOf(preparedUserMessageRevision));
                 }
             }
             if (body.chatId() != null) {
@@ -402,8 +422,9 @@ public class CompletionController {
                         if (key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
-                                || key.equals("prompt_system_component")
-                                || key.startsWith("nyravio.")) {
+                                || key.equals(PromptInjectionPipelineStage.AUX_KEY)
+                                || key.startsWith("nyravio.")
+                                || key.startsWith("reasoning.")) {
                             continue;
                         }
                         auxiliaryFields.putIfAbsent(key, entry.getValue());

@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.context;
 
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.ProviderType;
+import ai.evacortex.nyravio.llm.RichToolContent;
+import ai.evacortex.nyravio.llm.RichToolOutput;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
 import java.util.Locale;
@@ -84,6 +86,30 @@ public final class TokenEstimator {
         int tokens = estimate(msg.content(), provider) + MESSAGE_OVERHEAD;
         if (msg.toolCalls() != null) {
             tokens += estimate(msg.toolCalls(), provider);
+        }
+        if (msg.richToolContent() != null) {
+            tokens += estimateRichToolOutput(
+                    msg.richToolContent(), provider);
+        }
+        return tokens;
+    }
+
+    static int estimateRichToolOutput(RichToolOutput rich,
+                                      ProviderType provider) {
+        int tokens = 0;
+        if (rich.content() != null) {
+            for (RichToolContent item : rich.content()) {
+                if (item.text() != null) {
+                    tokens += estimate(item.text(), provider);
+                }
+                if (item.raw() != null) {
+                    tokens += estimate(item.raw().toString(), provider);
+                }
+            }
+        }
+        if (rich.structuredContent() != null) {
+            tokens += estimate(
+                    rich.structuredContent().toString(), provider);
         }
         return tokens;
     }

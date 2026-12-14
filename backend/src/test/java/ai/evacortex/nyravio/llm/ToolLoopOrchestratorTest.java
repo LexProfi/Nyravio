@@ -55,6 +55,21 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void continuousProviderOutputCannotExtendExecutionDeadline() throws Exception {
+        var cancelled = new java.util.concurrent.CountDownLatch(1);
+        var loop = defaultOrchestrator();
+        reactor.test.StepVerifier.create(loop.execute(minimalRequest(), null, null,
+                minimalContext(), (request, route, adapter) -> Flux.interval(Duration.ofMillis(100))
+                        .map(ignored -> (StreamEvent) new StreamEvent.ContentDelta("x"))
+                        .doOnCancel(cancelled::countDown), new ToolLoopLimits(5, 5, 10, 1)))
+                .thenConsumeWhile(event -> event instanceof StreamEvent.ContentDelta)
+                .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.LIMIT_REACHED)
+                .verifyComplete();
+        assertThat(cancelled.await(2, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
     void serializeToolCallsForHistory_singleCall() {
         List<AccumulatedToolCall> calls = List.of(
                 new AccumulatedToolCall(0, "call_1", "get_weather",
@@ -824,7 +839,7 @@ class ToolLoopOrchestratorTest {
         assertThat(((StreamEvent.FinishEvent) last).reason())
                 .isEqualTo(FinishReason.LIMIT_REACHED);
         assertThat(((StreamEvent.FinishEvent) last).errorDetail())
-                .contains("cancelled or deadline exceeded");
+                .contains("deadline exceeded");
     }
 
     @Test
@@ -1110,6 +1125,161 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo(LlmRole.TOOL);
         assertThat(followUp.messages().get(2).content())
                 .isEqualTo("data");
+    }
+
+    @Test
+    void validatedAuxPropagatedToFollowUpRequest() {
+        // Verify that post-validation aux fields (e.g., excluded facts)
+        // propagate to the follow-up request via ValidatedAuxEvent
+        AtomicReference<ChatCompletionRequest> captured =
+                new AtomicReference<>();
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher,
+                        defaultProperties());
+
+        // Dispatch emits a ValidatedAuxEvent with updated memory state
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t == 0) {
+                        return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                                new StreamEvent.ValidatedAuxEvent(new ChatCompletionRequest(
+                                        "gpt-4o", List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                                        true, null, 512, List.of(new ToolDefinition("fn", "validated schema", "{}")),
+                                        null, null, null, null, java.util.Map.of(
+                                                "nyravio.memory_excluded_fact_ids", "f2",
+                                                "nyravio.memory_fact_ids", "f1:1",
+                                                "nyravio.memory_facts_count", "1"))),
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    captured.set(req);
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        // Original request has pre-validation aux (both f1 and f2)
+        ChatCompletionRequest original = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                true, null, null, List.of(new ToolDefinition("fn", "original", "{}"),
+                        new ToolDefinition("excluded", "removed", "{}")), null, null, null, null,
+                java.util.Map.of(
+                        "nyravio.memory_fact_ids", "f1:1,f2:1",
+                        "nyravio.memory_facts_count", "2"));
+
+        orchestrator.execute(
+                original, null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        ChatCompletionRequest followUp = captured.get();
+        assertThat(followUp).isNotNull();
+        assertThat(followUp.tools()).containsExactly(new ToolDefinition("fn", "validated schema", "{}"));
+        assertThat(followUp.maxOutputTokens()).isEqualTo(512);
+        // Follow-up should use validated aux (f2 excluded), not original
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_excluded_fact_ids"))
+                .isEqualTo("f2");
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_fact_ids"))
+                .isEqualTo("f1:1");
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_facts_count"))
+                .isEqualTo("1");
+        // Follow-up messages must use validated (stripped) messages, not original
+        // Original had 1 user message; validated also has 1 user message.
+        // Follow-up adds assistant + tool = 3 total.
+        assertThat(followUp.messages()).hasSize(3);
+        assertThat(followUp.messages().get(0).role()).isEqualTo(LlmRole.USER);
+        assertThat(followUp.messages().get(0).content()).isEqualTo("Hello");
+    }
+
+    @Test
+    void continuationUsesValidatedMessagesAfterPartialInvalidation() {
+        // Verifies that when the pipeline strips a memory block from messages,
+        // the follow-up request does not leak the original (pre-validation) messages.
+        AtomicReference<ChatCompletionRequest> captured =
+                new AtomicReference<>();
+        AtomicInteger turn = new AtomicInteger(0);
+
+        ToolDispatcher dispatcher = (call, ctx) ->
+                CompletableFuture.completedFuture(
+                        new ToolCallResult.Success(
+                                call.toolCallId(), call.name(), "ok"));
+
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        // Original request includes a memory block message
+        ChatCompletionRequest original = new ChatCompletionRequest(
+                "gpt-4o",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "system", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "===MEMORY===\nFacts:\n- Fact A\n- Fact B\n===END===",
+                                null, null),
+                        new MessageEntry(LlmRole.USER, "user query", null, null)),
+                true, null, null, null, null, null, null, null,
+                java.util.Map.of(
+                        "nyravio.memory_fact_ids", "f1:1,f2:1",
+                        "nyravio.memory_facts_count", "2"));
+
+        // Dispatch simulates pipeline stripping the memory message (full invalidation)
+        ToolLoopOrchestrator.DispatchFunction dispatchFn =
+                (req, rt, adp) -> {
+                    int t = turn.getAndIncrement();
+                    if (t == 0) {
+                        // Pipeline strips memory: validated messages lack the memory block
+                        List<MessageEntry> validatedMsgs = List.of(
+                                new MessageEntry(LlmRole.SYSTEM, "system", null, null),
+                                new MessageEntry(LlmRole.USER, "user query", null, null));
+                        return Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                                new StreamEvent.ValidatedAuxEvent(
+                                        java.util.Map.of(
+                                                "nyravio.memory_excluded_fact_ids", "f1,f2"),
+                                        validatedMsgs),
+                                new StreamEvent.ToolCallDelta(
+                                        0, "c1", "fn", "{}"),
+                                new StreamEvent.FinishEvent(
+                                        FinishReason.TOOL_CALL, null));
+                    }
+                    captured.set(req);
+                    return Flux.just(
+                            new StreamEvent.FinishEvent(
+                                    FinishReason.STOP, null));
+                };
+
+        orchestrator.execute(
+                original, null, null,
+                minimalContext(), dispatchFn)
+                .collectList()
+                .block(BLOCK_TIMEOUT);
+
+        ChatCompletionRequest followUp = captured.get();
+        assertThat(followUp).isNotNull();
+        // The memory message must not appear in the follow-up
+        assertThat(followUp.messages()).noneMatch(m ->
+                m.content() != null && m.content().contains("===MEMORY==="));
+        // Messages: system + user query + assistant (tool calls) + tool (result)
+        assertThat(followUp.messages()).hasSize(4);
+        assertThat(followUp.messages().get(0).content()).isEqualTo("system");
+        assertThat(followUp.messages().get(1).content()).isEqualTo("user query");
+        assertThat(followUp.messages().get(2).role()).isEqualTo(LlmRole.ASSISTANT);
+        assertThat(followUp.messages().get(3).role()).isEqualTo(LlmRole.TOOL);
+        // Excluded facts persisted
+        assertThat(followUp.auxiliaryFields().get("nyravio.memory_excluded_fact_ids"))
+                .isEqualTo("f1,f2");
     }
 
     @Test

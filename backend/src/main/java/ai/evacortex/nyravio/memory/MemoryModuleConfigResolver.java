@@ -25,17 +25,18 @@ import tools.jackson.databind.JsonNode;
  * Resolves personal-memory module configuration from the admin config
  * store via the common tri-state read mechanism.
  *
- * <p>All controlling fields ({@code memoryModuleEnabled},
- * {@code autoInjectionEnabled}, {@code toolExposureEnabled},
- * {@code perConversationMemoryExtractionDefault},
- * {@code maxFactsPerUser}) use fail-closed
- * extraction: a present but non-boolean/non-numeric value yields the
- * restrictive default rather than the permissive one.
+ * <p>Distinguishes three configuration states:
+ * <ul>
+ *   <li>{@code ACTIVE} — module on, all operations follow per-field flags</li>
+ *   <li>{@code EXPLICITLY_DISABLED} — operator set memoryModuleEnabled=false</li>
+ *   <li>{@code SUSPENDED} — config store unreachable, JSON malformed, or
+ *       safety-critical field has wrong type</li>
+ * </ul>
  *
- * <p>When the config store is unavailable, stored JSON is malformed,
- * or no tenant context is established, the resolver returns
- * {@link #FAIL_CLOSED} — module disabled, tool exposure off, zero
- * fact capacity.
+ * <p>Safety-critical fields ({@code memoryModuleEnabled},
+ * {@code toolExposureEnabled}, {@code maxFactsPerUser}) use fail-closed
+ * extraction: a present but mistyped value yields SUSPENDED.
+ * Non-safety fields fall back to code defaults on invalid values.
  */
 @Service
 public class MemoryModuleConfigResolver {
@@ -45,7 +46,6 @@ public class MemoryModuleConfigResolver {
 
     static final String ADMIN_CONFIG_KEY = "personal-memory";
 
-    static final boolean DEFAULT_ENABLED = true;
     static final boolean DEFAULT_AUTO_INJECTION_ENABLED = true;
     static final boolean DEFAULT_TOOL_EXPOSURE_ENABLED = true;
     static final int DEFAULT_MAX_FACTS_PER_USER = 500;
@@ -65,7 +65,7 @@ public class MemoryModuleConfigResolver {
     static final String DEFAULT_USER_PROFILE_TRAILING_LINE = "";
 
     private static final MemoryModuleConfig DEFAULTS = new MemoryModuleConfig(
-            DEFAULT_ENABLED,
+            MemoryModuleConfig.ConfigState.ACTIVE,
             DEFAULT_AUTO_INJECTION_ENABLED,
             DEFAULT_TOOL_EXPOSURE_ENABLED,
             DEFAULT_MAX_FACTS_PER_USER,
@@ -78,18 +78,18 @@ public class MemoryModuleConfigResolver {
 
     /**
      * Restrictive config returned when the config store is unreachable,
-     * stored JSON is unparseable, or tenant context is missing.
-     * Safety-critical fields are closed: module disabled, tool exposure
-     * off, zero fact capacity.
+     * stored JSON is unparseable, or safety-critical fields are mistyped.
+     * State is SUSPENDED — not EXPLICITLY_DISABLED — so users can still
+     * manage existing data (edit, forget, list, view, export).
      */
-    static final MemoryModuleConfig FAIL_CLOSED = new MemoryModuleConfig(
-            false,
+    static final MemoryModuleConfig SUSPENDED = new MemoryModuleConfig(
+            MemoryModuleConfig.ConfigState.SUSPENDED,
             false,
             false,
             0,
             DEFAULT_TOP_K,
             DEFAULT_MIN_RELEVANCE_SCORE,
-            false,
+            DEFAULT_PER_CONVERSATION_DEFAULT,
             DEFAULT_MEMORY_TOOL_INSTRUCTION,
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
@@ -100,20 +100,14 @@ public class MemoryModuleConfigResolver {
         this.adminConfigService = adminConfigService;
     }
 
-    /**
-     * Resolves the personal-memory configuration for the current tenant.
-     * Requires an active {@code TenantContext}.
-     */
     public MemoryModuleConfig resolve() {
         ConfigResult<JsonNode> result;
         try {
             result = adminConfigService.readSafe(ADMIN_CONFIG_KEY);
         } catch (Exception e) {
-            // Covers transaction open/commit/close failures that escape
-            // readSafe's own catch — e.g. Spring proxy TransactionException.
             log.warn("Config read failed for personal-memory: [{}]",
                     e.getClass().getSimpleName());
-            return FAIL_CLOSED;
+            return SUSPENDED;
         }
         return switch (result) {
             case ConfigResult.Loaded<JsonNode> loaded ->
@@ -121,8 +115,8 @@ public class MemoryModuleConfigResolver {
             case ConfigResult.Absent<JsonNode> a -> DEFAULTS;
             case ConfigResult.Unavailable<JsonNode> u -> {
                 log.warn("Personal memory config unavailable — "
-                        + "applying fail-closed defaults");
-                yield FAIL_CLOSED;
+                        + "suspending memory module (fail-closed)");
+                yield SUSPENDED;
             }
         };
     }
@@ -130,18 +124,49 @@ public class MemoryModuleConfigResolver {
     private MemoryModuleConfig parseConfig(JsonNode node) {
         if (!node.isObject()) {
             log.warn("Personal memory config is not a JSON object — "
-                    + "applying fail-closed defaults");
-            return FAIL_CLOSED;
+                    + "suspending memory module (fail-closed)");
+            return SUSPENDED;
         }
+
+        // Priority 1: explicit module OFF is an operator decision,
+        // not a failure — EXPLICITLY_DISABLED regardless of other fields.
+        JsonNode moduleNode = node.get("memoryModuleEnabled");
+        if (moduleNode != null && moduleNode.isBoolean()
+                && !moduleNode.booleanValue()) {
+            return new MemoryModuleConfig(
+                    MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED,
+                    false, false, 0,
+                    DEFAULT_TOP_K, DEFAULT_MIN_RELEVANCE_SCORE,
+                    DEFAULT_PER_CONVERSATION_DEFAULT,
+                    DEFAULT_MEMORY_TOOL_INSTRUCTION,
+                    DEFAULT_USER_PROFILE_OPENING_LINE,
+                    DEFAULT_USER_PROFILE_TRAILING_LINE);
+        }
+
+        // Priority 2: safety-critical field readability — mistyped
+        // fields suspend the module rather than silently misbehaving.
+        if (hasMistypedSafetyField(node)) {
+            log.warn("Safety-critical personal-memory config field has "
+                    + "wrong type — suspending memory module (fail-closed)");
+            return SUSPENDED;
+        }
+
+        // Safety-critical: maxFactsPerUser — fail-closed on invalid
+        int maxFacts = safePositiveIntField(node, "maxFactsPerUser",
+                DEFAULT_MAX_FACTS_PER_USER);
+        if (maxFacts == 0 && node.get("maxFactsPerUser") != null) {
+            log.warn("Safety-critical field maxFactsPerUser has invalid "
+                    + "value — suspending memory module (fail-closed)");
+            return SUSPENDED;
+        }
+
         return new MemoryModuleConfig(
-                safeBooleanField(node, "memoryModuleEnabled",
-                        DEFAULT_ENABLED),
+                MemoryModuleConfig.ConfigState.ACTIVE,
                 safeBooleanField(node, "autoInjectionEnabled",
                         DEFAULT_AUTO_INJECTION_ENABLED),
                 safeBooleanField(node, "toolExposureEnabled",
                         DEFAULT_TOOL_EXPOSURE_ENABLED),
-                safePositiveIntField(node, "maxFactsPerUser",
-                        DEFAULT_MAX_FACTS_PER_USER),
+                maxFacts,
                 intField(node, "topKRetrieval", DEFAULT_TOP_K),
                 doubleField(node, "minRelevanceScore",
                         DEFAULT_MIN_RELEVANCE_SCORE),
@@ -180,13 +205,8 @@ public class MemoryModuleConfigResolver {
 
     /**
      * Safety-critical positive int: returns {@code 0} when the field is
-     * present but not a number (fail-closed on type mismatch).
-     */
-    /**
-     * Safety-critical positive int: returns {@code 0} when the field is
      * present but not a number (fail-closed on type mismatch), and
-     * {@code 0} when the value is non-positive (fail-closed on invalid
-     * capacity — never restores a permissive default).
+     * {@code 0} when the value is non-positive.
      */
     private static int safePositiveIntField(JsonNode node, String field,
                                             int defaultValue) {
@@ -216,5 +236,25 @@ public class MemoryModuleConfigResolver {
             return value.isBlank() ? defaultValue : value;
         }
         return defaultValue;
+    }
+
+    /**
+     * Safety-critical fields must be absent or correctly typed.
+     * A present but mistyped safety field triggers SUSPENDED.
+     */
+    private static boolean hasMistypedSafetyField(JsonNode node) {
+        return isMistypedBoolean(node, "memoryModuleEnabled")
+                || isMistypedBoolean(node, "toolExposureEnabled")
+                || isMistypedInt(node, "maxFactsPerUser");
+    }
+
+    private static boolean isMistypedBoolean(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        return child != null && !child.isBoolean();
+    }
+
+    private static boolean isMistypedInt(JsonNode node, String field) {
+        JsonNode child = node.get(field);
+        return child != null && !child.isIntegralNumber();
     }
 }

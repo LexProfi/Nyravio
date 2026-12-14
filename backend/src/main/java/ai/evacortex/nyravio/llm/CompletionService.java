@@ -15,7 +15,10 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
+import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
+import ai.evacortex.nyravio.corpus.DocumentCitationController;
+import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.model.ModelNotFoundException;
 import ai.evacortex.nyravio.model.ModelService;
@@ -33,6 +36,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -66,6 +70,9 @@ public class CompletionService {
     private final SsrfSafeTransport transport;
     private final HttpClient httpClient;
     private final CompletionProperties completionProperties;
+
+    @Autowired
+    private DocumentCitationController documentCitations;
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
@@ -203,13 +210,12 @@ public class CompletionService {
 
         boolean agentMode = isAgentMode(resolved) && agentConfig.isEnabled();
 
+        var evidence = new DispatchedDocumentEvidence();
         Flux<StreamEvent> raw = agentMode
                 ? agentOrchestrator.execute(
-                        prepared, route, adapter, toolContext, this::dispatch)
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence))
                 : orchestrator.execute(
-                        prepared, route, adapter, toolContext, this::dispatch);
-
-        raw = prependMemoryEvent(prepared, raw);
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence));
 
         return pipeline.wrapStream(raw);
     }
@@ -217,22 +223,53 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
+        return dispatch(request, route, adapter, new DispatchedDocumentEvidence());
+    }
+
+    private Flux<StreamEvent> dispatch(ChatCompletionRequest request, ProviderRoute route,
+                                       LlmAdapter adapter, DispatchedDocumentEvidence evidence) {
         // Capture authoritative tenant/MDC/security context on the calling
         // thread before the Reactor scheduler switch. The snapshot is
         // installed inside the callable so that pipeline validation,
         // credential lookup and MDC logging run with the correct identity.
         AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
-        return Mono.fromCallable(snapshot.wrap(() -> {
+        return Flux.defer(() -> {
+            var responseOwner = reactor.core.Disposables.swap();
+            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            return Mono.fromCallable(snapshot.wrap(() -> {
             try {
-                ChatCompletionRequest validated = pipeline.validateFinalRequest(request, route);
+                ChatCompletionRequest validated = pipeline.validateFinalRequest(evidence.exclude(request), route);
                 if (validated == null) {
                     throw new IllegalStateException("Final context validation returned null");
                 }
+                validated = evidence.admit(request, validated);
                 java.util.Set<String> validatedTools = validated.tools() == null
                         ? java.util.Set.of()
                         : validated.tools().stream()
                                 .map(ToolDefinition::name)
                                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
+                // Emit validated aux and (on first dispatch) the memory event
+                // from post-validation state, not pre-validation assembly metadata
+                List<StreamEvent> preamble = new ArrayList<>();
+                preamble.add(new StreamEvent.ValidatedToolsEvent(validatedTools));
+                preamble.add(new StreamEvent.ValidatedAuxEvent(validated));
+                // Memory event on first dispatch only (no TOOL messages = first turn)
+                boolean firstDispatch = request.messages().stream()
+                        .noneMatch(m -> m.role() == LlmRole.TOOL);
+                if (firstDispatch && validated.auxiliaryFields() != null) {
+                    String memCount = validated.auxiliaryFields().get(
+                            "nyravio.memory_facts_count");
+                    if (memCount != null) {
+                        try {
+                            int count = Integer.parseInt(memCount);
+                            if (count > 0) {
+                                preamble.add(new StreamEvent.MemoryEvent(
+                                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED,
+                                        count, null));
+                            }
+                        } catch (NumberFormatException ignored) { }
+                    }
+                }
                 String body = adapter.translateRequest(validated, route);
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
@@ -262,6 +299,9 @@ public class CompletionService {
 
                 applyCustomHeaders(requestBuilder, route.connection());
 
+                if (Thread.currentThread().isInterrupted()) {
+                    throw new java.util.concurrent.CancellationException("Provider dispatch cancelled");
+                }
                 HttpResponse<InputStream> response;
                 if (transport != null) {
                     response = transport.send(
@@ -272,6 +312,10 @@ public class CompletionService {
                             HttpResponse.BodyHandlers.ofInputStream());
                 }
 
+                responseOwner.update(() -> closeQuietly(response.body()));
+                if (Thread.currentThread().isInterrupted() || responseOwner.isDisposed()) {
+                    throw new java.util.concurrent.CancellationException("Provider dispatch cancelled");
+                }
                 if (response.statusCode() >= 400) {
                     // Never write provider error bodies to logs or SSE.
                     // A provider may echo confidential prompts or credentials.
@@ -286,13 +330,17 @@ public class CompletionService {
                                     response.statusCode())));
                 }
 
+                evidence.record(validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
-                Flux<StreamEvent> toolsEvent = Flux.just(
-                        new StreamEvent.ValidatedToolsEvent(validatedTools));
-                return Flux.concat(toolsEvent,
-                        adapter.translateStream(route, responseBody)
-                                .doFinally(signal -> closeQuietly(responseBody)));
+                Flux<StreamEvent> stream = LlmAdapter.normalizeTurn(adapter.translateStream(route, responseBody));
+                if (documentCitations != null && validated.metadata() != null) {
+                    stream = evidence.validateCitations(stream, route.tenantId(), validated.metadata(), documentCitations);
+                }
+                return Flux.concat(Flux.fromIterable(preamble),
+                        stream.doFinally(signal -> closeQuietly(responseBody)));
+            } catch (java.util.concurrent.CancellationException e) {
+                throw e;
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -312,12 +360,7 @@ public class CompletionService {
                         "Provider endpoint is not reachable"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                log.warn("Provider dispatch interrupted for {} connection {}",
-                        route.connection().providerType(),
-                        route.connection().connectionIndex());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Model provider is currently unavailable"));
+                throw new java.util.concurrent.CancellationException("Provider dispatch interrupted");
             } catch (IOException e) {
                 log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
@@ -327,7 +370,13 @@ public class CompletionService {
                         "Model provider is currently unavailable"));
             }
         })).<StreamEvent>flatMapMany(flux -> flux)
-                .subscribeOn(Schedulers.boundedElastic());
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnComplete(() -> completed.set(true))
+                .take(resolveReadTimeout(route.connection()))
+                .concatWith(Flux.defer(() -> completed.get() ? Flux.empty() : Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"))))
+                .doFinally(signal -> responseOwner.dispose());
+        });
     }
 
     private ChatCompletionRequest resolveModel(
@@ -394,7 +443,9 @@ public class CompletionService {
 
         java.util.Map<String, String> safeAux = new java.util.HashMap<>(
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
+        safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         safeAux.put("nyravio.resolved_model_id", model.getId());
+        safeAux.put(SystemPromptProvider.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
         return new ChatCompletionRequest(
                 baseModelId,
                 request.messages(),
@@ -411,38 +462,24 @@ public class CompletionService {
 
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
-        if (request.routingHints() == null) {
+        var aux = request.auxiliaryFields();
+        if (aux != null && (aux.containsKey("nyravio.resolved_model_id") || aux.containsKey(SystemPromptProvider.MODEL_PROMPT)
+                || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
+                || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
+            aux = new java.util.HashMap<>(aux);
+            aux.remove("nyravio.resolved_model_id");
+            aux.remove(SystemPromptProvider.MODEL_PROMPT);
+            aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
+            aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
+        }
+        if (request.routingHints() == null && aux == request.auxiliaryFields()) {
             return request;
         }
         return new ChatCompletionRequest(
                 request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(),
-                request.thinkingBudget(), null, request.metadata(),
-                request.auxiliaryFields());
-    }
-
-    private static Flux<StreamEvent> prependMemoryEvent(
-            ChatCompletionRequest prepared, Flux<StreamEvent> raw) {
-        if (prepared.auxiliaryFields() == null) {
-            return raw;
-        }
-        String countStr = prepared.auxiliaryFields().get("nyravio.memory_facts_count");
-        if (countStr == null) {
-            return raw;
-        }
-        try {
-            int count = Integer.parseInt(countStr);
-            if (count > 0) {
-                StreamEvent memoryEvent = new StreamEvent.MemoryEvent(
-                        StreamEvent.MemoryEvent.MemoryEventType.RECALLED,
-                        count, null);
-                return Flux.concat(Flux.just(memoryEvent), raw);
-            }
-        } catch (NumberFormatException ignored) {
-            // invalid count, skip
-        }
-        return raw;
+                request.thinkingBudget(), null, request.metadata(), aux);
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {
@@ -462,6 +499,21 @@ public class CompletionService {
         }
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
+        String preparedMessageId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("nyravio.prepared_user_message_id")
+                : null;
+        Integer preparedMessageRevision = null;
+        if (request.auxiliaryFields() != null
+                && request.auxiliaryFields().containsKey(
+                        "nyravio.prepared_user_message_revision")) {
+            try {
+                preparedMessageRevision = Integer.parseInt(
+                        request.auxiliaryFields().get(
+                                "nyravio.prepared_user_message_revision"));
+            } catch (NumberFormatException ignored) {
+                // Malformed revision — leave null; grounding will not enforce
+            }
+        }
         return new ToolDispatchContext(
                 route.tenantId(),
                 userId,
@@ -477,7 +529,10 @@ public class CompletionService {
                 request.auxiliaryFields() != null
                         && request.auxiliaryFields().containsKey("nyravio.request_id")
                         ? request.auxiliaryFields().get("nyravio.request_id")
-                        : route.correlationId());
+                        : route.correlationId(),
+                preparedMessageId,
+                preparedMessageRevision,
+                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get("nyravio.resolved_model_id"));
     }
 
     /** Headers that custom provider configuration must never override. */

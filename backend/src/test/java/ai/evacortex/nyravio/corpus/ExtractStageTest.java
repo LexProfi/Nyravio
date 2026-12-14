@@ -81,7 +81,7 @@ class ExtractStageTest {
         when(parseJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.of(content));
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -114,7 +114,7 @@ class ExtractStageTest {
         when(parseJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/report.pdf")).thenReturn(Optional.of(content));
         doReturn(Optional.empty())
                 .when(extractorClient).extract(any(byte[].class), any(), any());
@@ -142,7 +142,7 @@ class ExtractStageTest {
         when(parseJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt")).thenReturn(Optional.empty());
         when(parseJobRepository.save(any(ParseJob.class)))
                 .thenAnswer(inv -> inv.getArgument(0));
@@ -168,7 +168,7 @@ class ExtractStageTest {
         when(parseJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/empty.txt"))
                 .thenReturn(Optional.of("   \n  ".getBytes(StandardCharsets.UTF_8)));
         when(parseJobRepository.save(any(ParseJob.class)))
@@ -203,7 +203,7 @@ class ExtractStageTest {
         when(parseJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt"))
                 .thenThrow(new java.io.UncheckedIOException(
                         new java.io.IOException("disk I/O error")));
@@ -229,7 +229,7 @@ class ExtractStageTest {
         when(parseJobRepository.findRetryablePending(
                 eq(JobStatus.PENDING), any(Instant.class), eq(10)))
                 .thenReturn(List.of(job));
-        when(fileUploadRepository.findById(FILE_ID)).thenReturn(Optional.of(file));
+        when(fileUploadRepository.findByIdAndTenantId(FILE_ID, TENANT_ID)).thenReturn(Optional.of(file));
         when(fileStorageService.read("/path/notes.txt"))
                 .thenThrow(new java.io.UncheckedIOException(
                         new java.io.IOException("persistent disk error")));

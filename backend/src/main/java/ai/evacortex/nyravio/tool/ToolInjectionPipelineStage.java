@@ -19,7 +19,10 @@ import ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.PromptPipeline;
+import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.llm.ToolNameRouter;
 import ai.evacortex.nyravio.toolserver.ExternalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolRegistry;
 import ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService;
@@ -75,88 +78,86 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     }
 
     @Override
+    public StageCategory category() {
+        return StageCategory.REQUIRED;
+    }
+
+    @Override
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
 
+        KnowledgeRetrievalMode mode = resolveKnowledgeMode(route, request);
+        var auxiliary = new java.util.HashMap<>(request.auxiliaryFields() == null
+                ? java.util.Map.<String, String>of() : request.auxiliaryFields());
+        auxiliary.put(KnowledgeRetrievalModeResolver.REQUEST_MODE,
+                mode == null ? KnowledgeRetrievalModeResolver.UNAVAILABLE : mode.name());
+        request = new ChatCompletionRequest(
+                request.modelIdentifier(), request.messages(), request.streaming(), request.samplingParameters(),
+                request.maxOutputTokens(), request.tools(), request.responseFormat(), request.thinkingBudget(),
+                request.routingHints(), request.metadata(), java.util.Collections.unmodifiableMap(auxiliary));
         if (!properties.enabled()) {
             return withoutCallerToolDefinitions(request);
         }
 
-        List<ToolDefinition> builtIn = filterByWebSearchMode(
-                filterByKnowledgeMode(
-                        registry.toolDefinitions(), route, request),
-                route);
-        List<ToolDefinition> external = loadExternalTools(route, request);
-        List<ToolDefinition> personal = loadPersonalTools(
-                route, request);
-        // Client-supplied definitions are not server-granted capabilities.
-        List<ToolDefinition> callerTools = List.of();
-
-        if (builtIn.isEmpty() && external.isEmpty()
-                && personal.isEmpty()) {
-            return withoutCallerToolDefinitions(request);
-        }
-
-        List<ToolDefinition> merged = mergeTools(
-                builtIn, external, personal, callerTools);
-
-        if (merged.isEmpty()) {
-            return withoutCallerToolDefinitions(request);
-        }
-
-        return new ChatCompletionRequest(
-                request.modelIdentifier(),
-                request.messages(),
-                request.streaming(),
-                request.samplingParameters(),
-                request.maxOutputTokens(),
-                List.copyOf(merged),
-                request.responseFormat(),
-                request.thinkingBudget(),
-                request.routingHints(),
-                request.metadata(),
-                request.auxiliaryFields());
+        return withTools(request, discoverTools(route, request, mode, null));
     }
 
-    private ChatCompletionRequest withoutCallerToolDefinitions(
-            ChatCompletionRequest request) {
-        if (request.tools() == null || request.tools().isEmpty()) {
+    private ChatCompletionRequest withoutCallerToolDefinitions(ChatCompletionRequest request) {
+        return withTools(request, List.of());
+    }
+
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+        var existing = request.tools();
+        if (existing == null || existing.isEmpty()) {
             return request;
         }
-        return new ChatCompletionRequest(
-                request.modelIdentifier(), request.messages(),
-                request.streaming(), request.samplingParameters(),
-                request.maxOutputTokens(), List.of(),
-                request.responseFormat(), request.thinkingBudget(),
-                request.routingHints(), request.metadata(),
-                request.auxiliaryFields());
+        if (!properties.enabled()) {
+            return withoutCallerToolDefinitions(request);
+        }
+        boolean hasKnowledge = existing.stream().anyMatch(tool -> SearchKnowledgeToolHandler.TOOL_NAME.equals(tool.name()));
+        var approved = new java.util.HashSet<>(discoverTools(route, request,
+                hasKnowledge ? resolveKnowledgeMode(route, request) : null, existing));
+        return withTools(request, existing.stream().filter(approved::contains).toList());
     }
 
-    private List<ToolDefinition> filterByKnowledgeMode(
-            List<ToolDefinition> builtIn,
-            ProviderRoute route,
-            ChatCompletionRequest request) {
+    private List<ToolDefinition> discoverTools(ProviderRoute route, ChatCompletionRequest request,
+                                               KnowledgeRetrievalMode mode, List<ToolDefinition> existing) {
+        List<ToolDefinition> builtIn = filterByWebSearchMode(registry.toolDefinitions());
+        boolean shared = existing == null || existing.stream().anyMatch(tool ->
+                ToolNameRouter.parse(tool.name()).isExternal() && !PersonalToolRegistry.isPersonalTool(tool.name()));
+        boolean personal = existing == null || existing.stream().anyMatch(tool ->
+                PersonalToolRegistry.isPersonalTool(tool.name()));
+        return filterByKnowledgeMode(mergeTools(builtIn, shared ? loadExternalTools(route, request) : List.of(),
+                personal ? loadPersonalTools(route, request) : List.of()), mode);
+    }
+
+    private static ChatCompletionRequest withTools(ChatCompletionRequest request, List<ToolDefinition> tools) {
+        return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), List.copyOf(tools), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private KnowledgeRetrievalMode resolveKnowledgeMode(ProviderRoute route, ChatCompletionRequest request) {
+        String resolvedModelId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.resolved_model_id");
         try {
-            KnowledgeRetrievalMode mode = modeResolver.resolve(
-                    route.tenantId(), request.modelIdentifier());
-            if (!mode.includesToolMode()) {
-                return builtIn.stream()
-                        .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME
-                                .equals(t.name()))
-                        .toList();
-            }
-        } catch (Exception e) {
-            log.warn("Failed to resolve knowledge retrieval mode; withholding tool");
-            return builtIn.stream()
-                    .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME.equals(t.name()))
-                    .toList();
+            return modeResolver.resolve(route.tenantId(), request.modelIdentifier(), resolvedModelId);
+        } catch (RuntimeException e) {
+            PromptPipeline.preserveCancellation(e);
+            log.warn("Knowledge retrieval policy unavailable before model dispatch");
+            return null;
         }
-        return builtIn;
+    }
+
+    private static List<ToolDefinition> filterByKnowledgeMode(
+            List<ToolDefinition> tools, KnowledgeRetrievalMode mode) {
+        return mode != null && mode.includesToolMode() ? tools : tools.stream()
+                .filter(t -> !SearchKnowledgeToolHandler.TOOL_NAME.equals(t.name())).toList();
     }
 
     private List<ToolDefinition> filterByWebSearchMode(
-            List<ToolDefinition> builtIn,
-            ProviderRoute route) {
+            List<ToolDefinition> builtIn) {
         try {
             WebSearchConfig config =
                     webSearchService.resolveConfig();
@@ -167,6 +168,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                         .toList();
             }
         } catch (Exception e) {
+            PromptPipeline.preserveCancellation(e);
             log.warn("Failed to resolve web search config; withholding tool");
             return builtIn.stream()
                     .filter(t -> !WebSearchToolHandler.TOOL_NAME.equals(t.name()))
@@ -182,6 +184,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     route.tenantId(),
                     request.metadata() != null ? request.metadata().userId() : null);
         } catch (Exception e) {
+            PromptPipeline.preserveCancellation(e);
             log.warn("Failed to load external tools (tenant={})",
                     route.tenantId());
             return Collections.emptyList();
@@ -203,6 +206,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     route.tenantId(),
                     request.metadata().userId());
         } catch (Exception e) {
+            PromptPipeline.preserveCancellation(e);
             log.warn("Failed to load personal tools "
                     + "(tenant={}, user={})",
                     route.tenantId(),
@@ -215,8 +219,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     private List<ToolDefinition> mergeTools(
             List<ToolDefinition> builtIn,
             List<ToolDefinition> external,
-            List<ToolDefinition> personal,
-            List<ToolDefinition> caller) {
+            List<ToolDefinition> personal) {
 
         Set<String> seenNames = new LinkedHashSet<>();
         List<ToolDefinition> merged = new ArrayList<>();
@@ -236,14 +239,6 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         for (ToolDefinition tool : personal) {
             if (seenNames.add(tool.name())) {
                 merged.add(tool);
-            }
-        }
-
-        if (caller != null) {
-            for (ToolDefinition tool : caller) {
-                if (seenNames.add(tool.name())) {
-                    merged.add(tool);
-                }
             }
         }
 

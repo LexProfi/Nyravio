@@ -20,11 +20,14 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
-public interface UserFactRepository extends JpaRepository<UserFact, String> {
+public interface UserFactRepository
+        extends JpaRepository<UserFact, String>,
+                JpaSpecificationExecutor<UserFact> {
 
     long countByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 
@@ -92,4 +95,55 @@ public interface UserFactRepository extends JpaRepository<UserFact, String> {
     @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW() "
             + "WHERE project_id = :projectId AND forgotten = false", nativeQuery = true)
     int forgetByProjectId(@Param("projectId") String projectId);
+
+    /**
+     * Content-based dedup: finds active facts with identical content
+     * (case-insensitive) in the same scope.
+     */
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false AND LOWER(f.content) = LOWER(:content) "
+            + "AND ((:projectId IS NULL AND f.projectId IS NULL) "
+            + "OR f.projectId = :projectId)")
+    List<UserFact> findActiveByContentAndScope(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("content") String content,
+            @Param("projectId") String projectId);
+
+    /**
+     * Listing with project access filtering: returns facts that are
+     * either global (no project) or belong to one of the accessible projects.
+     */
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.forgotten = false "
+            + "AND (f.projectId IS NULL OR f.projectId IN :accessibleProjectIds)")
+    Page<UserFact> findAccessibleFacts(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("accessibleProjectIds") List<String> accessibleProjectIds,
+            Pageable pageable);
+
+    /** Distinct project IDs referenced by a user's active facts. */
+    @Query("SELECT DISTINCT f.projectId FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.projectId IS NOT NULL AND f.forgotten = false")
+    List<String> findDistinctProjectIds(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    /** Distinct project IDs including forgotten facts (for correction history). */
+    @Query("SELECT DISTINCT f.projectId FROM UserFact f "
+            + "WHERE f.tenantId = :tenantId AND f.userId = :userId "
+            + "AND f.projectId IS NOT NULL")
+    List<String> findDistinctProjectIdsIncludingForgotten(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId);
+
+    /** Find an existing fact by operation identity (replay detection). */
+    @Query("SELECT f FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId AND f.operationId = :operationId")
+    Optional<UserFact> findByOperationId(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("operationId") String operationId);
 }

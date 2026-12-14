@@ -162,6 +162,28 @@ class WebSearchPipelineStageTest {
     }
 
     @Test
+    void currentQueryIgnoresNamedServiceSourcesAndNeverFallsBackToAnOlderTurn() {
+        var previous = new MessageEntry(LlmRole.USER, "previous private request", null, null);
+        var actual = new MessageEntry(LlmRole.USER, "current query", null, null);
+        var attachment = new MessageEntry(LlmRole.USER, "attachment text", null, null, null, "nyravio.attachment");
+        var instructions = new MessageEntry(LlmRole.USER, "instructions", null, null, null, "nyravio.prompt_library");
+        var assistant = new MessageEntry(LlmRole.ASSISTANT, "previous answer", null, null);
+        var blank = new MessageEntry(LlmRole.USER, "  ", null, null);
+
+        assertThat(WebSearchPipelineStage.extractLatestUserMessage(new ChatCompletionRequest("model",
+                List.of(previous, assistant, actual, attachment, instructions),
+                true, null, null, null, null, null, null, null, null))).isEqualTo("current query");
+        assertThat(WebSearchPipelineStage.extractLatestUserMessage(new ChatCompletionRequest("model",
+                List.of(previous, assistant, attachment, instructions),
+                true, null, null, null, null, null, null, null, null))).isNull();
+        var request = new ChatCompletionRequest("model", List.of(previous, assistant, blank, instructions),
+                true, null, null, null, null, null, null, null,
+                java.util.Map.of("web_search_enabled", "true"));
+        assertThat(stage.preDispatch(request, new ProviderRoute(null, "tenant", "request"))).isSameAs(request);
+        org.mockito.Mockito.verifyNoInteractions(webSearchService);
+    }
+
+    @Test
     void extractLatestUserMessageFindsLastUserMessage() {
         ChatCompletionRequest request = new ChatCompletionRequest(
                 "model", List.of(
@@ -192,11 +214,6 @@ class WebSearchPipelineStageTest {
 
     @Test
     void noUserMessagesReturnsUnchanged() {
-        WebSearchConfig config = new WebSearchConfig(
-                true, "tavily", 5, null, null,
-                10, 300, 300, false, true);
-        when(webSearchService.resolveConfig()).thenReturn(config);
-
         ChatCompletionRequest request = new ChatCompletionRequest(
                 "model", List.of(
                         new MessageEntry(LlmRole.SYSTEM, "sys", null, null)),
@@ -220,6 +237,41 @@ class WebSearchPipelineStageTest {
                 request, providerRoute);
 
         assertThat(result).isSameAs(request);
+    }
+
+    @Test
+    void searchResultsPlacedAdjacentToCurrentQuery() {
+        WebSearchConfig config = new WebSearchConfig(
+                true, "tavily", 5, null, null,
+                10, 300, 300, false, true);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+        when(webSearchService.search(eq("current question"), eq(5)))
+                .thenReturn(List.of(
+                        new WebSearchResult("Result",
+                                "https://r.com", "Body")));
+
+        // Multi-turn conversation with history
+        ChatCompletionRequest request = new ChatCompletionRequest(
+                "model-id",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM, "System", null, null),
+                        new MessageEntry(LlmRole.USER, "old question", null, null),
+                        new MessageEntry(LlmRole.ASSISTANT, "old answer", null, null),
+                        new MessageEntry(LlmRole.USER, "current question", null, null)),
+                false, null, null, null, null, null, null, null,
+                Map.of("web_search_enabled", "true"));
+
+        ChatCompletionRequest result = stage.preDispatch(
+                request, providerRoute);
+
+        // Search results must appear immediately before the current
+        // user query, not after system messages in stale history
+        List<MessageEntry> msgs = result.messages();
+        int lastUserIdx = msgs.size() - 1;
+        assertThat(msgs.get(lastUserIdx).content())
+                .isEqualTo("current question");
+        assertThat(msgs.get(lastUserIdx - 1).content())
+                .contains("Web Search Results");
     }
 
     private ChatCompletionRequest buildRequest(

@@ -14,10 +14,13 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 public interface FactCorrectionRepository extends JpaRepository<FactCorrection, String> {
 
@@ -26,4 +29,21 @@ public interface FactCorrectionRepository extends JpaRepository<FactCorrection, 
 
     List<FactCorrection> findAllByOriginalFactIdAndTenantIdAndUserId(
             String factId, String tenantId, String userId, Pageable pageable);
+
+    /**
+     * Corrections filtered to project-accessible facts before pagination.
+     * Includes corrections for forgotten predecessors as long as the
+     * original fact's project is accessible.
+     */
+    @Query("SELECT c FROM FactCorrection c WHERE c.tenantId = :tenantId "
+            + "AND c.userId = :userId AND c.originalFactId IN "
+            + "(SELECT f.id FROM UserFact f WHERE f.tenantId = :tenantId "
+            + "AND f.userId = :userId "
+            + "AND (f.projectId IS NULL OR f.projectId IN :accessibleProjectIds)) "
+            + "ORDER BY c.correctedAt DESC")
+    Page<FactCorrection> findAccessibleCorrections(
+            @Param("tenantId") String tenantId,
+            @Param("userId") String userId,
+            @Param("accessibleProjectIds") Collection<String> accessibleProjectIds,
+            Pageable pageable);
 }

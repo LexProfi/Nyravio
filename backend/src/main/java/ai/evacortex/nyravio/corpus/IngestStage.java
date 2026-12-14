@@ -166,54 +166,61 @@ class IngestStage {
             return true;
         }
 
-        List<float[]> embeddings = encodeChunks(chunks, job.getTenantId());
-        int totalChunks = chunks.size();
-        boolean embeddingAdapterConfigured = embeddingAdapterResolver.resolve(job.getTenantId()).isPresent();
+        EmbeddingAdapter adapter = resolveEmbeddingAdapter(job.getTenantId());
+        String spaceKey = adapter == null ? null : adapter.compatibilityKey();
         int expectedDimensions = embeddingProperties.dimensions();
+        List<float[]> embeddings = spaceKey != null && adapter.dimensions() == expectedDimensions
+                ? encodeChunks(chunks, adapter) : List.of();
+        int totalChunks = chunks.size();
 
+        String extractionVersion = sha256(extractedText);
         int gen = job.getGeneration();
         int[] embeddedCount = {0};
+        boolean[] published = {false};
         tx.executeWithoutResult(status -> {
-            int updated = ingestJobRepository.completeIfGeneration(
-                    job.getId(), gen, Instant.now());
+            // Serialize publication with file deletion and reassignment.
+            FileUpload liveFile = fileUploadRepository
+                    .findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId()).orElse(null);
+            if (liveFile == null || liveFile.getStatus() != FileUploadStatus.READY
+                    || !job.getCorpusId().equals(liveFile.getCorpusId())) {
+                ingestJobRepository.failIfGeneration(
+                        job.getId(), gen, "Source is no longer attached", Instant.now());
+                return;
+            }
+
+            int updated = ingestJobRepository.completeIfGeneration(job.getId(), gen, Instant.now());
             if (updated == 0) {
                 log.warn("Fenced write rejected for ingest job {} — generation changed", job.getId());
                 return;
             }
-
-            // Late execution fence: verify the file is still alive and bound
-            // to the same corpus/tenant before writing chunks.
-            FileUpload liveFile = fileUploadRepository.findById(job.getFileId()).orElse(null);
-            if (liveFile == null
-                    || liveFile.getStatus() == FileUploadStatus.DELETED
-                    || !job.getCorpusId().equals(liveFile.getCorpusId())
-                    || !job.getTenantId().equals(liveFile.getTenantId())) {
-                log.warn("Ingest aborted — file deleted or reassigned: fileId={}, corpusId={}",
-                        job.getFileId(), job.getCorpusId());
-                return;
-            }
+            published[0] = true;
 
             vectorIndex.afterFileChunksDeleted(job.getFileId());
             documentChunkRepository.deleteAllByFileId(job.getFileId(), job.getTenantId());
 
             List<DocumentChunk> entities = new ArrayList<>(chunks.size());
+            int previousOffset = 0;
+            int sourceOffset = 0;
             for (int i = 0; i < chunks.size(); i++) {
                 TextChunk chunk = chunks.get(i);
                 DocumentChunk entity = new DocumentChunk(
                         job.getTenantId(), job.getFileId(), job.getCorpusId(),
                         job.getId(), chunk.index(), chunk.content(),
                         chunk.charOffset(), chunk.charLength());
+                int start = chunk.charOffset();
+                int end = start + chunk.content().length();
+                if (start >= previousOffset && end <= extractedText.length()
+                        && !splitsSurrogate(extractedText, start) && !splitsSurrogate(extractedText, end)
+                        && extractedText.regionMatches(start, chunk.content(), 0, chunk.content().length())) {
+                    sourceOffset += extractedText.codePointCount(previousOffset, start);
+                    previousOffset = start;
+                    entity.setSourceProvenance(extractionVersion, sourceOffset);
+                }
 
-                if (embeddings != null && i < embeddings.size() && embeddings.get(i) != null) {
-                    float[] vec = embeddings.get(i);
-                    if (vec.length != expectedDimensions) {
-                        log.warn("Embedding dimension mismatch: expected={}, actual={}, "
-                                + "chunkIndex={}. Skipping embedding for this chunk.",
-                                expectedDimensions, vec.length, i);
-                    } else {
-                        entity.setEmbedding(VectorSerializer.serialize(vec));
-                        embeddedCount[0]++;
-                    }
+                if (i < embeddings.size() && VectorSerializer.isValid(embeddings.get(i), expectedDimensions)) {
+                    entity.setEmbedding(VectorSerializer.serialize(embeddings.get(i)));
+                    entity.setEmbeddingSpaceKey(spaceKey);
+                    embeddedCount[0]++;
                 }
                 entities.add(entity);
             }
@@ -225,8 +232,7 @@ class IngestStage {
             ingestJobRepository.updateCheckpoint(
                     job.getId(), gen, cursor, entities.size());
 
-            boolean allEmbedded = embeddingAdapterConfigured
-                    && embeddedCount[0] == totalChunks;
+            boolean allEmbedded = embeddedCount[0] == totalChunks;
             FileIngestionStatus targetStatus = allEmbedded
                     ? FileIngestionStatus.INDEXED
                     : FileIngestionStatus.PARTIALLY_INDEXED;
@@ -236,8 +242,10 @@ class IngestStage {
                     job.getFileId(), expectedCurrent, targetStatus);
         });
 
-        boolean allEmbedded = embeddingAdapterConfigured
-                && embeddedCount[0] == totalChunks;
+        if (!published[0]) {
+            return false;
+        }
+        boolean allEmbedded = embeddedCount[0] == totalChunks;
         log.info("Ingest completed: fileId={}, corpusId={}, strategy={}, chunks={}, encoded={}, status={}",
                 job.getFileId(), job.getCorpusId(), chunkConfig.strategy(),
                 totalChunks, embeddedCount[0], allEmbedded ? "INDEXED" : "PARTIALLY_INDEXED");
@@ -250,46 +258,33 @@ class IngestStage {
      * to encode (partial indexing). Large chunk lists are split into batches
      * sized by {@link IngestionProperties#batchSize()} to respect API limits.
      */
-    private List<float[]> encodeChunks(List<TextChunk> chunks, String tenantId) {
-        Optional<EmbeddingAdapter> adapterOpt = embeddingAdapterResolver.resolve(tenantId);
-        if (adapterOpt.isEmpty()) {
+    private EmbeddingAdapter resolveEmbeddingAdapter(String tenantId) {
+        try {
+            return embeddingAdapterResolver.resolve(tenantId).orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("Embedding adapter unavailable during ingestion; publishing text: tenant={}", tenantId);
             return null;
         }
+    }
 
-        EmbeddingAdapter adapter = adapterOpt.get();
+    private List<float[]> encodeChunks(List<TextChunk> chunks, EmbeddingAdapter adapter) {
         List<String> texts = chunks.stream().map(TextChunk::content).toList();
         int batchSize = embeddingProperties.batchSize();
 
-        if (texts.size() <= batchSize) {
-            return encodeSingleBatch(adapter, texts);
-        }
-
-        // Split into batches and merge results
         List<float[]> allEmbeddings = new ArrayList<>(texts.size());
-        for (int start = 0; start < texts.size(); start += batchSize) {
-            int end = Math.min(start + batchSize, texts.size());
-            List<String> batch = texts.subList(start, end);
-            List<float[]> batchResult = encodeSingleBatch(adapter, batch);
-            if (batchResult != null) {
-                allEmbeddings.addAll(batchResult);
-            } else {
-                // Fill with nulls for this failed batch (partial indexing)
-                for (int i = 0; i < batch.size(); i++) {
-                    allEmbeddings.add(null);
-                }
+        for (int start = 0; start < texts.size() && !Thread.currentThread().isInterrupted(); start += batchSize) {
+            int end = Math.min(texts.size(), start + batchSize);
+            List<float[]> result = null;
+            try {
+                result = adapter.encodeBatch(texts.subList(start, end));
+            } catch (RuntimeException e) {
+                log.debug("Batch embedding failed; publishing text for {} chunks", end - start, e);
+            }
+            for (int offset = 0; offset < end - start; offset++) {
+                allEmbeddings.add(result != null && offset < result.size() ? result.get(offset) : null);
             }
         }
         return allEmbeddings;
-    }
-
-    private List<float[]> encodeSingleBatch(EmbeddingAdapter adapter, List<String> texts) {
-        try {
-            return adapter.encodeBatch(texts);
-        } catch (Exception e) {
-            log.warn("Batch embedding failed for {} chunks, storing without vectors: {}",
-                    texts.size(), e.getMessage());
-            return null;
-        }
     }
 
     private void handleJobError(IngestJob job, Exception e) {
@@ -317,6 +312,7 @@ class IngestStage {
         int gen = job.getGeneration();
         String bounded = reason != null && reason.length() > 2000 ? reason.substring(0, 2000) : reason;
         tx.executeWithoutResult(status -> {
+            fileUploadRepository.findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId());
             int updated = ingestJobRepository.failIfGeneration(
                     job.getId(), gen, bounded, Instant.now());
             if (updated == 0) {
@@ -330,5 +326,19 @@ class IngestStage {
         log.warn("Ingest job failed: jobId={}, fileId={}, reason={}",
                 job.getId(), job.getFileId(),
                 reason != null ? reason.replace('\n', ' ').replace('\r', ' ') : null);
+    }
+    private static boolean splitsSurrogate(String text, int boundary) {
+        return boundary > 0 && boundary < text.length()
+                && Character.isHighSurrogate(text.charAt(boundary - 1))
+                && Character.isLowSurrogate(text.charAt(boundary));
+    }
+
+    private static String sha256(String text) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException ex) {
+            throw new IllegalStateException("SHA-256 unavailable", ex);
+        }
     }
 }

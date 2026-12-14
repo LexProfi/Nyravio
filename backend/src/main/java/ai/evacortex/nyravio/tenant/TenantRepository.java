@@ -14,10 +14,15 @@
  */
 package ai.evacortex.nyravio.tenant;
 
+import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface TenantRepository extends JpaRepository<Tenant, String> {
+
+    @Query("SELECT t.id FROM Tenant t WHERE t.status = :status ORDER BY t.id")
+    List<String> findIdsByStatus(TenantStatus status);
 
     Optional<Tenant> findByIdAndStatus(String id, TenantStatus status);
 

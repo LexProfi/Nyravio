@@ -192,7 +192,7 @@ class OpenAiAdapterTest {
     }
 
     @Test
-    void translateStreamSkipsMalformedLines() {
+    void translateStreamRejectsMalformedLines() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":{\"content\":\"Good\"},\"index\":0}]}"),
                 "data: {broken json",
@@ -201,7 +201,7 @@ class OpenAiAdapterTest {
 
         StepVerifier.create(adapter.translateStream(testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Good"))
-                .expectNext(new StreamEvent.FinishEvent(FinishReason.STOP, null))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Stream interrupted"))
                 .verifyComplete();
     }
 
@@ -215,6 +215,8 @@ class OpenAiAdapterTest {
 
         StepVerifier.create(adapter.translateStream(testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Hi"))
+                .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
     }
 
@@ -227,6 +229,8 @@ class OpenAiAdapterTest {
 
         StepVerifier.create(adapter.translateStream(testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("OK"))
+                .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
     }
 

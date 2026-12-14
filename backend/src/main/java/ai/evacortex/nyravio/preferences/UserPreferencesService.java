@@ -15,6 +15,8 @@
 package ai.evacortex.nyravio.preferences;
 
 import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigResult;
+import ai.evacortex.nyravio.llm.PromptPipeline;
 import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
@@ -211,24 +213,24 @@ public class UserPreferencesService {
         return prefs.map(UserPreferences::getCustomInstructions);
     }
 
-    Optional<JsonNode> loadAdminConfig() {
+    ConfigResult<JsonNode> loadAdminConfig() {
         try {
-            return adminConfigService.read(ADMIN_CONFIG_KEY);
-        } catch (Exception e) {
-            log.warn("Failed to read admin config for user preferences", e);
-            return Optional.empty();
+            return adminConfigService.readSafe(ADMIN_CONFIG_KEY);
+        } catch (RuntimeException failure) {
+            PromptPipeline.preserveCancellation(failure);
+            return new ConfigResult.Unavailable<>("Preferences policy lookup failed");
         }
     }
 
-    boolean checkCustomInstructionsEnabled(Optional<JsonNode> config) {
-        if (config == null || config.isEmpty()) {
+    boolean checkCustomInstructionsEnabled(ConfigResult<JsonNode> config) {
+        if (config instanceof ConfigResult.Absent<JsonNode>) {
             return true;
         }
-        JsonNode enabledNode = config.get().get("customInstructionsEnabled");
-        if (enabledNode != null && enabledNode.isBoolean()) {
-            return enabledNode.booleanValue();
+        if (!(config instanceof ConfigResult.Loaded<JsonNode> loaded) || !loaded.value().isObject()) {
+            return false;
         }
-        return true;
+        JsonNode enabled = loaded.value().get("customInstructionsEnabled");
+        return enabled == null || (enabled.isBoolean() && enabled.booleanValue());
     }
 
     String resolveTemplateFromConfig(Optional<JsonNode> config, String templatePath, String defaultValue) {
@@ -249,12 +251,7 @@ public class UserPreferencesService {
     }
 
     public boolean isCustomInstructionsEnabled(String tenantId) {
-        try {
-            return checkCustomInstructionsEnabled(adminConfigService.read(ADMIN_CONFIG_KEY));
-        } catch (Exception e) {
-            log.warn("Failed to read custom instructions enabled flag, defaulting to true", e);
-            return true;
-        }
+        return checkCustomInstructionsEnabled(loadAdminConfig());
     }
 
     public int resolveMaxCustomInstructionsLength(String tenantId) {

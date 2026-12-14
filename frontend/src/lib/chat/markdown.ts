@@ -16,6 +16,8 @@
 import type { KatexOptions } from 'katex';
 import DOMPurify from 'dompurify';
 
+export const DOCUMENT_CITATION_URL =
+	/^\/api\/corpora\/citations\/[A-Za-z0-9_-]{1,2048}\.[A-Za-z0-9_-]{43}$/;
 const SAFE_URL_RE = /^(?:https?:\/\/|mailto:)/i;
 
 let katexModule: typeof import('katex') | null = null;
@@ -177,7 +179,13 @@ function renderInline(text: string): string {
 			const end = start + m[0].length;
 			if (overlapsAny(start, end, protectedTokens)) continue;
 			const url = m[2];
-			if (SAFE_URL_RE.test(url)) {
+			if (DOCUMENT_CITATION_URL.test(url)) {
+				linkTokens.push({
+					start,
+					end,
+					html: `<a href="${escapeAttr(url)}">${escapeHtml(m[1])}</a>`
+				});
+			} else if (SAFE_URL_RE.test(url)) {
 				linkTokens.push({
 					start,
 					end,

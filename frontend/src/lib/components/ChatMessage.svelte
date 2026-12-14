@@ -15,7 +15,7 @@
 <script lang="ts">
 	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
-	import { renderMarkdown, ensureKatexLoaded } from '#lib/chat/markdown.ts';
+	import { renderMarkdown, ensureKatexLoaded, DOCUMENT_CITATION_URL } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
 	import { extractWebSources } from '#lib/chat/citations.ts';
 	import { api } from '#lib/api/client.ts';
@@ -134,6 +134,10 @@
 	let tooltipTimer = $state<ReturnType<typeof setTimeout> | null>(null);
 	let highlightCitationIndex = $state(-1);
 	let sourcePanelExpanded = $state(false);
+	let documentSource = $state<
+		{ fileName: string; text: string } | 'loading' | 'unavailable' | null
+	>(null);
+	let documentSourceRequest = 0;
 
 	$effect(() => {
 		ensureKatexLoaded().then((loaded) => {
@@ -291,6 +295,22 @@
 	}
 
 	function handleContentClick(e: MouseEvent) {
+		const link = (e.target as Element).closest('a');
+		const href = link?.getAttribute('href');
+		if (href && DOCUMENT_CITATION_URL.test(href)) {
+			e.preventDefault();
+			const requestId = ++documentSourceRequest;
+			documentSource = 'loading';
+			void api.get<{ fileName: string; text: string }>(href).then(
+				(source) => {
+					if (documentSourceRequest === requestId) documentSource = source;
+				},
+				() => {
+					if (documentSourceRequest === requestId) documentSource = 'unavailable';
+				}
+			);
+			return;
+		}
 		const idx = getCitationIndex(e.target as Element);
 		if (idx === null || !webSourceMap.has(idx)) return;
 		clearTooltipTimer();
@@ -373,7 +393,7 @@
 						tooltipSource = null;
 					}
 				: undefined}
-			onclick={webSources.length > 0 ? handleContentClick : undefined}
+			onclick={handleContentClick}
 			onkeydown={webSources.length > 0
 				? (e) => {
 						if (e.key === 'Enter' || e.key === ' ') handleContentClick(e as unknown as MouseEvent);
@@ -445,6 +465,25 @@
 		/>
 	{/if}
 
+	{#if documentSource}
+		<div class="document-source" aria-live="polite">
+			<button
+				type="button"
+				onclick={() => {
+					documentSourceRequest++;
+					documentSource = null;
+				}}>Close source</button
+			>
+			{#if documentSource === 'loading'}
+				<p>Loading source…</p>
+			{:else if documentSource === 'unavailable'}
+				<p>Source unavailable</p>
+			{:else}
+				<strong>{documentSource.fileName}</strong>
+				<blockquote>{documentSource.text}</blockquote>
+			{/if}
+		</div>
+	{/if}
 	{#if tooltipSource}
 		<CitationTooltip source={tooltipSource.source} x={tooltipSource.x} y={tooltipSource.y} />
 	{/if}
@@ -494,6 +533,15 @@
 </div>
 
 <style>
+	.document-source {
+		margin-block: 0.75rem;
+	}
+	.document-source blockquote {
+		max-block-size: 18rem;
+		overflow: auto;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	.chat-message {
 		position: relative;
 		min-width: 0;

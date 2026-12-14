@@ -28,6 +28,20 @@ public final class VectorSerializer {
 
     private static final Logger log = LoggerFactory.getLogger(VectorSerializer.class);
 
+    public static boolean isValid(float[] vector, int dimensions) {
+        if (dimensions <= 0 || vector == null || vector.length != dimensions) {
+            return false;
+        }
+        boolean nonZero = false;
+        for (float value : vector) {
+            if (!Float.isFinite(value)) {
+                return false;
+            }
+            nonZero |= value != 0;
+        }
+        return nonZero;
+    }
+
     /** Maximum supported embedding dimensions. Prevents OOM on corrupted input. */
     private static final int MAX_DIMENSIONS = 16_384;
 

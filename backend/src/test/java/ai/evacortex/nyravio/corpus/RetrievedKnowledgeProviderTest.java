@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -54,8 +55,16 @@ class RetrievedKnowledgeProviderTest {
     void setUp() {
         defaultProps = new KnowledgeRetrievalProperties(
                 KnowledgeRetrievalMode.AUTOMATIC, 5, 0.3, 3, 3, null, 0);
-        lenient().when(modeResolver.resolve(any(), any()))
+        lenient().when(modeResolver.resolve(any(), any(), any()))
                 .thenReturn(KnowledgeRetrievalMode.AUTOMATIC);
+        lenient().when(vectorSearchService.searchAutomatically(any(), any(), any(), any(), anyInt(),
+                org.mockito.ArgumentMatchers.anyBoolean(), any())).thenAnswer(invocation -> {
+            var policy = invocation.<java.util.function.Supplier<KnowledgeRetrievalMode>>getArgument(6);
+            var mode = policy == null ? null : policy.get();
+            return new VectorSearchResponse(List.of(), false, true, 0, mode == null
+                    ? VectorSearchResponse.SearchStatus.UNAVAILABLE : VectorSearchResponse.SearchStatus.DISABLED,
+                    mode == null ? "policy_unavailable" : "policy_disabled");
+        });
         provider = new RetrievedKnowledgeProvider(
                 vectorSearchService, defaultProps, modeResolver);
     }
@@ -67,44 +76,41 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
-    void skipWhenEmbeddingNotConfigured() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(false);
+    void skipWhenPolicyIsUnavailable() {
 
+        when(modeResolver.resolve(any(), any(), any())).thenReturn(null);
         ContentBlock block = provider.provide(globalContext(), 1000);
 
         assertThat(block.included()).isFalse();
         assertThat(block.degradationReason())
-                .isEqualTo("embedding adapter not configured");
+                .isEqualTo("retrieval policy unavailable");
     }
 
     @Test
     void skipWhenModeIsOff() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(modeResolver.resolve(TENANT, MODEL))
+        when(modeResolver.resolve(eq(TENANT), eq(MODEL), isNull()))
                 .thenReturn(KnowledgeRetrievalMode.OFF);
 
         ContentBlock block = provider.provide(globalContext(), 1000);
 
         assertThat(block.included()).isFalse();
-        assertThat(block.degradationReason()).isEqualTo("mode is OFF");
+        assertThat(block.degradationReason()).isEqualTo("retrieval disabled");
     }
 
     @Test
     void skipWhenModeIsTool() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(modeResolver.resolve(TENANT, MODEL))
+        when(modeResolver.resolve(eq(TENANT), eq(MODEL), isNull()))
                 .thenReturn(KnowledgeRetrievalMode.TOOL);
 
         ContentBlock block = provider.provide(globalContext(), 1000);
 
         assertThat(block.included()).isFalse();
         assertThat(block.degradationReason())
-                .isEqualTo("mode is TOOL (no pre-retrieval)");
+                .isEqualTo("retrieval disabled");
     }
 
     @Test
     void skipWhenNoUserId() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
 
         AssemblyContext ctx = new AssemblyContext(
                 TENANT, null, null, "corr", MODEL, 8192, 1024, "chat",
@@ -114,12 +120,11 @@ class RetrievedKnowledgeProviderTest {
 
         assertThat(block.included()).isFalse();
         assertThat(block.degradationReason())
-                .isEqualTo("no user identity");
+                .isEqualTo("retrieval disabled or no query");
     }
 
     @Test
     void skipWhenNoQuery() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
 
         AssemblyContext ctx = new AssemblyContext(
                 TENANT, USER, null, "corr", MODEL, 8192, 1024, "chat",
@@ -128,12 +133,11 @@ class RetrievedKnowledgeProviderTest {
         ContentBlock block = provider.provide(ctx, 1000);
 
         assertThat(block.included()).isFalse();
-        assertThat(block.degradationReason()).isEqualTo("empty query");
+        assertThat(block.degradationReason()).isEqualTo("retrieval disabled or no query");
     }
 
     @Test
     void skipWhenBlankQuery() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
 
         AssemblyContext ctx = new AssemblyContext(
                 TENANT, USER, null, "corr", MODEL, 8192, 1024, "chat",
@@ -142,15 +146,16 @@ class RetrievedKnowledgeProviderTest {
         ContentBlock block = provider.provide(ctx, 1000);
 
         assertThat(block.included()).isFalse();
-        assertThat(block.degradationReason()).isEqualTo("empty query");
+        assertThat(block.degradationReason()).isEqualTo("retrieval disabled or no query");
     }
 
     @Test
     void skipWhenNoCorporaInScope() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of());
 
+        when(vectorSearchService.searchAutomatically(eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5),
+                org.mockito.ArgumentMatchers.anyBoolean(), any()))
+                .thenReturn(new VectorSearchResponse(List.of(), false, true, 0,
+                        VectorSearchResponse.SearchStatus.DISABLED));
         ContentBlock block = provider.provide(globalContext(), 1000);
 
         assertThat(block.included()).isFalse();
@@ -160,16 +165,13 @@ class RetrievedKnowledgeProviderTest {
 
     @Test
     void provideReturnsChunksWithAttribution() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus corpus = createCorpus("Engineering Wiki");
         String corpusId = corpus.getId();
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("chunk-1", "doc-42", corpusId,
-                                0, "Deploy with kubectl apply", 0.85)),
+                                0, "Deploy with kubectl apply", 0.85, corpus.getName(), "doc-42")),
                         false, true, 5));
 
         ContentBlock block = provider.provide(globalContext(), 5000);
@@ -200,18 +202,15 @@ class RetrievedKnowledgeProviderTest {
 
     @Test
     void provideWithMultipleCorpora_mergedResults() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus wiki = createCorpus("Engineering Wiki");
         Corpus policies = createCorpus("Company Policies");
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(wiki, policies));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", wiki.getId(),
-                                0, "Wiki content", 0.9),
+                                0, "Wiki content", 0.9, wiki.getName(), "d1"),
                         new VectorSearchResult("ch2", "d2", policies.getId(),
-                                0, "Policy content", 0.7)),
+                                0, "Policy content", 0.7, policies.getName(), "d2")),
                         false, true, 5));
 
         ContentBlock block = provider.provide(globalContext(), 5000);
@@ -229,36 +228,25 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
-    void provideWithNoResults_includesGuidanceAndCorpusListing() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
+    void provideWithNoResultsDoesNotExposeCorpusNames() {
         Corpus corpus = createCorpus("Wiki");
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(
-                        List.of(), false, true, 5));
+                        List.of(), false, true, 5, VectorSearchResponse.SearchStatus.OK, null,
+                                java.util.Map.of(corpus.getId(), corpus.getName())));
 
         ContentBlock block = provider.provide(globalContext(), 5000);
 
-        assertThat(block.included()).isTrue();
-        assertThat(block.messages()).hasSize(2);
-        assertThat(block.messages().get(0).role()).isEqualTo(LlmRole.DEVELOPER);
-        assertThat(block.messages().get(0).content())
-                .contains(RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
-        assertThat(block.messages().get(1).role()).isEqualTo(LlmRole.USER);
-        assertThat(block.messages().get(1).content()).contains("Wiki");
+        assertThat(block.included()).isFalse();
+        assertThat(block.messages()).isEmpty();
     }
 
     @Test
     void projectScope_passesProjectIdToSearch() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus corpus = createCorpus("Project Docs");
-        when(vectorSearchService.resolveAccessibleCorpora(
-                TENANT, USER, PROJECT))
-                .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), eq(PROJECT), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1",
                                 0, "Project doc", 0.8)),
@@ -267,20 +255,15 @@ class RetrievedKnowledgeProviderTest {
         ContentBlock block = provider.provide(projectContext(), 5000);
 
         assertThat(block.included()).isTrue();
-        verify(vectorSearchService).searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5));
+        verify(vectorSearchService).searchAutomatically(
+                eq(TENANT), eq(USER), eq(PROJECT), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any());
     }
 
     @Test
     void bothMode_includesPreRetrieval() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        when(modeResolver.resolve(TENANT, MODEL))
-                .thenReturn(KnowledgeRetrievalMode.BOTH);
         Corpus corpus = createCorpus("Docs");
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1",
                                 0, "Content", 0.8)),
@@ -290,82 +273,31 @@ class RetrievedKnowledgeProviderTest {
         assertThat(block.included()).isTrue();
     }
 
-    @Test
-    void corpusListing_listsAllCorpora() {
-        List<Corpus> corpora = List.of(
-                createCorpus("API Docs"),
-                createCorpus("Runbooks"),
-                createCorpus("Architecture Notes"));
 
-        String listing = provider.buildCorpusListing(corpora);
-
-        assertThat(listing).startsWith(
-                RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_HEADER);
-        assertThat(listing).contains("- API Docs");
-        assertThat(listing).contains("- Runbooks");
-        assertThat(listing).contains("- Architecture Notes");
-        assertThat(listing).doesNotContain(
-                RetrievedKnowledgeProvider.KNOWLEDGE_SOURCES_GUIDANCE);
-    }
 
     @Test
-    void corpusListing_corpusWithNullName_usesId() {
-        Corpus noName = new Corpus(TENANT, USER, null,
-                null, null, CorpusScope.USER_PRIVATE);
-        List<Corpus> corpora = List.of(noName);
-
-        String listing = provider.buildCorpusListing(corpora);
-        assertThat(listing).contains("- " + noName.getId());
-    }
-
-    @Test
-    void formatChunksWithAttribution_defaultTemplate() {
-        var results = List.of(
-                new VectorSearchResult("ch1", "doc-1", "c1",
-                        0, "Chunk text here", 0.9));
-        var names = java.util.Map.of("c1", "My Collection");
-
-        String formatted = provider.formatChunksWithAttribution(results, names);
-
-        assertThat(formatted).contains(
-                "From \"My Collection\" [doc-1]: Chunk text here");
-    }
-
-    @Test
-    void formatChunksWithAttribution_unknownCorpus_usesCorpusId() {
-        var results = List.of(
-                new VectorSearchResult("ch1", "doc-1", "unknown-corpus",
-                        0, "Text", 0.8));
-        var names = java.util.Map.<String, String>of();
-
-        String formatted = provider.formatChunksWithAttribution(results, names);
-        assertThat(formatted).contains("unknown-corpus");
+    void evidenceAttributionFallsBackToIdentifiers() {
+        var result = new VectorSearchResult("ch1", "doc-1", "unknown-corpus", 0, "Chunk text here", 0.9);
+        var message = DocumentEvidence.automatic(TENANT, List.of(result), 500,
+                "From \"%s\" [%s]: %s");
+        assertThat(message.content()).contains("From \"unknown-corpus\" [doc-1]: Chunk text here");
     }
 
     @Test
     void formatSpecifiersInRetrievedContentArePassedVerbatim() {
-        var results = List.of(
-                new VectorSearchResult("ch1", "doc-%d", "c1",
-                        0, "100%s of revenue came from %n clients", 0.9));
-        var names = java.util.Map.of("c1", "Report %1$s");
-
-        String formatted = provider.formatChunksWithAttribution(results, names);
-
-        assertThat(formatted).contains("Report %1$s");
-        assertThat(formatted).contains("100%s of revenue came from %n clients");
-        assertThat(formatted).contains("doc-%d");
+        var result = new VectorSearchResult("ch1", "doc-%d", "c1", 0,
+                "100%s of revenue came from %n clients", 0.9, "Report %1$s", null);
+        var message = DocumentEvidence.automatic(TENANT, List.of(result), 500, "%s [%s]: %s");
+        assertThat(message.content()).contains("Report %1$s", "100%s of revenue came from %n clients", "doc-%d");
     }
 
     @Test
     void budgetTrimming_reducesChunksWhenOverBudget() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus corpus = createCorpus("Docs");
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(corpus));
 
         String longText = "Very detailed technical documentation content. ".repeat(50);
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(
                         new VectorSearchResult("ch1", "d1", "c1", 0,
                                 longText, 0.9),
@@ -386,12 +318,9 @@ class RetrievedKnowledgeProviderTest {
 
     @Test
     void singleOversizedRetrievalResultIsBoundedByBudget() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
         Corpus corpus = createCorpus("Docs");
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
+        when(vectorSearchService.searchAutomatically(
+                eq(TENANT), eq(USER), isNull(), eq(QUERY), eq(5), org.mockito.ArgumentMatchers.anyBoolean(), any()))
                 .thenReturn(new VectorSearchResponse(List.of(new VectorSearchResult(
                         "only", "document", corpus.getId(), 0,
                         "This is a relevant fact. ".repeat(1000), 0.92)),
@@ -409,21 +338,13 @@ class RetrievedKnowledgeProviderTest {
     }
 
     @Test
-    void noRetrievalInstructionIsEmittedWhenBudgetIsTooSmall() {
-        when(vectorSearchService.isAvailable(TENANT)).thenReturn(true);
-        Corpus corpus = createCorpus("Long Collection Name");
-        when(vectorSearchService.resolveAccessibleCorpora(TENANT, USER, null))
-                .thenReturn(List.of(corpus));
-        when(vectorSearchService.searchWithCorpusIds(
-                eq(TENANT), anyList(), eq(QUERY), eq(5)))
-                .thenReturn(new VectorSearchResponse(
-                        List.of(), false, true, 5));
-
-        ContentBlock block = provider.provide(globalContext(), 1);
+    void zeroBudgetDoesNotStartRetrieval() {
+        ContentBlock block = provider.provide(globalContext(), 0);
 
         assertThat(block.included()).isFalse();
         assertThat(block.messages()).isEmpty();
         assertThat(block.tokenCount()).isZero();
+        org.mockito.Mockito.verifyNoInteractions(vectorSearchService);
     }
 
     private AssemblyContext globalContext() {

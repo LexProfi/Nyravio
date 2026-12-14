@@ -34,7 +34,7 @@ public class OpenAiAdapter implements LlmAdapter {
 
     private static final Logger log = LoggerFactory.getLogger(OpenAiAdapter.class);
     private static final String ENDPOINT = "/v1/chat/completions";
-    private static final String DATA_PREFIX = "data: ";
+    private static final String DATA_PREFIX = "data:";
     private static final String DONE_MARKER = "[DONE]";
 
     private final ObjectMapper objectMapper;
@@ -64,9 +64,7 @@ public class OpenAiAdapter implements LlmAdapter {
         applySamplingParameters(root, request);
         applyTools(root, request.tools());
 
-        if (request.maxOutputTokens() != null) {
-            root.put("max_tokens", request.maxOutputTokens());
-        }
+        applyOutputTokenLimit(root, request);
 
         return root.toString();
     }
@@ -80,7 +78,7 @@ public class OpenAiAdapter implements LlmAdapter {
     @Override
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
-        return Flux.create(sink -> {
+        return LlmAdapter.normalizeTurn(Flux.<StreamEvent>create(sink -> {
             // Cancelling a Reactor subscription must also interrupt a blocking
             // SSE read. Checking isCancelled() after readLine() is too late
             // when a provider stops sending bytes.
@@ -94,6 +92,7 @@ public class OpenAiAdapter implements LlmAdapter {
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
+                boolean terminated = false;
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (sink.isCancelled()) {
@@ -107,9 +106,13 @@ public class OpenAiAdapter implements LlmAdapter {
                     }
                     String payload = line.substring(DATA_PREFIX.length()).trim();
                     if (payload.equals(DONE_MARKER)) {
+                        terminated = true;
                         break;
                     }
                     parseAndEmit(payload, sink);
+                }
+                if (!terminated && !sink.isCancelled()) {
+                    throw new IllegalStateException("Missing provider terminal marker");
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
@@ -120,17 +123,20 @@ public class OpenAiAdapter implements LlmAdapter {
                 }
             }
             sink.complete();
-        });
+        }));
     }
 
     private void parseAndEmit(String json,
                               reactor.core.publisher.FluxSink<StreamEvent> sink) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
+            if (chunk == null || !chunk.isObject() || chunk.has("error")) {
+                throw new IllegalStateException("Invalid provider response");
+            }
             emitUsage(chunk, sink);
             emitChoiceEvents(chunk, sink);
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from OPENAI_COMPATIBLE provider, skipping");
+            throw new IllegalStateException("Malformed provider response");
         }
     }
 
@@ -147,7 +153,8 @@ public class OpenAiAdapter implements LlmAdapter {
         if (reasoningTokens == null) {
             reasoningTokens = nullableInt(usage, "reasoning_tokens");
         }
-        Integer cacheReadTokens = nullableInt(usage, "cache_read_tokens");
+        Integer cacheReadTokens = nullableInt(usage.path("prompt_tokens_details"), "cached_tokens");
+        if (cacheReadTokens == null) cacheReadTokens = nullableInt(usage, "cache_read_tokens");
         Integer cacheWriteTokens = nullableInt(usage, "cache_write_tokens");
         sink.next(new StreamEvent.UsageReport(
                 inputTokens, outputTokens, reasoningTokens,
@@ -157,13 +164,18 @@ public class OpenAiAdapter implements LlmAdapter {
     private void emitChoiceEvents(JsonNode chunk,
                                   reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode choices = chunk.get("choices");
-        if (choices == null || !choices.isArray() || choices.isEmpty()) {
+        if (choices != null && !choices.isArray()) {
+            throw new IllegalStateException("Invalid choices");
+        }
+        if (choices == null || choices.isEmpty()) {
             return;
         }
         JsonNode choice = choices.get(0);
+        if (!choice.isObject()) throw new IllegalStateException("Invalid choice");
         JsonNode delta = choice.get("delta");
 
-        if (delta != null) {
+        if (delta != null && !delta.isNull()) {
+            if (!delta.isObject()) throw new IllegalStateException("Invalid delta");
             emitContentDelta(delta, sink);
             emitThinkingDelta(delta, sink);
             emitToolCallDeltas(delta, sink);
@@ -195,20 +207,43 @@ public class OpenAiAdapter implements LlmAdapter {
     private void emitToolCallDeltas(JsonNode delta,
                                     reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode toolCalls = delta.get("tool_calls");
-        if (toolCalls == null || !toolCalls.isArray()) {
-            return;
-        }
+        if (toolCalls == null || toolCalls.isNull()) return;
+        if (!toolCalls.isArray()) throw new IllegalStateException("Invalid tool calls");
         for (JsonNode tc : toolCalls) {
-            int index = tc.has("index") ? tc.get("index").asInt(0) : 0;
-            String id = tc.has("id") ? tc.get("id").asString() : null;
+            int index = LlmAdapter.toolIndex(tc);
+            String id = LlmAdapter.toolString(tc, "id");
             JsonNode fn = tc.get("function");
             String name = null;
             String args = null;
             if (fn != null) {
-                name = fn.has("name") ? fn.get("name").asString() : null;
-                args = fn.has("arguments") ? fn.get("arguments").asString() : null;
+                if (!fn.isObject()) throw new IllegalArgumentException("Invalid tool function");
+                name = LlmAdapter.toolString(fn, "name");
+                args = LlmAdapter.toolString(fn, "arguments");
             }
             sink.next(new StreamEvent.ToolCallDelta(index, id, name, args));
+        }
+    }
+
+    private void applyOutputTokenLimit(ObjectNode root,
+                                       ChatCompletionRequest request) {
+        // Reasoning models (o1/o3) use max_completion_tokens.
+        // The ReasoningModelAdaptationStage nulls maxOutputTokens and
+        // stores the original value in auxiliaryFields.
+        String reasoningLimit = request.auxiliaryFields() != null
+                ? request.auxiliaryFields().get("reasoning.max_completion_tokens")
+                : null;
+        if (reasoningLimit != null) {
+            try {
+                root.put("max_completion_tokens",
+                        Integer.parseInt(reasoningLimit));
+            } catch (NumberFormatException e) {
+                log.warn("Invalid reasoning.max_completion_tokens: {}",
+                        reasoningLimit);
+            }
+            return;
+        }
+        if (request.maxOutputTokens() != null) {
+            root.put("max_tokens", request.maxOutputTokens());
         }
     }
 
@@ -223,7 +258,9 @@ public class OpenAiAdapter implements LlmAdapter {
             msg.put("role", entry.role() == LlmRole.DEVELOPER
                     ? "system"
                     : entry.role().name().toLowerCase(Locale.ROOT));
-            if (entry.content() != null) {
+            if (entry.role() == LlmRole.TOOL) {
+                buildToolMessage(msg, entry);
+            } else if (entry.content() != null) {
                 msg.put("content", entry.content());
             }
             if (entry.toolCallId() != null) {
@@ -238,6 +275,42 @@ public class OpenAiAdapter implements LlmAdapter {
                             + " in request translation", e);
                 }
             }
+        }
+    }
+
+    /** Serialize TOOL message content, using richToolContent when
+     *  available and falling back to plain text otherwise. OpenAI
+     *  tool results don't support inline images/audio/binary, so
+     *  non-text items are either degraded or the normalized
+     *  plain-text fallback is used instead. */
+    private void buildToolMessage(ObjectNode msg, MessageEntry entry) {
+        if (entry.richToolContent() != null
+                && entry.richToolContent().content() != null
+                && !entry.richToolContent().content().isEmpty()) {
+            ArrayNode contentArray = msg.putArray("content");
+            boolean hasRealText = false;
+            for (RichToolContent item : entry.richToolContent().content()) {
+                if ("image".equals(item.type()) && item.raw() != null) {
+                    ObjectNode textPart = contentArray.addObject();
+                    textPart.put("type", "text");
+                    textPart.put("text", "[image content omitted]");
+                } else if (item.text() != null
+                        && !item.text().isEmpty()) {
+                    ObjectNode textPart = contentArray.addObject();
+                    textPart.put("type", "text");
+                    textPart.put("text", item.text());
+                    hasRealText = true;
+                }
+            }
+            // When rich items only produce degradation placeholders
+            // (no meaningful text survived), prefer the normalized
+            // plain-text fallback which already represents all content.
+            if (!hasRealText && entry.content() != null) {
+                msg.remove("content");
+                msg.put("content", entry.content());
+            }
+        } else if (entry.content() != null) {
+            msg.put("content", entry.content());
         }
     }
 
@@ -291,14 +364,14 @@ public class OpenAiAdapter implements LlmAdapter {
 
     private FinishReason mapFinishReason(String reason) {
         if (reason == null) {
-            return FinishReason.STOP;
+            return FinishReason.ERROR;
         }
         return switch (reason.toLowerCase(Locale.ROOT)) {
             case "stop" -> FinishReason.STOP;
             case "length" -> FinishReason.LENGTH;
             case "tool_calls" -> FinishReason.TOOL_CALL;
             case "content_filter" -> FinishReason.CONTENT_FILTER;
-            default -> FinishReason.STOP;
+            default -> FinishReason.ERROR;
         };
     }
 

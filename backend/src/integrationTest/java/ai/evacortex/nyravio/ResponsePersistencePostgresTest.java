@@ -1,0 +1,247 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio;
+
+import static org.assertj.core.api.Assertions.*;
+
+import ai.evacortex.nyravio.agent.*;
+import ai.evacortex.nyravio.chat.*;
+import ai.evacortex.nyravio.identity.*;
+import ai.evacortex.nyravio.llm.*;
+import ai.evacortex.nyravio.tenant.*;
+import ai.evacortex.nyravio.artifact.ArtifactService;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.support.TransactionTemplate;
+import reactor.core.publisher.Flux;
+import reactor.test.StepVerifier;
+
+class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
+    @Autowired TenantRepository tenants;
+    @Autowired UserRepository users;
+    @Autowired ThreadRepository threads;
+    @Autowired MessageRepository messages;
+    @Autowired MessageService messageService;
+    @Autowired ChatTurnRequestRepository turns;
+    @Autowired ManagedConversationHistoryService history;
+    @Autowired ChatCompletionHandler handler;
+    @Autowired AgentTaskService tasks;
+    @Autowired AgentTaskRepository taskRepository;
+    @Autowired InstanceIdentity instance;
+    @Autowired ArtifactService artifacts;
+    @Autowired TransactionTemplate transaction;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @AfterEach void clearTenant() { TenantContext.clear(); }
+
+    private ChatThread fixture() {
+        String tenant = "response-" + UUID.randomUUID().toString().substring(0, 8);
+        ChatThread thread = transaction.execute(status -> {
+            tenants.save(new Tenant(tenant, "Response test"));
+            User user = users.save(new User(tenant, tenant + "@test.local", "User", "$2a$04$dummy", Role.USER));
+            return threads.save(new ChatThread(tenant, user.getId(), "Response test", null, null, null));
+        });
+        TenantContext.set(tenant);
+        return thread;
+    }
+
+    private ChatCompletionRequest prepare(ChatThread thread, String id) {
+        var prepared = history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                "Question", id, null, null, thread.getActiveHeadMessageId());
+        return new ChatCompletionRequest("registered-model", prepared.messages(), true,
+                null, null, null, null, null, null, null,
+                Map.of("chat_id", thread.getId(), "nyravio.request_id", id,
+                        "nyravio.prepared_user_persisted", "true",
+                        "nyravio.prepared_user_message_id", prepared.userMessageId()));
+    }
+
+    @Test void intermediateWritesRollbackTogetherAndCannotFollowCancellationOrReclaim() {
+        ChatThread thread = fixture();
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), null,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        assertThatThrownBy(() -> tasks.persistMessages(task, null, null, () -> {
+            messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.ASSISTANT, "tool call", null, null, null, null, null, null, null, null);
+            messages.flush();
+            throw new IllegalStateException("tool result persistence failed");
+        })).isInstanceOf(IllegalStateException.class);
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isNull();
+        transaction.executeWithoutResult(status -> {
+            var current = taskRepository.findById(task.getId()).orElseThrow();
+            current.setOwnerInstanceId("another-instance");
+            taskRepository.save(current);
+        });
+        assertThatThrownBy(() -> tasks.persistMessages(task, null, null, () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+        assertThat(tasks.completeTaskById(task.getId())).isFalse();
+        assertThat(tasks.failTaskById(task.getId(), "late failure")).isFalse();
+        assertThat(tasks.tryCancelTask(task.getId(), task.getTenantId(), task.getOwnerId(), "Stop")).isTrue();
+        assertThatThrownBy(() -> tasks.persistMessages(task, null, null, () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+    }
+
+    @Test void completedTaskDoesNotProduceCancellationAndLateBranchWritesAreRejected() {
+        ChatThread thread = fixture();
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), null,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        StepVerifier.create(tasks.cancellationSignal(task, Duration.ofMillis(10)))
+                .then(() -> assertThat(tasks.completeTaskById(task.getId())).isTrue())
+                .expectNoEvent(Duration.ofMillis(100)).thenCancel().verify();
+        assertThat(taskRepository.findById(task.getId()).orElseThrow().getState()).isEqualTo(TaskState.COMPLETED);
+        assertThatThrownBy(() -> tasks.persistMessages(task, null, null, () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+    }
+    @Test void managedCompletionAndFailureHaveAuthoritativeTerminalOutcomes() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        turns.save(new ChatTurnRequest(id, thread.getId(), thread.getTenantId(), thread.getOwnerId()));
+        StepVerifier.create(history.cancellationSignal(id, thread.getTenantId(), thread.getOwnerId(), Duration.ofMillis(10)))
+                .then(() -> history.completeTurnOrThrow(id, thread.getTenantId(), thread.getOwnerId()))
+                .expectNoEvent(Duration.ofMillis(100)).thenCancel().verify();
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+    }
+    @Test void managedAssistantAndNullEmbeddingCommitTogether() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        var request = prepare(thread, id);
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Answer"), new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, thread.getTenantId(), thread.getOwnerId())).expectNextCount(2).verifyComplete();
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+        String head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        ChatMessage answer = messages.findById(head).orElseThrow();
+        assertThat(answer.getContent()).isEqualTo("Answer");
+        assertThat(answer.getEmbedding()).isNull();
+    }
+
+    @Test void vectorUpdateSearchAndEditUseNativePostgresType() {
+        ChatThread thread = fixture();
+        ChatMessage user = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.USER, "Long searchable technical document about the vector index and PostgreSQL compatibility", null,
+                null, null, null, null, null, null, null);
+        int dimensions = jdbc.queryForObject("SELECT atttypmod FROM pg_attribute WHERE attrelid = 'chat_messages'::regclass AND attname = 'embedding'", Integer.class);
+        String vector = "[" + "1," + "0,".repeat(dimensions - 2) + "0]";
+        assertThat(messages.updateEmbeddingIfCurrent(user.getId(), thread.getTenantId(), vector, user.getEditCount())).isEqualTo(1);
+        assertThat(messages.findById(user.getId()).orElseThrow().getEmbedding()).isEqualTo(vector);
+        assertThat(messages.findSimilarMessageThreads(thread.getTenantId(), thread.getOwnerId(), vector, null, 5)).isNotEmpty();
+        messageService.editMessage(thread.getTenantId(), thread.getOwnerId(), thread.getId(), user.getId(), "Edited searchable content");
+        assertThat(messages.findById(user.getId()).orElseThrow().getEmbedding()).isNull();
+    }
+
+    @Test void failedOrdinaryTurnKeepsUserAndHidesCommittedAgentHistory() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        var request = prepare(thread, id);
+        String userId = request.auxiliaryFields().get("nyravio.prepared_user_message_id");
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), userId,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] intermediate = new String[1];
+        tasks.persistMessages(task, id, userId, () -> intermediate[0] = messageService.createMessage(
+                thread.getId(), thread.getTenantId(), thread.getOwnerId(), MessageRole.ASSISTANT,
+                "intermediate", null, null, null, userId, null, null, null, null).getId());
+        history.finishTurn(id, thread.getTenantId(), thread.getOwnerId(), false);
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(messages.findById(userId).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(intermediate[0]).orElseThrow().isTruncated()).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(userId);
+        assertThatThrownBy(() -> tasks.persistMessages(task, id, intermediate[0], () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+    }
+
+    @Test void agentToolHistoryAndFinalAnswerCommitInManagedTurn() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        var request = prepare(thread, id);
+        String userId = request.auxiliaryFields().get("nyravio.prepared_user_message_id");
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), userId,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] parent = new String[1];
+        tasks.persistMessages(task, id, userId, () -> {
+            String call = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.ASSISTANT, null, null, "[{\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"{}\"}}]",
+                    null, userId, null, "registered-model", "tool_call", null).getId();
+            parent[0] = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.TOOL, "result", null, null, "call-1", call, null, null, null, null).getId();
+        });
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(new StreamEvent.TaskStarted(task.getId(), "running", "inline"),
+                new StreamEvent.AgentParentResolved(parent[0]), new StreamEvent.ContentDelta("Final"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)), request,
+                thread.getTenantId(), thread.getOwnerId())).expectNextCount(4).verifyComplete();
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+        assertThat(taskRepository.findById(task.getId()).orElseThrow().getState()).isEqualTo(TaskState.COMPLETED);
+        ChatMessage finalMessage = messages.findById(threads.findById(thread.getId()).orElseThrow()
+                .getActiveHeadMessageId()).orElseThrow();
+        assertThat(finalMessage.getContent()).isEqualTo("Final");
+        assertThat(finalMessage.getParentMessageId()).isEqualTo(parent[0]);
+    }
+
+    @Test void regenerationRestoresOriginalAnswerAfterCommittedIntermediateFlush() {
+        ChatThread thread = fixture();
+        ChatMessage user = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.USER, "Question", null, null, null, null, null, null, null, null);
+        ChatMessage original = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.ASSISTANT, "Original", null, null, null, user.getId(), null, null, null, null);
+        String id = UUID.randomUUID().toString();
+        history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(), null,
+                id, "regenerate", original.getId(), original.getId());
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), user.getId(),
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] flushed = new String[1];
+        tasks.persistMessages(task, id, user.getId(), () -> flushed[0] = messageService.createMessage(
+                thread.getId(), thread.getTenantId(), thread.getOwnerId(), MessageRole.ASSISTANT,
+                "partial", null, null, null, user.getId(), null, null, null, null).getId());
+        assertThat(history.cancelTurn(id, thread.getTenantId(), thread.getOwnerId())).isTrue();
+        assertThat(messages.findById(original.getId()).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(flushed[0]).orElseThrow().isTruncated()).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(original.getId());
+        assertThatThrownBy(() -> tasks.persistMessages(task, id, flushed[0], () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+    }
+
+    @Test void failedRetryRestoresExistingUserAfterCommittedIntermediateHistory() {
+        ChatThread thread = fixture();
+        ChatMessage user = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.USER, "Retry this question", null, null, null, null, null, null, null, null);
+        String requestId = UUID.randomUUID().toString();
+        history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(), null,
+                requestId, "regenerate", user.getId(), user.getId());
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), user.getId(),
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] intermediate = new String[1];
+        tasks.persistMessages(task, requestId, user.getId(), () -> {
+            intermediate[0] = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.ASSISTANT, "intermediate", null, null, null, user.getId(), null, null, null, null).getId();
+            messages.flush();
+        });
+        history.finishTurn(requestId, thread.getTenantId(), thread.getOwnerId(), false);
+        assertThat(turns.findById(requestId).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(messages.findById(user.getId()).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(intermediate[0]).orElseThrow().isTruncated()).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(user.getId());
+    }
+
+}

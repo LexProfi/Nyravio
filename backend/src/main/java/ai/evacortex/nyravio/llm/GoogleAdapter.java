@@ -40,7 +40,7 @@ public class GoogleAdapter implements LlmAdapter {
 
     private static final Logger log =
             LoggerFactory.getLogger(GoogleAdapter.class);
-    private static final String DATA_PREFIX = "data: ";
+    private static final String DATA_PREFIX = "data:";
 
     private final ObjectMapper objectMapper;
 
@@ -78,7 +78,7 @@ public class GoogleAdapter implements LlmAdapter {
     @Override
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
-        return Flux.create(sink -> {
+        return LlmAdapter.normalizeTurn(Flux.<StreamEvent>create(sink -> {
             // Cancelling a Reactor subscription must also interrupt a blocking
             // SSE read. Checking isCancelled() after readLine() is too late
             // when a provider stops sending bytes.
@@ -126,7 +126,7 @@ public class GoogleAdapter implements LlmAdapter {
                 }
             }
             sink.complete();
-        });
+        }));
     }
 
     private void parseAndEmit(
@@ -137,11 +137,17 @@ public class GoogleAdapter implements LlmAdapter {
             AtomicBoolean pendingFunctionCalls) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
+            if (chunk == null || !chunk.isObject() || chunk.has("error")) {
+                throw new IllegalStateException("Invalid provider response");
+            }
+            if (chunk.path("promptFeedback").has("blockReason")) {
+                sink.next(new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null));
+            }
             emitCandidateEvents(chunk, sink, callSequence, callIdPrefix,
                     pendingFunctionCalls);
             emitUsage(chunk, sink);
         } catch (Exception e) {
-            log.warn("Malformed SSE chunk from GOOGLE provider; skipping");
+            throw new IllegalStateException("Malformed provider response");
         }
     }
 
@@ -152,7 +158,10 @@ public class GoogleAdapter implements LlmAdapter {
             String callIdPrefix,
             AtomicBoolean pendingFunctionCalls) {
         JsonNode candidates = chunk.get("candidates");
-        if (candidates == null || !candidates.isArray()
+        if (candidates != null && !candidates.isArray()) {
+            throw new IllegalStateException("Invalid candidates");
+        }
+        if (candidates == null
                 || candidates.isEmpty()) {
             return;
         }
@@ -175,7 +184,7 @@ public class GoogleAdapter implements LlmAdapter {
         }
         JsonNode parts = content.get("parts");
         if (parts == null || !parts.isArray()) {
-            return false;
+            throw new IllegalStateException("Invalid content parts");
         }
         boolean hasFunctionCall = false;
         for (JsonNode part : parts) {
@@ -186,8 +195,12 @@ public class GoogleAdapter implements LlmAdapter {
                 }
             } else if (part.has("functionCall")) {
                 JsonNode fc = part.get("functionCall");
-                String name = fc.has("name")
-                        ? fc.get("name").asString() : null;
+                if (!fc.isObject()) throw new IllegalArgumentException("Invalid function call");
+                String name = LlmAdapter.toolString(fc, "name");
+                if (name == null || name.isBlank()) throw new IllegalArgumentException("Missing function name");
+                if (fc.has("args") && !fc.get("args").isObject()) {
+                    throw new IllegalArgumentException("Invalid function arguments");
+                }
                 String args = fc.has("args")
                         ? fc.get("args").toString() : null;
                 int index = callSequence.getAndIncrement();
@@ -229,7 +242,7 @@ public class GoogleAdapter implements LlmAdapter {
         Integer cacheRead = nullableInt(usage,
                 "cachedContentTokenCount");
         sink.next(new StreamEvent.UsageReport(
-                inputTokens, outputTokens, null,
+                inputTokens, outputTokens, nullableInt(usage, "thoughtsTokenCount"),
                 cacheRead, null));
     }
 
@@ -504,13 +517,13 @@ public class GoogleAdapter implements LlmAdapter {
 
     private FinishReason mapFinishReason(String reason) {
         if (reason == null) {
-            return FinishReason.STOP;
+            return FinishReason.ERROR;
         }
         return switch (reason.toUpperCase(Locale.ROOT)) {
             case "STOP" -> FinishReason.STOP;
             case "MAX_TOKENS" -> FinishReason.LENGTH;
-            case "SAFETY", "RECITATION" -> FinishReason.CONTENT_FILTER;
-            default -> FinishReason.STOP;
+            case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY" -> FinishReason.CONTENT_FILTER;
+            default -> FinishReason.ERROR;
         };
     }
 

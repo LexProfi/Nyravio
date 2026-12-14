@@ -31,6 +31,15 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
 
     Optional<FileUpload> findByIdAndTenantId(String id, String tenantId);
 
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT f FROM FileUpload f WHERE f.id = :id AND f.tenantId = :tenantId")
+    Optional<FileUpload> findByIdAndTenantIdForUpdate(@Param("id") String id,
+                                                      @Param("tenantId") String tenantId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT f FROM FileUpload f WHERE f.tenantId = :tenantId AND f.corpusId = :corpusId ORDER BY f.id")
+    List<FileUpload> lockFilesInCorpus(@Param("tenantId") String tenantId, @Param("corpusId") String corpusId);
+
     Optional<FileUpload> findByIdAndTenantIdAndOwnerIdAndStatus(
             String id, String tenantId, String ownerId, FileUploadStatus status);
 

@@ -54,6 +54,11 @@ final class AgentTaskMessageProducer {
     private final AtomicInteger messageSequence = new AtomicInteger(0);
     private boolean hasToolCallsThisIteration;
     private String lastParentId;
+    private java.util.function.BiConsumer<String, Runnable> persistenceBoundary = (parent, persist) -> persist.run();
+
+    void setPersistenceBoundary(java.util.function.BiConsumer<String, Runnable> boundary) {
+        this.persistenceBoundary = boundary;
+    }
 
     AgentTaskMessageProducer(MessageService messageService,
                              String threadId, String tenantId,
@@ -166,6 +171,19 @@ final class AgentTaskMessageProducer {
     }
 
     private void flushIteration() {
+        if (persistenceFailure.get()) return;
+        String previousParent = lastParentId;
+        try {
+            persistenceBoundary.accept(previousParent, this::persistIteration);
+        } catch (Exception failure) {
+            lastParentId = previousParent;
+            persistenceFailure.set(true);
+            resetIteration();
+            log.warn("Agent message persistence failed (taskId={})", taskId);
+        }
+    }
+
+    private void persistIteration() {
         List<AccumulatedToolCall> calls =
                 currentAccumulator.getAccumulatedCalls();
         if (calls.isEmpty()) {
@@ -190,8 +208,7 @@ final class AgentTaskMessageProducer {
                     + "(taskId={}): {} — skipping {} tool-result messages to avoid orphans",
                     taskId, e.getMessage(), pendingResults.size());
             persistenceFailure.set(true);
-            resetIteration();
-            return;
+            throw new IllegalStateException("Tool call persistence failed", e);
         }
 
         for (StreamEvent.ToolResultEvent result : pendingResults) {
@@ -206,6 +223,7 @@ final class AgentTaskMessageProducer {
                         + "(taskId={}, toolCallId={}): {}",
                         taskId, result.toolCallId(), e.getMessage());
                 persistenceFailure.set(true);
+                throw new IllegalStateException("Tool result persistence failed", e);
             }
         }
 
@@ -222,11 +240,16 @@ final class AgentTaskMessageProducer {
 
     private void persistSystemMessage(String content) {
         try {
+            persistenceBoundary.accept(lastParentId, () -> {
             var msg = messageService.createMessage(threadId, tenantId, ownerId,
                     MessageRole.ASSISTANT, content, null,
                     null, null, lastParentId, null, modelId,
                     null, buildMetadataJson());
             lastParentId = msg.getId();
+            });
+        } catch (java.util.concurrent.CancellationException excluded) {
+            // The terminal task/transcript retains diagnostics; never change a restored branch.
+            log.debug("Terminal agent message excluded from inactive branch (taskId={})", taskId);
         } catch (Exception e) {
             // Terminal messages (cancellation/failure) are critical audit trail —
             // log at error level so operators notice the gap.

@@ -17,7 +17,6 @@ package ai.evacortex.nyravio.config;
 import jakarta.annotation.PreDestroy;
 import java.lang.reflect.Method;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -115,12 +114,14 @@ class ExecutorConfiguration implements AsyncConfigurer {
      */
     @Bean("deadlineScheduler")
     public ScheduledExecutorService deadlineScheduler() {
-        deadlineSchedulerInstance = Executors.newSingleThreadScheduledExecutor(r -> {
+        var scheduler = new java.util.concurrent.ScheduledThreadPoolExecutor(1, r -> {
             Thread t = Thread.ofPlatform().daemon(true)
                     .name("deadline-scheduler").unstarted(r);
             return t;
         });
-        return deadlineSchedulerInstance;
+        scheduler.setRemoveOnCancelPolicy(true);
+        deadlineSchedulerInstance = scheduler;
+        return scheduler;
     }
 
     @PreDestroy

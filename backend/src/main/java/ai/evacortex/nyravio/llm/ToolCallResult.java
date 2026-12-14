@@ -22,22 +22,37 @@ public sealed interface ToolCallResult {
 
     record Success(String toolCallId, String toolName,
                    String content,
-                   RichToolOutput richContent)
+                   RichToolOutput richContent,
+                   ai.evacortex.nyravio.corpus.DocumentEvidence evidence)
             implements ToolCallResult {
+        public Success(String toolCallId, String toolName, String content,
+                       RichToolOutput richContent) {
+            this(toolCallId, toolName, content, richContent, null);
+        }
+
         public Success(String toolCallId, String toolName, String content) {
             this(toolCallId, toolName, content, null);
         }
     }
 
     record Failure(String toolCallId, String toolName,
-                   String errorMessage) implements ToolCallResult {}
+                   String errorMessage, boolean documentEvidenceBudgetExceeded) implements ToolCallResult {
+        public Failure(String toolCallId, String toolName, String errorMessage) {
+            this(toolCallId, toolName, errorMessage, false);
+        }
+    }
 
     /** The tool call was denied by policy, approval, cancellation or expiration. */
     record Denied(String toolCallId, String toolName,
                   String reason) implements ToolCallResult {}
 
-    record SideEffectAck(String toolCallId, String toolName)
-            implements ToolCallResult {}
+    record SideEffectAck(String toolCallId, String toolName,
+                         String content)
+            implements ToolCallResult {
+        public SideEffectAck(String toolCallId, String toolName) {
+            this(toolCallId, toolName, null);
+        }
+    }
 
     record ApprovalPending(
             String toolCallId, String toolName,

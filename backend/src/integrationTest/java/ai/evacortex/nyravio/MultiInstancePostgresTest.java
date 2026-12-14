@@ -64,6 +64,39 @@ class MultiInstancePostgresTest extends PostgresIntegrationTestBase {
     private static final String INSTANCE_A = "instance-a-" + UUID.randomUUID().toString().substring(0, 8);
     private static final String INSTANCE_B = "instance-b-" + UUID.randomUUID().toString().substring(0, 8);
 
+    @Test
+    void committedCancellationStopsLiveWatcherAndInitializationFailureClosesQueuedTask() {
+        String tenant = "cancel-" + UUID.randomUUID().toString().substring(0, 8);
+        AgentTask task = transactionTemplate.execute(status -> {
+            tenantRepository.save(new Tenant(tenant, "Cancellation test"));
+            User user = userRepository.save(new User(tenant, tenant + "@test.local", "User", "$2a$04$dummy", Role.USER));
+            ChatThread thread = threadRepository.save(new ChatThread(tenant, user.getId(), "Thread", null, null, null));
+            return agentTaskRepository.save(new AgentTask(tenant, user.getId(), thread.getId(), null, null,
+                    TaskExecutionMode.INLINE, 10, 300, 50));
+        });
+        ai.evacortex.nyravio.tenant.TenantContext.set(tenant);
+        try {
+            reactor.test.StepVerifier.create(agentTaskService.cancellationSignal(task, java.time.Duration.ofSeconds(30)))
+                    .expectSubscription()
+                    .then(() -> transactionTemplate.executeWithoutResult(status -> {
+                        assertThat(agentTaskService.tryCancelTask(task.getId(), tenant, task.getOwnerId(), "Rollback")).isTrue();
+                        status.setRollbackOnly();
+                    }))
+                    .expectNoEvent(java.time.Duration.ofMillis(100))
+                    .then(() -> assertThat(agentTaskService.tryCancelTask(task.getId(), tenant, task.getOwnerId(), "Stop"))
+                            .isTrue())
+                    .expectError(java.util.concurrent.CancellationException.class)
+                    .verify(java.time.Duration.ofSeconds(5));
+            assertThat(agentTaskRepository.findById(task.getId()).orElseThrow().getState()).isEqualTo(TaskState.CANCELLED);
+            AgentTask queued = agentTaskRepository.save(new AgentTask(tenant, task.getOwnerId(), task.getThreadId(),
+                    null, null, TaskExecutionMode.INLINE, 10, 300, 50));
+            agentTaskService.failInitialization(queued, "Startup failed");
+            assertThat(agentTaskRepository.findById(queued.getId()).orElseThrow().getState()).isEqualTo(TaskState.FAILED);
+        } finally {
+            ai.evacortex.nyravio.tenant.TenantContext.clear();
+        }
+    }
+
     @Autowired private TenantRepository tenantRepository;
     @Autowired private UserRepository userRepository;
     @Autowired private SessionService sessionService;

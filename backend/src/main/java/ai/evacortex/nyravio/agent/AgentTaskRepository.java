@@ -27,6 +27,11 @@ import org.springframework.data.repository.query.Param;
 
 public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
 
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @Query("select t from AgentTask t where t.id = :id and t.tenantId = :tenant and t.ownerId = :owner")
+    Optional<AgentTask> lockOwned(@Param("id") String id, @Param("tenant") String tenant,
+                                @Param("owner") String owner);
+
     Optional<AgentTask> findByIdAndTenantId(String id, String tenantId);
 
     Optional<AgentTask> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);

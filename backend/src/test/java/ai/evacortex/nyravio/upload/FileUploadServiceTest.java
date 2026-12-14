@@ -57,12 +57,14 @@ class FileUploadServiceTest {
     @Mock private EventPublisher eventPublisher;
     @Mock private MultipartFile multipartFile;
 
+    @Mock private ai.evacortex.nyravio.corpus.DocumentDeletionService documentDeletion;
+
     private FileUploadService service;
 
     @BeforeEach
     void setUp() {
         FileStorageProperties properties = new FileStorageProperties("/tmp/test", MAX_SIZE, "local");
-        service = new FileUploadService(storageService, repository, properties, eventPublisher);
+        service = new FileUploadService(storageService, repository, properties, eventPublisher, documentDeletion);
     }
 
     @Test
@@ -232,19 +234,15 @@ class FileUploadServiceTest {
     }
 
     @Test
-    void softDeleteMarksEntityDeleted() {
+    void softDeleteDelegatesAuthorizedFileToDocumentCleanup() {
         FileUpload entity = new FileUpload("file-4", TENANT, USER_ID, "old.txt",
                 "tenant/t/users/u/abc.txt", 100, "text/plain");
-        when(repository.findByIdAndTenantIdAndOwnerIdAndStatus(
-                entity.getId(), TENANT, USER_ID, FileUploadStatus.READY))
+        when(repository.findByIdAndTenantIdForUpdate(entity.getId(), TENANT))
                 .thenReturn(Optional.of(entity));
-        when(repository.save(any(FileUpload.class))).thenAnswer(inv -> inv.getArgument(0));
 
         service.softDelete(entity.getId(), TENANT, USER_ID);
 
-        assertThat(entity.getStatus()).isEqualTo(FileUploadStatus.DELETED);
-        assertThat(entity.getDeletedAt()).isNotNull();
-        verify(repository).save(entity);
+        verify(documentDeletion).deleteLockedFile(entity);
     }
 
     @Test

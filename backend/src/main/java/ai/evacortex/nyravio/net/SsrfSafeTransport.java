@@ -30,7 +30,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import javax.net.ssl.SSLSession;
 import org.apache.hc.client5.http.classic.methods.HttpGet;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
@@ -110,6 +113,11 @@ public class SsrfSafeTransport implements AutoCloseable {
             throws IOException {
         HttpResponse<InputStream> streamResponse =
                 send(request, timeout, allowPrivateNetworks);
+        return readBounded(streamResponse, maxBytes);
+    }
+
+    private static HttpResponse<String> readBounded(HttpResponse<InputStream> streamResponse, int maxBytes)
+            throws IOException {
         try (InputStream body = streamResponse.body()) {
             InputStream bounded = BoundedBodyHandler.bounded(body, maxBytes);
             String text = new String(bounded.readAllBytes(),
@@ -117,6 +125,35 @@ public class SsrfSafeTransport implements AutoCloseable {
             return new StringResponse(streamResponse.request(),
                     streamResponse.statusCode(), streamResponse.headers(),
                     text);
+        }
+    }
+
+    /** Bounds the whole exchange, including a response body that never finishes. */
+    public HttpResponse<String> sendBoundedUntil(HttpRequest request, long deadlineNanos, int maxBytes,
+                                                boolean allowPrivateNetworks, ScheduledExecutorService scheduler,
+                                                Consumer<Runnable> onCancel) throws IOException {
+        if (Thread.currentThread().isInterrupted() || deadlineNanos - System.nanoTime() <= 0) {
+            throw new java.io.InterruptedIOException("Outbound exchange cancelled or expired");
+        }
+        HttpUriRequestBase outbound = convertToHc5(request);
+        long remaining = deadlineNanos - System.nanoTime();
+        if (remaining <= 0) {
+            throw new java.net.SocketTimeoutException("Outbound exchange deadline exceeded");
+        }
+        AtomicBoolean active = new AtomicBoolean(true);
+        Runnable abort = () -> {
+            if (active.compareAndSet(true, false)) {
+                outbound.cancel();
+            }
+        };
+        var timer = scheduler.schedule(abort, remaining, TimeUnit.NANOSECONDS);
+        try {
+            onCancel.accept(abort);
+            var client = allowPrivateNetworks ? permissiveClient : strictClient;
+            return readBounded(execute(client, request, outbound, Duration.ofNanos(remaining)), maxBytes);
+        } finally {
+            active.set(false);
+            timer.cancel(false);
         }
     }
 
@@ -154,7 +191,12 @@ public class SsrfSafeTransport implements AutoCloseable {
                                                HttpRequest request,
                                                Duration timeout)
             throws IOException {
-        HttpUriRequestBase hcRequest = convertToHc5(request);
+        return execute(client, request, convertToHc5(request), timeout);
+    }
+
+    private HttpResponse<InputStream> execute(CloseableHttpClient client, HttpRequest request,
+                                               HttpUriRequestBase hcRequest, Duration timeout)
+            throws IOException {
         long timeoutMs = Math.max(1, timeout.toMillis());
         hcRequest.setConfig(RequestConfig.custom()
                 .setConnectionRequestTimeout(Timeout.ofMilliseconds(timeoutMs))

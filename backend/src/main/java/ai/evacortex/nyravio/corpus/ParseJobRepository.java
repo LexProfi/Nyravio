@@ -26,7 +26,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
 
+    @Modifying
+    @Query("DELETE FROM ParseJob j WHERE j.fileId = :fileId AND j.tenantId = :tenantId")
+    int deleteByFileAndTenant(@Param("fileId") String fileId, @Param("tenantId") String tenantId);
+
     Optional<ParseJob> findByFileId(String fileId);
+
+    boolean existsByIdAndStatusAndGeneration(String id, JobStatus status, int generation);
 
     boolean existsByFileId(String fileId);
 
@@ -54,7 +60,8 @@ public interface ParseJobRepository extends JpaRepository<ParseJob, String> {
 
     @Query("SELECT p FROM ParseJob p WHERE p.status = :status "
             + "AND NOT EXISTS (SELECT i FROM IngestJob i WHERE i.fileId = p.fileId) "
-            + "AND EXISTS (SELECT f FROM FileUpload f WHERE f.id = p.fileId AND f.corpusId IS NOT NULL) "
+            + "AND EXISTS (SELECT f FROM FileUpload f WHERE f.id = p.fileId AND f.tenantId = p.tenantId "
+            + "AND f.corpusId IS NOT NULL AND f.status = ai.evacortex.nyravio.upload.FileUploadStatus.READY) "
             + "ORDER BY p.createdAt ASC")
     List<ParseJob> findUnbridgedByStatus(@Param("status") JobStatus status, Pageable pageable);
 

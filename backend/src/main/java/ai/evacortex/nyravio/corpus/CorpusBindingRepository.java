@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -24,6 +25,9 @@ import org.springframework.data.repository.query.Param;
 public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, String> {
 
     List<CorpusBinding> findAllByProjectIdAndTenantId(String projectId, String tenantId);
+
+    List<CorpusBinding> findAllByProjectIdAndTenantIdAndCorpusIdIn(
+            String projectId, String tenantId, Collection<String> corpusIds);
 
     Optional<CorpusBinding> findByProjectIdAndCorpusIdAndTenantId(
             String projectId, String corpusId, String tenantId);

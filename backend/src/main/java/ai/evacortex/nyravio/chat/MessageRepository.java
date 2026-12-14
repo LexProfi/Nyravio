@@ -91,6 +91,10 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
     Optional<ChatMessage> findByIdAndTenantId(String id, String tenantId);
 
+    /** Returns the most recent non-truncated message with the given role in the thread. */
+    Optional<ChatMessage> findFirstByThreadIdAndRoleAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+            String threadId, MessageRole role);
+
     /**
      * Bulk-truncate all non-truncated messages in a thread that come
      * chronologically after the given (createdAt, id) cursor.

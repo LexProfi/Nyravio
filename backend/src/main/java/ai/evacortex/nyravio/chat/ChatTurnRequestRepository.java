@@ -22,6 +22,9 @@ public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest
     Optional<ChatTurnRequest> findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
             String threadId, String status);
 
+    boolean existsByIdAndTenantIdAndOwnerIdAndStatusIn(
+            String id, String tenantId, String ownerId, java.util.Collection<String> statuses);
+
     /** Database-authoritative check after acquiring the conversation row lock. */
     boolean existsByIdAndTenantIdAndOwnerIdAndStatus(
             String id, String tenantId, String ownerId, String status);

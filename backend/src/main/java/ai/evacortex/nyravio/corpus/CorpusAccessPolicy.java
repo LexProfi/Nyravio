@@ -77,7 +77,7 @@ public class CorpusAccessPolicy {
     public boolean canSearchInScope(Corpus corpus, String userId, String projectId) {
         return switch (corpus.getScope()) {
             case TENANT_SHARED -> true;
-            case USER_PRIVATE -> userId != null && userId.equals(corpus.getOwnerId());
+            case USER_PRIVATE -> projectId == null && userId != null && userId.equals(corpus.getOwnerId());
             case PROJECT_PRIVATE -> projectId != null
                     && projectId.equals(corpus.getProjectId());
         };

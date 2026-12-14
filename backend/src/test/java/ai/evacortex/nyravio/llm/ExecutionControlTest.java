@@ -9,6 +9,42 @@ import org.junit.jupiter.api.Test;
 
 class ExecutionControlTest {
     @Test
+    void explicitCancellationStopsUpstreamBeforePropagatingFailure() {
+        var stopped = new AtomicBoolean();
+        var signal = reactor.core.publisher.Sinks.<Void>empty();
+        reactor.test.StepVerifier.create(ExecutionControl.untilCancelled(
+                        reactor.core.publisher.Flux.never().doOnCancel(() -> stopped.set(true)), signal.asMono()))
+                .then(() -> signal.tryEmitError(new java.util.concurrent.CancellationException()))
+                .expectError(java.util.concurrent.CancellationException.class).verify();
+        assertThat(stopped).isTrue();
+    }
+
+    @Test
+    void cancellationIsScopedAndObservesAlreadyCancelledDurableState() {
+        ai.evacortex.nyravio.tenant.TenantContext.set("tenant");
+        try {
+            var signals = new ExecutionControl.Cancellations();
+            reactor.test.StepVerifier.create(signals.watch("tenant", "user", "request", () -> true,
+                            java.time.Duration.ofSeconds(30)))
+                    .then(() -> signals.afterCommit("other", "user", "request"))
+                    .then(() -> signals.afterCommit("tenant", "other", "request"))
+                    .then(() -> signals.afterCommit("tenant", "user", "request"))
+                    .expectError(java.util.concurrent.CancellationException.class).verify();
+            reactor.test.StepVerifier.create(signals.watch("tenant", "user", "request", () -> false,
+                            java.time.Duration.ofSeconds(30)))
+                    .expectError(java.util.concurrent.CancellationException.class).verify();
+            var started = new AtomicBoolean();
+            reactor.test.StepVerifier.create(ExecutionControl.untilCancelled(
+                            reactor.core.publisher.Mono.fromCallable(() -> { started.set(true); return "started"; }).flux(),
+                            signals.watch("tenant", "user", "request", () -> false, java.time.Duration.ofSeconds(30))))
+                    .expectError(java.util.concurrent.CancellationException.class).verify();
+            assertThat(started).isFalse();
+        } finally {
+            ai.evacortex.nyravio.tenant.TenantContext.clear();
+        }
+    }
+
+    @Test
     void cancelledOperationCanNeverBeStarted() {
         ExecutionControl control = new ExecutionControl(
                 Instant.now().plusSeconds(120), 2, 1024, 5);
