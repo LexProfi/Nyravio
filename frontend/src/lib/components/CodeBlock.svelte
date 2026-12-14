@@ -72,7 +72,7 @@
 		return result.matchCount > 0 ? result : null;
 	});
 
-	let copied = $state(false);
+	let copyStatus = $state<'idle' | 'copied' | 'error'>('idle');
 	let expanded = $state(false);
 	let wordWrap = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -85,12 +85,26 @@
 		if (copyTimeout) clearTimeout(copyTimeout);
 	});
 
-	function copyCode() {
-		navigator.clipboard.writeText(code).catch(() => {});
-		copied = true;
+	async function copyCode() {
 		if (copyTimeout) clearTimeout(copyTimeout);
+
+		if (!navigator.clipboard?.writeText) {
+			copyStatus = 'error';
+			copyTimeout = setTimeout(() => {
+				copyStatus = 'idle';
+			}, 2000);
+			return;
+		}
+
+		try {
+			await navigator.clipboard.writeText(code);
+			copyStatus = 'copied';
+		} catch {
+			copyStatus = 'error';
+		}
+
 		copyTimeout = setTimeout(() => {
-			copied = false;
+			copyStatus = 'idle';
 		}, 2000);
 	}
 </script>
@@ -128,10 +142,20 @@
 		<button
 			type="button"
 			class="copy-btn"
+			class:copy-error={copyStatus === 'error'}
 			onclick={copyCode}
-			aria-label={copied ? 'Copied' : 'Copy code'}
+			aria-label={copyStatus === 'copied'
+				? 'Copied'
+				: copyStatus === 'error'
+					? 'Failed to copy'
+					: 'Copy code'}
+			title={copyStatus === 'copied'
+				? 'Copied'
+				: copyStatus === 'error'
+					? 'Failed to copy'
+					: 'Copy code'}
 		>
-			{#if copied}
+			{#if copyStatus === 'copied'}
 				<svg
 					width="14"
 					height="14"
@@ -142,6 +166,19 @@
 					aria-hidden="true"
 				>
 					<polyline points="20 6 9 17 4 12" />
+				</svg>
+			{:else if copyStatus === 'error'}
+				<svg
+					width="14"
+					height="14"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					aria-hidden="true"
+				>
+					<line x1="18" y1="6" x2="6" y2="18" />
+					<line x1="6" y1="6" x2="18" y2="18" />
 				</svg>
 			{:else}
 				<svg
@@ -255,6 +292,10 @@
 	.copy-btn:focus-visible {
 		outline: 2px solid var(--color-border-focus);
 		outline-offset: 2px;
+	}
+
+	.copy-btn.copy-error {
+		color: var(--color-feedback-error-fg);
 	}
 
 	.code-body {
