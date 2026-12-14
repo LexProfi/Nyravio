@@ -81,6 +81,7 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThatThrownBy(() -> tasks.persistMessages(task, null, null, () -> {
             messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
                     MessageRole.ASSISTANT, "tool call", null, null, null, null, null, null, null, null);
+            messages.flush();
             throw new IllegalStateException("tool result persistence failed");
         })).isInstanceOf(IllegalStateException.class);
         assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isNull();
@@ -218,6 +219,29 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(original.getId());
         assertThatThrownBy(() -> tasks.persistMessages(task, id, flushed[0], () -> fail("late write")))
                 .isInstanceOf(CancellationException.class);
+    }
+
+    @Test void failedRetryRestoresExistingUserAfterCommittedIntermediateHistory() {
+        ChatThread thread = fixture();
+        ChatMessage user = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.USER, "Retry this question", null, null, null, null, null, null, null, null);
+        String requestId = UUID.randomUUID().toString();
+        history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(), null,
+                requestId, "regenerate", user.getId(), user.getId());
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), user.getId(),
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] intermediate = new String[1];
+        tasks.persistMessages(task, requestId, user.getId(), () -> {
+            intermediate[0] = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.ASSISTANT, "intermediate", null, null, null, user.getId(), null, null, null, null).getId();
+            messages.flush();
+        });
+        history.finishTurn(requestId, thread.getTenantId(), thread.getOwnerId(), false);
+        assertThat(turns.findById(requestId).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(messages.findById(user.getId()).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(intermediate[0]).orElseThrow().isTruncated()).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(user.getId());
     }
 
 }

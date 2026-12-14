@@ -355,7 +355,8 @@ public class ManagedConversationHistoryService {
         ChatTurnRequest operation = new ChatTurnRequest(
                 requestId, threadId, tenantId, ownerId);
         operation.rememberReplacedBranch(replacedMessageIds,
-                persistedUser != null ? persistedUser.getId() : null);
+                persistedUser != null ? persistedUser.getId()
+                        : regenerate && replacedMessageIds.isEmpty() ? live.getLast().getId() : null);
         operations.saveAndFlush(operation);
         thread.setUpdatedAt(Instant.now());
         threadRepository.save(thread);
