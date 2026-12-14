@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+- PostgreSQL chat messages now bind embeddings using the column-compatible JDBC type, and failed managed turns restore their active head while excluding committed intermediate responses.
+
 - Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.
 
 ### Added

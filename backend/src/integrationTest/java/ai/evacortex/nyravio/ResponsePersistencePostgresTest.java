@@ -48,6 +48,7 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     @Autowired InstanceIdentity instance;
     @Autowired ArtifactService artifacts;
     @Autowired TransactionTemplate transaction;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
 
     @AfterEach void clearTenant() { TenantContext.clear(); }
 
@@ -118,4 +119,105 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
                 .expectNoEvent(Duration.ofMillis(100)).thenCancel().verify();
         assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
     }
+    @Test void managedAssistantAndNullEmbeddingCommitTogether() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        var request = prepare(thread, id);
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Answer"), new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, thread.getTenantId(), thread.getOwnerId())).expectNextCount(2).verifyComplete();
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+        String head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        ChatMessage answer = messages.findById(head).orElseThrow();
+        assertThat(answer.getContent()).isEqualTo("Answer");
+        assertThat(answer.getEmbedding()).isNull();
+    }
+
+    @Test void vectorUpdateSearchAndEditUseNativePostgresType() {
+        ChatThread thread = fixture();
+        ChatMessage user = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.USER, "Long searchable technical document about the vector index and PostgreSQL compatibility", null,
+                null, null, null, null, null, null, null);
+        int dimensions = jdbc.queryForObject("SELECT atttypmod FROM pg_attribute WHERE attrelid = 'chat_messages'::regclass AND attname = 'embedding'", Integer.class);
+        String vector = "[" + "1," + "0,".repeat(dimensions - 2) + "0]";
+        assertThat(messages.updateEmbeddingIfCurrent(user.getId(), thread.getTenantId(), vector, user.getEditCount())).isEqualTo(1);
+        assertThat(messages.findById(user.getId()).orElseThrow().getEmbedding()).isEqualTo(vector);
+        assertThat(messages.findSimilarMessageThreads(thread.getTenantId(), thread.getOwnerId(), vector, null, 5)).isNotEmpty();
+        messageService.editMessage(thread.getTenantId(), thread.getOwnerId(), thread.getId(), user.getId(), "Edited searchable content");
+        assertThat(messages.findById(user.getId()).orElseThrow().getEmbedding()).isNull();
+    }
+
+    @Test void failedOrdinaryTurnKeepsUserAndHidesCommittedAgentHistory() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        var request = prepare(thread, id);
+        String userId = request.auxiliaryFields().get("nyravio.prepared_user_message_id");
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), userId,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] intermediate = new String[1];
+        tasks.persistMessages(task, id, userId, () -> intermediate[0] = messageService.createMessage(
+                thread.getId(), thread.getTenantId(), thread.getOwnerId(), MessageRole.ASSISTANT,
+                "intermediate", null, null, null, userId, null, null, null, null).getId());
+        history.finishTurn(id, thread.getTenantId(), thread.getOwnerId(), false);
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(messages.findById(userId).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(intermediate[0]).orElseThrow().isTruncated()).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(userId);
+        assertThatThrownBy(() -> tasks.persistMessages(task, id, intermediate[0], () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+    }
+
+    @Test void agentToolHistoryAndFinalAnswerCommitInManagedTurn() {
+        ChatThread thread = fixture();
+        String id = UUID.randomUUID().toString();
+        var request = prepare(thread, id);
+        String userId = request.auxiliaryFields().get("nyravio.prepared_user_message_id");
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), userId,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] parent = new String[1];
+        tasks.persistMessages(task, id, userId, () -> {
+            String call = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.ASSISTANT, null, null, "[{\"id\":\"call-1\",\"type\":\"function\",\"function\":{\"name\":\"search\",\"arguments\":\"{}\"}}]",
+                    null, userId, null, "registered-model", "tool_call", null).getId();
+            parent[0] = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                    MessageRole.TOOL, "result", null, null, "call-1", call, null, null, null, null).getId();
+        });
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(new StreamEvent.TaskStarted(task.getId(), "running", "inline"),
+                new StreamEvent.AgentParentResolved(parent[0]), new StreamEvent.ContentDelta("Final"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)), request,
+                thread.getTenantId(), thread.getOwnerId())).expectNextCount(4).verifyComplete();
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+        assertThat(taskRepository.findById(task.getId()).orElseThrow().getState()).isEqualTo(TaskState.COMPLETED);
+        ChatMessage finalMessage = messages.findById(threads.findById(thread.getId()).orElseThrow()
+                .getActiveHeadMessageId()).orElseThrow();
+        assertThat(finalMessage.getContent()).isEqualTo("Final");
+        assertThat(finalMessage.getParentMessageId()).isEqualTo(parent[0]);
+    }
+
+    @Test void regenerationRestoresOriginalAnswerAfterCommittedIntermediateFlush() {
+        ChatThread thread = fixture();
+        ChatMessage user = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.USER, "Question", null, null, null, null, null, null, null, null);
+        ChatMessage original = messageService.createMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                MessageRole.ASSISTANT, "Original", null, null, null, user.getId(), null, null, null, null);
+        String id = UUID.randomUUID().toString();
+        history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(), null,
+                id, "regenerate", original.getId(), original.getId());
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), user.getId(),
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.startTask(task, instance.getInstanceId(), Instant.now().plusSeconds(120));
+        final String[] flushed = new String[1];
+        tasks.persistMessages(task, id, user.getId(), () -> flushed[0] = messageService.createMessage(
+                thread.getId(), thread.getTenantId(), thread.getOwnerId(), MessageRole.ASSISTANT,
+                "partial", null, null, null, user.getId(), null, null, null, null).getId());
+        assertThat(history.cancelTurn(id, thread.getTenantId(), thread.getOwnerId())).isTrue();
+        assertThat(messages.findById(original.getId()).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(flushed[0]).orElseThrow().isTruncated()).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(original.getId());
+        assertThatThrownBy(() -> tasks.persistMessages(task, id, flushed[0], () -> fail("late write")))
+                .isInstanceOf(CancellationException.class);
+    }
+
 }

@@ -355,7 +355,7 @@ public class ManagedConversationHistoryService {
         ChatTurnRequest operation = new ChatTurnRequest(
                 requestId, threadId, tenantId, ownerId);
         operation.rememberReplacedBranch(replacedMessageIds,
-                edit && persistedUser != null ? persistedUser.getId() : null);
+                persistedUser != null ? persistedUser.getId() : null);
         operations.saveAndFlush(operation);
         thread.setUpdatedAt(Instant.now());
         threadRepository.save(thread);
@@ -525,7 +525,7 @@ public class ManagedConversationHistoryService {
         if (!restore.isEmpty()) {
             messageRepository.saveAll(restore);
         }
-        if (operation.replacementUserMessageId() != null) {
+        if (!replacedIds.isEmpty() && operation.replacementUserMessageId() != null) {
             messageRepository.findByIdAndThreadId(
                             operation.replacementUserMessageId(), operation.getThreadId())
                     .filter(message -> message.getTenantId().equals(operation.getTenantId()))
@@ -537,6 +537,13 @@ public class ManagedConversationHistoryService {
         // Truncate any assistant/tool descendants of the failed turn that were
         // persisted after the original head. This covers partial responses that
         // committed before the cancellation/failure was observed.
+        if (replacedIds.isEmpty() && operation.replacementUserMessageId() != null) {
+            messageRepository.findByIdAndThreadId(operation.replacementUserMessageId(), operation.getThreadId())
+                    .filter(user -> user.getTenantId().equals(operation.getTenantId()))
+                    .ifPresent(user -> messageRepository.truncateMessagesAfter(
+                            operation.getThreadId(), user.getCreatedAt(), user.getId()));
+            return operation.replacementUserMessageId();
+        }
         if (!replacedIds.isEmpty()) {
             String originalHeadId = replacedIds.getLast();
             messageRepository.findByIdAndThreadId(originalHeadId, operation.getThreadId())
