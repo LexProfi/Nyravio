@@ -1,51 +1,70 @@
 # Nyravio Roadmap
 
-Nyravio is an open-source workspace for AI, bringing models, conversations, projects, knowledge, and tools together on infrastructure you control.
+Nyravio is an open-source workspace for AI, bringing models, conversations, projects, knowledge, memory, tools, and the results of your work together on infrastructure you control.
 
-Our development priorities focus on making AI work more reliable, contextual, extensible, and independent.
+We are developing Nyravio as an independent, context-aware, and extensible environment for individual and collaborative AI work.
 
-## Now — A reliable foundation
+## Foundation — What is already in place
 
-Strengthen the workspace as a dependable environment for everyday AI work.
+Nyravio is built on an architecture that brings together workspace management, cognitive capabilities, and execution mechanisms.
 
-- Production reliability and operational stability
-- Stable releases and predictable upgrades
-- Security and software supply chain integrity
-- Deployment and administration documentation
-- Model provider and integration compatibility
-- Performance and resource efficiency
+- A unified workspace for cloud and local AI models.
+- **Context Engine** — controlled context assembly, context budget allocation, and conversation history compression.
+- Persistent personal and project-scoped memory.
+- Document processing, hybrid search, and contextual knowledge retrieval.
+- Agent execution and governed tool interactions through MCP.
+- Artifact Canvas for working with generated content.
+- Collaboration, access management, and tenant isolation.
+- Operational monitoring, auditing, and system health management.
 
-## Next — Intelligence, context, and privacy
+This foundation defines the platform's future development.
 
-Develop the capabilities that make an AI workspace more than a conversation interface.
+## Now — Public releases and real-world adoption
 
-- **Privacy Shield** — configurable protection of sensitive information across model requests, knowledge retrieval, and tool execution.
-- **Context Engine** — more precise, efficient, and controllable context assembly.
-- **Memory** — persistent, scoped, and manageable knowledge across conversations and projects.
-- **Knowledge and retrieval** — improved relevance, document processing, and evidence retrieval.
-- **Agent execution** — reliable orchestration of tools and multi-step workflows.
-- **MCP ecosystem** — broader interoperability and integration capabilities.
+Our current priority is to turn this architectural foundation into a reliable product for real-world use.
+
+- Public releases, reproducible installations, and predictable upgrades.
+- Operational reliability and security.
+- Software supply chain integrity.
+- Deployment, configuration, and administration documentation.
+- Compatibility with models, providers, and external tools.
+- Performance, user experience, and resource efficiency.
+
+Practical use cases and community feedback will guide further development priorities.
+
+## Next — Intelligence, privacy, and automation
+
+Advance the capabilities that define the quality and independence of AI work.
+
+- **Privacy Shield** — configurable protection of sensitive information across interactions with models, knowledge sources, and external tools.
+- **Context Engine** — improved precision, efficiency, and control over context assembly.
+- **Memory** — further development of long-term memory, recall quality, and accumulated knowledge management.
+- **Knowledge & Retrieval** — improved search relevance, document processing, and use of information sources.
+- **Agent Execution** — support for more sophisticated, long-running, and governed multi-step workflows.
+- **MCP Ecosystem** — broader interoperability, integration capabilities, and available tools.
 
 ## Later — AI workspace at organizational scale
 
-Expand the architecture to support increasingly demanding organizational environments.
+Evolve the architecture to support more demanding operational and organizational requirements.
 
-- Advanced organizational policies and access governance
-- High availability and distributed execution
-- Operational visibility and auditing
-- Extensible integration ecosystem
-- Scalable enterprise deployments
+- Advanced security, privacy, and access governance policies.
+- High availability, fault tolerance, and distributed execution.
+- Advanced operational observability and auditing.
+- Scalable and flexibly managed deployments.
+- An extensible ecosystem of integrations and organizational workflows.
 
 ## Development approach
 
-We prioritize architectural consistency, security, reliability, performance, and long-term maintainability.
+We prioritize architectural consistency, security, context quality, reliability, performance, and long-term maintainability.
 
-The roadmap describes development direction rather than fixed delivery commitments. Priorities evolve with technical findings, community feedback, and practical deployment requirements.
+Nyravio is designed as an independent workspace, without dependence on a particular model provider or external platform.
+
+The roadmap defines development directions rather than fixed delivery commitments. Priorities evolve based on technical findings, practical requirements, and community feedback.
 
 Specific tasks and proposed improvements are tracked through GitHub Issues and Milestones.
 
 ## Contributing
 
-Contributions that align with these directions are welcome.
+We welcome contributions to Nyravio, from bug fixes and documentation improvements to new integrations and architectural development.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidelines and explore the repository's issues to participate in ongoing development.
+See [CONTRIBUTING.md](CONTRIBUTING.md) and explore the repository's open issues to participate in ongoing development.
