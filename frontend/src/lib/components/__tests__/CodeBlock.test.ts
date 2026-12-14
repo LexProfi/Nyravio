@@ -15,7 +15,7 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import CodeBlock from '../CodeBlock.svelte';
 
 beforeEach(() => {
@@ -69,5 +69,77 @@ describe('CodeBlock', () => {
 	it('does not show expand button for short code blocks', () => {
 		render(CodeBlock, { code: 'short', language: '' });
 		expect(screen.queryByText(/Show all/)).toBeNull();
+	});
+
+	it('shows copied indicator only after clipboard write resolves', async () => {
+		let resolveWrite!: () => void;
+		const writeText = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveWrite = resolve;
+				})
+		);
+		Object.assign(navigator, { clipboard: { writeText } });
+
+		render(CodeBlock, { code: 'const a = 1;', language: 'ts' });
+		await fireEvent.click(screen.getByLabelText('Copy code'));
+
+		expect(screen.queryByLabelText('Copied')).toBeNull();
+
+		resolveWrite();
+		await waitFor(() => {
+			expect(screen.getByLabelText('Copied')).toBeTruthy();
+		});
+	});
+
+	it('shows failure feedback when clipboard write is rejected', async () => {
+		Object.assign(navigator, {
+			clipboard: { writeText: vi.fn().mockRejectedValue(new Error('Permission denied')) }
+		});
+
+		render(CodeBlock, { code: 'const a = 1;', language: 'ts' });
+		await fireEvent.click(screen.getByLabelText('Copy code'));
+
+		await waitFor(() => {
+			expect(screen.getByLabelText('Failed to copy')).toBeTruthy();
+		});
+		expect(screen.queryByLabelText('Copied')).toBeNull();
+	});
+
+	it('handles unavailable Clipboard API without throwing', async () => {
+		Object.defineProperty(navigator, 'clipboard', {
+			value: undefined,
+			configurable: true
+		});
+
+		render(CodeBlock, { code: 'const a = 1;', language: 'ts' });
+		await fireEvent.click(screen.getByLabelText('Copy code'));
+
+		await waitFor(() => {
+			expect(screen.getByLabelText('Failed to copy')).toBeTruthy();
+		});
+		expect(screen.queryByLabelText('Copied')).toBeNull();
+	});
+
+	it('allows retrying copy after a failed attempt', async () => {
+		const writeText = vi
+			.fn()
+			.mockRejectedValueOnce(new Error('Blocked'))
+			.mockResolvedValueOnce(undefined);
+		Object.assign(navigator, { clipboard: { writeText } });
+
+		render(CodeBlock, { code: 'retry me', language: 'ts' });
+		await fireEvent.click(screen.getByLabelText('Copy code'));
+
+		await waitFor(() => {
+			expect(screen.getByLabelText('Failed to copy')).toBeTruthy();
+		});
+
+		await fireEvent.click(screen.getByLabelText('Failed to copy'));
+
+		await waitFor(() => {
+			expect(screen.getByLabelText('Copied')).toBeTruthy();
+		});
+		expect(writeText).toHaveBeenCalledTimes(2);
 	});
 });
