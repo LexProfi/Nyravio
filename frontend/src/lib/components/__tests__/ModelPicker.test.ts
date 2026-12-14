@@ -295,6 +295,18 @@ describe('ModelPicker', () => {
 		expect(screen.queryByText('Gemini Pro')).toBeNull();
 	});
 
+	it('shows the base model ID when it is the only search match', async () => {
+		render(ModelPicker);
+		await fireEvent.click(screen.getByLabelText('Select model'));
+		const searchInput = screen.getByPlaceholderText('Search models...');
+		await fireEvent.input(searchInput, { target: { value: '3-5' } });
+
+		const options = screen.getAllByRole('option');
+		expect(options).toHaveLength(2);
+		expect(options[1].textContent).toContain('Claude Sonnet');
+		expect(options[1].textContent).toContain('claude-3-5-sonnet');
+	});
+
 	it('shows "No models match your search" for unmatched search', async () => {
 		render(ModelPicker);
 		await fireEvent.click(screen.getByLabelText('Select model'));
