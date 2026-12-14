@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+- Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.
+
 ### Added
 
 - **Document citations**: Chat answers can link to document passages that were sent to the model. Opening a link checks current document and project access. Re-ingest existing documents to enable citations for their indexed passages.

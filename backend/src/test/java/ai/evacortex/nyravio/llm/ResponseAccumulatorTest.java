@@ -21,6 +21,27 @@ import org.junit.jupiter.api.Test;
 class ResponseAccumulatorTest {
 
     @Test
+    void rejectsEntireOversizedFragmentWithoutPartialMutation() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ContentDelta("prefix"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> acc.observe(
+                new StreamEvent.ContentDelta("x".repeat(ResponseAccumulator.MAX_CONTENT_LENGTH))))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(acc.getContent()).isEqualTo("prefix");
+    }
+
+    @Test
+    void rejectsArtifactFragmentBeyondRemainingCapacity() {
+        ResponseAccumulator acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.ArtifactEvent("a", "code", null, null, "prefix", null));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> acc.observe(
+                new StreamEvent.ArtifactEvent("a", "code", null, null,
+                        "x".repeat(ResponseAccumulator.MAX_CONTENT_LENGTH), null)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(acc.getArtifacts().getFirst().content()).isEqualTo("prefix");
+    }
+
+    @Test
     void collectsSingleContentDelta() {
         ResponseAccumulator acc = new ResponseAccumulator();
         acc.observe(new StreamEvent.ContentDelta("Hello"));

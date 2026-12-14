@@ -132,6 +132,7 @@ class ChatCompletionHandlerTest {
 
     @Test
     void userMessagePersistedBeforeStream() {
+        stubAssistantMessageCreation();
         ChatCompletionRequest request = requestWithChatId("Tell me about Java");
         stubUserMessageCreation();
 
@@ -441,7 +442,7 @@ class ChatCompletionHandlerTest {
         StepVerifier.create(handler.wrapWithPersistence(
                         source, request, TENANT_ID, OWNER_ID))
                 .expectNextCount(1)
-                .verifyComplete();
+                .expectErrorMessage("No final assistant message persisted").verify();
 
         verify(messageService, after(500).times(1)).createMessage(
                 any(), any(), any(), any(), any(), any(),
@@ -453,6 +454,24 @@ class ChatCompletionHandlerTest {
                 any(), any(), any(), roleCaptor.capture(), any(),
                 any(), any(), any(), any(), any(), any(), any(), any());
         assertThat(roleCaptor.getValue()).isEqualTo(MessageRole.USER);
+    }
+
+    @Test
+    void validatedRegisteredModelIdentityIsPersistedInsteadOfProviderName() {
+        var request = requestWithChatId("Hi");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        var validated = new ChatCompletionRequest("provider-model", request.messages(), true,
+                null, null, null, null, null, null, null,
+                Map.of("nyravio.resolved_model_id", "registered-id"));
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                        new StreamEvent.ValidatedAuxEvent(validated),
+                        new StreamEvent.ContentDelta("Response"),
+                        new StreamEvent.FinishEvent(FinishReason.STOP, null)), request, TENANT_ID, OWNER_ID))
+                .expectNextCount(3).verifyComplete();
+        verify(messageService).createMessage(eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
+                eq(MessageRole.ASSISTANT), eq("Response"), isNull(), isNull(), isNull(),
+                isNull(), any(), eq("registered-id"), eq("stop"), isNull());
     }
 
     @Test
@@ -591,6 +610,7 @@ class ChatCompletionHandlerTest {
 
     @Test
     void noUserContentSkipsUserMessagePersistence() {
+        stubAssistantMessageCreation();
         List<MessageEntry> messages = List.of(
                 new MessageEntry(LlmRole.SYSTEM, "system prompt", null, null));
         ChatCompletionRequest request = new ChatCompletionRequest(
@@ -784,14 +804,14 @@ class ChatCompletionHandlerTest {
         StepVerifier.create(handler.wrapWithPersistence(
                         source, request, TENANT_ID, OWNER_ID))
                 .expectNextCount(2)
-                .verifyComplete();
+                .expectErrorMessage("No final assistant message persisted").verify();
 
         // completeTaskById must NOT have been called
         verify(agentTaskService, never()).completeTaskById(any());
         // failTaskById must have been called because no content was persisted
         verify(agentTaskService, org.mockito.Mockito.timeout(2000))
                 .failTaskById(eq("task-99"),
-                        eq("No final assistant message persisted"));
+                        eq("Final persistence failed: No final assistant message persisted"));
     }
 
     @Test

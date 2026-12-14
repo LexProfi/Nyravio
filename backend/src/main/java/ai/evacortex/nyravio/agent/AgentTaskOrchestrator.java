@@ -117,7 +117,7 @@ public class AgentTaskOrchestrator {
 
         AgentTask task = taskService.createTask(
                 tenantId, userId, threadId, parentMessageId,
-                request.modelIdentifier(), TaskExecutionMode.INLINE,
+                (context.resolvedModelId() != null ? context.resolvedModelId() : request.modelIdentifier()), TaskExecutionMode.INLINE,
                 maxIterations, wallClockSeconds, maxToolCalls);
 
         var heartbeat = new java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>>();
@@ -153,7 +153,11 @@ public class AgentTaskOrchestrator {
         AgentTaskMessageProducer messageProducer =
                 new AgentTaskMessageProducer(messageService,
                         threadId, tenantId, userId, task.getId(),
-                        request.modelIdentifier(), maxToolCalls);
+                        context.resolvedModelId() != null ? context.resolvedModelId() : request.modelIdentifier(), maxToolCalls);
+        String managedRequestId = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get("nyravio.request_id");
+        messageProducer.setPersistenceBoundary((parent, persist) ->
+                taskService.persistMessages(task, managedRequestId, parent, persist));
         // Set initial parent so agent messages chain correctly
         String preparedUserMsgId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("nyravio.prepared_user_message_id")

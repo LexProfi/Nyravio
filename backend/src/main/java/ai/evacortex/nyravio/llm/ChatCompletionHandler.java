@@ -198,17 +198,22 @@ public class ChatCompletionHandler {
                             return;
                         }
                         Runnable persistFinal = () -> {
+                            if (!accumulator.hasContent() && !accumulator.hasArtifacts()) {
+                                throw new IllegalStateException("No final assistant message persisted");
+                            }
+                            String persistedModelId = accumulator.getResolvedModelId(modelId);
                             // Acquire the thread lock in the same order as
                             // prepareTurn, BEFORE modifying messages/artifacts.
                             // Status, tool history and assistant will commit or
                             // roll back together under the transaction template.
+                            ChatThread lockedThread = null;
                             if (managedRequestId != null && managedHistory != null) {
                                 managedHistory.completeTurnOrThrow(managedRequestId,
                                         tenantId, ownerId);
                             } else {
                                 // Non-managed path: acquire thread lock to serialize
                                 // with activateBranch and prevent orphaned messages.
-                                threadService.lockThreadForOwner(chatId, tenantId, ownerId);
+                                lockedThread = threadService.lockThreadForOwner(chatId, tenantId, ownerId);
                             }
                             // In agent mode, AgentTaskMessageProducer already
                             // persisted tool-call/result messages incrementally.
@@ -217,7 +222,7 @@ public class ChatCompletionHandler {
                             String lastParentId = preparedUserMessageId;
                             if (!agentMode) {
                                 lastParentId = persistToolIterations(toolCollector,
-                                        chatId, tenantId, ownerId, modelId, lastParentId);
+                                        chatId, tenantId, ownerId, persistedModelId, lastParentId);
                             } else {
                                 // Use the in-band parent ID published by
                                 // AgentTaskOrchestrator after flushing intermediate
@@ -227,9 +232,13 @@ public class ChatCompletionHandler {
                                 lastParentId = agentParent != null
                                         ? agentParent : preparedUserMessageId;
                             }
+                            if (agentMode && lockedThread != null
+                                    && !java.util.Objects.equals(lockedThread.getActiveHeadMessageId(), lastParentId)) {
+                                throw new IllegalStateException("Agent no longer owns conversation branch");
+                            }
                             String messageId = persistAssistantMessage(
                                     accumulator, chatId, tenantId,
-                                    ownerId, modelId, lastParentId);
+                                    ownerId, persistedModelId, lastParentId);
                             persistArtifacts(accumulator, chatId, tenantId,
                                     ownerId, messageId);
                         };
@@ -237,20 +246,9 @@ public class ChatCompletionHandler {
                         try {
                             Runnable taskGate = () -> {
                                 if (agentTaskId == null || agentTaskService == null) return;
-                                boolean hasContent = accumulator.hasContent()
-                                        || accumulator.hasArtifacts();
-                                if (hasContent) {
-                                    if (!agentTaskService.completeTaskById(agentTaskId)) {
-                                        throw new AgentTaskCasFailedException(agentTaskId,
-                                                "Agent task completion CAS lost — "
-                                                + "rolling back message persistence");
-                                    }
-                                } else {
-                                    log.warn("Agent task {} produced no final assistant "
-                                            + "message — failing instead of completing",
-                                            agentTaskId);
-                                    agentTaskService.failTaskById(agentTaskId,
-                                            "No final assistant message persisted");
+                                if (!agentTaskService.completeTaskById(agentTaskId)) {
+                                    throw new AgentTaskCasFailedException(agentTaskId,
+                                            "Agent task completion CAS lost; rolling back response");
                                 }
                             };
                             if (persistenceTransaction != null) {
@@ -405,7 +403,10 @@ public class ChatCompletionHandler {
                         ? accumulator.getFinishReason().name()
                                 .toLowerCase(Locale.ROOT) : null,
                 metadata);
-        return message != null ? message.getId() : null;
+        if (message == null || message.getId() == null) {
+            throw new IllegalStateException("Assistant response was not persisted");
+        }
+        return message.getId();
     }
 
     private void persistArtifacts(ResponseAccumulator accumulator,

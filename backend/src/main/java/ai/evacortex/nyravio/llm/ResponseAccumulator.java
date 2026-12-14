@@ -27,13 +27,14 @@ public final class ResponseAccumulator {
     private StreamEvent.UsageReport usageReport;
     private StreamEvent.FinishEvent finishEvent;
     private String agentTaskId;
+    private String resolvedModelId;
     private volatile String agentLastParentId;
 
     public void observe(StreamEvent event) {
         switch (event) {
             case StreamEvent.ContentDelta delta -> {
-                if (delta.text() != null
-                        && content.length() < MAX_CONTENT_LENGTH) {
+                if (delta.text() != null) {
+                    requireCapacity(content.length(), delta.text().length());
                     content.append(delta.text());
                 }
             }
@@ -45,6 +46,13 @@ public final class ResponseAccumulator {
                 this.finishEvent = finish;
                 if (finish.reason() == FinishReason.TOOL_CALL) {
                     content.setLength(0);
+                }
+            }
+            case StreamEvent.ValidatedAuxEvent validated -> {
+                if (validated.request() != null) {
+                    var request = validated.request();
+                    resolvedModelId = request.auxiliaryFields() == null ? request.modelIdentifier()
+                            : request.auxiliaryFields().getOrDefault("nyravio.resolved_model_id", request.modelIdentifier());
                 }
             }
             case StreamEvent.TaskStarted started ->
@@ -64,6 +72,8 @@ public final class ResponseAccumulator {
                 break;
             }
         }
+        requireCapacity(idx < 0 ? 0 : artifacts.get(idx).contentBuilder().length(),
+                event.content() == null ? 0 : event.content().length());
         AccumulatedArtifact current;
         if (idx < 0) {
             current = new AccumulatedArtifact(
@@ -78,8 +88,7 @@ public final class ResponseAccumulator {
         } else {
             current = artifacts.get(idx);
         }
-        if (event.content() != null
-                && current.contentBuilder().length() < MAX_CONTENT_LENGTH) {
+        if (event.content() != null) {
             current.contentBuilder().append(event.content());
         }
         String title = (event.title() != null && current.title() == null)
@@ -92,6 +101,16 @@ public final class ResponseAccumulator {
                     current.artifactId(), current.type(), title,
                     current.language(), current.contentBuilder(),
                     versionId));
+        }
+    }
+
+    public String getResolvedModelId(String fallback) {
+        return resolvedModelId != null ? resolvedModelId : fallback;
+    }
+
+    private static void requireCapacity(int accumulated, int incoming) {
+        if (incoming > MAX_CONTENT_LENGTH - accumulated) {
+            throw new IllegalStateException("Response content exceeds maximum length");
         }
     }
 
@@ -138,8 +157,8 @@ public final class ResponseAccumulator {
             return incoming;
         }
         return new StreamEvent.UsageReport(
-                existing.inputTokens() + incoming.inputTokens(),
-                existing.outputTokens() + incoming.outputTokens(),
+                Math.addExact(existing.inputTokens(), incoming.inputTokens()),
+                Math.addExact(existing.outputTokens(), incoming.outputTokens()),
                 sumOptional(existing.reasoningTokens(), incoming.reasoningTokens()),
                 sumOptional(existing.cacheReadTokens(), incoming.cacheReadTokens()),
                 sumOptional(existing.cacheWriteTokens(), incoming.cacheWriteTokens()));

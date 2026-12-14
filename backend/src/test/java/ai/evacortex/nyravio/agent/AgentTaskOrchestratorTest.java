@@ -100,6 +100,11 @@ class AgentTaskOrchestratorTest {
         route = mock(ProviderRoute.class);
         dispatchFn = mock(ToolLoopOrchestrator.DispatchFunction.class);
 
+        lenient().doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(3)).run();
+            return null;
+        }).when(taskService).persistMessages(any(), any(), any(), any());
+
         lenient().when(config.getMaxIterations()).thenReturn(25);
         lenient().when(config.getWallClockSeconds()).thenReturn(300L);
         lenient().when(config.getMaxToolCalls()).thenReturn(50);

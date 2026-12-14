@@ -52,7 +52,7 @@ public class ManagedConversationHistoryService {
 
     public reactor.core.publisher.Mono<Void> cancellationSignal(String id, String tenant, String owner, Duration checkInterval) {
         return cancellations.watch(tenant, owner, id, () -> operations != null
-                && operations.existsByIdAndTenantIdAndOwnerIdAndStatus(id, tenant, owner, "IN_PROGRESS"), checkInterval);
+                && operations.existsByIdAndTenantIdAndOwnerIdAndStatusIn(id, tenant, owner, java.util.List.of("IN_PROGRESS", "COMPLETED")), checkInterval);
     }
 
     private final ThreadService threadService;

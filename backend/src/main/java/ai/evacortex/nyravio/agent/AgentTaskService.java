@@ -78,7 +78,36 @@ public class AgentTaskService {
     public reactor.core.publisher.Mono<Void> cancellationSignal(AgentTask task, java.time.Duration checkInterval) {
         return cancellations.watch(task.getTenantId(), task.getOwnerId(), task.getId(),
                 () -> taskRepository.findByIdAndTenantIdAndOwnerId(task.getId(), task.getTenantId(), task.getOwnerId())
-                        .map(current -> ACTIVE_STATES.contains(current.getState())).orElse(false), checkInterval);
+                        .map(current -> (ACTIVE_STATES.contains(current.getState()) || current.getState() == TaskState.COMPLETED)).orElse(false), checkInterval);
+    }
+
+    private InstanceIdentity persistenceInstance;
+    private ai.evacortex.nyravio.chat.ThreadRepository threadRepository;
+    private ai.evacortex.nyravio.chat.ChatTurnRequestRepository turnRequests;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    void configureMessagePersistence(ai.evacortex.nyravio.chat.ThreadRepository threads,
+            ai.evacortex.nyravio.chat.ChatTurnRequestRepository turns, InstanceIdentity instance) {
+        this.persistenceInstance = instance;
+        this.threadRepository = threads;
+        this.turnRequests = turns;
+    }
+
+    /** Serialize intermediate history with branch restoration and task cancellation. */
+    @Transactional
+    public void persistMessages(AgentTask task, String requestId, String expectedParent, Runnable persist) {
+        var thread = threadRepository.lockOwned(task.getThreadId(), task.getTenantId(), task.getOwnerId())
+                .orElseThrow(() -> new IllegalStateException("Conversation unavailable"));
+        var current = taskRepository.lockOwned(task.getId(), task.getTenantId(), task.getOwnerId())
+                .orElseThrow(() -> new IllegalStateException("Task unavailable"));
+        if (!ACTIVE_STATES.contains(current.getState())
+                || !java.util.Objects.equals(current.getOwnerInstanceId(), task.getOwnerInstanceId())
+                || !java.util.Objects.equals(thread.getActiveHeadMessageId(), expectedParent)
+                || (requestId != null && !turnRequests.existsByIdAndTenantIdAndOwnerIdAndStatus(
+                        requestId, task.getTenantId(), task.getOwnerId(), "IN_PROGRESS"))) {
+            throw new java.util.concurrent.CancellationException("Execution no longer owns conversation branch");
+        }
+        persist.run();
     }
 
     // ---- Task lifecycle ----
@@ -189,6 +218,10 @@ public class AgentTaskService {
             log.warn("completeTaskById: task not found (id={})", taskId);
             return false;
         }
+        if (persistenceInstance != null
+                && !persistenceInstance.getInstanceId().equals(task.getOwnerInstanceId())) {
+            return false;
+        }
         int rows = taskRepository.completeOrFail(
                 taskId, TaskState.RUNNING, TaskState.COMPLETED, now,
                 task.getGeneration());
@@ -208,7 +241,7 @@ public class AgentTaskService {
                 .details("{\"iterations\":" + task.getIterationCount()
                         + ",\"tool_calls\":" + task.getTotalToolCalls() + "}")
                 .build());
-        publishTaskEvent(task, "agent.task.state_changed");
+        publishTaskEvent(task, "agent.task.state_changed", TaskState.COMPLETED.name());
         log.info("Agent task completed via persistence gate (id={})", taskId);
         return true;
     }
@@ -223,6 +256,10 @@ public class AgentTaskService {
         AgentTask task = taskRepository.findById(taskId).orElse(null);
         if (task == null) {
             log.warn("failTaskById: task not found (id={})", taskId);
+            return false;
+        }
+        if (persistenceInstance != null
+                && !persistenceInstance.getInstanceId().equals(task.getOwnerInstanceId())) {
             return false;
         }
         int rows = taskRepository.failWithError(
@@ -243,7 +280,7 @@ public class AgentTaskService {
                 .resourceId(task.getId())
                 .details("{\"error\":\"" + escapeJson(truncate(errorDetail, 200)) + "\"}")
                 .build());
-        publishTaskEvent(task, "agent.task.state_changed");
+        publishTaskEvent(task, "agent.task.state_changed", TaskState.FAILED.name());
         log.warn("Agent task failed via persistence gate (id={}, error={})",
                 taskId, truncate(errorDetail, 100));
         return true;
@@ -646,10 +683,15 @@ public class AgentTaskService {
      * clients from seeing state changes that may be rolled back (AGENT-02).
      */
     private void publishTaskEvent(AgentTask task, String eventType) {
+        publishTaskEvent(task, eventType, null);
+    }
+
+    private void publishTaskEvent(AgentTask task, String eventType, String terminalState) {
         // Capture values before afterCommit — the entity may be detached later.
         String tenantId = task.getTenantId();
         String ownerId = task.getOwnerId();
         Map<String, Object> payload = buildTaskPayload(task);
+        if (terminalState != null) payload.put("state", terminalState);
 
         afterCommit(() -> {
             try {
