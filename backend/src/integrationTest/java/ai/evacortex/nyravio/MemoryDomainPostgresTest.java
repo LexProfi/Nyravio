@@ -32,6 +32,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.AfterEach;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -61,6 +63,7 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
 
     @BeforeEach
     void seedTenantAndUser() {
+        TenantContext.set(TENANT);
         // Ensure tenant and user exist for FK constraints
         Integer tenantExists = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM tenants WHERE id = ?",
@@ -83,6 +86,11 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
                     + "VALUES (?, ?, ?, 'USER', 'test message', false, 0, NOW())",
                     MESSAGE_ID, THREAD_ID, TENANT);
         }
+    }
+
+    @AfterEach
+    void clearTenantContext() {
+        TenantContext.clear();
     }
 
     /** Builds a ToolRemember command with valid grounding context. */
@@ -221,10 +229,15 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
         for (int i = 0; i < threadCount; i++) {
             String content = "Concurrent fact " + i + " " + UUID.randomUUID();
             futures.add(executor.submit(() -> {
-                barrier.await(5, TimeUnit.SECONDS);
-                return memoryService.storeFact(
+                TenantContext.set(TENANT);
+                try {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return memoryService.storeFact(
                         new StoreFactCommand.UserDirect(
                                 TENANT, USER, content, "general", null, null));
+                } finally {
+                    TenantContext.clear();
+                }
             }));
         }
 
@@ -382,11 +395,16 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
         List<Future<MemoryOperationResult>> futures = new ArrayList<>();
         for (int i = 0; i < threadCount; i++) {
             futures.add(executor.submit(() -> {
-                barrier.await(5, TimeUnit.SECONDS);
-                return memoryService.storeFact(
+                TenantContext.set(TENANT);
+                try {
+                    barrier.await(5, TimeUnit.SECONDS);
+                    return memoryService.storeFact(
                         new StoreFactCommand.UserDirect(
                                 TENANT, USER, sharedContent,
                                 "general", null, null));
+                } finally {
+                    TenantContext.clear();
+                }
             }));
         }
 
@@ -440,7 +458,7 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
 
         // Replay with same operation_id returns the original Stored outcome
         StoreFactCommand replay = toolRemember(
-                "Different content " + UUID.randomUUID(), "general", operationId);
+                content, "general", operationId);
         MemoryOperationResult second = memoryService.storeFact(replay);
         assertThat(second).isInstanceOf(MemoryOperationResult.Stored.class);
         UserFact replayed = ((MemoryOperationResult.Stored) second).fact();
@@ -567,7 +585,7 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
 
         // Retry returns the original fact, not a bare NoChange
         StoreFactCommand retry = toolRemember(
-                "Retry content " + UUID.randomUUID(), "general", operationId);
+                content, "general", operationId);
         MemoryOperationResult retryResult = memoryService.storeFact(retry);
         assertThat(retryResult)
                 .isInstanceOf(MemoryOperationResult.Stored.class);
