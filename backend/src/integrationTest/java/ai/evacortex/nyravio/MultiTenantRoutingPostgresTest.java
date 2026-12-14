@@ -17,7 +17,14 @@ package ai.evacortex.nyravio;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ai.evacortex.nyravio.corpus.CorpusScope;
+import ai.evacortex.nyravio.corpus.CorpusService;
+import ai.evacortex.nyravio.corpus.CreateCorpusRequest;
 import ai.evacortex.nyravio.error.TenantResolutionException;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.upload.FileUploadService;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantDataSourceRegistry;
 import ai.evacortex.nyravio.tenant.TenantProvisioningService;
@@ -31,10 +38,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -61,7 +71,13 @@ import org.testcontainers.utility.DockerImageName;
  * <pre>./gradlew integrationTest --tests '*MultiTenantRoutingPostgresTest'</pre>
  * on a runner with Docker access.
  */
-@SpringBootTest
+@SpringBootTest(properties = {
+        "nyravio.ingestion.extract-initial-delay-ms=3600000",
+        "nyravio.ingestion.bridge-initial-delay-ms=3600000",
+        "nyravio.ingestion.ingest-initial-delay-ms=3600000",
+        "nyravio.ingestion.stuck-job-timeout-minutes=5",
+        "nyravio.ingestion.max-document-processing-time-minutes=60"
+})
 @ActiveProfiles({"test", "postgres"})
 class MultiTenantRoutingPostgresTest {
 
@@ -69,28 +85,25 @@ class MultiTenantRoutingPostgresTest {
     private static final String TENANT_A_DB = "tenant_a_db";
     private static final String TENANT_B_DB = "tenant_b_db";
 
-    private static final PostgreSQLContainer<?> CONTROL_PLANE_PG;
-    private static final PostgreSQLContainer<?> TENANT_A_PG;
-    private static final PostgreSQLContainer<?> TENANT_B_PG;
+    private static final Database CONTROL_PLANE_PG = openDatabase(CONTROL_PLANE_DB);
+    private static final Database TENANT_A_PG = openDatabase(TENANT_A_DB);
+    private static final Database TENANT_B_PG = openDatabase(TENANT_B_DB);
 
-    static {
+    private record Database(String jdbcUrl, String username, String password) {}
+
+    private static Database openDatabase(String databaseName) {
+        String routingUrl = System.getenv("NYRAVIO_TEST_ROUTING_DB_BASE_URL");
+        if (routingUrl != null && !routingUrl.isBlank()) {
+            return new Database(routingUrl + "/" + databaseName,
+                    System.getenv("NYRAVIO_TEST_DB_USERNAME"),
+                    System.getenv("NYRAVIO_TEST_DB_PASSWORD"));
+        }
         DockerImageName pgImage = DockerImageName.parse("pgvector/pgvector:pg16")
                 .asCompatibleSubstituteFor("postgres");
-
-        CONTROL_PLANE_PG = new PostgreSQLContainer<>(pgImage)
-                .withDatabaseName(CONTROL_PLANE_DB);
-        CONTROL_PLANE_PG.start();
-        initPgVector(CONTROL_PLANE_PG);
-
-        TENANT_A_PG = new PostgreSQLContainer<>(pgImage)
-                .withDatabaseName(TENANT_A_DB);
-        TENANT_A_PG.start();
-        initPgVector(TENANT_A_PG);
-
-        TENANT_B_PG = new PostgreSQLContainer<>(pgImage)
-                .withDatabaseName(TENANT_B_DB);
-        TENANT_B_PG.start();
-        initPgVector(TENANT_B_PG);
+        var container = new PostgreSQLContainer<>(pgImage).withDatabaseName(databaseName);
+        container.start();
+        initPgVector(container);
+        return new Database(container.getJdbcUrl(), container.getUsername(), container.getPassword());
     }
 
     /** Install pgvector via JDBC to avoid Testcontainers withInitScript classpath issue. */
@@ -106,9 +119,9 @@ class MultiTenantRoutingPostgresTest {
 
     @DynamicPropertySource
     static void configureProperties(DynamicPropertyRegistry registry) {
-        registry.add("spring.datasource.url", CONTROL_PLANE_PG::getJdbcUrl);
-        registry.add("spring.datasource.username", CONTROL_PLANE_PG::getUsername);
-        registry.add("spring.datasource.password", CONTROL_PLANE_PG::getPassword);
+        registry.add("spring.datasource.url", CONTROL_PLANE_PG::jdbcUrl);
+        registry.add("spring.datasource.username", CONTROL_PLANE_PG::username);
+        registry.add("spring.datasource.password", CONTROL_PLANE_PG::password);
         registry.add("nyravio.tenant.single-tenant", () -> "false");
     }
 
@@ -130,6 +143,105 @@ class MultiTenantRoutingPostgresTest {
 
     @Autowired
     private TenantDataSourceRegistry dataSourceRegistry;
+
+    @Autowired private ApplicationContext applicationContext;
+    @Autowired private CorpusService corpusService;
+    @Autowired private FileUploadService uploads;
+
+    @Test
+    void scheduledPipelineAndRecoveryRunInEachActivePhysicalDatabase() {
+        provisioningService.provision("jobs-a", "Jobs A", TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(), "plain:" + TENANT_A_PG.password());
+        provisioningService.provision("jobs-b", "Jobs B", TENANT_B_PG.jdbcUrl(),
+                TENANT_B_PG.username(), "plain:" + TENANT_B_PG.password());
+
+        String a = createPendingDocument("jobs-a");
+        String b = createPendingDocument("jobs-b");
+        var scheduler = applicationContext.getBean("ingestionPipelineScheduler");
+
+        ReflectionTestUtils.invokeMethod(scheduler, "runExtractStage");
+        ReflectionTestUtils.invokeMethod(scheduler, "runBridgeStage");
+        ReflectionTestUtils.invokeMethod(scheduler, "runIngestStage");
+        assertThat(TenantContext.get()).isNull();
+        assertIndexed("jobs-a", a);
+        assertIndexed("jobs-b", b);
+
+        setStuck("jobs-a", a);
+        setStuck("jobs-b", b);
+        provisioningService.suspend("jobs-b");
+        ReflectionTestUtils.invokeMethod(scheduler, "recoverStuckJobs");
+        assertThat(TenantContext.get()).isNull();
+
+        var aJdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                TENANT_A_PG.jdbcUrl(), TENANT_A_PG.username(), TENANT_A_PG.password()));
+        var bJdbc = new JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
+                TENANT_B_PG.jdbcUrl(), TENANT_B_PG.username(), TENANT_B_PG.password()));
+        for (String table : java.util.List.of("parse_jobs", "ingest_jobs")) {
+            assertThat(aJdbc.queryForObject("SELECT status FROM " + table + " WHERE file_id = ?",
+                    String.class, a)).isEqualTo("PENDING");
+            assertThat(bJdbc.queryForObject("SELECT status FROM " + table + " WHERE file_id = ?",
+                    String.class, b)).isEqualTo("IN_PROGRESS");
+        }
+
+        aJdbc.update("UPDATE file_uploads SET ingestion_status = 'PROCESSING' WHERE id = ?", a);
+        aJdbc.update("""
+                UPDATE ingest_jobs SET status = 'IN_PROGRESS', started_at = NOW() - INTERVAL '90 minutes'
+                WHERE file_id = ?
+                """, a);
+        ReflectionTestUtils.invokeMethod(scheduler, "recoverStuckJobs");
+        assertThat(aJdbc.queryForObject("SELECT status FROM ingest_jobs WHERE file_id = ?", String.class, a))
+                .isEqualTo("FAILED");
+        assertThat(aJdbc.queryForObject("SELECT ingestion_status FROM file_uploads WHERE id = ?", String.class, a))
+                .isEqualTo("FAILED");
+    }
+
+    private String createPendingDocument(String tenantId) {
+        TenantContext.set(tenantId);
+        try {
+            String userId = UUID.randomUUID().toString();
+            new JdbcTemplate(dataSource).update("""
+                    INSERT INTO users (id, tenant_id, email, display_name, password_hash, role)
+                    VALUES (?, ?, ?, 'Ingestion test', 'test-hash', 'USER')
+                    """, userId, tenantId, userId + "@example.test");
+            var corpus = corpusService.createCorpus(tenantId, userId, Role.USER,
+                    new CreateCorpusRequest("Documents", null, CorpusScope.USER_PRIVATE, null));
+            var content = ("Document text for " + tenantId).getBytes(StandardCharsets.UTF_8);
+            var file = uploads.upload(new MockMultipartFile("file", "test.txt", "text/plain", content),
+                    tenantId, userId);
+            corpusService.assignFileToCorpus(tenantId, userId, Role.USER, file.id(), corpus.getId());
+            return file.id();
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    private void assertIndexed(String tenantId, String fileId) {
+        TenantContext.set(tenantId);
+        try {
+            var jdbc = new JdbcTemplate(dataSource);
+            assertThat(jdbc.queryForObject("SELECT status FROM parse_jobs WHERE file_id = ?",
+                    String.class, fileId)).isEqualTo("COMPLETED");
+            assertThat(jdbc.queryForObject("SELECT status FROM ingest_jobs WHERE file_id = ?",
+                    String.class, fileId)).isEqualTo("COMPLETED");
+            assertThat(jdbc.queryForObject("SELECT text_content FROM document_chunks WHERE file_id = ?",
+                    String.class, fileId)).isEqualTo("Document text for " + tenantId);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    private void setStuck(String tenantId, String fileId) {
+        TenantContext.set(tenantId);
+        try {
+            var jdbc = new JdbcTemplate(dataSource);
+            for (String table : java.util.List.of("parse_jobs", "ingest_jobs")) {
+                jdbc.update("UPDATE " + table + " SET status = 'IN_PROGRESS', "
+                        + "started_at = NOW() - INTERVAL '20 minutes' WHERE file_id = ?", fileId);
+            }
+        } finally {
+            TenantContext.clear();
+        }
+    }
 
     @BeforeEach
     void resetTenantState() {
@@ -171,18 +283,18 @@ class MultiTenantRoutingPostgresTest {
     void provisionCreatesSchemaAndSeedsTenantRow() {
         Tenant tenant = provisioningService.provision(
                 "tenant-a", "Tenant A",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
 
         assertThat(tenant.getStatus()).isEqualTo(TenantStatus.ACTIVE);
 
         // Verify schema was created in tenant DB
         JdbcTemplate tenantJdbc = new JdbcTemplate(
                 new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                        TENANT_A_PG.getJdbcUrl(),
-                        TENANT_A_PG.getUsername(),
-                        TENANT_A_PG.getPassword()));
+                        TENANT_A_PG.jdbcUrl(),
+                        TENANT_A_PG.username(),
+                        TENANT_A_PG.password()));
         Integer tableCount = tenantJdbc.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.tables "
                         + "WHERE table_schema = 'public' AND table_name = 'tenants'",
@@ -200,14 +312,14 @@ class MultiTenantRoutingPostgresTest {
     void tenantRecordInControlPlaneAfterProvision() {
         provisioningService.provision(
                 "cp-check", "CP Check",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
 
         // TenantRepository reads from control-plane (no TenantContext needed)
         assertThat(tenantRepository.findById("cp-check")).isPresent();
         assertThat(tenantRepository.findById("cp-check").get().getDbUrl())
-                .isEqualTo(TENANT_A_PG.getJdbcUrl());
+                .isEqualTo(TENANT_A_PG.jdbcUrl());
     }
 
     // ── Routing ───────────────────────────────────────────────────────
@@ -216,9 +328,9 @@ class MultiTenantRoutingPostgresTest {
     void routingDirectsToTenantDatabase() {
         provisioningService.provision(
                 "routed", "Routed Tenant",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
 
         TenantContext.set("routed");
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
@@ -232,15 +344,15 @@ class MultiTenantRoutingPostgresTest {
     void crossTenantDataIsolation() {
         provisioningService.provision(
                 "iso-a", "Isolated A",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
 
         provisioningService.provision(
                 "iso-b", "Isolated B",
-                TENANT_B_PG.getJdbcUrl(),
-                TENANT_B_PG.getUsername(),
-                "plain:" + TENANT_B_PG.getPassword());
+                TENANT_B_PG.jdbcUrl(),
+                TENANT_B_PG.username(),
+                "plain:" + TENANT_B_PG.password());
 
         // Write data via routing DataSource for tenant A using a lightweight table
         TenantContext.set("iso-a");
@@ -275,9 +387,9 @@ class MultiTenantRoutingPostgresTest {
     void suspendedTenantCannotBeRouted() {
         provisioningService.provision(
                 "to-suspend", "Suspendable",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
         provisioningService.suspend("to-suspend");
 
         TenantContext.set("to-suspend");
@@ -292,16 +404,16 @@ class MultiTenantRoutingPostgresTest {
     void duplicateDbUrlRejectedDuringProvisioning() {
         provisioningService.provision(
                 "url-owner", "URL Owner",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
 
         // Second tenant with the same DB URL must be rejected
         assertThatThrownBy(() -> provisioningService.provision(
                 "url-dup", "URL Duplicate",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword()))
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password()))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("already used by another active tenant");
     }
@@ -312,9 +424,9 @@ class MultiTenantRoutingPostgresTest {
     void transactionGuardRejectsTenantSwitchWithinRealTransaction() {
         provisioningService.provision(
                 "tx-guard", "TX Guard",
-                TENANT_A_PG.getJdbcUrl(),
-                TENANT_A_PG.getUsername(),
-                "plain:" + TENANT_A_PG.getPassword());
+                TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(),
+                "plain:" + TENANT_A_PG.password());
 
         TenantContext.set("tx-guard");
 

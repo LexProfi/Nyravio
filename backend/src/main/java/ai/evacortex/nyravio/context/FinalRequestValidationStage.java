@@ -1,0 +1,67 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.context;
+
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.PipelineStage;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StageCategory;
+import ai.evacortex.nyravio.llm.ToolCallIntegrity;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+@Service
+final class FinalRequestValidationStage implements PipelineStage {
+    private final ContextAssembler assembler;
+
+    FinalRequestValidationStage(ContextAssembler assembler) {
+        this.assembler = assembler;
+    }
+
+    @Override
+    public int priority() {
+        return Integer.MAX_VALUE;
+    }
+
+    @Override
+    public StageCategory category() {
+        return StageCategory.REQUIRED;
+    }
+
+    @Override
+    public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute route) {
+        return request;
+    }
+
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+        var reconciled = ai.evacortex.nyravio.memory.MemoryToolInstructionStage.removeStaleInstructions(request);
+        return sanitize(assembler.ensureWithinBudget(sanitize(reconciled), route));
+    }
+
+    private static ChatCompletionRequest sanitize(ChatCompletionRequest request) {
+        var messages = request.messages() == null ? List.<ai.evacortex.nyravio.llm.MessageEntry>of()
+                : ToolCallIntegrity.sanitize(request.messages());
+        if (messages.isEmpty()) {
+            throw new IllegalStateException("Model dispatch contains no valid messages");
+        }
+        if (messages.equals(request.messages())) {
+            return request;
+        }
+        return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+}

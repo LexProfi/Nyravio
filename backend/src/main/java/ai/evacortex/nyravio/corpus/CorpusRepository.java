@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -24,6 +25,8 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface CorpusRepository extends JpaRepository<Corpus, String> {
+
+    List<Corpus> findAllByTenantIdAndEnabledTrueAndIdIn(String tenantId, Collection<String> ids);
 
     Optional<Corpus> findByIdAndTenantId(String id, String tenantId);
 

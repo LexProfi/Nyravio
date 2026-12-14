@@ -42,20 +42,14 @@ public class ContextEnginePipelineStage implements PipelineStage {
 
     @Override
     public StageCategory category() {
-        return properties.enabled() ? StageCategory.REQUIRED : StageCategory.OPTIONAL;
-    }
-
-    @Override
-    public ChatCompletionRequest beforeModelDispatch(
-            ChatCompletionRequest request, ProviderRoute route) {
-        return properties.enabled() ? assembler.ensureWithinBudget(request, route) : request;
+        return StageCategory.REQUIRED;
     }
 
     @Override
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
         if (!properties.enabled()) {
-            return request;
+            return assembler.assembleRetrievalOnly(request, route);
         }
         return assembler.assemble(request, route);
     }

@@ -80,7 +80,7 @@ function threadMessages(content: string, opts?: { messageId?: string; contentTyp
 }
 
 /** Setup thread with only chat message content (no artifacts). */
-async function setupMathThread(page: import('@playwright/test').Page) {
+async function setupMathThread(page: import('@playwright/test').Page, content = MATH_CONTENT) {
 	await mockAuthenticatedApi(page);
 
 	await page.route(/\/api\/threads(\?|$)/, (route) => {
@@ -109,7 +109,7 @@ async function setupMathThread(page: import('@playwright/test').Page) {
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
-			body: JSON.stringify(threadMessages(MATH_CONTENT))
+			body: JSON.stringify(threadMessages(content))
 		})
 	);
 }
@@ -283,4 +283,27 @@ test.describe('Mermaid diagram rendering', () => {
 		);
 		expect(renderErrors).toHaveLength(0);
 	});
+});
+
+test('opening a historical document citation reloads access and clears a revoked excerpt', async ({
+	page
+}) => {
+	const path = `/api/corpora/citations/example.${'a'.repeat(43)}`;
+	await setupMathThread(page, `The answer includes a [Document source](${path}).`);
+
+	let accessible = true;
+	await page.route(`**${path}`, (route) =>
+		accessible
+			? route.fulfill({ json: { fileName: 'guide.txt', text: 'The authorized excerpt' } })
+			: route.fulfill({ status: 404 })
+	);
+	await navigateToThread(page, 't-render');
+	const citation = page.getByRole('link', { name: 'Document source' });
+	await citation.click();
+	await expect(page.getByText('The authorized excerpt')).toBeVisible();
+
+	accessible = false;
+	await citation.click();
+	await expect(page.getByText('Source unavailable')).toBeVisible();
+	await expect(page.getByText('The authorized excerpt')).toHaveCount(0);
 });

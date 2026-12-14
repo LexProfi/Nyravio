@@ -91,7 +91,9 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
                         LlmRole.DEVELOPER,
                         entry.content(),
                         entry.toolCallId(),
-                        entry.toolCalls()));
+                        entry.toolCalls(),
+                        entry.richToolContent(),
+                        entry.name()));
             } else {
                 result.add(entry);
             }

@@ -151,6 +151,36 @@ class ContextEnginePipelineStageTest {
     }
 
     @Test
+    void disabledEngineStillAdmitsBoundedAutomaticRetrieval() {
+        var props = disabledProps();
+        var excerpt = new MessageEntry(LlmRole.USER, "Retrieved document text", null, null);
+        ContentProvider retrieval = new ContentProvider() {
+            @Override
+            public ContentClass targetClass() {
+                return ContentClass.RETRIEVED_KNOWLEDGE;
+            }
+
+            @Override
+            public boolean isApplicable(AssemblyContext context) {
+                return "Hello".equals(context.currentQuery());
+            }
+
+            @Override
+            public ContentBlock provide(AssemblyContext context, int budgetTokens) {
+                assertThat(budgetTokens).isEqualTo(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens());
+                return new ContentBlock(ContentClass.RETRIEVED_KNOWLEDGE, List.of(excerpt),
+                        TokenEstimator.estimateMessage(excerpt), 1, 1, null, true);
+            }
+        };
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3_600_000L), List.of(retrieval), null);
+        var result = new ContextEnginePipelineStage(props, assembler).preDispatch(simpleRequest(), ROUTE);
+
+        assertThat(result.messages()).extracting(MessageEntry::content)
+                .containsExactly("System", "Retrieved document text", "Hello");
+    }
+
+    @Test
     void enabledEmitsTelemetry() {
         var props = enabledProps();
         var buffer = new TelemetryRingBuffer(200, 3_600_000L);
@@ -185,8 +215,24 @@ class ContextEnginePipelineStageTest {
 
     @Test
     void enabledWithPressureInjectsNote() {
-        var stg = stage(enabledProps(22_000));
-        ChatCompletionRequest request = simpleRequest();
+        // Large content triggers hard compression via measured demand
+        String pad = "x".repeat(2400);
+        var stg = stage(enabledProps(6_000));
+        var request = new ChatCompletionRequest(
+                "test-model",
+                List.of(
+                        new MessageEntry(LlmRole.SYSTEM,
+                                "System", null, null),
+                        new MessageEntry(LlmRole.USER,
+                                pad, null, null),
+                        new MessageEntry(LlmRole.ASSISTANT,
+                                pad, null, null),
+                        new MessageEntry(LlmRole.USER,
+                                "Hello", null, null)),
+                false, null, null,
+                List.of(), null, null, null,
+                new RequestMetadata("u", "p", "c"),
+                Map.of());
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);

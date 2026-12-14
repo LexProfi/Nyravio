@@ -83,7 +83,8 @@ class AgentTaskOrchestratorTest {
     @BeforeEach
     void setUp() {
         TenantContext.set(TENANT);
-        when(instanceIdentity.getInstanceId()).thenReturn("test-instance-1");
+        lenient().when(taskService.cancellationSignal(any(), any())).thenReturn(reactor.core.publisher.Mono.never());
+        lenient().when(instanceIdentity.getInstanceId()).thenReturn("test-instance-1");
 
         orchestrator = new AgentTaskOrchestrator(
                 toolLoopOrchestrator, taskService, config,
@@ -99,9 +100,14 @@ class AgentTaskOrchestratorTest {
         route = mock(ProviderRoute.class);
         dispatchFn = mock(ToolLoopOrchestrator.DispatchFunction.class);
 
-        when(config.getMaxIterations()).thenReturn(25);
-        when(config.getWallClockSeconds()).thenReturn(300L);
-        when(config.getMaxToolCalls()).thenReturn(50);
+        lenient().doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(3)).run();
+            return null;
+        }).when(taskService).persistMessages(any(), any(), any(), any());
+
+        lenient().when(config.getMaxIterations()).thenReturn(25);
+        lenient().when(config.getWallClockSeconds()).thenReturn(300L);
+        lenient().when(config.getMaxToolCalls()).thenReturn(50);
 
         lenient().when(messageService.createMessage(anyString(),
                 anyString(), anyString(), any(MessageRole.class),
@@ -113,7 +119,37 @@ class AgentTaskOrchestratorTest {
 
     @AfterEach
     void clearContext() {
+        orchestrator.shutdownLeaseScheduler();
         TenantContext.clear();
+    }
+
+    @Test
+    void creatingPublisherDoesNotCreateOrStartTask() {
+        orchestrator.execute(request, route, adapter, context, dispatchFn);
+        org.mockito.Mockito.verifyNoInteractions(taskService, toolLoopOrchestrator);
+    }
+
+    @Test
+    void secondSubscriptionCannotCreateAnotherTask() {
+        stubTask();
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenReturn(Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+        var execution = orchestrator.execute(request, route, adapter, context, dispatchFn);
+        execution.collectList().block();
+        StepVerifier.create(execution).expectError(IllegalStateException.class).verify();
+        verify(taskService, org.mockito.Mockito.times(1)).createTask(any(), any(), any(), any(), any(), any(),
+                org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyInt());
+    }
+
+    @Test
+    void initializationFailureFailsCreatedTask() {
+        AgentTask task = stubTask();
+        when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
+                .thenThrow(new IllegalStateException("initialization failed"));
+        StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Agent initialization failed"))
+                .verifyComplete();
+        verify(taskService).failInitialization(task, "Agent initialization failed");
     }
 
     private AgentTask stubTask() {
@@ -268,6 +304,8 @@ class AgentTaskOrchestratorTest {
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .expectNextMatches(e -> e instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.ERROR)
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
@@ -280,23 +318,24 @@ class AgentTaskOrchestratorTest {
     }
 
     @Test
-    void emptyInnerStreamEmitsFinalizingState() {
-        stubTask();
+    void emptyInnerStreamFailsWithoutSuccessfulCompletion() {
+        AgentTask task = stubTask();
 
         when(toolLoopOrchestrator.execute(any(), any(), any(), any(), any(), any()))
                 .thenReturn(Flux.empty());
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.TaskStarted.class))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Incomplete provider response"))
                 .assertNext(e -> assertThat(e).isInstanceOf(StreamEvent.AgentParentResolved.class))
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(StreamEvent.TaskStateChange.class);
                     StreamEvent.TaskStateChange tsc = (StreamEvent.TaskStateChange) e;
-                    assertThat(tsc.state()).isEqualTo("finalizing");
+                    assertThat(tsc.state()).isEqualTo("failed");
                 })
                 .verifyComplete();
 
-        // Task completion is deferred to ChatCompletionHandler persistence gate
+        verify(taskService).failTask(task, "provider_execution_failed");
         verify(taskService, never()).completeTask(any());
     }
 
@@ -359,7 +398,7 @@ class AgentTaskOrchestratorTest {
                         new RuntimeException("Provider crashed")));
 
         StepVerifier.create(orchestrator.execute(request, route, adapter, context, dispatchFn))
-                .expectNextCount(2)
+                .expectNextCount(3)
                 .verifyComplete();
 
         ArgumentCaptor<String> contentCaptor =
@@ -450,6 +489,8 @@ class AgentTaskOrchestratorTest {
                         .isInstanceOf(StreamEvent.TaskStarted.class))
                 .assertNext(e -> assertThat(e)
                         .isInstanceOf(StreamEvent.ContentDelta.class))
+                .expectNextMatches(e -> e instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.ERROR)
                 .assertNext(e -> {
                     assertThat(e).isInstanceOf(
                             StreamEvent.TaskStateChange.class);

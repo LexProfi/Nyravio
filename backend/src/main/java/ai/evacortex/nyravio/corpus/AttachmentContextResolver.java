@@ -40,6 +40,8 @@ public class AttachmentContextResolver {
     private static final long MAX_FILE_BYTES = 12_000_000L;
     private static final int MAX_FILE_CHARACTERS = 16_000;
     private static final int MAX_TOTAL_CHARACTERS = 48_000;
+    /** Structural name marker for attachment content messages. */
+    public static final String ATTACHMENT_BLOCK_NAME = "nyravio.attachment";
 
     private final FileUploadRepository uploads;
     private final ParseJobRepository parseJobs;
@@ -99,7 +101,8 @@ public class AttachmentContextResolver {
                     + safeName + "\n--- BEGIN FILE CONTENT ---\n" + excerpt
                     + (truncated ? "\n[Content truncated to context limit]" : "")
                     + "\n--- END FILE CONTENT ---";
-            result.add(new MessageEntry(LlmRole.USER, body, null, null));
+            result.add(new MessageEntry(LlmRole.USER, body, null, null,
+                    null, ATTACHMENT_BLOCK_NAME));
         }
         return List.copyOf(result);
     }

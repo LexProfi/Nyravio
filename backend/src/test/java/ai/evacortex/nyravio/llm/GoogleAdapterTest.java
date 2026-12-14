@@ -223,10 +223,10 @@ class GoogleAdapterTest {
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Hello"))
                 .expectNext(new StreamEvent.ContentDelta(" world"))
-                .expectNext(new StreamEvent.FinishEvent(
-                        FinishReason.STOP, null))
                 .expectNext(new StreamEvent.UsageReport(
                         10, 5, null, null, null))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
                 .verifyComplete();
     }
 
@@ -475,15 +475,15 @@ class GoogleAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Hi"))
-                .expectNext(new StreamEvent.FinishEvent(
-                        FinishReason.STOP, null))
                 .expectNext(new StreamEvent.UsageReport(
                         50, 3, null, 20, null))
+                .expectNext(new StreamEvent.FinishEvent(
+                        FinishReason.STOP, null))
                 .verifyComplete();
     }
 
     @Test
-    void translateStreamSkipsMalformedLines() {
+    void translateStreamRejectsMalformedLines() {
         String sseData = sseLines(
                 chunk("{\"candidates\":[{\"content\":"
                         + "{\"parts\":[{\"text\":\"Good\"}],"
@@ -496,7 +496,7 @@ class GoogleAdapterTest {
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Good"))
                 .expectNext(new StreamEvent.FinishEvent(
-                        FinishReason.STOP, null))
+                        FinishReason.ERROR, "Stream interrupted"))
                 .verifyComplete();
     }
 

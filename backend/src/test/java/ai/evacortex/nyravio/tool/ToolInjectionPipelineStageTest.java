@@ -97,7 +97,7 @@ class ToolInjectionPipelineStageTest {
     private static KnowledgeRetrievalModeResolver defaultModeResolver() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve(any(), any()))
+        when(resolver.resolve(any(), any(), any()))
                 .thenReturn(KnowledgeRetrievalMode.BOTH);
         return resolver;
     }
@@ -106,7 +106,7 @@ class ToolInjectionPipelineStageTest {
             KnowledgeRetrievalMode mode) {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve(any(), any())).thenReturn(mode);
+        when(resolver.resolve(any(), any(), any())).thenReturn(mode);
         return resolver;
     }
 
@@ -154,6 +154,21 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
+    void discoveryFailureWithholdsCallerDefinitionsAndUnavailableExternalTools() {
+        var external = emptyExternalRegistry();
+        var discovered = new ToolDefinition("server::lookup", "Use server", "{}");
+        when(external.getToolDefinitions(any(), any())).thenReturn(List.of(discovered))
+                .thenThrow(new IllegalStateException("discovery unavailable"));
+        var injection = stage(true, List.of(stubHandler("approved")), external);
+        var original = requestWithTools(List.of(new ToolDefinition("caller", "Unapproved", "{}")));
+
+        var prepared = injection.preDispatch(original, ROUTE);
+        assertThat(prepared.tools()).extracting(ToolDefinition::name).containsExactly("approved", "server::lookup");
+        assertThat(injection.beforeModelDispatch(prepared, ROUTE).tools())
+                .extracting(ToolDefinition::name).containsExactly("approved");
+    }
+
+    @Test
     void priorityIsTen() {
         var stg = stage(true, List.of());
         assertThat(stg.priority())
@@ -187,25 +202,25 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
-    void disabledReturnsRequestUnchanged() {
+    void disabledRecordsPolicyWithoutExposingTools() {
         var stg = stage(false, List.of(stubHandler("remember")));
         var request = requestWithTools(List.of());
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.tools()).isEqualTo(request.tools());
     }
 
     @Test
-    void enabledWithNoHandlersReturnsUnchanged() {
+    void enabledWithNoHandlersKeepsToolsEmpty() {
         var stg = stage(true, List.of());
         var request = requestWithTools(List.of());
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.tools()).isEqualTo(request.tools());
     }
 
     @Test
@@ -437,7 +452,7 @@ class ToolInjectionPipelineStageTest {
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.tools()).isEqualTo(request.tools());
     }
 
     @Test
@@ -574,10 +589,24 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
+    void laterDispatchWithholdsKnowledgeToolWhenPolicyChanges() {
+        var resolver = mock(KnowledgeRetrievalModeResolver.class);
+        when(resolver.resolve(any(), any(), any())).thenReturn(
+                KnowledgeRetrievalMode.BOTH, KnowledgeRetrievalMode.OFF);
+        var stage = stage(true, List.of(stubHandler("remember"), stubHandler("search_knowledge")), resolver);
+        var initial = stage.preDispatch(requestWithTools(List.of()), ROUTE);
+        assertThat(initial.auxiliaryFields()).containsEntry(KnowledgeRetrievalModeResolver.REQUEST_MODE, "BOTH");
+        assertThat(initial.tools()).extracting(ToolDefinition::name).contains("search_knowledge");
+
+        var subsequent = stage.beforeModelDispatch(initial, ROUTE);
+        assertThat(subsequent.tools()).extracting(ToolDefinition::name).containsExactly("remember");
+    }
+
+    @Test
     void modeResolverFailureWithholdsUnverifiedKnowledgeTool() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve(any(), any()))
+        when(resolver.resolve(any(), any(), any()))
                 .thenThrow(new RuntimeException("resolver down"));
         var stg = stage(true, List.of(
                 stubHandler("remember"),
@@ -619,7 +648,7 @@ class ToolInjectionPipelineStageTest {
     void modeResolverReceivesCorrectContext() {
         KnowledgeRetrievalModeResolver resolver =
                 mock(KnowledgeRetrievalModeResolver.class);
-        when(resolver.resolve("test-tenant", "test-model"))
+        when(resolver.resolve("test-tenant", "test-model", null))
                 .thenReturn(KnowledgeRetrievalMode.BOTH);
         var stg = stage(true,
                 List.of(stubHandler("remember")), resolver);
@@ -627,6 +656,6 @@ class ToolInjectionPipelineStageTest {
 
         stg.preDispatch(request, ROUTE);
 
-        verify(resolver).resolve("test-tenant", "test-model");
+        verify(resolver).resolve("test-tenant", "test-model", null);
     }
 }

@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.memory;
 
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -25,26 +24,23 @@ import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.List;
 import java.util.Set;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class MemoryToolInstructionStage implements PipelineStage {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(MemoryToolInstructionStage.class);
+    private static final String INSTRUCTION_BLOCK = "nyravio.memory_tool_instructions";
 
     static final int PRIORITY = 11;
     static final Set<String> MEMORY_TOOL_NAMES = Set.of("remember", "forget");
 
+    private final MemoryOperationPolicy operationPolicy;
     private final MemoryModuleConfigResolver configResolver;
-    private final ThreadRepository threadRepository;
 
-    public MemoryToolInstructionStage(MemoryModuleConfigResolver configResolver,
-                                      ThreadRepository threadRepository) {
+    public MemoryToolInstructionStage(MemoryOperationPolicy operationPolicy,
+                                      MemoryModuleConfigResolver configResolver) {
+        this.operationPolicy = operationPolicy;
         this.configResolver = configResolver;
-        this.threadRepository = threadRepository;
     }
 
     @Override
@@ -61,16 +57,15 @@ public class MemoryToolInstructionStage implements PipelineStage {
     public ChatCompletionRequest beforeModelDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
         if (!hasMemoryTools(request.tools())) {
-            return request;
+            return removeStaleInstructions(request);
         }
-        MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled() || !config.toolExposureEnabled()) {
+        String conversationId = extractChatId(request);
+        MemoryOperationPolicy.PolicyDecision decision =
+                operationPolicy.checkAutoExtraction(route.tenantId(), conversationId);
+        if (!decision.allowed()) {
             return stripMemoryTools(request);
         }
-        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
-            return stripMemoryTools(request);
-        }
-        return request;
+        return removeStaleInstructions(request);
     }
 
     @Override
@@ -80,49 +75,34 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
 
+        String conversationId = extractChatId(request);
+        MemoryOperationPolicy.PolicyDecision decision =
+                operationPolicy.checkAutoExtraction(route.tenantId(), conversationId);
+        if (!decision.allowed()) {
+            return stripMemoryTools(request);
+        }
+
         MemoryModuleConfig config = configResolver.resolve();
-
-        if (!config.enabled() || !config.toolExposureEnabled()) {
-            return stripMemoryTools(request);
-        }
-
-        if (isMemoryExtractionDisabledForThread(request, route.tenantId())) {
-            return stripMemoryTools(request);
-        }
-
         List<MessageEntry> messages = MessageInsertion.insertAfterLastSystem(
                 request.messages(),
                 new MessageEntry(LlmRole.DEVELOPER,
-                        config.memoryToolInstruction(), null, null));
+                        config.memoryToolInstruction(), null, null, null, INSTRUCTION_BLOCK));
 
         return rebuild(request, messages, request.tools());
     }
 
-    private boolean isMemoryExtractionDisabledForThread(ChatCompletionRequest request,
-                                                         String tenantId) {
+    private String extractChatId(ChatCompletionRequest request) {
         if (request.auxiliaryFields() == null) {
-            return false;
+            return null;
         }
-        String chatId = request.auxiliaryFields().get("chat_id");
-        if (chatId == null || chatId.isBlank()) {
-            return false;
-        }
-        try {
-            return threadRepository.findByIdAndTenantId(chatId, tenantId)
-                    .map(thread -> !thread.isMemoryExtractionEnabled())
-                    .orElse(false);
-        } catch (Exception e) {
-            log.warn("Failed to check memory extraction for thread={}: [{}]",
-                    chatId, e.getClass().getSimpleName());
-            return true;
-        }
+        return request.auxiliaryFields().get("chat_id");
     }
 
     private ChatCompletionRequest stripMemoryTools(ChatCompletionRequest request) {
         List<ToolDefinition> filtered = request.tools().stream()
                 .filter(t -> !MEMORY_TOOL_NAMES.contains(t.name()))
                 .toList();
-        return rebuild(request, request.messages(), filtered);
+        return removeStaleInstructions(rebuild(request, request.messages(), filtered));
     }
 
     private static ChatCompletionRequest rebuild(ChatCompletionRequest src,
@@ -133,6 +113,17 @@ public class MemoryToolInstructionStage implements PipelineStage {
                 src.samplingParameters(), src.maxOutputTokens(), tools,
                 src.responseFormat(), src.thinkingBudget(), src.routingHints(),
                 src.metadata(), src.auxiliaryFields());
+    }
+
+    public static ChatCompletionRequest removeStaleInstructions(ChatCompletionRequest request) {
+        if (request.messages() == null || (request.tools() != null
+                && request.tools().stream().map(ToolDefinition::name).collect(java.util.stream.Collectors.toSet())
+                        .containsAll(MEMORY_TOOL_NAMES))) {
+            return request;
+        }
+        var messages = request.messages().stream()
+                .filter(message -> !INSTRUCTION_BLOCK.equals(message.name())).toList();
+        return messages.size() == request.messages().size() ? request : rebuild(request, messages, request.tools());
     }
 
     static boolean hasMemoryTools(List<ToolDefinition> tools) {

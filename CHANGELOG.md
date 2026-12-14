@@ -6,7 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+- PostgreSQL chat messages now bind embeddings using the column-compatible JDBC type, and failed managed turns restore their active head while excluding committed intermediate responses.
+
+- Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.
+
 ### Added
+
+- **Document citations**: Chat answers can link to document passages that were sent to the model. Opening a link checks current document and project access. Re-ingest existing documents to enable citations for their indexed passages.
 
 - **Backend foundation**: Java 21, Spring Boot 4.1.1, Gradle 9.8.1, Flyway, PostgreSQL 16 (production), H2 (dev).
 - **Frontend foundation**: TypeScript, Svelte 5, SvelteKit 3 (static adapter), Tailwind CSS 4, Vite.
@@ -61,6 +67,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Changed
 
+- Completion and tool execution deadlines now remain effective during continuous streaming. Explicit cancellation stops active execution, agent tasks start on subscription, and provider response bodies are released when cancellation races with HTTP completion.
+
+- Provider streams now reject incomplete or malformed responses before tool execution. Token usage is normalized once per provider turn and aggregated across tool continuations, including reasoning and cache counts when available.
+
+- **Document retrieval**: Chat, the knowledge tool, and collection search combine lexical matches and compatible embeddings using reciprocal rank fusion. Text remains searchable when embedding is unconfigured, unavailable, or incompatible. Collection search reports availability and can return a null similarity for text-only matches. A fusion score is present when both branches contribute and rank fusion runs.
+- **Embedding upgrades**: Existing document vectors lack an embedding-space identity and require re-ingestion for dense search. Set `nyravio.embedding.space-revision` to the deployed encoder revision, including preprocessing or pooling changes that affect the vector space. A tenant `embedding.endpoint` JSON value may specify `url`, `model`, `dimensions`, and `spaceRevision`. URL-only tenant overrides and encoders without a revision provide text retrieval. Endpoint-only changes preserve the key when the explicitly declared revision and vector-space parameters match. Re-ingest documents to replace earlier compatibility keys.
+- **Dense relevance settings**: The new default is 0.65 on the normalized scale. Existing explicit pgvector settings retain their legacy raw-cosine interpretation unless `nyravio.knowledge-retrieval.dense-score-profile` is set to `normalized-v1`. For example, legacy pgvector 0.30 is equivalent to normalized 0.65. Existing embedded settings already use the normalized scale. Setting `min-relevance` to 0 disables dense filtering. Lexical ranking is independent of this setting.
+
 - **Auth tokens**: `refreshToken` and `trustedDeviceToken` are no longer returned in login/refresh JSON response bodies. They are now set as `HttpOnly`, `Secure`, `SameSite=Lax` cookies by the backend. Frontend clients should not store or manage these tokens — the browser handles them automatically.
 - **CSRF token**: Login, MFA verify, and setup responses now include a `csrfToken` field. The frontend must send this as the `X-CSRF-Token` header on authenticated state-changing requests (the existing `X-Requested-With: Nyravio` header remains a valid fallback).
 - **Setup wizard**: Setup now creates a full session record and returns a CSRF token, enabling immediate authenticated use after initial setup without re-login.
@@ -70,6 +84,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Background task execution**: Spring-managed `SimpleAsyncTaskExecutor` with virtual threads, concurrency limits (256 tenant-scoped / 128 infrastructure), and task rejection policy (`setRejectTasksWhenLimitReached`) replaces static thread pools.
 
 ### Security
+
+- Chat and tool retrieval limit explicit collection filters to the current search scope. Collection management search honors collection read permissions.
+- Search verifies current document and collection access against the database before returning indexed content. Deleting a document from either the upload API or its collection removes its search chunks and ingestion jobs. Scheduled ingestion and recovery run in each active tenant's database.
 
 - Cross-tab auth state uses a shared monotonic revision (`nyravio_auth_rev` in localStorage), updated under the Web Lock, instead of tab-local counters — prevents a tab with a high local counter from rejecting legitimate credentials from a newer session in another tab.
 - Cross-tab credential broadcast includes absolute `tokenExpiresAt` from the sender — prevents artificially extending token lifetime when broadcast delivery is delayed.

@@ -22,12 +22,16 @@ import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolCallIntegrity;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.corpus.DocumentEvidence;
+import ai.evacortex.nyravio.corpus.RetrievedKnowledgeProvider;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -46,6 +50,33 @@ public class ContextAssembler {
                     + " Answer in 1-3 sentences only.";
     static final String UNKNOWN_MODEL = "unknown";
     static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
+    /** Prefix for all service-injected message names. */
+    public static final String DISPATCH_CONTEXT_WINDOW = "nyravio.dispatch_context_window";
+    static final String SERVICE_NAME_PREFIX = "nyravio.";
+
+    /**
+     * Service content names for messages that are freshly re-injected
+     * on each request (by ContentProviders or pipeline stages) and must
+     * not accumulate as duplicates in conversation history.
+     */
+    static final Set<String> REINJECTED_SERVICE_NAMES = Set.of(
+            RetrievedKnowledgeProvider.RETRIEVAL_BLOCK_NAME,
+            RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME,
+            DurableUserFactsProvider.MEMORY_BLOCK_NAME,
+            "nyravio.custom_instructions",
+            "nyravio.style_preferences", SystemPromptProvider.PROJECT_INSTRUCTIONS,
+            SystemPromptProvider.THREAD_INSTRUCTIONS);
+
+    /**
+     * Subset of re-injected content that carries user-defined instructions.
+     * Unlike provider-backed content (retrieval, memory), instruction
+     * service messages have no dedicated ContentProvider to re-supply them
+     * during block building and must be preserved in BASE_INSTRUCTIONS.
+     */
+    static final Set<String> INSTRUCTION_SERVICE_NAMES = Set.of(
+            "nyravio.custom_instructions",
+            "nyravio.style_preferences", SystemPromptProvider.PROJECT_INSTRUCTIONS,
+            SystemPromptProvider.THREAD_INSTRUCTIONS);
 
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -84,24 +115,30 @@ public class ContextAssembler {
         Map<ContentClass, List<MessageEntry>> classified =
                 classifyMessages(request.messages());
 
-        int baseTokens = TokenEstimator.estimate(
-                classified.getOrDefault(
-                        ContentClass.BASE_INSTRUCTIONS, List.of()));
+        List<MessageEntry> fullBaseInstructions =
+                classified.getOrDefault(ContentClass.BASE_INSTRUCTIONS, List.of());
+        int baseTokens = TokenEstimator.estimate(fullBaseInstructions);
         int currentTokens = TokenEstimator.estimate(
                 classified.getOrDefault(
                         ContentClass.CURRENT_INTERACTION, List.of()));
-        int nonDroppableCost = baseTokens + currentTokens;
+        int runtimeNotesCost = estimateMaxRuntimeNotesCost();
+        int nonDroppableCost =
+                baseTokens + currentTokens + runtimeNotesCost;
 
         int toolDescriptionTokens =
                 TokenEstimator.estimateToolDefinitions(request.tools());
 
+        Map<ContentClass, Integer> demandMap =
+                buildDemandMap(classified, context);
+
         BudgetPlan plan = planner.plan(
                 nonDroppableCost, toolDescriptionTokens,
                 context.contextWindow(),
-                context.reservedOutputTokens());
+                context.reservedOutputTokens(),
+                demandMap);
 
-        List<ContentBlock> blocks =
-                buildBlocks(classified, plan, context);
+        List<ContentBlock> blocks = buildBlocks(
+                classified, plan, context, fullBaseInstructions);
         blocks = redistributeSurplus(blocks, classified, plan);
 
         List<MessageEntry> assembled = renderWindow(blocks, request.messages());
@@ -119,10 +156,24 @@ public class ContextAssembler {
                 : new java.util.HashMap<>();
 
         for (ContentBlock block : blocks) {
+            if (block.contentClass() == ContentClass.RETRIEVED_KNOWLEDGE && block.metadata() != null) {
+                String rejected = block.metadata().get(DocumentEvidence.REJECTED_AUX_KEY);
+                if (rejected != null) {
+                    aux.put(DocumentEvidence.REJECTED_AUX_KEY, rejected);
+                }
+            }
+        }
+
+        for (ContentBlock block : blocks) {
             if (block.contentClass() == ContentClass.DURABLE_USER_FACTS
                     && block.included() && block.itemCount() > 0) {
                 aux.put("nyravio.memory_facts_count",
                         String.valueOf(block.itemCount()));
+                if (block.metadata() != null
+                        && block.metadata().containsKey("fact_ids")) {
+                    aux.put(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY,
+                            block.metadata().get("fact_ids"));
+                }
                 break;
             }
         }
@@ -150,11 +201,16 @@ public class ContextAssembler {
                 ? metadata.projectId() : null;
         String chatId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields().get("chat_id") : null;
+        String resolvedModelId = request.auxiliaryFields() != null
+                ? request.auxiliaryFields()
+                        .get("nyravio.resolved_model_id") : null;
 
         int effectiveContextBudget = resolveContextBudget(
                 route.tenantId(), request.modelIdentifier(),
-                request.auxiliaryFields() != null
-                        ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null);
+                resolvedModelId);
+
+        int effectiveOutputReserve = effectiveOutputReserve(
+                request, properties.reservedOutputBudget());
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
@@ -166,14 +222,49 @@ public class ContextAssembler {
                 route.correlationId(),
                 request.modelIdentifier(),
                 effectiveContextBudget,
-                properties.reservedOutputBudget(),
+                effectiveOutputReserve,
                 chatId,
-                currentQuery);
+                currentQuery,
+                resolvedModelId,
+                request.auxiliaryFields() == null ? null
+                        : request.auxiliaryFields().get(
+                                ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE));
     }
 
     /**
-     * Extracts the content of the last USER message from the request.
-     * Used as the query for knowledge retrieval providers.
+     * Returns true when the message was injected by a server-side
+     * service (memory, retrieval, etc.) rather than originating from
+     * the end user. Classification relies on this to avoid treating
+     * such messages as normal user queries or conversation history.
+     */
+    static boolean isServiceContent(MessageEntry msg) {
+        return msg.name() != null
+                && msg.name().startsWith(SERVICE_NAME_PREFIX);
+    }
+
+    /**
+     * Returns true when the message is re-injected on each request
+     * and should not appear in conversation history bins. Per-turn
+     * service content (web search, attachments) is classified into
+     * history normally.
+     */
+    static boolean isReinjectedServiceContent(MessageEntry msg) {
+        return msg.name() != null
+                && REINJECTED_SERVICE_NAMES.contains(msg.name());
+    }
+
+    /**
+     * Returns true when the message is re-injected instruction content
+     * that must be preserved in BASE_INSTRUCTIONS rather than dropped.
+     */
+    static boolean isInstructionServiceContent(MessageEntry msg) {
+        return msg.name() != null
+                && INSTRUCTION_SERVICE_NAMES.contains(msg.name());
+    }
+
+    /**
+     * Extracts the content of the last genuine USER message from the
+     * request. Service-injected USER messages are skipped.
      */
     private String extractLastUserMessage(List<MessageEntry> messages) {
         if (messages == null) {
@@ -182,6 +273,7 @@ public class ContextAssembler {
         for (int i = messages.size() - 1; i >= 0; i--) {
             MessageEntry msg = messages.get(i);
             if (msg.role() == LlmRole.USER
+                    && !isServiceContent(msg)
                     && msg.content() != null
                     && !msg.content().isBlank()) {
                 return msg.content();
@@ -209,6 +301,9 @@ public class ContextAssembler {
             } catch (Exception e) {
                 log.debug("Selected model context lookup failed: {}", e.getMessage());
             }
+            // Authoritative resolved model ID was provided; do not fall
+            // through to an arbitrary first-by-baseModelId match.
+            return globalBudget;
         }
 
         if (modelRepository == null
@@ -250,9 +345,15 @@ public class ContextAssembler {
 
         int currentStart = scanCurrentInteraction(messages, baseEnd);
         if (currentStart < messages.size()) {
-            result.put(ContentClass.CURRENT_INTERACTION,
-                    List.copyOf(messages.subList(
-                            currentStart, messages.size())));
+            List<MessageEntry> current = messages
+                    .subList(currentStart, messages.size())
+                    .stream()
+                    .filter(m -> !isReinjectedServiceContent(m))
+                    .toList();
+            if (!current.isEmpty()) {
+                result.put(ContentClass.CURRENT_INTERACTION,
+                        List.copyOf(current));
+            }
         }
 
         classifyMiddleSection(messages, baseEnd, currentStart, result);
@@ -265,7 +366,7 @@ public class ContextAssembler {
         for (int i = 0; i < messages.size(); i++) {
             LlmRole role = messages.get(i).role();
             if (role == LlmRole.SYSTEM
-                    || role == LlmRole.DEVELOPER) {
+                    || role == LlmRole.DEVELOPER || isInstructionServiceContent(messages.get(i))) {
                 baseEnd = i + 1;
             } else {
                 break;
@@ -278,12 +379,19 @@ public class ContextAssembler {
             List<MessageEntry> messages, int fromIndex) {
 
         for (int i = messages.size() - 1; i >= fromIndex; i--) {
-            if (messages.get(i).role() == LlmRole.USER) {
+            MessageEntry msg = messages.get(i);
+            if (msg.role() == LlmRole.USER
+                    && !isServiceContent(msg)) {
                 // Attached source messages immediately preceding the latest
                 // question belong to the same non-droppable interaction.
+                // Re-injected service content is excluded; per-request
+                // attachments are included.
                 int start = i;
                 while (start > fromIndex
-                        && messages.get(start - 1).role() == LlmRole.USER) {
+                        && messages.get(start - 1).role() == LlmRole.USER
+                        && isServiceContent(messages.get(start - 1))
+                        && !isReinjectedServiceContent(
+                                messages.get(start - 1))) {
                     start--;
                 }
                 return start;
@@ -297,15 +405,50 @@ public class ContextAssembler {
             int baseEnd, int currentStart,
             Map<ContentClass, List<MessageEntry>> result) {
 
+        List<MessageEntry> instructionService = new ArrayList<>();
+
+        // Filter out re-injected service content, preserving instruction
+        // content that has no dedicated provider.
+        List<MessageEntry> filtered = new ArrayList<>();
+        for (int i = baseEnd; i < currentStart; i++) {
+            MessageEntry msg = messages.get(i);
+            if (isReinjectedServiceContent(msg)) {
+                if (isInstructionServiceContent(msg)) {
+                    instructionService.add(msg);
+                }
+                continue;
+            }
+            filtered.add(msg);
+        }
+
+        if (!instructionService.isEmpty()) {
+            List<MessageEntry> existing = result.getOrDefault(
+                    ContentClass.BASE_INSTRUCTIONS, List.of());
+            List<MessageEntry> merged = new ArrayList<>(existing);
+            merged.addAll(instructionService);
+            result.put(ContentClass.BASE_INSTRUCTIONS,
+                    List.copyOf(merged));
+        }
+
+        if (filtered.isEmpty()) {
+            return;
+        }
+
+        // Group into turns and classify whole turns as a unit.
+        // A turn containing any tool-related message is classified
+        // into REFERENCED_TURNS to prevent orphaning related questions
+        // from their tool chains.
+        List<List<MessageEntry>> turns = groupIntoTurns(filtered);
         List<MessageEntry> nonTool = new ArrayList<>();
         List<MessageEntry> referencedTurns = new ArrayList<>();
 
-        for (int i = baseEnd; i < currentStart; i++) {
-            MessageEntry msg = messages.get(i);
-            if (isToolRelated(msg)) {
-                referencedTurns.add(msg);
+        for (List<MessageEntry> turn : turns) {
+            boolean hasToolContent =
+                    turn.stream().anyMatch(this::isToolRelated);
+            if (hasToolContent) {
+                referencedTurns.addAll(turn);
             } else {
-                nonTool.add(msg);
+                nonTool.addAll(turn);
             }
         }
 
@@ -354,32 +497,43 @@ public class ContextAssembler {
     private List<ContentBlock> buildBlocks(
             Map<ContentClass, List<MessageEntry>> classified,
             BudgetPlan plan,
-            AssemblyContext context) {
+            AssemblyContext context,
+            List<MessageEntry> fullBaseInstructions) {
 
         List<ContentBlock> blocks = new ArrayList<>();
 
         for (ContentClass cc : ContentClass.sortedByRenderOrder()) {
+
+            // BASE_INSTRUCTIONS already built before planning
+            if (cc == ContentClass.BASE_INSTRUCTIONS) {
+                if (fullBaseInstructions != null
+                        && !fullBaseInstructions.isEmpty()) {
+                    int tokens = TokenEstimator.estimate(
+                            fullBaseInstructions);
+                    blocks.add(new ContentBlock(cc,
+                            fullBaseInstructions, tokens,
+                            fullBaseInstructions.size(), 1.0,
+                            null, true));
+                } else {
+                    blocks.add(new ContentBlock(cc, List.of(), 0,
+                            0, 0.0, null, false));
+                }
+                continue;
+            }
+
             ContentProvider provider = findProvider(cc);
             if (provider != null) {
                 int budget = plan.allocationFor(cc);
+                if (cc.droppable() && budget <= 0) {
+                    blocks.add(new ContentBlock(cc, List.of(), 0,
+                            0, 0.0, "skipped: zero budget", false));
+                    continue;
+                }
                 try {
-                    ContentBlock provided = provider.provide(context, budget);
-                    if (cc == ContentClass.BASE_INSTRUCTIONS) {
-                        List<MessageEntry> inherited = classified.getOrDefault(cc, List.of());
-                        if (!inherited.isEmpty()) {
-                            List<MessageEntry> merged = new ArrayList<>(provided.messages());
-                            merged.addAll(inherited);
-                            provided = new ContentBlock(cc, List.copyOf(merged),
-                                    TokenEstimator.estimate(merged), merged.size(),
-                                    provided.confidence(), null, true);
-                        }
-                    }
+                    ContentBlock provided =
+                            provider.provide(context, budget);
                     blocks.add(provided);
                 } catch (Exception e) {
-                    if (cc == ContentClass.BASE_INSTRUCTIONS) {
-                        throw new IllegalStateException(
-                                "Required system instruction provider failed", e);
-                    }
                     blocks.add(new ContentBlock(cc, List.of(), 0,
                             0, 0.0,
                             "error: " + e.getMessage(), false));
@@ -427,63 +581,90 @@ public class ContextAssembler {
             Map<ContentClass, List<MessageEntry>> classified,
             BudgetPlan plan) {
 
-        int surplus = 0;
+        // No redistribution under emergency pressure
+        if (plan.pressureMode() == PressureMode.EMERGENCY) {
+            return blocks;
+        }
+
+        // Surplus = budget allocated to non-degraded blocks but unused,
+        // plus any unallocated remainder.
+        int perClassSurplus = 0;
+        int totalDroppableAllocated = 0;
         for (ContentBlock block : blocks) {
             ContentClass cc = block.contentClass();
-            if (cc.droppable()
-                    && cc != ContentClass.RECENT_RAW_HISTORY) {
-                int allocated = plan.allocationFor(cc);
-                if (block.tokenCount() < allocated) {
-                    surplus += allocated - block.tokenCount();
-                }
+            if (!cc.droppable()) {
+                continue;
+            }
+            int allocated = plan.allocationFor(cc);
+            totalDroppableAllocated += allocated;
+            if (block.degradationReason() == null
+                    && block.tokenCount() < allocated) {
+                perClassSurplus += allocated - block.tokenCount();
             }
         }
+
+        int availableForClasses = Math.max(0,
+                plan.totalAvailableTokens() - plan.nonDroppableCost()
+                        - plan.allocationFor(ContentClass.TOOL_DESCRIPTIONS));
+        int unallocated = Math.max(0,
+                availableForClasses - totalDroppableAllocated);
+        int surplus = perClassSurplus + unallocated;
 
         if (surplus <= 0) {
             return blocks;
         }
 
-        int historyIndex = -1;
-        for (int i = 0; i < blocks.size(); i++) {
-            if (blocks.get(i).contentClass()
-                    == ContentClass.RECENT_RAW_HISTORY) {
-                historyIndex = i;
+        List<ContentBlock> result = new ArrayList<>(blocks);
+
+        // Distribute surplus to degraded blocks in stability order
+        // (most stable first) so evidence blocks and recent history
+        // recover before less critical content.
+        for (ContentClass cc : ContentClass.droppableSortedByStabilityDesc()) {
+            if (surplus <= 0) {
                 break;
             }
+            int blockIndex = -1;
+            for (int i = 0; i < result.size(); i++) {
+                if (result.get(i).contentClass() == cc) {
+                    blockIndex = i;
+                    break;
+                }
+            }
+            if (blockIndex < 0) {
+                continue;
+            }
+            ContentBlock current = result.get(blockIndex);
+            if (current.degradationReason() == null) {
+                continue;
+            }
+            List<MessageEntry> fullMessages =
+                    classified.getOrDefault(cc, List.of());
+            if (fullMessages.isEmpty()) {
+                continue;
+            }
+            int expandedBudget = plan.allocationFor(cc) + surplus;
+            int hardCap = cc.hardCapTokens();
+            if (hardCap > 0) {
+                expandedBudget = Math.min(expandedBudget, hardCap);
+            }
+            List<MessageEntry> retrimmed =
+                    trimToBudget(cc, fullMessages, expandedBudget);
+            int tokens = TokenEstimator.estimate(retrimmed);
+            int consumed = tokens - current.tokenCount();
+            if (consumed > 0) {
+                surplus -= consumed;
+            }
+            boolean degraded =
+                    retrimmed.size() < fullMessages.size();
+            String reason = degraded
+                    ? "trimmed: " + retrimmed.size() + "/"
+                            + fullMessages.size() + " items"
+                    : null;
+            result.set(blockIndex, new ContentBlock(cc, retrimmed,
+                    tokens, retrimmed.size(), 1.0, reason,
+                    !retrimmed.isEmpty()));
         }
 
-        if (historyIndex < 0) {
-            return blocks;
-        }
-
-        ContentBlock historyBlock = blocks.get(historyIndex);
-        List<MessageEntry> historyMessages =
-                classified.getOrDefault(
-                        ContentClass.RECENT_RAW_HISTORY, List.of());
-
-        if (historyMessages.isEmpty()
-                || historyBlock.degradationReason() == null) {
-            return blocks;
-        }
-
-        int expandedBudget = plan.allocationFor(
-                ContentClass.RECENT_RAW_HISTORY) + surplus;
-        List<MessageEntry> retrimmed = trimToBudget(
-                ContentClass.RECENT_RAW_HISTORY,
-                historyMessages, expandedBudget);
-        int tokens = TokenEstimator.estimate(retrimmed);
-        boolean degraded =
-                retrimmed.size() < historyMessages.size();
-        String reason = degraded
-                ? "trimmed: " + retrimmed.size() + "/"
-                        + historyMessages.size() + " items"
-                : null;
-
-        List<ContentBlock> result = new ArrayList<>(blocks);
-        result.set(historyIndex, new ContentBlock(
-                ContentClass.RECENT_RAW_HISTORY, retrimmed,
-                tokens, retrimmed.size(), 1.0, reason,
-                !retrimmed.isEmpty()));
         return result;
     }
 
@@ -575,31 +756,31 @@ public class ContextAssembler {
     private List<MessageEntry> trimReferencedTurns(
             List<MessageEntry> messages, int budget) {
 
-        List<List<MessageEntry>> chains =
-                groupIntoToolChains(messages);
+        List<List<MessageEntry>> turns =
+                groupIntoTurns(messages);
         int limit = properties.referencedTurnsLimit();
-        if (chains.size() > limit) {
-            chains = new ArrayList<>(
-                    chains.subList(
-                            chains.size() - limit, chains.size()));
+        if (turns.size() > limit) {
+            turns = new ArrayList<>(
+                    turns.subList(
+                            turns.size() - limit, turns.size()));
         } else {
-            chains = new ArrayList<>(chains);
+            turns = new ArrayList<>(turns);
         }
 
         int totalTokens = 0;
-        for (List<MessageEntry> chain : chains) {
-            totalTokens += TokenEstimator.estimate(chain);
+        for (List<MessageEntry> turn : turns) {
+            totalTokens += TokenEstimator.estimate(turn);
         }
 
-        while (!chains.isEmpty() && totalTokens > budget) {
+        while (!turns.isEmpty() && totalTokens > budget) {
             totalTokens -= TokenEstimator.estimate(
-                    chains.removeFirst());
+                    turns.removeFirst());
         }
 
-        if (chains.isEmpty()) {
+        if (turns.isEmpty()) {
             return List.of();
         }
-        return chains.stream().flatMap(List::stream).toList();
+        return turns.stream().flatMap(List::stream).toList();
     }
 
     private List<MessageEntry> trimOldestFirst(
@@ -618,23 +799,31 @@ public class ContextAssembler {
         return List.copyOf(messages.subList(start, messages.size()));
     }
 
+    /** Unified output reserve that accounts for reasoning model budget
+     *  stored in auxiliaryFields after ReasoningModelAdaptationStage
+     *  nulls maxOutputTokens. */
+    static int effectiveOutputReserve(ChatCompletionRequest request,
+                                       int configuredReserve) {
+        long requested = (request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens()))
+                + (request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget()));
+        if (request.auxiliaryFields() != null) {
+            String reasoning = request.auxiliaryFields()
+                    .get("reasoning.max_completion_tokens");
+            if (reasoning != null) {
+                try {
+                    requested = Math.max(requested,
+                            Integer.parseInt(reasoning));
+                } catch (NumberFormatException ignored) {
+                    // Malformed value — use the existing requested amount.
+                }
+            }
+        }
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, requested));
+    }
+
     List<List<MessageEntry>> groupIntoTurns(
             List<MessageEntry> messages) {
-
-        List<List<MessageEntry>> turns = new ArrayList<>();
-        List<MessageEntry> current = new ArrayList<>();
-
-        for (MessageEntry msg : messages) {
-            if (msg.role() == LlmRole.USER && !current.isEmpty()) {
-                turns.add(List.copyOf(current));
-                current = new ArrayList<>();
-            }
-            current.add(msg);
-        }
-        if (!current.isEmpty()) {
-            turns.add(List.copyOf(current));
-        }
-        return turns;
+        return ConversationHistoryCompressor.groupTurns(messages);
     }
 
     List<List<MessageEntry>> groupIntoToolChains(
@@ -714,45 +903,120 @@ public class ContextAssembler {
 
     /** Enforce the actual provider prompt budget after all injections and on
      * every model dispatch, including subsequent tool-loop iterations. */
+    ChatCompletionRequest assembleRetrievalOnly(ChatCompletionRequest request, ProviderRoute route) {
+        AssemblyContext context = buildContext(request, route);
+        int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
+                context.contextWindow() - context.reservedOutputTokens()
+                        - TokenEstimator.estimate(request.messages())
+                        - TokenEstimator.estimateToolDefinitions(request.tools()));
+        ContentProvider provider = budget > 0 ? findApplicableProvider(ContentClass.RETRIEVED_KNOWLEDGE, context) : null;
+        if (provider == null) {
+            return request;
+        }
+        ContentBlock block = provider.provide(context, budget);
+        String rejected = block.metadata().get(DocumentEvidence.REJECTED_AUX_KEY);
+        if (block.messages().isEmpty() && rejected == null) {
+            return request;
+        }
+        Map<String, String> aux = new java.util.HashMap<>(
+                request.auxiliaryFields() == null ? Map.of() : request.auxiliaryFields());
+        if (rejected != null) {
+            aux.put(DocumentEvidence.REJECTED_AUX_KEY, rejected);
+        }
+        return new ChatCompletionRequest(request.modelIdentifier(),
+                ai.evacortex.nyravio.llm.MessageInsertion.insertBeforeLastUser(request.messages(), block.messages()),
+                request.streaming(), request.samplingParameters(), request.maxOutputTokens(), request.tools(),
+                request.responseFormat(), request.thinkingBudget(), request.routingHints(), request.metadata(),
+                Map.copyOf(aux));
+    }
+
     public ChatCompletionRequest ensureWithinBudget(
             ChatCompletionRequest request, ProviderRoute route) {
         if (request.messages() == null || request.messages().isEmpty()) {
             return request;
         }
-        int outputReserve = Math.max(properties.reservedOutputBudget(),
-                request.maxOutputTokens() != null ? request.maxOutputTokens() : 0);
-        int budget = Math.max(0, resolveContextBudget(
-                route.tenantId(), request.modelIdentifier(),
-                request.auxiliaryFields() != null
-                        ? request.auxiliaryFields().get("nyravio.resolved_model_id") : null)
-                - outputReserve);
+        int outputReserve = effectiveOutputReserve(
+                request, properties.reservedOutputBudget());
+        var auxiliary = request.auxiliaryFields();
+        String checkedWindow = auxiliary == null ? null : auxiliary.get(DISPATCH_CONTEXT_WINDOW);
+        int window;
+        if (checkedWindow != null) {
+            int declared = checkedWindow.isEmpty() ? 0 : Integer.parseInt(checkedWindow);
+            window = declared > 0 ? Math.min(declared, properties.totalContextBudget())
+                    : properties.totalContextBudget();
+        } else {
+            window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
+                    auxiliary == null ? null : auxiliary.get("nyravio.resolved_model_id"));
+        }
+        int budget = Math.max(0, window - outputReserve);
         int toolTokens = TokenEstimator.estimateToolDefinitions(request.tools());
         List<MessageEntry> messages = new ArrayList<>(request.messages());
         int used = TokenEstimator.estimate(messages) + toolTokens;
         if (used <= budget) {
             return request;
         }
-        int prefix = scanBaseInstructions(messages);
-        int current = scanCurrentInteraction(messages, prefix);
-        while (used > budget && current > prefix) {
-            int nextTurn = prefix + 1;
-            while (nextTurn < current && messages.get(nextTurn).role() != LlmRole.USER) {
-                nextTurn++;
+        Map<ContentClass, List<MessageEntry>> classified = classifyMessages(messages);
+        Set<MessageEntry> removed = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        Map<MessageEntry, MessageEntry> replacements = new java.util.IdentityHashMap<>();
+        for (ContentClass contentClass : ContentClass.droppableSortedByStabilityAsc()) {
+            if (used <= budget) {
+                break;
             }
-            messages.subList(prefix, nextTurn).clear();
-            current -= (nextTurn - prefix);
-            used = TokenEstimator.estimate(messages) + toolTokens;
+            if (contentClass == ContentClass.RETRIEVED_KNOWLEDGE) {
+                for (int i = 0; used > budget && i < messages.size(); i++) {
+                    MessageEntry message = messages.get(i);
+                    if (!removed.contains(message) && message.role() == LlmRole.TOOL && message.evidence() != null) {
+                        var placeholder = new MessageEntry(LlmRole.TOOL, "Document evidence omitted.",
+                                message.toolCallId(), null);
+                        messages.set(i, placeholder);
+                        replacements.put(message, placeholder);
+                        used += TokenEstimator.estimateMessage(placeholder) - TokenEstimator.estimateMessage(message);
+                    }
+                }
+            }
+            List<MessageEntry> eligible = switch (contentClass) {
+                case RETRIEVED_KNOWLEDGE -> messages.stream()
+                        .filter(message -> RetrievedKnowledgeProvider.RETRIEVAL_BLOCK_NAME.equals(message.name())
+                                || RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME.equals(message.name()))
+                        .toList();
+                case DURABLE_USER_FACTS -> messages.stream()
+                        .filter(message -> DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(message.name())).toList();
+                default -> classified.getOrDefault(contentClass, List.of());
+            };
+            List<List<MessageEntry>> units = contentClass == ContentClass.RETRIEVED_KNOWLEDGE
+                    || contentClass == ContentClass.DURABLE_USER_FACTS ? List.of(eligible) : groupIntoTurns(eligible);
+            for (List<MessageEntry> unit : units) {
+                if (used <= budget) {
+                    break;
+                }
+                for (MessageEntry message : unit) {
+                    var retained = replacements.getOrDefault(message, message);
+                    if (removed.add(retained)) {
+                        used -= TokenEstimator.estimateMessage(retained);
+                    }
+                }
+            }
         }
+        messages.removeIf(removed::contains);
+        used = TokenEstimator.estimate(messages) + toolTokens;
+        int current = scanCurrentInteraction(messages, scanBaseInstructions(messages));
         // Preserve tool-call IDs and roles while bounding untrusted tool output.
         for (int i = current; used > budget && i < messages.size(); i++) {
             MessageEntry entry = messages.get(i);
             if (entry.role() == LlmRole.TOOL && entry.content() != null) {
+                if (entry.evidence() != null) {
+                    messages.set(i, new MessageEntry(LlmRole.TOOL,
+                            "Document evidence omitted to fit the context budget.", entry.toolCallId(), null));
+                    used = TokenEstimator.estimate(messages) + toolTokens;
+                    continue;
+                }
                 int cost = TokenEstimator.estimateMessage(entry);
                 int desired = Math.max(24, cost - (used - budget));
                 String shortened = ConversationHistoryCompressor.trimMessage(
                         entry.content(), desired);
                 messages.set(i, new MessageEntry(entry.role(), shortened,
-                        entry.toolCallId(), entry.toolCalls()));
+                        entry.toolCallId(), entry.toolCalls(),
+                        null, entry.name()));
                 used = TokenEstimator.estimate(messages) + toolTokens;
             }
         }
@@ -760,11 +1024,23 @@ public class ContextAssembler {
             throw new IllegalArgumentException(
                     "Prompt exceeds the model context budget after retaining required content");
         }
+        Map<String, String> aux = request.auxiliaryFields();
+        if (aux != null && aux.containsKey(MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY)
+                && messages.stream().noneMatch(message -> DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(message.name()))) {
+            Map<String, String> updated = new java.util.HashMap<>(aux);
+            var excluded = new java.util.HashSet<>(MemoryFactRevalidationStage.parseExcludedIds(
+                    updated.get(MemoryFactRevalidationStage.EXCLUDED_FACT_IDS_AUX_KEY)));
+            excluded.addAll(MemoryFactRevalidationStage.parseFactIds(
+                    updated.remove(MemoryFactRevalidationStage.FACT_IDS_AUX_KEY)).keySet());
+            updated.put(MemoryFactRevalidationStage.EXCLUDED_FACT_IDS_AUX_KEY, String.join(",", excluded));
+            updated.remove(MemoryFactRevalidationStage.MEMORY_COUNT_AUX_KEY);
+            aux = Map.copyOf(updated);
+        }
         return new ChatCompletionRequest(request.modelIdentifier(),
                 List.copyOf(messages), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(), request.thinkingBudget(),
-                request.routingHints(), request.metadata(), request.auxiliaryFields());
+                request.routingHints(), request.metadata(), aux);
     }
 
     String compressionNote(PressureMode mode) {
@@ -774,6 +1050,66 @@ public class ContextAssembler {
             case EMERGENCY -> EMERGENCY_NOTE;
             case NORMAL -> null;
         };
+    }
+
+    /**
+     * Estimates the worst-case token cost of a runtime note (hard
+     * compression or emergency) for accurate nonDroppableCost accounting.
+     */
+    int estimateMaxRuntimeNotesCost() {
+        MessageEntry hardNote = new MessageEntry(
+                LlmRole.DEVELOPER, HARD_COMPRESSION_NOTE,
+                null, null);
+        MessageEntry emergNote = new MessageEntry(
+                LlmRole.DEVELOPER, EMERGENCY_NOTE,
+                null, null);
+        return Math.max(
+                TokenEstimator.estimateMessage(hardNote),
+                TokenEstimator.estimateMessage(emergNote));
+    }
+
+    /**
+     * Builds a demand map with measured token counts for droppable classes.
+     * Classes with classified messages use measured estimates; classes with
+     * only an applicable provider use the class default as a bounded
+     * estimate. Disabled providers are excluded to prevent artificial
+     * demand inflation.
+     */
+    private Map<ContentClass, Integer> buildDemandMap(
+            Map<ContentClass, List<MessageEntry>> classified,
+            AssemblyContext context) {
+        Map<ContentClass, Integer> demand =
+                new EnumMap<>(ContentClass.class);
+        for (ContentClass cc : ContentClass.values()) {
+            if (!cc.droppable()) {
+                continue;
+            }
+            List<MessageEntry> msgs =
+                    classified.getOrDefault(cc, List.of());
+            if (!msgs.isEmpty()) {
+                demand.put(cc, TokenEstimator.estimate(msgs));
+            } else if (findApplicableProvider(cc, context) != null) {
+                demand.put(cc, cc.defaultBudgetTokens());
+            }
+        }
+        return demand;
+    }
+
+    private ContentProvider findApplicableProvider(
+            ContentClass cc, AssemblyContext context) {
+        ContentProvider provider = findProvider(cc);
+        if (provider == null) {
+            return null;
+        }
+        try {
+            if (provider.isApplicable(context)) {
+                return provider;
+            }
+        } catch (Exception e) {
+            log.warn("Provider applicability check failed for {}: {}",
+                    cc, e.getMessage());
+        }
+        return null;
     }
 
     private ContentProvider findProvider(ContentClass cc) {

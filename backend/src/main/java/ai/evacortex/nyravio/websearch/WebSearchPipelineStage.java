@@ -33,6 +33,8 @@ public class WebSearchPipelineStage implements PipelineStage {
 
     static final int PRIORITY = 15;
     static final String AUX_FLAG = "web_search_enabled";
+    /** Structural name marker for web search result messages. */
+    public static final String WEB_SEARCH_BLOCK_NAME = "nyravio.web_search";
 
     private final WebSearchService webSearchService;
 
@@ -53,13 +55,13 @@ public class WebSearchPipelineStage implements PipelineStage {
                 return request;
             }
 
-            WebSearchConfig config = webSearchService.resolveConfig();
-            if (!config.pipelineModeEnabled()) {
+            String query = extractLatestUserMessage(request);
+            if (query == null || query.isBlank()) {
                 return request;
             }
 
-            String query = extractLatestUserMessage(request);
-            if (query == null || query.isBlank()) {
+            WebSearchConfig config = webSearchService.resolveConfig();
+            if (!config.pipelineModeEnabled()) {
                 return request;
             }
 
@@ -76,9 +78,10 @@ public class WebSearchPipelineStage implements PipelineStage {
 
             String contextBlock = formatContextBlock(query, results);
             MessageEntry entry = new MessageEntry(
-                    LlmRole.USER, contextBlock, null, null);
+                    LlmRole.USER, contextBlock, null, null,
+                    null, WEB_SEARCH_BLOCK_NAME);
             List<MessageEntry> newMessages =
-                    MessageInsertion.insertAfterLastSystem(
+                    MessageInsertion.insertBeforeLastUser(
                             request.messages(), entry);
 
             return new ChatCompletionRequest(
@@ -115,11 +118,11 @@ public class WebSearchPipelineStage implements PipelineStage {
         }
         for (int i = request.messages().size() - 1; i >= 0; i--) {
             MessageEntry msg = request.messages().get(i);
-            if (msg.role() == LlmRole.USER
-                    && msg.content() != null
-                    && !msg.content().isBlank()) {
-                return msg.content();
+            // Named sources are inserted by the pipeline, never by the conversation user.
+            if (msg.name() != null || msg.role() == LlmRole.SYSTEM || msg.role() == LlmRole.DEVELOPER) {
+                continue;
             }
+            return msg.role() == LlmRole.USER ? msg.content() : null;
         }
         return null;
     }

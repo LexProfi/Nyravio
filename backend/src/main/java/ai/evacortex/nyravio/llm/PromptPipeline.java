@@ -53,6 +53,7 @@ public class PromptPipeline {
             try {
                 ChatCompletionRequest result =
                         stage.preDispatch(current, route);
+                checkInterrupted();
                 if (result == null) {
                     if (cat.isFailClosed()) {
                         throw new IllegalStateException("Required pipeline stage returned null: "
@@ -65,10 +66,12 @@ public class PromptPipeline {
                     continue;
                 }
                 current = result;
-            } catch (IllegalStateException e) {
-                throw e;
             } catch (Exception e) {
+                preserveCancellation(e);
                 if (cat.isFailClosed()) {
+                    if (e instanceof IllegalStateException state) {
+                        throw state;
+                    }
                     throw new IllegalStateException("Required pipeline stage failed: "
                             + stage.getClass().getSimpleName(), e);
                 }
@@ -89,6 +92,7 @@ public class PromptPipeline {
             try {
                 ChatCompletionRequest next =
                         stage.beforeModelDispatch(current, route);
+                checkInterrupted();
                 if (next == null) {
                     if (cat.isFailClosed()) {
                         throw new IllegalStateException(
@@ -102,10 +106,12 @@ public class PromptPipeline {
                     continue;
                 }
                 current = next;
-            } catch (IllegalStateException e) {
-                throw e;
             } catch (Exception e) {
+                preserveCancellation(e);
                 if (cat.isFailClosed()) {
+                    if (e instanceof IllegalStateException state) {
+                        throw state;
+                    }
                     throw new IllegalStateException(
                             "Required validation stage failed: "
                                     + stage.getClass().getSimpleName(), e);
@@ -158,6 +164,7 @@ public class PromptPipeline {
                     }
                     current = result.get();
                 } catch (Exception e) {
+                    preserveCancellation(e);
                     if (cat.isFailClosed()) {
                         log.error("{} pipeline stage {} perChunk "
                                         + "failed, aborting stream",
@@ -175,5 +182,20 @@ public class PromptPipeline {
             }
             return Flux.just(current);
         });
+    }
+    public static void preserveCancellation(Exception failure) {
+        if (failure instanceof java.util.concurrent.CancellationException cancellation) {
+            throw cancellation;
+        }
+        if (failure instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+        }
+        checkInterrupted();
+    }
+
+    private static void checkInterrupted() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new java.util.concurrent.CancellationException("Pipeline execution interrupted");
+        }
     }
 }

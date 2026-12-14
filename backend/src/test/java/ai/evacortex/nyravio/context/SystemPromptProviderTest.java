@@ -61,6 +61,8 @@ class SystemPromptProviderTest {
         modelRepository = mock(ModelRepository.class);
         threadRepository = mock(ThreadRepository.class);
         projectRepository = mock(ProjectRepository.class);
+        when(modelRepository.findByIdAndTenantId("registered", TENANT_ID))
+                .thenReturn(Optional.of(new RegisteredModel(TENANT_ID, "owner", "Test Model", MODEL_ID)));
         provider = new SystemPromptProvider(
                 adminConfigService, modelRepository,
                 threadRepository, projectRepository);
@@ -69,19 +71,19 @@ class SystemPromptProviderTest {
     private AssemblyContext context() {
         return new AssemblyContext(
                 TENANT_ID, USER_ID, null, "corr-1",
-                MODEL_ID, 128_000, 4096, CHAT_ID);
+                MODEL_ID, 128_000, 4096, CHAT_ID, null, "registered");
     }
 
     private AssemblyContext contextWithoutChat() {
         return new AssemblyContext(
                 TENANT_ID, USER_ID, null, "corr-1",
-                MODEL_ID, 128_000, 4096, null);
+                MODEL_ID, 128_000, 4096, null, null, "registered");
     }
 
     private AssemblyContext contextWithoutUser() {
         return new AssemblyContext(
                 TENANT_ID, null, null, "corr-1",
-                MODEL_ID, 128_000, 4096, CHAT_ID);
+                MODEL_ID, 128_000, 4096, CHAT_ID, null, "registered");
     }
 
     private AssemblyContext minimalContext() {
@@ -93,13 +95,13 @@ class SystemPromptProviderTest {
     private AssemblyContext contextWithProject() {
         return new AssemblyContext(
                 TENANT_ID, USER_ID, PROJECT_ID, "corr-1",
-                MODEL_ID, 128_000, 4096, CHAT_ID);
+                MODEL_ID, 128_000, 4096, CHAT_ID, null, "registered");
     }
 
     private AssemblyContext contextWithProjectNoChat() {
         return new AssemblyContext(
                 TENANT_ID, USER_ID, PROJECT_ID, "corr-1",
-                MODEL_ID, 128_000, 4096, null);
+                MODEL_ID, 128_000, 4096, null, null, "registered");
     }
 
     private void configureProjectPrompt(String prompt) {
@@ -132,8 +134,7 @@ class SystemPromptProviderTest {
                 TENANT_ID, "owner", "Test Model", MODEL_ID);
         model.setCustomSystemPrompt(prompt);
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT_ID, MODEL_ID))
+                .findByIdAndTenantId("registered", TENANT_ID))
                 .thenReturn(Optional.of(model));
     }
 
@@ -146,9 +147,44 @@ class SystemPromptProviderTest {
     }
 
     @Test
-    void targetClassIsBaseInstructions() {
-        assertThat(provider.targetClass())
-                .isEqualTo(ContentClass.BASE_INSTRUCTIONS);
+    void instructionsAreRequired() {
+        assertThat(provider.category()).isEqualTo(ai.evacortex.nyravio.llm.StageCategory.REQUIRED);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void requiredInstructionsAreAssembledOnceAndRetainedByFinalValidation(boolean enabled) {
+        configureAdminConfig(TENANT_PROMPT, "append");
+        configureProjectPrompt(PROJECT_PROMPT);
+        var properties = new ContextEngineProperties(enabled, 128_000, 4096, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ContextAssembler(properties, new BudgetPlanner(properties),
+                new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+        var pipeline = new ai.evacortex.nyravio.llm.PromptPipeline(java.util.List.of(provider,
+                new ContextEnginePipelineStage(properties, assembler)));
+        var request = new ai.evacortex.nyravio.llm.ChatCompletionRequest(MODEL_ID,
+                java.util.List.of(new ai.evacortex.nyravio.llm.MessageEntry(LlmRole.USER, "Question", null, null)),
+                true, null, null, java.util.List.of(), null, null, null,
+                new ai.evacortex.nyravio.llm.RequestMetadata(USER_ID, PROJECT_ID, "request"),
+                java.util.Map.of("chat_id", CHAT_ID, "nyravio.resolved_model_id", "registered",
+                        SystemPromptProvider.MODEL_PROMPT, MODEL_PROMPT,
+                        SystemPromptProvider.THREAD_PROMPT, THREAD_OVERRIDE));
+        var route = new ai.evacortex.nyravio.llm.ProviderRoute(null, TENANT_ID, "request");
+
+        var prepared = pipeline.applyPreDispatch(request, route);
+        var dispatch = pipeline.validateFinalRequest(prepared, route);
+        var continuation = pipeline.validateFinalRequest(dispatch, route);
+        assertThat(continuation.messages()).isEqualTo(dispatch.messages()).hasSize(4);
+        assertThat(dispatch.messages().getFirst().content())
+                .contains(SystemPromptProvider.PLATFORM_BASE_PROMPT, TENANT_PROMPT, MODEL_PROMPT)
+                .doesNotContain(THREAD_OVERRIDE);
+        assertThat(dispatch.messages().get(1).role()).isEqualTo(LlmRole.USER);
+        assertThat(dispatch.messages().get(1).content()).contains(PROJECT_PROMPT);
+        assertThat(dispatch.messages().get(2).role()).isEqualTo(LlmRole.USER);
+        assertThat(dispatch.messages().get(2).content()).contains(THREAD_OVERRIDE);
+        verify(adminConfigService).read(SystemPromptProvider.ADMIN_CONFIG_KEY);
+        verify(projectRepository).findByIdAndTenantId(PROJECT_ID, TENANT_ID);
+        org.mockito.Mockito.verifyNoInteractions(threadRepository);
     }
 
     @Test
@@ -174,7 +210,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
                 .startsWith(SystemPromptProvider.PLATFORM_BASE_PROMPT);
         assertThat(content).contains(TENANT_PROMPT);
@@ -190,7 +227,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
                 .startsWith(SystemPromptProvider.PLATFORM_BASE_PROMPT);
         assertThat(content).contains(MODEL_PROMPT);
@@ -204,7 +242,8 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithoutChat(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         int platformPos = content.indexOf(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
         int tenantPos = content.indexOf(TENANT_PROMPT);
@@ -221,7 +260,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
         assertThat(content).contains(THREAD_OVERRIDE);
@@ -236,7 +276,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
                 .startsWith(SystemPromptProvider.PLATFORM_BASE_PROMPT);
         assertThat(content).contains(THREAD_OVERRIDE);
@@ -250,7 +291,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
         assertThat(content).contains(TENANT_PROMPT);
@@ -273,7 +315,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
                 .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
     }
@@ -284,7 +327,8 @@ class SystemPromptProviderTest {
 
         ContentBlock block = provider.provide(context(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
                 .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
     }
@@ -301,18 +345,10 @@ class SystemPromptProviderTest {
     }
 
     @Test
-    void modelNotFoundIsSkipped() {
-        when(adminConfigService.read(any()))
-                .thenReturn(Optional.empty());
-        when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        any(), any()))
-                .thenReturn(Optional.empty());
-
-        ContentBlock block = provider.provide(context(), 500);
-
-        assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+    void unavailableResolvedModelAbortsAssembly() {
+        when(modelRepository.findByIdAndTenantId("registered", TENANT_ID)).thenReturn(Optional.empty());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.provide(context(), 500))
+                .hasMessage("Resolved model instruction source unavailable");
     }
 
     @Test
@@ -322,8 +358,7 @@ class SystemPromptProviderTest {
         RegisteredModel model = new RegisteredModel(
                 TENANT_ID, "owner", "Model", MODEL_ID);
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        TENANT_ID, MODEL_ID))
+                .findByIdAndTenantId("registered", TENANT_ID))
                 .thenReturn(Optional.of(model));
 
         ContentBlock block = provider.provide(context(), 500);
@@ -408,46 +443,36 @@ class SystemPromptProviderTest {
     }
 
     @Test
-    void adminConfigExceptionDoesNotPropagate() {
+    void adminConfigFailureAbortsAssembly() {
         when(adminConfigService.read(any()))
                 .thenThrow(new RuntimeException("DB down"));
 
-        ContentBlock block = provider.provide(context(), 500);
-
-        assertThat(block.included()).isTrue();
-        assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.provide(context(), 500))
+                .hasMessage("DB down");
     }
 
     @Test
-    void modelRepositoryExceptionDoesNotPropagate() {
+    void modelRepositoryFailureAbortsAssembly() {
         when(adminConfigService.read(any()))
                 .thenReturn(Optional.empty());
         when(modelRepository
-                .findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
-                        any(), any()))
+                .findByIdAndTenantId("registered", TENANT_ID))
                 .thenThrow(new RuntimeException("DB down"));
 
-        ContentBlock block = provider.provide(context(), 500);
-
-        assertThat(block.included()).isTrue();
-        assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.provide(context(), 500))
+                .hasMessage("DB down");
     }
 
     @Test
-    void threadRepositoryExceptionDoesNotPropagate() {
+    void threadRepositoryFailureAbortsAssembly() {
         when(adminConfigService.read(any()))
                 .thenReturn(Optional.empty());
         when(threadRepository.findByIdAndTenantIdAndOwnerId(
                 any(), any(), any()))
                 .thenThrow(new RuntimeException("DB down"));
 
-        ContentBlock block = provider.provide(context(), 500);
-
-        assertThat(block.included()).isTrue();
-        assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.provide(context(), 500))
+                .hasMessage("DB down");
     }
 
     @Test
@@ -479,7 +504,7 @@ class SystemPromptProviderTest {
 
     @Test
     void assembleMethodPlatformOnlyWhenNoSources() {
-        String result = provider.assemble(null, null, null, null, false);
+        String result = provider.assemble(null, null, null, false);
 
         assertThat(result)
                 .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
@@ -488,7 +513,7 @@ class SystemPromptProviderTest {
     @Test
     void assembleMethodConcatenatesAllSources() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, null, false);
+                TENANT_PROMPT, MODEL_PROMPT, null, false);
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                 + SystemPromptProvider.SOURCE_SEPARATOR + TENANT_PROMPT
@@ -499,23 +524,23 @@ class SystemPromptProviderTest {
     @Test
     void assembleMethodReplaceModePlatformPlusOverride() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, THREAD_OVERRIDE, false);
+                TENANT_PROMPT, MODEL_PROMPT, THREAD_OVERRIDE, false);
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
-                + SystemPromptProvider.SOURCE_SEPARATOR + THREAD_OVERRIDE;
+               ;
         assertThat(result).isEqualTo(expected);
     }
 
     @Test
     void assembleMethodAppendModeAllSources() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, THREAD_OVERRIDE, true);
+                TENANT_PROMPT, MODEL_PROMPT, THREAD_OVERRIDE, true);
 
         assertThat(result)
                 .contains(SystemPromptProvider.PLATFORM_BASE_PROMPT)
                 .contains(TENANT_PROMPT)
                 .contains(MODEL_PROMPT)
-                .contains(THREAD_OVERRIDE);
+                .doesNotContain(THREAD_OVERRIDE);
     }
 
     @Test
@@ -587,12 +612,12 @@ class SystemPromptProviderTest {
 
     @Test
     void readModelPromptReturnsNullForNullTenant() {
-        assertThat(provider.readModelPrompt(null, MODEL_ID)).isNull();
+        assertThat(provider.readModelPrompt(null, MODEL_ID, null)).isNull();
     }
 
     @Test
     void readModelPromptReturnsNullForNullModel() {
-        assertThat(provider.readModelPrompt(TENANT_ID, null)).isNull();
+        assertThat(provider.readModelPrompt(TENANT_ID, null, null)).isNull();
     }
 
     @Test
@@ -625,11 +650,11 @@ class SystemPromptProviderTest {
     @Test
     void threadOverrideWithReplaceModeOnlyShowsPlatformAndOverride() {
         String result = provider.assemble(
-                "tenant", "model", "project", "override", false);
+                "tenant", "model", "override", false);
 
         assertThat(result).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
-        assertThat(result).contains("override");
+        assertThat(result).doesNotContain("override");
         assertThat(result).doesNotContain("tenant");
         assertThat(result).doesNotContain("model");
         assertThat(result).doesNotContain("project");
@@ -668,7 +693,8 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProjectNoChat(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content).contains(PROJECT_PROMPT);
         assertThat(content).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
@@ -683,7 +709,8 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProjectNoChat(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         int tenantPos = content.indexOf(TENANT_PROMPT);
         int modelPos = content.indexOf(MODEL_PROMPT);
         int projectPos = content.indexOf(PROJECT_PROMPT);
@@ -741,7 +768,8 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProject(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
         assertThat(content).contains(THREAD_OVERRIDE);
@@ -760,7 +788,8 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProject(), 500);
 
-        String content = block.messages().getFirst().content();
+        String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
+                .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content).contains(TENANT_PROMPT);
         assertThat(content).contains(MODEL_PROMPT);
         assertThat(content).contains(PROJECT_PROMPT);
@@ -785,18 +814,14 @@ class SystemPromptProviderTest {
     }
 
     @Test
-    void projectRepositoryExceptionDoesNotPropagate() {
+    void projectRepositoryFailureAbortsAssembly() {
         when(adminConfigService.read(any()))
                 .thenReturn(Optional.empty());
         when(projectRepository.findByIdAndTenantId(any(), any()))
                 .thenThrow(new RuntimeException("DB down"));
 
-        ContentBlock block = provider.provide(
-                contextWithProject(), 500);
-
-        assertThat(block.included()).isTrue();
-        assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> provider.provide(contextWithProject(), 500))
+                .hasMessage("DB down");
     }
 
     @Test
@@ -820,36 +845,16 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProjectNoChat(), 500);
 
-        String content = block.messages().getFirst().content();
-        String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
-                + SystemPromptProvider.SOURCE_SEPARATOR
-                + PROJECT_PROMPT;
-        assertThat(content).isEqualTo(expected);
-    }
-
-    @Test
-    void assembleWithAllFiveSources() {
-        String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, PROJECT_PROMPT,
-                THREAD_OVERRIDE, true);
-
-        int platformPos = result.indexOf(
-                SystemPromptProvider.PLATFORM_BASE_PROMPT);
-        int tenantPos = result.indexOf(TENANT_PROMPT);
-        int modelPos = result.indexOf(MODEL_PROMPT);
-        int projectPos = result.indexOf(PROJECT_PROMPT);
-        int threadPos = result.indexOf(THREAD_OVERRIDE);
-
-        assertThat(platformPos).isLessThan(tenantPos);
-        assertThat(tenantPos).isLessThan(modelPos);
-        assertThat(modelPos).isLessThan(projectPos);
-        assertThat(projectPos).isLessThan(threadPos);
+        assertThat(block.messages()).hasSize(2);
+        assertThat(block.messages().getFirst().content()).isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        assertThat(block.messages().getLast().role()).isEqualTo(LlmRole.USER);
+        assertThat(block.messages().getLast().content()).contains(PROJECT_PROMPT);
     }
 
     @Test
     void assembleProjectPromptSkippedWhenNull() {
         String result = provider.assemble(
-                TENANT_PROMPT, MODEL_PROMPT, null, null, false);
+                TENANT_PROMPT, MODEL_PROMPT, null, false);
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                 + SystemPromptProvider.SOURCE_SEPARATOR + TENANT_PROMPT
@@ -867,7 +872,7 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(
                 contextWithProjectNoChat(), 500);
 
-        assertThat(block.messages().getFirst().content())
+        assertThat(block.messages().getLast().content())
                 .contains(multiline);
     }
 

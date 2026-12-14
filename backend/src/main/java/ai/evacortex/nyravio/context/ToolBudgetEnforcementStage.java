@@ -53,7 +53,7 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
 
     @Override
     public StageCategory category() {
-        return properties.enabled() ? StageCategory.REQUIRED : StageCategory.OPTIONAL;
+        return StageCategory.REQUIRED;
     }
 
     @Override
@@ -65,10 +65,6 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
     @Override
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
-
-        if (!properties.enabled()) {
-            return request;
-        }
 
         List<ToolDefinition> tools = request.tools();
         if (tools == null || tools.isEmpty()) {

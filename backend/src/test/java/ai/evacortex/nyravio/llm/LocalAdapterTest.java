@@ -235,7 +235,7 @@ class LocalAdapterTest {
     }
 
     @Test
-    void translateStreamSkipsMalformedLines() {
+    void translateStreamRejectsMalformedLines() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":"
                         + "{\"content\":\"OK\"},\"index\":0}]}"),
@@ -249,7 +249,7 @@ class LocalAdapterTest {
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("OK"))
                 .expectNext(new StreamEvent.FinishEvent(
-                        FinishReason.STOP, null))
+                        FinishReason.ERROR, "Stream interrupted"))
                 .verifyComplete();
     }
 
@@ -303,6 +303,8 @@ class LocalAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Hi"))
+                .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
     }
 

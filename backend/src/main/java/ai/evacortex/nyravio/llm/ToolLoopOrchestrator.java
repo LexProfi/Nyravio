@@ -116,9 +116,19 @@ public class ToolLoopOrchestrator {
                             new ConcurrentHashMap<String, AtomicInteger>()))
                     .withExecutionControl(control);
 
+            AtomicBoolean completed = new AtomicBoolean();
+            Duration remaining = Duration.between(Instant.now(), deadline);
             return executeIteration(request, route, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
                     maxIter, maxCalls, perCallTimeout, authSnapshot)
+                    .doOnComplete(() -> completed.set(true))
+                    .take(remaining.isNegative() ? Duration.ZERO : remaining)
+                    .concatWith(Flux.defer(() -> {
+                        if (completed.get()) return Flux.empty();
+                        control.cancel();
+                        return Flux.just(new StreamEvent.FinishEvent(
+                                FinishReason.LIMIT_REACHED, "Execution deadline exceeded"));
+                    }))
                     .doFinally(signal -> control.cancel());
         });
     }
@@ -180,7 +190,7 @@ public class ToolLoopOrchestrator {
             return Flux.error(e);
         }
 
-        return modelStream
+        return LlmAdapter.normalizeTurn(modelStream)
                 .doOnNext(accumulator::observe)
                 .concatWith(Flux.defer(() ->
                         continueIfToolCalls(
@@ -302,10 +312,11 @@ public class ToolLoopOrchestrator {
                                                 .IterationComplete(
                                                 iteration));
 
-                                ChatCompletionRequest followUp =
-                                        buildFollowUpRequest(
-                                                request, calls,
-                                                results);
+                                ChatCompletionRequest validated = accumulator.validatedRequest();
+                                ChatCompletionRequest followUp = validated != null
+                                        ? buildFollowUpRequest(validated, calls, results)
+                                        : buildFollowUpRequest(withValidatedTools(request, validatedTools), calls, results,
+                                                accumulator.validatedAux(), accumulator.validatedMessages());
 
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
@@ -344,6 +355,9 @@ public class ToolLoopOrchestrator {
         }
     }
 
+    private static final java.util.Set<String> MEMORY_TOOL_NAMES =
+            java.util.Set.of("remember", "forget");
+
     private Mono<List<ToolCallResult>> dispatchInitialCalls(
             List<AccumulatedToolCall> calls,
             ToolDispatchContext context,
@@ -351,9 +365,13 @@ public class ToolLoopOrchestrator {
             Instant deadline,
             AsyncContextSnapshot snapshot) {
 
-        // Limit the actual number of concurrent dispatches, not only a
-        // semaphore guarding their arrival. flatMapSequential preserves the
-        // provider's original tool-call order for continuation.
+        // Memory tools must execute strictly in declaration order to
+        // maintain causal consistency (e.g., supersession after remember).
+        // When memory tools are present, reduce concurrency to 1.
+        boolean hasMemoryTools = calls.stream()
+                .anyMatch(c -> MEMORY_TOOL_NAMES.contains(c.name()));
+        int concurrency = hasMemoryTools ? 1 : properties.maxConcurrentCalls();
+
         return Flux.fromIterable(calls)
                 .flatMapSequential(call -> Mono.defer(() -> {
                     if (!Instant.now().isBefore(deadline)
@@ -365,7 +383,7 @@ public class ToolLoopOrchestrator {
                             dispatchWithTimeout(call, context, perCallTimeout)))
                             .flatMap(Mono::fromFuture)
                             .subscribeOn(Schedulers.boundedElastic());
-                }), properties.maxConcurrentCalls(), 1)
+                }), concurrency, 1)
                 .collectList();
     }
 
@@ -512,7 +530,8 @@ public class ToolLoopOrchestrator {
                         case ToolCallResult.Denied d ->
                                 "Denied: " + d.reason();
                         case ToolCallResult.SideEffectAck a ->
-                                "Action dispatched";
+                                a.content() != null ? a.content()
+                                        : "Action dispatched";
                         case ToolCallResult.ApprovalPending ap ->
                                 "Tool approval pending";
                     };
@@ -522,13 +541,40 @@ public class ToolLoopOrchestrator {
                 });
     }
 
+    private static ChatCompletionRequest withValidatedTools(ChatCompletionRequest request, java.util.Set<String> names) {
+        var tools = request.tools() == null ? List.<ToolDefinition>of()
+                : request.tools().stream().filter(tool -> names.contains(tool.name())).toList();
+        return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
     ChatCompletionRequest buildFollowUpRequest(
             ChatCompletionRequest original,
             List<AccumulatedToolCall> calls,
             List<ToolCallResult> results) {
+        return buildFollowUpRequest(original, calls, results, null, null);
+    }
 
-        List<MessageEntry> messages =
-                new ArrayList<>(original.messages());
+    /**
+     * Builds the follow-up request for the next model turn. When
+     * {@code validatedAux} is non-null, it replaces {@code original.auxiliaryFields()}
+     * so that post-validation state (excluded facts, corrected counts) persists
+     * across tool continuations. When {@code validatedMessages} is non-null,
+     * it replaces {@code original.messages()} so that stripped or rebuilt
+     * memory blocks are not leaked into continuations.
+     */
+    ChatCompletionRequest buildFollowUpRequest(
+            ChatCompletionRequest original,
+            List<AccumulatedToolCall> calls,
+            List<ToolCallResult> results,
+            java.util.Map<String, String> validatedAux,
+            java.util.List<MessageEntry> validatedMessages) {
+
+        // Use post-validation messages when available to prevent leaking
+        // excluded memory blocks into continuations.
+        List<MessageEntry> messages = new ArrayList<>(
+                validatedMessages != null ? validatedMessages : original.messages());
 
         String toolCallsJson = serializeToolCallsForHistory(calls);
         messages.add(new MessageEntry(
@@ -546,7 +592,8 @@ public class ToolLoopOrchestrator {
                 case ToolCallResult.Denied d ->
                         "Denied: " + d.reason();
                 case ToolCallResult.SideEffectAck a ->
-                        "Action dispatched";
+                        a.content() != null ? a.content()
+                                : "Action dispatched";
                 case ToolCallResult.ApprovalPending ap ->
                         "Tool approval pending";
             };
@@ -554,7 +601,22 @@ public class ToolLoopOrchestrator {
                     LlmRole.TOOL, content,
                     result.toolCallId(), null,
                     result instanceof ToolCallResult.Success success
-                            ? success.richContent() : null));
+                            ? success.richContent() : null, null,
+                    result instanceof ToolCallResult.Success success
+                            ? success.evidence() : null));
+        }
+
+        // Use validated aux fields from pipeline revalidation if available,
+        // preserving monotonic exclusion state and corrected memory counts
+        // across dispatch iterations.
+        java.util.Map<String, String> effectiveAux =
+                validatedAux != null ? validatedAux : original.auxiliaryFields();
+        if (results.stream().anyMatch(result -> result instanceof ToolCallResult.Failure failure
+                && failure.documentEvidenceBudgetExceeded())) {
+            var withEvidenceBudget = new java.util.HashMap<>(
+                    effectiveAux == null ? java.util.Map.of() : effectiveAux);
+            withEvidenceBudget.put(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED, "true");
+            effectiveAux = java.util.Map.copyOf(withEvidenceBudget);
         }
 
         return new ChatCompletionRequest(
@@ -568,7 +630,7 @@ public class ToolLoopOrchestrator {
                 original.thinkingBudget(),
                 original.routingHints(),
                 original.metadata(),
-                original.auxiliaryFields());
+                effectiveAux);
     }
 
     public static String serializeToolCallsForHistory(

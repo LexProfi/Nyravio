@@ -14,12 +14,11 @@
  */
 package ai.evacortex.nyravio.preferences;
 
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.context.SystemPromptProvider;
+import ai.evacortex.nyravio.admin.ConfigResult;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
-import ai.evacortex.nyravio.llm.MessageInsertion;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.tenant.TenantContext;
@@ -45,14 +44,17 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             "--- BEGIN USER CUSTOM INSTRUCTIONS ---";
     static final String CUSTOM_INSTRUCTIONS_END =
             "--- END USER CUSTOM INSTRUCTIONS ---";
+    /** Structural name marker for custom instruction messages. */
+    static final String CUSTOM_INSTRUCTIONS_BLOCK_NAME =
+            "nyravio.custom_instructions";
+    /** Structural name marker for style preference messages. */
+    static final String STYLE_PREFERENCES_BLOCK_NAME =
+            "nyravio.style_preferences";
 
     private final UserPreferencesService preferencesService;
-    private final ThreadRepository threadRepository;
 
-    public UserPreferencesPipelineStage(UserPreferencesService preferencesService,
-                                        ThreadRepository threadRepository) {
+    public UserPreferencesPipelineStage(UserPreferencesService preferencesService) {
         this.preferencesService = preferencesService;
-        this.threadRepository = threadRepository;
     }
 
     @Override
@@ -81,9 +83,12 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         }
 
         UserPreferences prefs = prefsOpt.get();
-        Optional<JsonNode> adminConfig = preferencesService.loadAdminConfig();
-        boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(adminConfig);
-        boolean threadHasOverride = hasThreadSystemPromptOverride(request, tenantId);
+        var policy = preferencesService.loadAdminConfig();
+        boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(policy);
+        Optional<JsonNode> adminConfig = policy instanceof ConfigResult.Loaded<JsonNode> loaded
+                ? Optional.of(loaded.value()) : Optional.empty();
+        boolean threadHasOverride = request.messages() != null && request.messages().stream()
+                .anyMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
 
         List<String> styleFragments = new ArrayList<>();
         appendStyleFragments(styleFragments, prefs, adminConfig);
@@ -103,22 +108,35 @@ public class UserPreferencesPipelineStage implements PipelineStage {
 
         List<MessageEntry> entries = new ArrayList<>(2);
         if (!styleFragments.isEmpty()) {
-            String combined = String.join("\n\n", styleFragments);
-            entries.add(new MessageEntry(LlmRole.SYSTEM, combined, null, null));
+            String combined = "Use these style preferences unless the conversation or current request specifies otherwise.\n\n"
+                    + String.join("\n\n", styleFragments);
+            entries.add(new MessageEntry(LlmRole.USER, combined, null, null,
+                    null, STYLE_PREFERENCES_BLOCK_NAME));
         }
         if (userInstructions != null) {
             String bounded = CUSTOM_INSTRUCTIONS_BOUNDARY_PREFIX + "\n"
                     + CUSTOM_INSTRUCTIONS_BEGIN + "\n"
                     + userInstructions + "\n"
                     + CUSTOM_INSTRUCTIONS_END;
-            entries.add(new MessageEntry(LlmRole.USER, bounded, null, null));
+            entries.add(new MessageEntry(LlmRole.USER, bounded, null, null,
+                    null, CUSTOM_INSTRUCTIONS_BLOCK_NAME));
         }
-        List<MessageEntry> newMessages = MessageInsertion.insertAfterLastSystem(
-                request.messages(), entries);
+        List<MessageEntry> source = request.messages() == null ? List.of() : request.messages();
+        int insertion = 0;
+        while (insertion < source.size()) {
+            MessageEntry message = source.get(insertion);
+            if (message.role() != LlmRole.SYSTEM && message.role() != LlmRole.DEVELOPER
+                    && !SystemPromptProvider.PROJECT_INSTRUCTIONS.equals(message.name())) {
+                break;
+            }
+            insertion++;
+        }
+        List<MessageEntry> newMessages = new ArrayList<>(source);
+        newMessages.addAll(insertion, entries);
 
         return new ChatCompletionRequest(
                 request.modelIdentifier(),
-                newMessages,
+                List.copyOf(newMessages),
                 request.streaming(),
                 request.samplingParameters(),
                 request.maxOutputTokens(),
@@ -205,26 +223,6 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             return null;
         }
         return preferencesService.resolveTemplateFromConfig(adminConfig, path, defaultValue);
-    }
-
-    private boolean hasThreadSystemPromptOverride(ChatCompletionRequest request, String tenantId) {
-        if (request.auxiliaryFields() == null) {
-            return false;
-        }
-        String chatId = request.auxiliaryFields().get("chat_id");
-        if (chatId == null || chatId.isBlank()) {
-            return false;
-        }
-        try {
-            Optional<ChatThread> thread = threadRepository.findByIdAndTenantId(chatId, tenantId);
-            if (thread.isPresent()) {
-                String override = thread.get().getSystemPromptOverride();
-                return override != null && !override.isBlank();
-            }
-        } catch (Exception e) {
-            log.warn("Failed to check thread system prompt override for chat_id={}", chatId, e);
-        }
-        return false;
     }
 
     private Optional<UserPreferences> loadPreferences(String tenantId, String userId) {

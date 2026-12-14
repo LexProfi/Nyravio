@@ -27,7 +27,10 @@ public record MemoryFactResponse(
         int accessCount,
         Instant lastAccessedAt,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        int version,
+        String originAuthor,
+        String lastModifiedBy
 ) {
     public static MemoryFactResponse from(UserFact fact) {
         return new MemoryFactResponse(
@@ -41,6 +44,11 @@ public record MemoryFactResponse(
                 fact.getAccessCount(),
                 fact.getLastAccessedAt(),
                 fact.getCreatedAt(),
-                fact.getUpdatedAt());
+                fact.getUpdatedAt(),
+                fact.getVersion(),
+                fact.getOriginAuthor() != null
+                        ? fact.getOriginAuthor().name().toLowerCase() : "unknown",
+                fact.getLastModifiedBy() != null
+                        ? fact.getLastModifiedBy().name().toLowerCase() : "user");
     }
 }

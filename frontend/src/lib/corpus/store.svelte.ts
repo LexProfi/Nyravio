@@ -63,6 +63,7 @@ let isLoadingOrg = $state(false);
 // Semantic search state
 let semanticSearchQuery = $state('');
 let searchResults: SemanticSearchHit[] = $state([]);
+let searchStatus: import('./types').RetrievalStatus = $state('disabled');
 let searchTotal = $state(0);
 let isSearching = $state(false);
 let searchRequestId = $state(0);
@@ -489,6 +490,7 @@ async function semanticSearch(corpusId: string, query: string, maxResults = 10) 
 	}
 	const guard = authService.createSessionGuard();
 	semanticSearchQuery = query;
+	searchStatus = 'disabled';
 	isSearching = true;
 	searchRequestId++;
 	const thisRequestId = searchRequestId;
@@ -496,6 +498,7 @@ async function semanticSearch(corpusId: string, query: string, maxResults = 10) 
 		const response = await corpusApi.searchCorpus(corpusId, { q: query, maxResults });
 		if (!guard.isValid()) return;
 		if (thisRequestId !== searchRequestId) return;
+		searchStatus = response.status ?? 'ok';
 		searchResults = response.hits;
 		searchTotal = response.total;
 		const trimmed = query.trim();
@@ -505,6 +508,7 @@ async function semanticSearch(corpusId: string, query: string, maxResults = 10) 
 	} catch {
 		if (!guard.isValid()) return;
 		if (thisRequestId !== searchRequestId) return;
+		searchStatus = 'unavailable';
 		searchResults = [];
 		searchTotal = 0;
 	} finally {
@@ -515,6 +519,8 @@ async function semanticSearch(corpusId: string, query: string, maxResults = 10) 
 }
 
 function clearSearch() {
+	searchRequestId++;
+	searchStatus = 'disabled';
 	semanticSearchQuery = '';
 	searchResults = [];
 	searchTotal = 0;
@@ -773,6 +779,9 @@ export const corpusStore = {
 	// Semantic search getters
 	get semanticSearchQuery() {
 		return semanticSearchQuery;
+	},
+	get searchStatus() {
+		return searchStatus;
 	},
 	get searchResults() {
 		return searchResults;

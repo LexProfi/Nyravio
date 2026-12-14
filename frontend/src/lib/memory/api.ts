@@ -51,8 +51,10 @@ export function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<Me
 	return api.put<MemoryFact>(`${BASE}/facts/${encodeURIComponent(id)}`, req);
 }
 
-export function deleteFact(id: string): Promise<void> {
-	return api.delete<void>(`${BASE}/facts/${encodeURIComponent(id)}`);
+export function deleteFact(id: string, version: number): Promise<void> {
+	return api.delete<void>(
+		`${BASE}/facts/${encodeURIComponent(id)}?version=${encodeURIComponent(String(version))}`
+	);
 }
 
 export function batchForget(ids: string[]): Promise<{ forgotten: number }> {

@@ -32,6 +32,10 @@ import tools.jackson.databind.ObjectMapper;
 class OpenAiCompatibleEmbeddingAdapterTest {
 
     private HttpServer server;
+    private final ai.evacortex.nyravio.net.SsrfSafeTransport transport =
+            new ai.evacortex.nyravio.net.SsrfSafeTransport();
+    private final java.util.concurrent.ScheduledExecutorService deadlines =
+            java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
     private String baseUrl;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -43,10 +47,12 @@ class OpenAiCompatibleEmbeddingAdapterTest {
     }
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws IOException {
         if (server != null) {
             server.stop(0);
         }
+        deadlines.shutdownNow();
+        transport.close();
     }
 
     @Test
@@ -158,7 +164,7 @@ class OpenAiCompatibleEmbeddingAdapterTest {
 
         assertThatThrownBy(() -> adapter.encode("text"))
                 .isInstanceOf(EmbeddingException.class)
-                .hasMessageContaining("Encoding returned no result");
+                .hasMessageContaining("Encoding returned no valid vector");
     }
 
     @Test
@@ -200,7 +206,7 @@ class OpenAiCompatibleEmbeddingAdapterTest {
 
         assertThatThrownBy(() -> adapter.encode("test"))
                 .isInstanceOf(EmbeddingException.class)
-                .hasMessageContaining("failed after 1 attempts");
+                .hasMessageContaining("Embedding call failed");
     }
 
     @Test
@@ -249,6 +255,78 @@ class OpenAiCompatibleEmbeddingAdapterTest {
                 .hasMessageContaining("Embedding provider returned an error");
     }
 
+    @Test
+    void rejectsZeroNonNumericAndOverflowingComponents() {
+        stubEmbeddingResponse("""
+                {"data":[{"index":0,"embedding":[0,0,0]},
+                         {"index":1,"embedding":[1e100,1,0]},
+                         {"index":2,"embedding":[1,"bad",0]},
+                         {"index":3,"embedding":[1,0,0]}]}
+                """);
+        var results = createAdapter(3).encodeBatch(List.of("zero", "overflow", "non-number", "valid"));
+        assertThat(results.subList(0, 3)).containsExactly(null, null, null);
+        assertThat(results.getLast()).containsExactly(1, 0, 0);
+    }
+
+    @Test
+    void interruptionDuringBackoffStopsRetries() throws Exception {
+        var firstResponse = new java.util.concurrent.CountDownLatch(1);
+        var calls = new AtomicInteger();
+        server.createContext("/v1/embeddings", exchange -> {
+            calls.incrementAndGet();
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+            firstResponse.countDown();
+        });
+        var worker = new java.util.concurrent.atomic.AtomicReference<Thread>();
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            var result = executor.submit(() -> {
+                worker.set(Thread.currentThread());
+                return createAdapter(3, 4).encode("test");
+            });
+            assertThat(firstResponse.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            long limit = System.nanoTime() + java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(650);
+            while (worker.get().getState() != Thread.State.TIMED_WAITING && System.nanoTime() < limit) {
+                Thread.sleep(5);
+            }
+            assertThat(worker.get().getState()).isEqualTo(Thread.State.TIMED_WAITING);
+            worker.get().interrupt();
+            assertThatThrownBy(() -> result.get(1, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(EmbeddingException.class);
+            assertThat(calls.get()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void exchangeDeadlineAbortsAnIncompleteResponseBody() throws Exception {
+        var release = new java.util.concurrent.CountDownLatch(1);
+        var headers = new java.util.concurrent.CountDownLatch(1);
+        server.createContext("/v1/embeddings", exchange -> {
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            headers.countDown();
+            try {
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
+        try (var executor = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
+            try {
+                var result = executor.submit(() -> createAdapter(3, 3).encode("test",
+                        System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(1), ignored -> {}));
+                assertThat(headers.await(1, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThatThrownBy(() -> result.get(2, java.util.concurrent.TimeUnit.SECONDS))
+                        .hasCauseInstanceOf(EmbeddingException.class);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
     private OpenAiCompatibleEmbeddingAdapter createAdapter(int dimensions) {
         return createAdapter(dimensions, 0);
     }
@@ -256,7 +334,7 @@ class OpenAiCompatibleEmbeddingAdapterTest {
     private OpenAiCompatibleEmbeddingAdapter createAdapter(int dimensions, int maxRetries) {
         return new OpenAiCompatibleEmbeddingAdapter(
                 baseUrl, "text-embedding-3-small", dimensions,
-                10, maxRetries, objectMapper);
+                10, maxRetries, objectMapper, transport, deadlines, true, null);
     }
 
     private void stubEmbeddingResponse(String responseJson) {

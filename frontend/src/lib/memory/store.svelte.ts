@@ -117,11 +117,12 @@ async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<Mem
 	}
 }
 
-async function deleteFact(id: string): Promise<void> {
+async function deleteFact(id: string, version?: number): Promise<void> {
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
-		await memoryApi.deleteFact(id);
+		const factVersion = version ?? facts.find((f) => f.id === id)?.version ?? 0;
+		await memoryApi.deleteFact(id, factVersion);
 		if (!guard.isValid()) return;
 		facts = facts.filter((f) => f.id !== id);
 		selectedIds.delete(id);

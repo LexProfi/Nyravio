@@ -19,10 +19,23 @@ public record MessageEntry(
         String content,
         String toolCallId,
         String toolCalls,
-        RichToolOutput richToolContent
+        RichToolOutput richToolContent,
+        String name,
+        ai.evacortex.nyravio.corpus.DocumentEvidence evidence
 ) {
+    public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
+                        RichToolOutput richToolContent, String name) {
+        this(role, content, toolCallId, toolCalls, richToolContent, name, null);
+    }
+
     public MessageEntry(LlmRole role, String content,
                         String toolCallId, String toolCalls) {
-        this(role, content, toolCallId, toolCalls, null);
+        this(role, content, toolCallId, toolCalls, null, null);
+    }
+
+    public MessageEntry(LlmRole role, String content,
+                        String toolCallId, String toolCalls,
+                        RichToolOutput richToolContent) {
+        this(role, content, toolCallId, toolCalls, richToolContent, null);
     }
 }

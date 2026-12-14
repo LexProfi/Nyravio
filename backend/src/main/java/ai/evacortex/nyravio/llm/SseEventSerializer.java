@@ -80,6 +80,7 @@ public class SseEventSerializer {
                     serializeMemoryEvent(memoryEvent);
             case StreamEvent.AgentParentResolved ignored -> null;
             case StreamEvent.ValidatedToolsEvent ignored -> null;
+            case StreamEvent.ValidatedAuxEvent ignored -> null;
         };
     }
 

@@ -105,18 +105,19 @@ describe('memory api', () => {
 	it('updateFact puts to /api/memory/facts/:id', async () => {
 		const fact = { id: '1', content: 'updated', category: 'identity' };
 		mockPut.mockResolvedValue(fact);
-		const result = await updateFact('1', { content: 'updated', category: 'identity' });
+		const result = await updateFact('1', { content: 'updated', category: 'identity', version: 1 });
 		expect(mockPut).toHaveBeenCalledWith('/api/memory/facts/1', {
 			content: 'updated',
-			category: 'identity'
+			category: 'identity',
+			version: 1
 		});
 		expect(result).toEqual(fact);
 	});
 
-	it('deleteFact calls DELETE /api/memory/facts/:id', async () => {
+	it('deleteFact calls DELETE /api/memory/facts/:id with version', async () => {
 		mockDelete.mockResolvedValue(undefined);
-		await deleteFact('abc');
-		expect(mockDelete).toHaveBeenCalledWith('/api/memory/facts/abc');
+		await deleteFact('abc', 2);
+		expect(mockDelete).toHaveBeenCalledWith('/api/memory/facts/abc?version=2');
 	});
 
 	it('batchForget posts ids to batch-forget endpoint', async () => {

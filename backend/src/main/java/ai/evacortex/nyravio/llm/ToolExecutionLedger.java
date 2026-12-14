@@ -294,7 +294,17 @@ public class ToolExecutionLedger {
         return value.toString();
     }
 
-    private static String sha256(String... values) {
+    /**
+     * Computes the deterministic reservation identity for a tool dispatch.
+     * Callers that need to correlate domain-level operations with the
+     * ledger entry can use this to derive the same identity.
+     */
+    public static String computeReservationId(String tenantId, String userId,
+                                               String executionId, String toolCallId) {
+        return sha256(tenantId, userId, executionId, toolCallId);
+    }
+
+    static String sha256(String... values) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             for (String value : values) {

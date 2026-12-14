@@ -19,8 +19,6 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
@@ -42,7 +40,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 class UserPreferencesPipelineStageTest {
 
     @Mock private UserPreferencesService preferencesService;
-    @Mock private ThreadRepository threadRepository;
 
     private UserPreferencesPipelineStage stage;
 
@@ -52,7 +49,7 @@ class UserPreferencesPipelineStageTest {
     @BeforeEach
     void setUp() {
         TenantContext.set(TENANT);
-        stage = new UserPreferencesPipelineStage(preferencesService, threadRepository);
+        stage = new UserPreferencesPipelineStage(preferencesService);
     }
 
     @AfterEach
@@ -80,6 +77,19 @@ class UserPreferencesPipelineStageTest {
 
     private ProviderRoute dummyRoute() {
         return new ProviderRoute(null, null, null);
+    }
+
+    @Test
+    void unavailableTenantPolicyWithholdsCustomInstructions() {
+        var preferences = new UserPreferences(TENANT, USER_ID);
+        preferences.setCustomInstructions("Arbitrary user instructions");
+        when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(preferences));
+        when(preferencesService.loadAdminConfig()).thenReturn(
+                new ai.evacortex.nyravio.admin.ConfigResult.Unavailable<>("config unavailable"));
+        when(preferencesService.checkCustomInstructionsEnabled(any())).thenCallRealMethod();
+        var request = makeRequest(List.of(new MessageEntry(LlmRole.USER, "Current query", null, null)));
+
+        assertThat(stage.preDispatch(request, dummyRoute())).isSameAs(request);
     }
 
     @Nested
@@ -184,15 +194,12 @@ class UserPreferencesPipelineStageTest {
             when(preferencesService.resolveTemplateFromConfig(any(), eq("formality.formal"), any()))
                     .thenReturn("Be formal.");
 
-            String chatId = "thread-123";
-            ChatThread thread = new ChatThread(TENANT, USER_ID, "title", null, null, "Override prompt");
-            when(threadRepository.findByIdAndTenantId(chatId, TENANT)).thenReturn(Optional.of(thread));
-
-            ChatCompletionRequest request = makeRequest(
-                    List.of(), Map.of("chat_id", chatId));
+            ChatCompletionRequest request = makeRequest(List.of(new MessageEntry(LlmRole.USER,
+                    "Override prompt", null, null, null,
+                    ai.evacortex.nyravio.context.SystemPromptProvider.THREAD_INSTRUCTIONS)));
             ChatCompletionRequest result = stage.preDispatch(request, dummyRoute());
 
-            assertThat(result.messages()).hasSize(1);
+            assertThat(result.messages()).hasSize(2);
             String injected = result.messages().get(0).content();
             assertThat(injected).doesNotContain("Global instructions");
             assertThat(injected).contains("Be formal.");
@@ -213,7 +220,7 @@ class UserPreferencesPipelineStageTest {
             ChatCompletionRequest result = stage.preDispatch(makeRequest(List.of()), dummyRoute());
 
             assertThat(result.messages()).hasSize(1);
-            assertThat(result.messages().get(0).content()).isEqualTo("Explain thoroughly.");
+            assertThat(result.messages().get(0).content()).contains("Explain thoroughly.");
         }
 
         @Test
@@ -308,7 +315,7 @@ class UserPreferencesPipelineStageTest {
             ChatCompletionRequest result = stage.preDispatch(makeRequest(List.of()), dummyRoute());
 
             assertThat(result.messages()).hasSize(2);
-            assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
+            assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.USER);
             assertThat(result.messages().get(0).content()).contains("Be brief.");
             assertThat(result.messages().get(0).content()).contains("Always respond in Japanese.");
             assertThat(result.messages().get(0).content()).doesNotContain("My rules");

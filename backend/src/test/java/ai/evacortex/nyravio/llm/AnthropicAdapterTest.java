@@ -361,11 +361,9 @@ class AnthropicAdapterTest {
 
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.UsageReport(
-                        100, 0, null, null, null))
                 .expectNext(new StreamEvent.ContentDelta("Hi"))
                 .expectNext(new StreamEvent.UsageReport(
-                        0, 5, null, null, null))
+                        100, 5, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))
                 .verifyComplete();
@@ -388,9 +386,7 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.UsageReport(
-                        100, 0, null, 50, 30))
-                .expectNext(new StreamEvent.UsageReport(
-                        0, 10, null, null, null))
+                        100, 10, null, 50, 30))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))
                 .verifyComplete();
@@ -433,7 +429,7 @@ class AnthropicAdapterTest {
     }
 
     @Test
-    void translateStreamSkipsMalformedLines() {
+    void translateStreamRejectsMalformedLines() {
         String sseData = sseEvents(
                 event("content_block_delta",
                         "{\"type\":\"content_block_delta\",\"index\":0,"
@@ -448,10 +444,8 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Good"))
-                .expectNext(new StreamEvent.UsageReport(
-                        0, 5, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
-                        FinishReason.STOP, null))
+                        FinishReason.ERROR, "Stream interrupted"))
                 .verifyComplete();
     }
 
@@ -470,6 +464,8 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.ContentDelta("Hi"))
+                .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
+                        && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
     }
 
@@ -538,6 +534,7 @@ class AnthropicAdapterTest {
         for (String entry : entries) {
             sb.append(entry).append("\n\n");
         }
+        sb.append("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
         return sb.toString();
     }
 

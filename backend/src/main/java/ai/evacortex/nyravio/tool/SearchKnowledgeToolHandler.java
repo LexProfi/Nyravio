@@ -14,7 +14,9 @@
  */
 package ai.evacortex.nyravio.tool;
 
+import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalProperties;
+import ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver;
 import ai.evacortex.nyravio.corpus.VectorSearchResponse;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import ai.evacortex.nyravio.corpus.VectorSearchService;
@@ -23,7 +25,6 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -60,13 +61,19 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     private final VectorSearchService vectorSearchService;
     private final KnowledgeRetrievalProperties retrievalProperties;
     private final ObjectMapper objectMapper;
+    private final KnowledgeRetrievalModeResolver modeResolver;
+    private final java.util.concurrent.Executor taskExecutor;
 
     public SearchKnowledgeToolHandler(VectorSearchService vectorSearchService,
                                       KnowledgeRetrievalProperties retrievalProperties,
-                                      ObjectMapper objectMapper) {
+                                      ObjectMapper objectMapper, KnowledgeRetrievalModeResolver modeResolver,
+                                      @org.springframework.beans.factory.annotation.Qualifier("tenantTaskExecutor")
+                                      java.util.concurrent.Executor taskExecutor) {
         this.vectorSearchService = vectorSearchService;
         this.retrievalProperties = retrievalProperties;
         this.objectMapper = objectMapper;
+        this.modeResolver = modeResolver;
+        this.taskExecutor = taskExecutor;
     }
 
     @Override
@@ -89,36 +96,36 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             AccumulatedToolCall call,
             ToolDispatchContext context) {
         try {
+            // Return promptly so the dispatcher's start guard does not hold the cancellation lock.
+            return CompletableFuture.supplyAsync(() -> executeSearch(call, context), taskExecutor);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Knowledge search capacity exhausted"));
+        }
+    }
+
+    private ToolCallResult executeSearch(AccumulatedToolCall call, ToolDispatchContext context) {
+        try {
             Map<String, AtomicInteger> counters = context.toolInvocationCounters();
             if (counters != null) {
                 int count = counters
                         .computeIfAbsent(TOOL_NAME, k -> new AtomicInteger(0))
                         .incrementAndGet();
                 if (count > retrievalProperties.invocationCap()) {
-                    return CompletableFuture.completedFuture(
-                            new ToolCallResult.Failure(
-                                    call.toolCallId(), call.name(),
-                                    "Knowledge search invocation limit reached ("
-                                            + retrievalProperties.invocationCap()
-                                            + " per turn)"));
+                    return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                            "Knowledge search invocation limit reached ("
+                                    + retrievalProperties.invocationCap() + " per turn)");
                 }
-            }
-
-            if (!vectorSearchService.isAvailable(context.tenantId())) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Failure(
-                                call.toolCallId(), call.name(),
-                                "Knowledge retrieval service is not configured"));
             }
 
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode queryNode = args.get("query");
             if (queryNode == null || queryNode.isNull() || queryNode.asString().isBlank()) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Failure(
-                                call.toolCallId(), call.name(),
-                                "Missing required parameter: query"));
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(),
+                        "Missing required parameter: query");
             }
 
             String query = queryNode.asString();
@@ -126,70 +133,43 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             String collectionId = collectionNode != null && !collectionNode.isNull()
                     ? collectionNode.asString() : null;
 
-            VectorSearchResponse searchResponse = vectorSearchService.searchWithMeta(
+            VectorSearchResponse searchResponse = vectorSearchService.searchForTool(
                     context.tenantId(), context.userId(),
                     context.projectId(),
-                    query, collectionId, retrievalProperties.topCount());
-
-            if (searchResponse.status() != VectorSearchResponse.SearchStatus.SUCCESS) {
-                String failMsg = switch (searchResponse.status()) {
-                    case TIMEOUT -> "Knowledge search timed out. Please try again.";
-                    case CAPACITY_EXHAUSTED -> "Knowledge search capacity exhausted. Please try again later.";
-                    default -> "Knowledge search encountered an error. Please try again.";
-                };
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Success(
-                                call.toolCallId(), call.name(), failMsg));
-            }
+                    query, collectionId, retrievalProperties.topCount(),
+                    () -> modeResolver.resolve(context.tenantId(), null, context.resolvedModelId()), context.executionControl());
 
             List<VectorSearchResult> results = searchResponse.results();
-            if (results.isEmpty()) {
-                return CompletableFuture.completedFuture(
-                        new ToolCallResult.Success(
-                                call.toolCallId(), call.name(),
-                                "No relevant knowledge found for the query."));
+            if (searchResponse.status() == VectorSearchResponse.SearchStatus.UNAVAILABLE
+                    || (searchResponse.status() == VectorSearchResponse.SearchStatus.PARTIAL && results.isEmpty())) {
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Knowledge search unavailable: " + searchResponse.diagnostic());
             }
 
-            String formatted = formatResults(results,
-                    searchResponse.truncated(), searchResponse.scopeComplete());
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Success(
-                            call.toolCallId(), call.name(), formatted));
+            if ("policy_disabled".equals(searchResponse.diagnostic())) {
+                return new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Knowledge retrieval is disabled for this model");
+            }
+            if (results.isEmpty()) {
+                return new ToolCallResult.Success(
+                        call.toolCallId(), call.name(),
+                        searchResponse.status() == VectorSearchResponse.SearchStatus.DISABLED
+                                ? "Knowledge retrieval disabled for this request."
+                                : "No relevant knowledge found for the query.");
+            }
+
+            String diagnostic = searchResponse.status() == VectorSearchResponse.SearchStatus.PARTIAL
+                    ? searchResponse.diagnostic() : null;
+            String status = diagnostic == null ? "Knowledge search completed."
+                    : objectMapper.writeValueAsString(Map.of("status", "partial", "reason", diagnostic));
+            return new ToolCallResult.Success(call.toolCallId(), call.name(), status, null,
+                    DocumentEvidence.tool(context.tenantId(), results, retrievalProperties.attributionTemplate(), diagnostic));
 
         } catch (Exception ex) {
             log.error("Failed to execute search_knowledge tool", ex);
-            return CompletableFuture.completedFuture(
-                    new ToolCallResult.Failure(
-                            call.toolCallId(), call.name(),
-                            "Internal error processing knowledge search"));
+            return new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), "Internal error processing knowledge search");
         }
     }
 
-    private String formatResults(List<VectorSearchResult> results,
-                                boolean truncated, boolean scopeComplete) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Found ").append(results.size()).append(" relevant knowledge chunk(s)");
-        if (truncated) {
-            sb.append(" (results truncated — more may be available)");
-        }
-        if (!scopeComplete) {
-            sb.append(" (partial scope — not all authorized collections were searched)");
-        }
-        sb.append(":\n\n");
-
-        String template = retrievalProperties.attributionTemplate();
-        for (int i = 0; i < results.size(); i++) {
-            VectorSearchResult r = results.get(i);
-            String corpusLabel = r.corpusName() != null ? r.corpusName() : r.corpusId();
-            String fileLabel = r.fileName() != null ? r.fileName() : r.fileId();
-            sb.append(String.format(Locale.ROOT, template,
-                    corpusLabel, fileLabel, r.textContent()));
-            sb.append(String.format(Locale.ROOT, "\n[Similarity: %.2f]", r.similarity()));
-            if (i < results.size() - 1) {
-                sb.append("\n\n");
-            }
-        }
-
-        return sb.toString();
-    }
 }

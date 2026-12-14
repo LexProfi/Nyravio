@@ -7,6 +7,10 @@ package ai.evacortex.nyravio.project;
 
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -23,6 +27,35 @@ public class ProjectAccessPolicy {
         this.projects = projects;
         this.members = members;
         this.users = users;
+    }
+
+    public record ProjectGrant(String projectId, String userId) {}
+
+    @Transactional(readOnly = true)
+    public Set<ProjectGrant> filterAccessible(String tenantId, List<ProjectGrant> grants) {
+        var projectIds = grants.stream().map(ProjectGrant::projectId).collect(Collectors.toSet());
+        var userIds = grants.stream().map(ProjectGrant::userId).collect(Collectors.toSet());
+        var scopedProjects = projects.findAllById(projectIds).stream()
+                .filter(p -> tenantId.equals(p.getTenantId()))
+                .collect(Collectors.toMap(Project::getId, Function.identity()));
+        if (scopedProjects.isEmpty()) {
+            return Set.of();
+        }
+        var memberships = members.findAllByProjectIdInAndUserIdIn(scopedProjects.keySet(), userIds)
+                .stream().map(m -> new ProjectGrant(m.getProjectId(), m.getUserId()))
+                .collect(Collectors.toSet());
+        var admins = users.findAllById(userIds).stream()
+                .filter(u -> tenantId.equals(u.getTenantId()) && isAdmin(u.getRole()))
+                .map(u -> u.getId()).collect(Collectors.toSet());
+        return grants.stream().filter(g -> {
+            Project project = scopedProjects.get(g.projectId());
+            return project != null && (g.userId().equals(project.getOwnerId())
+                    || memberships.contains(g) || admins.contains(g.userId()));
+        }).collect(Collectors.toSet());
+    }
+
+    private static boolean isAdmin(Role role) {
+        return role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
     }
 
     @Transactional(readOnly = true)
@@ -44,7 +77,7 @@ public class ProjectAccessPolicy {
         }
         return users.findById(userId)
                 .filter(u -> tenantId.equals(u.getTenantId()))
-                .map(u -> u.getRole() == Role.ADMIN || u.getRole() == Role.SYSTEM_ADMIN)
+                .map(u -> isAdmin(u.getRole()))
                 .orElse(false);
     }
 }

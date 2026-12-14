@@ -48,6 +48,13 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ManagedConversationHistoryService {
 
+    private final ExecutionControl.Cancellations cancellations = new ExecutionControl.Cancellations();
+
+    public reactor.core.publisher.Mono<Void> cancellationSignal(String id, String tenant, String owner, Duration checkInterval) {
+        return cancellations.watch(tenant, owner, id, () -> operations != null
+                && operations.existsByIdAndTenantIdAndOwnerIdAndStatusIn(id, tenant, owner, java.util.List.of("IN_PROGRESS", "COMPLETED")), checkInterval);
+    }
+
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ThreadRepository threadRepository;
@@ -113,7 +120,7 @@ public class ManagedConversationHistoryService {
     }
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
-                               String assistantParentId,
+                               String assistantParentId, int assistantParentEditCount,
                                List<String> restoredFileIds) {}
 
     /**
@@ -348,7 +355,8 @@ public class ManagedConversationHistoryService {
         ChatTurnRequest operation = new ChatTurnRequest(
                 requestId, threadId, tenantId, ownerId);
         operation.rememberReplacedBranch(replacedMessageIds,
-                edit && persistedUser != null ? persistedUser.getId() : null);
+                persistedUser != null ? persistedUser.getId()
+                        : regenerate && replacedMessageIds.isEmpty() ? live.getLast().getId() : null);
         operations.saveAndFlush(operation);
         thread.setUpdatedAt(Instant.now());
         threadRepository.save(thread);
@@ -378,15 +386,19 @@ public class ManagedConversationHistoryService {
         // message.  For regeneration it is the last message on the truncated
         // branch (the original user question).
         String assistantParentId;
+        int assistantParentEditCount;
         if (persistedUser != null) {
             assistantParentId = persistedUser.getId();
+            assistantParentEditCount = persistedUser.getEditCount();
         } else if (regenerate && !live.isEmpty()) {
             assistantParentId = live.getLast().getId();
+            assistantParentEditCount = live.getLast().getEditCount();
         } else {
             assistantParentId = null;
+            assistantParentEditCount = 0;
         }
         return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
-                userMsgId, assistantParentId,
+                userMsgId, assistantParentId, assistantParentEditCount,
                 restoredFileIds);
     }
 
@@ -414,6 +426,7 @@ public class ManagedConversationHistoryService {
         }
         if (operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
                 requestId, tenantId, ownerId, "FAILED")) {
+            cancellations.afterCommit(tenantId, ownerId, requestId);
             return true; // Already cancelled, idempotent.
         }
         if (!operations.existsByIdAndTenantIdAndOwnerIdAndStatus(
@@ -426,6 +439,7 @@ public class ManagedConversationHistoryService {
         }
         operation.finish(false);
         operations.save(operation);
+        cancellations.afterCommit(tenantId, ownerId, requestId);
         return true;
     }
 
@@ -512,7 +526,7 @@ public class ManagedConversationHistoryService {
         if (!restore.isEmpty()) {
             messageRepository.saveAll(restore);
         }
-        if (operation.replacementUserMessageId() != null) {
+        if (!replacedIds.isEmpty() && operation.replacementUserMessageId() != null) {
             messageRepository.findByIdAndThreadId(
                             operation.replacementUserMessageId(), operation.getThreadId())
                     .filter(message -> message.getTenantId().equals(operation.getTenantId()))
@@ -524,6 +538,13 @@ public class ManagedConversationHistoryService {
         // Truncate any assistant/tool descendants of the failed turn that were
         // persisted after the original head. This covers partial responses that
         // committed before the cancellation/failure was observed.
+        if (replacedIds.isEmpty() && operation.replacementUserMessageId() != null) {
+            messageRepository.findByIdAndThreadId(operation.replacementUserMessageId(), operation.getThreadId())
+                    .filter(user -> user.getTenantId().equals(operation.getTenantId()))
+                    .ifPresent(user -> messageRepository.truncateMessagesAfter(
+                            operation.getThreadId(), user.getCreatedAt(), user.getId()));
+            return operation.replacementUserMessageId();
+        }
         if (!replacedIds.isEmpty()) {
             String originalHeadId = replacedIds.getLast();
             messageRepository.findByIdAndThreadId(originalHeadId, operation.getThreadId())

@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.corpus;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.FileUploadStatus;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
@@ -90,10 +91,10 @@ class ExtractStage {
 
     private void processJob(ParseJob job) {
         FileUpload file = tx.execute(status ->
-                fileUploadRepository.findById(job.getFileId()).orElse(null));
+                fileUploadRepository.findByIdAndTenantId(job.getFileId(), job.getTenantId()).orElse(null));
 
-        if (file == null) {
-            failJob(job, "File record not found");
+        if (file == null || file.getStatus() != FileUploadStatus.READY) {
+            failJob(job, "Source file unavailable");
             return;
         }
 
@@ -119,6 +120,7 @@ class ExtractStage {
 
         int gen = job.getGeneration();
         tx.executeWithoutResult(status -> {
+            fileUploadRepository.findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId());
             int updated = parseJobRepository.completeIfGeneration(
                     job.getId(), gen, text, Instant.now());
             if (updated == 0) {
@@ -163,6 +165,7 @@ class ExtractStage {
 
         int gen = job.getGeneration();
         tx.executeWithoutResult(status -> {
+            fileUploadRepository.findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId());
             int updated = parseJobRepository.completeIfGeneration(
                     job.getId(), gen, text, Instant.now());
             if (updated == 0) {
@@ -201,6 +204,7 @@ class ExtractStage {
         int gen = job.getGeneration();
         String bounded = reason != null && reason.length() > 2000 ? reason.substring(0, 2000) : reason;
         tx.executeWithoutResult(status -> {
+            fileUploadRepository.findByIdAndTenantIdForUpdate(job.getFileId(), job.getTenantId());
             int updated = parseJobRepository.failIfGeneration(
                     job.getId(), gen, bounded, Instant.now());
             if (updated == 0) {

@@ -78,4 +78,20 @@ public sealed interface StreamEvent {
 
     record ValidatedToolsEvent(java.util.Set<String> toolNames)
             implements StreamEvent {}
+
+    /** Carries the validated request state from pipeline revalidation
+     *  back to the orchestrator so follow-up requests use post-validation
+     *  messages (with stripped/rebuilt memory blocks) and auxiliary fields. */
+    record ValidatedAuxEvent(java.util.Map<String, String> auxiliaryFields,
+                             java.util.List<MessageEntry> messages,
+                             ChatCompletionRequest request) implements StreamEvent {
+        public ValidatedAuxEvent(ChatCompletionRequest request) {
+            this(request.auxiliaryFields(), request.messages(), request);
+        }
+
+        public ValidatedAuxEvent(java.util.Map<String, String> auxiliaryFields,
+                                 java.util.List<MessageEntry> messages) {
+            this(auxiliaryFields, messages, null);
+        }
+    }
 }

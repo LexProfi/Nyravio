@@ -37,7 +37,7 @@ class PromptInjectionPipelineStageTest {
     }
 
     @Test
-    void injectsSystemComponentAsSystemMessage() {
+    void injectsComponentAsUserInstructions() {
         ChatCompletionRequest request = new ChatCompletionRequest(
                 "gpt-4o",
                 List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
@@ -48,8 +48,8 @@ class PromptInjectionPipelineStageTest {
         ChatCompletionRequest result = stage.preDispatch(request, testRoute());
 
         assertThat(result.messages()).hasSize(2);
-        assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
-        assertThat(result.messages().get(0).content()).isEqualTo("You are helpful.");
+        assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.USER);
+        assertThat(result.messages().get(0).content()).contains("You are helpful.");
         assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.USER);
         assertThat(result.messages().get(1).content()).isEqualTo("Hello");
     }
@@ -110,8 +110,8 @@ class PromptInjectionPipelineStageTest {
         assertThat(result.messages()).hasSize(3);
         assertThat(result.messages().get(0).role()).isEqualTo(LlmRole.SYSTEM);
         assertThat(result.messages().get(0).content()).isEqualTo("Base system prompt");
-        assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.SYSTEM);
-        assertThat(result.messages().get(1).content()).isEqualTo("Injected prompt");
+        assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.USER);
+        assertThat(result.messages().get(1).content()).contains("Injected prompt");
         assertThat(result.messages().get(2).role()).isEqualTo(LlmRole.USER);
         assertThat(result.messages().get(2).content()).isEqualTo("Hello");
     }
@@ -135,7 +135,7 @@ class PromptInjectionPipelineStageTest {
         assertThat(result.thinkingBudget()).isEqualTo(1000);
         assertThat(result.auxiliaryFields()).containsEntry("extra", "preserved");
         assertThat(result.auxiliaryFields())
-                .containsEntry(PromptInjectionPipelineStage.AUX_KEY, "Injected");
+                .doesNotContainKey(PromptInjectionPipelineStage.AUX_KEY);
         assertThat(result.samplingParameters()).isNull();
         assertThat(result.tools()).isNull();
         assertThat(result.responseFormat()).isNull();
@@ -162,8 +162,8 @@ class PromptInjectionPipelineStageTest {
         assertThat(result.messages()).hasSize(6);
         assertThat(result.messages().get(3).role()).isEqualTo(LlmRole.SYSTEM);
         assertThat(result.messages().get(3).content()).isEqualTo("Second system");
-        assertThat(result.messages().get(4).role()).isEqualTo(LlmRole.SYSTEM);
-        assertThat(result.messages().get(4).content()).isEqualTo("Injected after last");
+        assertThat(result.messages().get(4).role()).isEqualTo(LlmRole.USER);
+        assertThat(result.messages().get(4).content()).contains("Injected after last");
         assertThat(result.messages().get(5).role()).isEqualTo(LlmRole.USER);
         assertThat(result.messages().get(5).content()).isEqualTo("User message 2");
     }

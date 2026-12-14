@@ -23,6 +23,63 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /** Cancellation and absolute deadline shared by all tools in one request. */
 public final class ExecutionControl {
+    public static <T> reactor.core.publisher.Flux<T> untilCancelled(
+            reactor.core.publisher.Flux<T> source, reactor.core.publisher.Mono<Void> cancellation) {
+        return reactor.core.publisher.Flux.defer(() -> {
+            var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+            var stop = cancellation.materialize().doOnNext(signal -> failure.set(signal.isOnError()
+                    ? signal.getThrowable() : new java.util.concurrent.CancellationException("Execution cancelled")));
+            return source.takeUntilOther(stop).concatWith(reactor.core.publisher.Flux.defer(() ->
+                    failure.get() == null ? reactor.core.publisher.Flux.empty()
+                            : reactor.core.publisher.Flux.error(failure.get())));
+        });
+    }
+
+    /** Live cancellation notifications; no execution history or replay buffer is retained. */
+    public static final class Cancellations {
+        private record Key(String tenant, String owner, String id) {}
+        private final reactor.core.publisher.Sinks.Many<Key> events =
+                reactor.core.publisher.Sinks.many().multicast().directBestEffort();
+        private final ReentrantLock emissionLock = new ReentrantLock();
+
+        public reactor.core.publisher.Mono<Void> watch(String tenant, String owner, String id,
+                java.util.function.BooleanSupplier active, java.time.Duration checkInterval) {
+            Key key = new Key(java.util.Objects.requireNonNull(tenant),
+                    java.util.Objects.requireNonNull(owner), java.util.Objects.requireNonNull(id));
+            var snapshot = ai.evacortex.nyravio.common.AsyncContextSnapshot.captureRequiringTenant();
+            // Subscribe to notifications before reading durable state, closing the admission race.
+            return reactor.core.publisher.Flux.merge(
+                    // Notifications must leave the publisher's afterCommit transaction before cleanup.
+                    events.asFlux().filter(key::equals)
+                            .publishOn(reactor.core.scheduler.Schedulers.boundedElastic(), 1),
+                    reactor.core.publisher.Mono.fromCallable(snapshot.wrap(() -> active.getAsBoolean()))
+                            .filter(value -> !value).map(ignored -> key),
+                    reactor.core.publisher.Flux.interval(checkInterval)
+                            .onBackpressureDrop()
+                            .concatMap(ignored -> reactor.core.publisher.Mono.fromCallable(
+                                    snapshot.wrap(() -> active.getAsBoolean()))
+                                    .subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()), 1)
+                            .filter(value -> !value).map(ignored -> key))
+                    .next()
+                    .flatMap(ignored -> reactor.core.publisher.Mono.create(sink ->
+                            snapshot.wrap(() -> sink.error(new java.util.concurrent.CancellationException(
+                                    "Execution cancelled"))).run()));
+        }
+
+        public void afterCommit(String tenant, String owner, String id) {
+            Runnable notify = () -> {
+                emissionLock.lock();
+                try { events.tryEmitNext(new Key(tenant, owner, id)); }
+                finally { emissionLock.unlock(); }
+            };
+            if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+                org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                        new org.springframework.transaction.support.TransactionSynchronization() {
+                            @Override public void afterCommit() { notify.run(); }
+                        });
+            } else notify.run();
+        }
+    }
     private final Instant deadline;
     private final Semaphore concurrentOperations;
     private final AtomicLong remainingCostUnits;
@@ -94,6 +151,8 @@ public final class ExecutionControl {
         }
     }
 
+    public Instant deadline() { return deadline; }
+
     public boolean isActive() {
         return !cancelled.get() && Instant.now().isBefore(deadline);
     }
@@ -116,13 +175,17 @@ public final class ExecutionControl {
     }
 
     public void onCancel(Runnable hook) {
+        AtomicBoolean invoked = new AtomicBoolean();
+        Runnable once = () -> {
+            if (invoked.compareAndSet(false, true)) runHook(hook);
+        };
         if (cancelled.get()) {
-            runHook(hook);
+            once.run();
             return;
         }
-        hooks.add(hook);
-        if (cancelled.get() && hooks.remove(hook)) {
-            runHook(hook);
+        hooks.add(once);
+        if (cancelled.get() && hooks.remove(once)) {
+            once.run();
         }
     }
 
