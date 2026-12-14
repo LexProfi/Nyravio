@@ -21,8 +21,8 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Apache Tomcat 11.0.27 (tomcat-embed-core, el, websocket) — Copyright The Apache Software Foundation
 - Netty 4.2.20.Final — Copyright The Netty Project
 - Project Reactor 3.8.9 (reactor-core) — Copyright Pivotal, Inc. and contributors
-- Reactor Netty 1.3.7 (reactor-netty-core, reactor-netty-http) — Copyright Pivotal, Inc. and contributors
-- Micrometer 1.17.1 (micrometer-core, commons, observation, jakarta9) — Copyright Pivotal, Inc. and contributors
+- Reactor Netty 1.3.9 (reactor-netty-core, reactor-netty-http) — Copyright Pivotal, Inc. and contributors
+- Micrometer 1.17.3 (micrometer-core, commons, observation, jakarta9) — Copyright Pivotal, Inc. and contributors
 - Prometheus Client Java 1.7.0 (metrics-core, model, config, exposition-formats, tracer-common) — Copyright Prometheus contributors
 - Flyway 12.4.0 (Community Edition) — Copyright Redgate Software Ltd
 - HikariCP 7.0.2 — Copyright Brett Wooldridge
@@ -31,19 +31,19 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Shibboleth Java Support 9.2.3 (shib-networking, shib-security, shib-support, shib-velocity) — Copyright Shibboleth Consortium
 - Apache XML Security for Java 3.0.6 — Copyright The Apache Software Foundation
 - Apache Velocity Engine 2.4.1 — Copyright The Apache Software Foundation
-- Apache Commons Lang 3.17.0 — Copyright The Apache Software Foundation
+- Apache Commons Lang 3.20.0 — Copyright The Apache Software Foundation
 - Apache Commons Codec 1.21.0 — Copyright The Apache Software Foundation
 - Apache Commons Math 3.6.1 — Copyright The Apache Software Foundation
 - Apache Commons Logging 1.3.6 — Copyright The Apache Software Foundation
-- Apache HttpClient 5 (httpclient5, httpclient5-cache) — Copyright The Apache Software Foundation
+- Apache HttpClient 5.6.5 (httpclient5, httpclient5-cache) — Copyright The Apache Software Foundation
 - Apache HttpCore 5 (httpcore5, httpcore5-h2) — Copyright The Apache Software Foundation
-- Google Guava 33.0.0-jre (guava, failureaccess, listenablefuture) — Copyright Google LLC
-- ByteBuddy 1.18.11 — Copyright Rafael Winterhalter
+- Google Guava 33.7.2-jre, failureaccess 1.0.2 and listenablefuture 9999.0-empty-to-avoid-conflict-with-guava — Copyright Google LLC
+- ByteBuddy 1.18.17 — Copyright Rafael Winterhalter
 - Hibernate ORM 7.4.15.Final (hibernate-core, hibernate-platform, hibernate-models) — Copyright Red Hat, Inc. and contributors
-- Hibernate Validator 9.1.3.Final — Copyright Red Hat, Inc. and contributors
+- Hibernate Validator 9.1.6.Final — Copyright Red Hat, Inc. and contributors
 - SnakeYAML 2.6 — Copyright SnakeYAML contributors
 - JBoss Logging 3.6.1.Final — Copyright Red Hat, Inc.
-- Classmate 1.7.1 — Copyright FasterXML, LLC
+- Classmate 1.7.3 — Copyright FasterXML, LLC
 - Cryptacular 1.3.0 — Copyright Middleware.io
 - Dropwizard Metrics 4.2.39 (metrics-core, metrics-json) — Copyright Coda Hale, Yammer Inc.
 - Log4j API 2.25.5 — Copyright The Apache Software Foundation
@@ -51,7 +51,7 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - logstash-logback-encoder 8.0 — Copyright logfellow contributors
 - Agrona 1.20.0 — Copyright Real Logic Limited
 - JVector 4.0.2 — Copyright DataStax, Inc.
-- JSpecify 1.0.0 — Copyright JSpecify contributors
+- JSpecify 1.0.1 — Copyright JSpecify contributors
 - Google Error Prone Annotations 2.23.0 — Copyright Google LLC
 - FindBugs JSR305 3.0.2 — Copyright The FindBugs Project
 - Jakarta Inject API 2.0.1 — Copyright Eclipse Foundation
@@ -63,16 +63,19 @@ The following components are licensed under the MIT License.
 A copy of this license is included at `licenses/third-party/MIT.txt`.
 
 - SLF4J 2.0.x (slf4j-api, jul-to-slf4j) — Copyright QOS.ch Sarl
-- Bouncy Castle 1.84 (bcprov-jdk18on, bcpkix-jdk18on, bcutil-jdk18on) — Copyright The Legion of the Bouncy Castle Inc.
 - Checker Framework Qual 3.41.0 — Copyright Checker Framework contributors
 - pgvector-java 0.1.6 — Copyright Andrew Kane
+
+### Bouncy Castle License
+
+- Bouncy Castle 1.85 (bcprov-jdk18on, bcpkix-jdk18on, bcutil-jdk18on) — Copyright The Legion of the Bouncy Castle Inc. The license text from the 1.85 source release is included at `licenses/third-party/Bouncy-Castle-1.85.md`.
 
 ### BSD 2-Clause License
 
 The following components are licensed under the BSD 2-Clause License.
 A copy of this license is included at `licenses/third-party/BSD-2-Clause.txt`.
 
-- PostgreSQL JDBC Driver 42.7.13 — Copyright PostgreSQL Global Development Group
+- PostgreSQL JDBC Driver 42.7.14 — Copyright PostgreSQL Global Development Group
 
 ### BSD 3-Clause License
 
@@ -99,19 +102,21 @@ Where dual-licensed, the license selected for this distribution is noted.
 - Jakarta Annotation API 3.0.0 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR GPL-2.0-with-classpath-exception; EPL-2.0 selected
 - Jakarta Transaction API 2.0.1 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR GPL-2.0-with-classpath-exception; EPL-2.0 selected
 - Jakarta Mail API 2.1.5 — Copyright Eclipse Foundation — dual-licensed EPL-2.0 OR GPL-2.0-with-classpath-exception; EPL-2.0 selected
-- AspectJ 1.9.25 (aspectjweaver) — Copyright Eclipse Foundation — EPL-2.0
+- AspectJ 1.9.27 (aspectjweaver) — Copyright Eclipse Foundation — EPL-2.0
 
-### CC0 1.0 / Public Domain
+### MIT No Attribution
 
-- Reactive Streams 1.0.4 — CC0-1.0 (public domain dedication)
+- Reactive Streams 1.0.4 — MIT-0
 
 ---
 
 ## Frontend Production Dependencies
 
-All frontend dependencies that ship in the compiled browser bundle are MIT-licensed
-unless otherwise noted. A copy of the MIT License is included at
-`licenses/third-party/MIT.txt`.
+The following entries identify major frontend dependency groups. The production
+dependency tree also contains Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
+Python-2.0 and Unlicense components. The compiled bundle requires a separate
+component and notice review before publication. A copy of the MIT License is
+included at `licenses/third-party/MIT.txt`.
 
 ### Code Editor — CodeMirror
 
@@ -178,6 +183,8 @@ runtime image should be verified against the built Docker image.
 The PostgreSQL container (compose service) uses the official `pgvector/pgvector:pg16`
 image, based on the PostgreSQL image licensed under the PostgreSQL License (BSD-like
 permissive). The pgvector extension is licensed under the PostgreSQL License.
+The compose deployment also uses `apache/tika:3.1.0.0`; its image contents and
+license obligations require verification against the actual release image.
 
 ---
 
@@ -207,7 +214,6 @@ backend Gradle build (`cyclonedxBom` task) and the frontend npm build
 
 ---
 
-This notice file was generated from the actual resolved dependency trees of
-Gradle `runtimeClasspath` (backend) and npm `dependencies` (frontend) as of the
-audit date. It covers the source distribution and Docker image. It does not cover
-dependencies introduced by downstream modifications.
+This file records the named dependencies and known assets. Complete notices and
+license texts must be reconciled with each actual release artifact, including
+the browser bundle and container images, before publication.
