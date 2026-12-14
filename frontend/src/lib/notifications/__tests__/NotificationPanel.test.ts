@@ -143,4 +143,17 @@ describe('NotificationPanel', () => {
 		render(NotificationPanel, { onclose: vi.fn() });
 		expect(screen.getByText('Notifications')).toBeTruthy();
 	});
+
+	it('shows only unread notifications when Unread is selected', async () => {
+		setNotifications([
+			makeNotification({ title: 'Unread one' }),
+			makeNotification({ title: 'Read one', read: true })
+		]);
+		render(NotificationPanel, { onclose: vi.fn() });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
+
+		expect(screen.getByText('Unread one')).toBeTruthy();
+		expect(screen.queryByText('Read one')).toBeNull();
+	});
 });

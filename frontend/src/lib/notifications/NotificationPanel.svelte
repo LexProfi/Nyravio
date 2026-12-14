@@ -28,6 +28,14 @@
 
 	const isMobile = $derived(breakpointStore.isCompact);
 
+	let filter = $state<'all' | 'unread'>('all');
+
+	const filtered = $derived(
+		filter === 'unread'
+			? notificationStore.visible.filter((n) => !n.read)
+			: notificationStore.visible
+	);
+
 	const reducedMotion = $derived(reducedMotionStore.active);
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -70,6 +78,42 @@
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
+
+{#snippet filterBar()}
+	<div class="panel-filters" role="group" aria-label="Filter notifications">
+		<button
+			type="button"
+			class="panel-filter"
+			aria-pressed={filter === 'all'}
+			onclick={() => (filter = 'all')}
+		>
+			All
+		</button>
+
+		<button
+			type="button"
+			class="panel-filter"
+			aria-pressed={filter === 'unread'}
+			onclick={() => (filter = 'unread')}
+		>
+			Unread
+		</button>
+	</div>
+{/snippet}
+
+{#snippet notificationList()}
+	<div class="panel-body" role="list" aria-label="Notification list">
+		{#if filtered.length === 0}
+			<div class="panel-empty">
+				{filter === 'unread' ? 'No unread notifications' : 'No notifications'}
+			</div>
+		{:else}
+			{#each filtered as notification (notification.id)}
+				<NotificationItem {notification} onnavigate={handleNavigate} />
+			{/each}
+		{/if}
+	</div>
+{/snippet}
 
 {#if isMobile}
 	<div
@@ -119,15 +163,8 @@
 			</div>
 		</div>
 
-		<div class="panel-body" role="list" aria-label="Notification list">
-			{#if notificationStore.visible.length === 0}
-				<div class="panel-empty">No notifications</div>
-			{:else}
-				{#each notificationStore.visible as notification (notification.id)}
-					<NotificationItem {notification} onnavigate={handleNavigate} />
-				{/each}
-			{/if}
-		</div>
+		{@render filterBar()}
+		{@render notificationList()}
 	</div>
 {:else}
 	<div
@@ -151,15 +188,8 @@
 			{/if}
 		</div>
 
-		<div class="panel-body" role="list" aria-label="Notification list">
-			{#if notificationStore.visible.length === 0}
-				<div class="panel-empty">No notifications</div>
-			{:else}
-				{#each notificationStore.visible as notification (notification.id)}
-					<NotificationItem {notification} onnavigate={handleNavigate} />
-				{/each}
-			{/if}
-		</div>
+		{@render filterBar()}
+		{@render notificationList()}
 	</div>
 {/if}
 
@@ -249,6 +279,44 @@
 		outline-offset: -2px;
 	}
 
+	.panel-filters {
+		display: flex;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.panel-filter {
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		background: none;
+		color: var(--color-text-secondary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.panel-filter:hover {
+		background-color: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.panel-filter[aria-pressed='true'] {
+		background-color: var(--color-state-selected-bg);
+		color: var(--color-accent);
+	}
+
+	.panel-filter:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
 	.panel-close {
 		display: flex;
 		align-items: center;
@@ -292,7 +360,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.panel-mark-read,
-		.panel-close {
+		.panel-close,
+		.panel-filter {
 			transition: none;
 		}
 	}
