@@ -125,6 +125,11 @@ jobs:
           [ "$(git -C .release-work/orchestration rev-parse HEAD)" = "$ORCH_SHA" ]
       - name: Install release tooling
         run: bash .release-work/orchestration/scripts/ci/install-release-tools.sh prepare
+      - name: Verify browser bundle licenses
+        run: |
+          set -euo pipefail
+          (cd frontend && npm ci --ignore-scripts && npm run build -- --sourcemap)
+          python3 scripts/ci/browser-license-inventory.py
       - name: Build once
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -197,6 +202,8 @@ jobs:
       - name: Backend SBOM
         working-directory: backend
         run: ./gradlew cyclonedxBom -PreleaseVersion="$VERSION" --no-daemon
+      - name: Verify backend JAR licenses
+        run: python3 scripts/ci/backend-license-inventory.py "$RUNNER_TEMP/app.jar" backend/build/reports/backend-sbom.json
       - name: Frontend SBOM
         working-directory: frontend
         run: |
@@ -218,6 +225,7 @@ jobs:
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
           docker save nyravio:verify -o "$PACKAGE/image.tar"
+          python3 scripts/ci/check-image-layers.py "$PACKAGE/image.tar"
           DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           python3 - "$VERSION" "$PACKAGE/notes.md" <<'PY'

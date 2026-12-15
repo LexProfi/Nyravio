@@ -2,6 +2,8 @@
 
 This file lists the third-party components distributed with Nyravio and their
 respective licenses. Required license texts are provided in `licenses/third-party/`.
+The packaged backend JAR inventory is at `licenses/third-party/backend-bundle.txt`;
+the release workflow checks it against the application JAR and backend SBOM.
 
 ---
 
@@ -37,12 +39,12 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Apache Commons Logging 1.3.6 — Copyright The Apache Software Foundation
 - Apache HttpClient 5.6.5 (httpclient5, httpclient5-cache) — Copyright The Apache Software Foundation
 - Apache HttpCore 5 (httpcore5, httpcore5-h2) — Copyright The Apache Software Foundation
-- Google Guava 33.7.2-jre, failureaccess 1.0.2 and listenablefuture 9999.0-empty-to-avoid-conflict-with-guava — Copyright Google LLC
+- Google Guava 33.7.2-jre, failureaccess 1.0.3 and listenablefuture 9999.0-empty-to-avoid-conflict-with-guava — Copyright Google LLC
 - ByteBuddy 1.18.17 — Copyright Rafael Winterhalter
-- Hibernate ORM 7.4.15.Final (hibernate-core, hibernate-platform, hibernate-models) — Copyright Red Hat, Inc. and contributors
+- Hibernate ORM 7.4.15.Final (hibernate-core, hibernate-platform) and hibernate-models 1.1.2 — Copyright Red Hat, Inc. and contributors
 - Hibernate Validator 9.1.6.Final — Copyright Red Hat, Inc. and contributors
 - SnakeYAML 2.6 — Copyright SnakeYAML contributors
-- JBoss Logging 3.6.1.Final — Copyright Red Hat, Inc.
+- JBoss Logging 3.6.3.Final — Copyright Red Hat, Inc.
 - Classmate 1.7.3 — Copyright FasterXML, LLC
 - Cryptacular 1.3.0 — Copyright Middleware.io
 - Dropwizard Metrics 4.2.39 (metrics-core, metrics-json) — Copyright Coda Hale, Yammer Inc.
@@ -52,7 +54,7 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Agrona 1.20.0 — Copyright Real Logic Limited
 - JVector 4.0.2 — Copyright DataStax, Inc.
 - JSpecify 1.0.1 — Copyright JSpecify contributors
-- Google Error Prone Annotations 2.23.0 — Copyright Google LLC
+- Google Error Prone Annotations 2.50.0 and j2objc-annotations 3.1 — Copyright Google LLC
 - FindBugs JSR305 3.0.2 — Copyright The FindBugs Project
 - Jakarta Inject API 2.0.1 — Copyright Eclipse Foundation
 - Jakarta Validation API 3.1.1 — Copyright Eclipse Foundation
@@ -62,9 +64,10 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 The following components are licensed under the MIT License.
 A copy of this license is included at `licenses/third-party/MIT.txt`.
 
-- SLF4J 2.0.x (slf4j-api, jul-to-slf4j) — Copyright QOS.ch Sarl
-- Checker Framework Qual 3.41.0 — Copyright Checker Framework contributors
+- SLF4J 2.0.20 (slf4j-api, jul-to-slf4j) — Copyright QOS.ch Sarl
+- Checker Framework Qual 3.55.1 — Copyright Checker Framework contributors
 - pgvector-java 0.1.6 — Copyright Andrew Kane
+- jsoup 1.24.1 — Copyright Jonathan Hedley
 
 ### Bouncy Castle License
 
@@ -76,6 +79,7 @@ The following components are licensed under the BSD 2-Clause License.
 A copy of this license is included at `licenses/third-party/BSD-2-Clause.txt`.
 
 - PostgreSQL JDBC Driver 42.7.14 — Copyright PostgreSQL Global Development Group
+- HdrHistogram 2.2.2 — Copyright Gil Tene, Michael Barker, Matt Warren and contributors — dual-licensed CC0-1.0 OR BSD-2-Clause; BSD-2-Clause selected. The included JAR's license text is at `licenses/third-party/HdrHistogram-2.2.2.txt`.
 
 ### BSD 3-Clause License
 
@@ -106,7 +110,7 @@ Where dual-licensed, the license selected for this distribution is noted.
 
 ### MIT No Attribution
 
-- Reactive Streams 1.0.4 — MIT-0
+- Reactive Streams 1.0.4 — MIT-0. A copy is included at `licenses/third-party/MIT-0.txt`.
 
 ---
 
@@ -114,9 +118,12 @@ Where dual-licensed, the license selected for this distribution is noted.
 
 The following entries identify major frontend dependency groups. The production
 dependency tree also contains Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC,
-Python-2.0 and Unlicense components. The compiled bundle requires a separate
-component and notice review before publication. A copy of the MIT License is
+Python-2.0 and Unlicense components. A copy of the MIT License is
 included at `licenses/third-party/MIT.txt`.
+
+The exact static browser bundle package inventory and upstream license texts
+are included at `licenses/third-party/browser-bundle.txt`. The release workflow
+checks that inventory against a build from the release source.
 
 ### Code Editor — CodeMirror
 
@@ -181,11 +188,10 @@ Note: Alpine Linux is not uniformly MIT-licensed. Core utilities (BusyBox) and t
 package manager (apk-tools) are GPL-2.0-only. The exact package inventory in the
 runtime image should be verified against the built Docker image.
 
-The PostgreSQL container (compose service) uses the official `pgvector/pgvector:pg16`
-image, based on the PostgreSQL image licensed under the PostgreSQL License (BSD-like
-permissive). The pgvector extension is licensed under the PostgreSQL License.
-The compose deployment also uses `apache/tika:3.1.0.0`; its image contents and
-license obligations require verification against the actual release image.
+The compose deployment references `pgvector/pgvector:pg16` and
+`apache/tika:3.1.0.0`. These are independently pulled deployment images, not
+layers or components of the Nyravio candidate image. Their license and
+vulnerability inventories must be assessed separately for a deployment.
 
 ---
 

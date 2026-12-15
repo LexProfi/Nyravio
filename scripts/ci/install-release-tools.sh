@@ -20,7 +20,7 @@ mkdir -p "$BIN"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 CRANE_VERSION=0.20.2
-CRANE_SHA256=af68cfab873c300e09c8e1dc4568905e5a40b3514be3f2eb7a5b5e1326bdc0ea
+CRANE_SHA256=c14340087103ba9dadf61d45acd20675490fd0ccbd56ac7901fc1b502137f44b
 curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz" -o "$TMP/crane.tar.gz"
 printf '%s  %s\n' "$CRANE_SHA256" "$TMP/crane.tar.gz" | sha256sum -c -
 tar -xz -C "$BIN" -f "$TMP/crane.tar.gz" crane
