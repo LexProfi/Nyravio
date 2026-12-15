@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.0.1-alpha]
+
 - PostgreSQL chat messages now bind embeddings using the column-compatible JDBC type, and failed managed turns restore their active head while excluding committed intermediate responses.
 
 - Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.
@@ -14,7 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 - **Document citations**: Chat answers can link to document passages that were sent to the model. Opening a link checks current document and project access. Re-ingest existing documents to enable citations for their indexed passages.
 
-- **Backend foundation**: Java 21, Spring Boot 4.1.1, Gradle 9.8.1, Flyway, PostgreSQL 16 (production), H2 (dev).
+- **Backend foundation**: Java 21, Spring Boot 4.1.3, Gradle 9.8.1, Flyway, PostgreSQL 16 (production), H2 (dev).
 - **Frontend foundation**: TypeScript, Svelte 5, SvelteKit 3 (static adapter), Tailwind CSS 4, Vite.
 - **Identity and access**: JWT authentication with token rotation, account lockout, MFA/TOTP with recovery codes, trusted devices, password reset with rate limiting, session management with FIFO eviction, API key lifecycle.
 - **Federated identity**: OIDC authorization code flow with PKCE, SAML 2.0 SP-initiated SSO, JIT user provisioning, SSO-only mode.

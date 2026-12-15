@@ -203,6 +203,7 @@ jobs:
           set -euo pipefail
           npm ci
           npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --package-lock-only --omit dev --omit optional --output-file "$RUNNER_TEMP/frontend-sbom.cdx.json"
+          python3 ../scripts/ci/complete-frontend-sbom.py "$RUNNER_TEMP/frontend-sbom.cdx.json"
       - name: Prepare immutable package
         id: package
         env:

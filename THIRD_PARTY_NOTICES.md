@@ -157,6 +157,7 @@ included at `licenses/third-party/MIT.txt`.
 - katex 0.18.x — Copyright Khan Academy and contributors
 - shiki 4.x — Copyright Pine Wu and Anthony Fu
 - qrcode 1.5.x — Copyright Ryan Day
+- khroma 2.1.0 — Copyright Fabio Spampinato and Andrew Maney. Its exact MIT license is included at `licenses/third-party/khroma-2.1.0-MIT.txt`.
 
 ### Sanitization
 
