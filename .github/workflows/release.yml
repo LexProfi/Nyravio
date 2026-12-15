@@ -126,7 +126,7 @@ jobs:
       - name: Install release tooling
         run: bash .release-work/orchestration/scripts/ci/install-release-tools.sh prepare
       - name: Build once
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198e19c816612b # v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: false
@@ -276,6 +276,20 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+      - name: Scan candidate image
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: |
+          set -euo pipefail
+          [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
+          grype version
+          grype db update
+          grype db status
+          grype nyravio:verify --output json > "$RUNNER_TEMP/grype-report.json"
+          jq -r '.matches[] | select(.vulnerability.severity == "Critical" or .vulnerability.severity == "High") | [.vulnerability.id, .vulnerability.severity, .artifact.name, .artifact.version, .vulnerability.fix.versions[0]] | @tsv' "$RUNNER_TEMP/grype-report.json"
+          count=$(jq '[.matches[] | select(.vulnerability.severity == "Critical" or .vulnerability.severity == "High")] | length' "$RUNNER_TEMP/grype-report.json")
+          echo "Candidate image high/critical findings: $count"
+          [ "$count" -eq 0 ]
       - name: Record approved artifact link
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}

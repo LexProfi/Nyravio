@@ -34,6 +34,15 @@ if [ "${1:-}" = prepare ]; then
     [[ "$expected" =~ ^[0-9a-f]{64}$ ]]
     printf '%s  %s\n' "$expected" "$TMP/$archive" | sha256sum -c -
     tar -xz -C "$BIN" -f "$TMP/$archive" syft
+    GRYPE_VERSION=0.122.1
+    grype_base="https://github.com/anchore/grype/releases/download/v$GRYPE_VERSION"
+    grype_archive="grype_${GRYPE_VERSION}_linux_amd64.tar.gz"
+    curl -fsSL "$grype_base/$grype_archive" -o "$TMP/$grype_archive"
+    curl -fsSL "$grype_base/grype_${GRYPE_VERSION}_checksums.txt" -o "$TMP/grype-checksums"
+    grype_expected=$(awk -v f="$grype_archive" '$2 == f {print $1}' "$TMP/grype-checksums")
+    [[ "$grype_expected" =~ ^[0-9a-f]{64}$ ]]
+    printf '%s  %s\n' "$grype_expected" "$TMP/$grype_archive" | sha256sum -c -
+    tar -xz -C "$BIN" -f "$TMP/$grype_archive" grype
 fi
 python3 -m venv "$RUNNER_TEMP/release-venv"
 "$RUNNER_TEMP/release-venv/bin/pip" install --quiet 'check-jsonschema==0.40.0'
