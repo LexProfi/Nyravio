@@ -188,8 +188,9 @@ Note: Alpine Linux is not uniformly MIT-licensed. Core utilities (BusyBox) and t
 package manager (apk-tools) are GPL-2.0-only. The exact package inventory in the
 runtime image should be verified against the built Docker image.
 
-The compose deployment references `pgvector/pgvector:pg16` and
-`apache/tika:3.1.0.0`. These are independently pulled deployment images, not
+The compose deployment references `pgvector/pgvector:1.0.0-pg16` and
+`apache/tika:3.4.0.0`, each pinned by immutable digest in `compose.yaml`.
+These are independently pulled deployment images, not
 layers or components of the Nyravio candidate image. Their license and
 vulnerability inventories must be assessed separately for a deployment.
 

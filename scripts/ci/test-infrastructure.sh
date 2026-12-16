@@ -877,6 +877,10 @@ create_valid_assets() {
 }
 SBOM
     done
+    for f in grype-nyravio.json grype-tika.json grype-db.json; do
+        printf '{"matches":[]}\n' > "$dir/$f"
+    done
+    printf '{"scanner":"Version: 0.122.1","database":"Built: 2026-12-16T00:00:00Z","images":[{"service":"nyravio"},{"service":"tika"},{"service":"db"}]}\n' > "$dir/grype-metadata.json"
     cat > "$dir/release-manifest.json" <<MANIFEST
 {
   "version": "1.0.0",
@@ -891,7 +895,7 @@ SBOM
 }
 MANIFEST
     cd "$dir"
-    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS
     cd - > /dev/null
 }
 
@@ -901,6 +905,15 @@ if bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > 
     pass "validate-release-assets.sh: complete asset set passes"
 else
     fail "validate-release-assets.sh: complete asset set should pass"
+fi
+
+create_valid_assets "$ASSETS_TEST_DIR"
+printf '{"matches":[{"vulnerability":{"severity":"High"}}]}\n' > "$ASSETS_TEST_DIR/grype-tika.json"
+(cd "$ASSETS_TEST_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS)
+if bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
+    fail "validate-release-assets.sh: blocking deployment finding should fail"
+else
+    pass "validate-release-assets.sh: blocking deployment finding rejected"
 fi
 
 # 7f. validate-release-assets.sh: missing SBOM fails
@@ -992,7 +1005,7 @@ cat > "$ASSETS_TEST_DIR/release-manifest.json" <<MANIFEST
 }
 MANIFEST
 cd "$ASSETS_TEST_DIR"
-sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS
 cd - > /dev/null
 if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
     pass "validate-release-assets.sh: invalid manifest digest rejected"
@@ -2043,6 +2056,11 @@ for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; d
 SBOMEOF
 done
 
+for f in grype-nyravio.json grype-tika.json grype-db.json; do
+    printf '{"matches":[]}\n' > "$ASSETS_TEST_DIR/$f"
+done
+printf '{"scanner":"Version: 0.122.1","database":"Built: 2026-12-16T00:00:00Z","images":[{"service":"nyravio"},{"service":"tika"},{"service":"db"}]}\n' > "$ASSETS_TEST_DIR/grype-metadata.json"
+
 # Create a valid release manifest
 cat > "$ASSETS_TEST_DIR/release-manifest.json" <<'MANIFEST'
 {
@@ -2060,7 +2078,7 @@ MANIFEST
 
 # Create SHA256SUMS
 cd "$ASSETS_TEST_DIR"
-sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS
 cd "$REPO_ROOT"
 
 # 9v. Valid asset set passes

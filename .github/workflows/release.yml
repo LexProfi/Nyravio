@@ -130,6 +130,7 @@ jobs:
           set -euo pipefail
           (cd frontend && npm ci --ignore-scripts && npm run build -- --sourcemap)
           python3 scripts/ci/browser-license-inventory.py
+          (cd frontend && npm run build)
       - name: Build once
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
@@ -157,6 +158,21 @@ jobs:
           container=$(docker create nyravio:verify)
           trap 'docker rm -f "$container" >/dev/null' EXIT
           docker cp "$container:/app/app.jar" "$RUNNER_TEMP/app.jar"
+          mkdir -p "$RUNNER_TEMP/image-frontend"
+          docker cp "$container:/app/frontend/static/." "$RUNNER_TEMP/image-frontend/"
+          python3 - "$RUNNER_TEMP/image-frontend" <<'PY'
+          import hashlib, sys
+          from pathlib import Path
+
+          def contents(root):
+              return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                      for path in root.rglob("*") if path.is_file()}
+
+          local = contents(Path("frontend/build"))
+          shipped = contents(Path(sys.argv[1]))
+          assert local and local == shipped, "shipped browser bundle differs from licensed build"
+          print(f"PASS: shipped browser bundle equals licensed source build ({len(local)} files)")
+          PY
           python3 - "$RUNNER_TEMP/app.jar" "$VERSION" <<'PY'
           import re, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as jar:
@@ -177,6 +193,7 @@ jobs:
           set -euo pipefail
           bash setup.sh
           NYRAVIO_IMAGE=nyravio:verify docker compose up -d --no-build --wait --wait-timeout 240
+          bash scripts/ci/tika-smoke-test.sh
           bash scripts/ci/smoke-test.sh
           docker compose down --volumes --remove-orphans --timeout 30
       - name: Backup and restore
@@ -211,6 +228,10 @@ jobs:
           npm ci
           npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --package-lock-only --omit dev --omit optional --output-file "$RUNNER_TEMP/frontend-sbom.cdx.json"
           python3 ../scripts/ci/complete-frontend-sbom.py "$RUNNER_TEMP/frontend-sbom.cdx.json"
+      - name: Scan default deployment images
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: bash scripts/ci/scan-deployment-images.sh "$RUNNER_TEMP/deployment-scans" "$EXPECTED_ID"
       - name: Prepare immutable package
         id: package
         env:
@@ -222,6 +243,7 @@ jobs:
           mkdir -p "$PACKAGE/assets"
           cp backend/build/reports/backend-sbom.json "$PACKAGE/assets/backend-sbom.cdx.json"
           cp "$RUNNER_TEMP/frontend-sbom.cdx.json" "$PACKAGE/assets/frontend-sbom.cdx.json"
+          cp "$RUNNER_TEMP/deployment-scans"/grype-*.json "$PACKAGE/assets/"
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
           docker save nyravio:verify -o "$PACKAGE/image.tar"
@@ -248,12 +270,17 @@ jobs:
             --arg backend "$(sha256sum "$PACKAGE/assets/backend-sbom.cdx.json" | awk '{print $1}')" \
             --arg frontend "$(sha256sum "$PACKAGE/assets/frontend-sbom.cdx.json" | awk '{print $1}')" \
             --arg container "$(sha256sum "$PACKAGE/assets/container-sbom.cdx.json" | awk '{print $1}')" \
+            --arg scan_nyravio "$(sha256sum "$PACKAGE/assets/grype-nyravio.json" | awk '{print $1}')" \
+            --arg scan_tika "$(sha256sum "$PACKAGE/assets/grype-tika.json" | awk '{print $1}')" \
+            --arg scan_db "$(sha256sum "$PACKAGE/assets/grype-db.json" | awk '{print $1}')" \
+            --arg scan_metadata "$(sha256sum "$PACKAGE/assets/grype-metadata.json" | awk '{print $1}')" \
             '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
               registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
               workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
-              sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container}}' \
+              sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container},
+              scan_sha256:{"grype-nyravio.json":$scan_nyravio,"grype-tika.json":$scan_tika,"grype-db.json":$scan_db,"grype-metadata.json":$scan_metadata}}' \
             > "$PACKAGE/assets/release-manifest.json"
-          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
+          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS)
           bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
           # Prove the real schema validator rejects a schema-only defect.
           INVALID_SBOM="$RUNNER_TEMP/invalid-schema.cdx.json"
@@ -284,20 +311,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
-      - name: Scan candidate image
-        env:
-          EXPECTED_ID: ${{ steps.image.outputs.id }}
-        run: |
-          set -euo pipefail
-          [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
-          grype version
-          grype db update
-          grype db status
-          grype nyravio:verify --output json > "$RUNNER_TEMP/grype-report.json"
-          jq -r '.matches[] | select(.vulnerability.severity == "Critical" or .vulnerability.severity == "High") | [.vulnerability.id, .vulnerability.severity, .artifact.name, .artifact.version, .vulnerability.fix.versions[0]] | @tsv' "$RUNNER_TEMP/grype-report.json"
-          count=$(jq '[.matches[] | select(.vulnerability.severity == "Critical" or .vulnerability.severity == "High")] | length' "$RUNNER_TEMP/grype-report.json")
-          echo "Candidate image high/critical findings: $count"
-          [ "$count" -eq 0 ]
       - name: Record approved artifact link
         env:
           ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}

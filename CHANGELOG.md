@@ -8,6 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [0.0.1-alpha]
 
+- Default deployment images are pinned to immutable digests. Apache Tika is updated to the supported 3.4.0 line, and release verification now scans every default Compose image and checks PDF extraction.
+
 - PostgreSQL chat messages now bind embeddings using the column-compatible JDBC type, and failed managed turns restore their active head while excluding committed intermediate responses.
 
 - Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.

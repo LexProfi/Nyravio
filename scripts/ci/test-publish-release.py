@@ -33,7 +33,8 @@ SHA = "a" * 40
 ORCH = "b" * 40
 IMAGE = "ghcr.io/test/nyravio"
 SBOMS = ("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json")
-ASSETS = (*SBOMS, "release-manifest.json", "SHA256SUMS")
+SCANS = ("grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json")
+ASSETS = (*SBOMS, *SCANS, "release-manifest.json", "SHA256SUMS")
 
 
 def hash_bytes(data):
@@ -211,6 +212,11 @@ def run_scenarios():
                 (assets / name).write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5",
                     "metadata": {"component": {"name": "test", "version": version, "type": "application"}},
                     "components": [{"type": "library", "name": "dependency", "version": "1.0.0"}]}))
+            for name in SCANS:
+                (assets / name).write_text(json.dumps(
+                    {"scanner": "Version: 0.122.1", "database": "Built: 2026-12-16T00:00:00Z",
+                     "images": [{"service": service} for service in ("nyravio", "tika", "db")]}
+                    if name == "grype-metadata.json" else {"matches": []}))
             (package / "image.tar").write_text("fixture archive")
             (package / "notes.md").write_text("Release notes for " + version)
             manifest = {"schema_version": 1, "version": version, "source_sha": SHA, "orchestration_sha": ORCH,
@@ -218,7 +224,8 @@ def run_scenarios():
                         "registry_image": IMAGE + ":" + version, "workflow_run_id": "1", "run_attempt": "1",
                         "archive_sha256": hash_bytes((package / "image.tar").read_bytes()),
                         "notes_sha256": hash_bytes((package / "notes.md").read_bytes()),
-                        "sbom_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SBOMS}}
+                        "sbom_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SBOMS},
+                        "scan_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SCANS}}
             (assets / "release-manifest.json").write_text(json.dumps(manifest))
             (assets / "SHA256SUMS").write_text("".join(hash_bytes((assets / name).read_bytes()) + "  " + name + "\n" for name in ASSETS[:-1]))
             save_state()

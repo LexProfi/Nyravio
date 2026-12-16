@@ -59,7 +59,7 @@ services:
     restart: unless-stopped
 
   tika:
-    image: apache/tika:3.1.0.0
+    image: apache/tika:3.4.0.0@sha256:9f3e5bb9da4229a971a4839416b3204499f20668ee834fa741a6a7504bbea7bf
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:9998/tika > /dev/null 2>&1 || bash -c 'echo > /dev/tcp/localhost/9998' 2>/dev/null"]
@@ -73,7 +73,7 @@ services:
           memory: 1g
 
   db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-nyravio}
       POSTGRES_USER: ${POSTGRES_USER:-nyravio}
