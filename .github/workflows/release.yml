@@ -170,6 +170,12 @@ jobs:
 
           local = contents(Path("frontend/build"))
           shipped = contents(Path(sys.argv[1]))
+          if local != shipped:
+              print(f"Browser bundle file counts: source={len(local)}, image={len(shipped)}")
+              print("Only in source:", sorted(local.keys() - shipped.keys())[:20])
+              print("Only in image:", sorted(shipped.keys() - local.keys())[:20])
+              print("Different bytes:", sorted(name for name in local.keys() & shipped.keys()
+                                               if local[name] != shipped[name])[:20])
           assert local and local == shipped, "shipped browser bundle differs from licensed build"
           print(f"PASS: shipped browser bundle equals licensed source build ({len(local)} files)")
           PY
@@ -232,6 +238,14 @@ jobs:
         env:
           EXPECTED_ID: ${{ steps.image.outputs.id }}
         run: bash scripts/ci/scan-deployment-images.sh "$RUNNER_TEMP/deployment-scans" "$EXPECTED_ID"
+      - name: Preserve deployment scan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deployment-scans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deployment-scans/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Prepare immutable package
         id: package
         env:
