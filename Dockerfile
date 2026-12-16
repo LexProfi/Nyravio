@@ -75,8 +75,9 @@ RUN apk add --no-cache \
     'openssl=3.5.10-r0' \
     'libcrypto3=3.5.10-r0' \
     'libssl3=3.5.10-r0' \
-    'sqlite-libs=3.54.1-r0' \
-    'zlib=1.4-r0'
+    'zlib=1.4-r0' \
+    && apk del gnupg \
+    && ! apk info -e sqlite-libs
 
 RUN mkdir -p /app/data/uploads /app/frontend/static \
     && chown -R nyravio:nyravio /app
