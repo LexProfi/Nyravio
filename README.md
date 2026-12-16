@@ -1,14 +1,12 @@
 <div align="center">
 
-# Nyravio
+[![Nyravio — Models change. Your work remains.](docs/images/nyravio.png)](https://nyravio.com/)
 
 ### An open-source workspace for AI.
 
-**Models change. Your work remains.**
-
 Nyravio brings AI models, conversations, projects, knowledge, memory, tools, and the results of your work together in one workspace.
 
-Work with cloud and local models, use your own data, connect external tools, and create fully featured artifacts — from documents and source code to diagrams and interactive components.
+Work with cloud and local models, use your own data, connect external tools, and create artifacts — from documents and source code to diagrams and interactive components.
 
 **Open source. Your infrastructure. Freedom to choose your models and tools.**
 
@@ -16,35 +14,35 @@ Work with cloud and local models, use your own data, connect external tools, and
 [![CI](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/LexProfi/Nyravio/actions/workflows/ci.yml)
 [![Java](https://img.shields.io/badge/Java-21-orange.svg)](https://openjdk.org/projects/jdk/21/)
 [![Spring Boot](https://img.shields.io/badge/Spring_Boot-4.1-6DB33F.svg?logo=springboot&logoColor=white)](https://spring.io/projects/spring-boot)
-[![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00.svg?logo=svelte&logoColor=white)](https://svelte.dev/)
+[![Svelte](https://img.shields.io/badge/Svelte-5-FF3E00.svg?logo=svelte&logoColor=white)](https://svelte.dev/)<br/>
 [![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6.svg?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1.svg?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/LexProfi/Nyravio/blob/main/CONTRIBUTING.md)
+[![GitHub stars](https://img.shields.io/github/stars/LexProfi/Nyravio?style=flat&logo=github&color=7357db)](https://github.com/LexProfi/Nyravio/stargazers)
 
-**[Website](https://nyravio.com/) · [Features](#features) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Documentation](#documentation) · [Contributing](#contributing)**
+**[Website](https://nyravio.com/) · [Features](#features) · [Quick Start](#quick-start) · [Architecture](#architecture) · [Documentation](#documentation) · [Contributing](#contributing) · [Contributors](#contributors)**
 
 </div>
 
----
+> [!TIP]
+> **Enjoying Nyravio?** Give the project a ⭐ **Star** on [GitHub](https://github.com/LexProfi/Nyravio). To follow new releases, select **Watch → Custom → Releases**.
 
-## AI needs more than a chat
+![A project conversation comparing two reports, with citations and a table of changes by team](docs/images/workspace.png)
 
-Working with AI rarely ends with a single response.
+## One project, from sources to results
 
-You investigate problems, upload documents, discuss decisions, write code, create materials, revisit previous findings, and gradually develop your projects.
+Imagine you’re preparing a quarterly review. Your usage report has the numbers, and a second document explains how the teams changed. Connect both collections to the project and ask:
 
-But when tools exist in isolation, context gets lost. You have to explain the same background again, upload documents repeatedly, and move results between applications.
+> Which team grew fastest this quarter? Check both reports.
 
-**Nyravio was created to bring these processes together.**
+Check the cited passages against the reports. Switch models in the same conversation to explore an alternative interpretation, then ask for a chart. Open it in **Artifact Canvas** and ask for changes in the conversation.
 
-Conversations are connected to projects, knowledge is available in the right context, memory helps preserve important information, and the results of your work have a dedicated space of their own.
-
-The model becomes part of your workflow, rather than the place where that workflow begins and ends.
+The project keeps the discussion, instructions, and linked knowledge together. When the next review comes around, you can revisit the original assumptions and update the analysis.
 
 ## Features
 
-### 1. Any model. One workspace.
+### 1. Local and cloud models in one workspace
 
 Work with different AI models without switching applications or reorganizing your work.
 
@@ -55,11 +53,15 @@ Nyravio supports connections through:
 - **Google** — the Gemini family of models.
 - **Ollama** — local models running on your own infrastructure.
 
+The amount of history included in each request depends on the selected model’s context window and workspace settings.
+
 Manage your model catalog, capabilities, availability, and configuration through a unified interface.
 
 Choose the right model for each task, switch between providers, and keep your work within your own workspace.
 
 **Your workflow should not depend on a single model provider.**
+
+![Model picker with capability filters and model names](docs/images/models.png)
 
 ### 2. Context that works for you
 
@@ -102,6 +104,8 @@ A separate hybrid search mechanism helps you rediscover information from previou
 Not everything AI creates should remain a block of text inside a conversation.
 
 Nyravio provides a dedicated Artifact Canvas for working with generated content.
+
+![Chart of weekly active users by team, January through March](docs/images/canvas.png)
 
 Depending on the artifact format, available capabilities include:
 
@@ -254,9 +258,7 @@ Docker Compose builds the application and starts PostgreSQL with pgvector and Ap
 
 **4. Open the application**
 
-Navigate to:
-
-**http://localhost:8080**
+Open **[localhost:8080](http://localhost:8080)** in your browser.
 
 Complete the initial setup and create your administrator account.
 
@@ -280,7 +282,8 @@ docker compose down
 
 Application data is preserved in Docker volumes.
 
-**Keep your `.env` file and original encryption keys with your backups.** They are required to recover previously stored encrypted credentials.
+> [!IMPORTANT]
+> **Keep your `.env` file and original encryption keys with your backups.** They are required to recover previously stored encrypted credentials.
 
 Detailed installation, configuration, upgrade, backup, and recovery instructions are available in the [Installation Guide](docs/INSTALL.md).
 
@@ -303,29 +306,18 @@ Nyravio is built on Java 21 and a modern web stack, with clear separation betwee
 | Observability | Spring Boot Actuator, Micrometer, Prometheus |
 | Deployment | Docker, Docker Compose |
 
-```text
-                    Nyravio Workspace
-              Svelte / SvelteKit / TypeScript
-                            │
-                        REST / SSE
-                            │
-                  Java / Spring Boot
-                            │
-    ┌───────────────────────────────────────────────┐
-    │              Application Backend              │
-    │                                               │
-    │  Identity & Access    Conversations           │
-    │  Context Engine       Projects                │
-    │  Memory               Knowledge & Retrieval   │
-    │  Model Adapters       Agent Execution         │
-    │  Tool Gateway         Artifact Management     │
-    │  Administration       Background Tasks        │
-    └───────────────────────────────────────────────┘
-           │             │              │
-           ▼             ▼              ▼
-      AI Providers   MCP Servers    PostgreSQL
-      Local Models   Apache Tika     pgvector
-                                    File Storage
+```mermaid
+flowchart TD
+    UI["Svelte 5 · SvelteKit"] <-->|REST / SSE| API["Java 21 · Spring Boot"]
+    API --> C["Context Engine"]
+    C --> R["Memory and retrieval"]
+    R <--> DB[("PostgreSQL · pgvector")]
+    C --> P["Prompt assembly"]
+    P --> L["Model orchestration"]
+    L <--> M["Local or cloud model"]
+    L --> T["Tool permissions and approval"]
+    T <--> S["MCP servers"]
+    T -->|Results| P
 ```
 
 The backend handles authentication, conversation state, context assembly, model request routing, knowledge retrieval, and tool execution.
@@ -335,6 +327,9 @@ The frontend provides a unified workspace for interacting with these capabilitie
 Additional technical information: [Architecture](docs/ARCHITECTURE.md) · [Repository Layout](docs/REPOSITORY_LAYOUT.md).
 
 ## Development
+
+<details>
+<summary><strong>Build and test locally</strong> · Java 21, Node.js 22, Docker</summary>
 
 Nyravio is a modular project designed to evolve and be extended.
 
@@ -362,6 +357,8 @@ Integration tests require an available Docker daemon.
 
 **Frontend verification**
 
+Start from the repository root.
+
 ```bash
 cd frontend
 npm ci
@@ -374,6 +371,8 @@ npm run build
 The project uses automated quality and security checks, integration testing, and a controlled release preparation process.
 
 Additional information: [Repository Layout](docs/REPOSITORY_LAYOUT.md) · [Contributing](CONTRIBUTING.md).
+
+</details>
 
 ## Development roadmap
 
@@ -400,6 +399,8 @@ Published versions are available through [GitHub Releases](https://github.com/Le
 
 ## Contributing
 
+**[Find a good first issue](https://github.com/LexProfi/Nyravio/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22)** · [Browse all issues](https://github.com/LexProfi/Nyravio/issues) · [Review pull requests](https://github.com/LexProfi/Nyravio/pulls)
+
 We welcome community contributions to Nyravio.
 
 Bug fixes, user experience and accessibility improvements, new integrations, tests, performance optimizations, and documentation are particularly valuable.
@@ -411,6 +412,18 @@ Contributions intended for inclusion in the project require acceptance of the [C
 All project participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 [GitHub Issues](https://github.com/LexProfi/Nyravio/issues) · [Pull Requests](https://github.com/LexProfi/Nyravio/pulls) · [Roadmap](ROADMAP.md)
+
+## Contributors
+
+Thank you to everyone who writes code, tests changes, improves documentation, and reports problems.
+
+<div align="center">
+
+<a href="https://github.com/LexProfi/Nyravio/graphs/contributors"><img src="https://contrib.rocks/image?repo=LexProfi/Nyravio" alt="Nyravio contributors on GitHub"></a>
+
+[View contributors on GitHub](https://github.com/LexProfi/Nyravio/graphs/contributors)
+
+</div>
 
 ## Security
 
@@ -436,10 +449,11 @@ Additional information:
 
 <div align="center">
 
-**Nyravio — models change. Work continues.**
+**Models change. Your work remains.**
 
 Open-source AI workspace by **[EvaCortex Lab](https://evacortex.ai)**
 
 [nyravio.com](https://nyravio.com/)
 
 </div>
+
