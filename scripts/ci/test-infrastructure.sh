@@ -862,6 +862,29 @@ fi
 # 7e–7j: validate-release-assets.sh tests
 ASSETS_TEST_DIR=$(mktemp -d)
 
+create_scan_fixture() {
+    python3 - "$1" "$REPO_ROOT" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+directory, root = Path(sys.argv[1]), Path(sys.argv[2])
+ident = "sha256:" + "a" * 64
+refs = {"nyravio": "nyravio:verify", "tika": "apache/tika:3.4.0.0@" + ident,
+        "db": "pgvector/pgvector:1.0.0-pg16@" + ident}
+for service, ref in refs.items():
+    report = {"source": {"target": {"userInput": ref, "repoDigests": [ref.split("@")[0] + "@" + ident]}}, "matches": []}
+    (directory / f"grype-{service}.json").write_text(json.dumps(report))
+now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+metadata = {"scanner": "Version: 0.122.1", "database": "Built: " + now,
+            "scanned_at": now, "candidate_image_id": ident,
+            "images": [{"service": service, "image": ref} for service, ref in refs.items()]}
+(directory / "grype-metadata.json").write_text(json.dumps(metadata))
+(directory / "deployment-vex.json").write_text((root / "security/deployment-vex.json").read_text())
+PY
+    python3 "$REPO_ROOT/scripts/ci/assess-deployment-vulnerabilities.py" "$1" "$1/deployment-vex.json" > /dev/null
+}
+
 # Helper: create a valid asset set
 create_valid_assets() {
     local dir="$1"
@@ -877,10 +900,8 @@ create_valid_assets() {
 }
 SBOM
     done
-    for f in grype-nyravio.json grype-tika.json grype-db.json; do
-        printf '{"matches":[]}\n' > "$dir/$f"
-    done
-    printf '{"scanner":"Version: 0.122.1","database":"Built: 2026-12-16T00:00:00Z","images":[{"service":"nyravio"},{"service":"tika"},{"service":"db"}]}\n' > "$dir/grype-metadata.json"
+    create_scan_fixture "$dir"
+    printf '{"schema_version":1,"layers":[],"packages":[]}\n' > "$dir/oci-layer-inventory.json"
     cat > "$dir/release-manifest.json" <<MANIFEST
 {
   "version": "1.0.0",
@@ -895,7 +916,7 @@ SBOM
 }
 MANIFEST
     cd "$dir"
-    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS
+    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS
     cd - > /dev/null
 }
 
@@ -909,7 +930,7 @@ fi
 
 create_valid_assets "$ASSETS_TEST_DIR"
 printf '{"matches":[{"vulnerability":{"severity":"High"}}]}\n' > "$ASSETS_TEST_DIR/grype-tika.json"
-(cd "$ASSETS_TEST_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS)
+(cd "$ASSETS_TEST_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS)
 if bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
     fail "validate-release-assets.sh: blocking deployment finding should fail"
 else
@@ -1005,7 +1026,7 @@ cat > "$ASSETS_TEST_DIR/release-manifest.json" <<MANIFEST
 }
 MANIFEST
 cd "$ASSETS_TEST_DIR"
-sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS
 cd - > /dev/null
 if ! bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
     pass "validate-release-assets.sh: invalid manifest digest rejected"
@@ -2056,10 +2077,8 @@ for f in backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json; d
 SBOMEOF
 done
 
-for f in grype-nyravio.json grype-tika.json grype-db.json; do
-    printf '{"matches":[]}\n' > "$ASSETS_TEST_DIR/$f"
-done
-printf '{"scanner":"Version: 0.122.1","database":"Built: 2026-12-16T00:00:00Z","images":[{"service":"nyravio"},{"service":"tika"},{"service":"db"}]}\n' > "$ASSETS_TEST_DIR/grype-metadata.json"
+create_scan_fixture "$ASSETS_TEST_DIR"
+printf '{"schema_version":1,"layers":[],"packages":[]}\n' > "$ASSETS_TEST_DIR/oci-layer-inventory.json"
 
 # Create a valid release manifest
 cat > "$ASSETS_TEST_DIR/release-manifest.json" <<'MANIFEST'
@@ -2078,7 +2097,7 @@ MANIFEST
 
 # Create SHA256SUMS
 cd "$ASSETS_TEST_DIR"
-sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS
 cd "$REPO_ROOT"
 
 # 9v. Valid asset set passes
@@ -2275,6 +2294,16 @@ else
 fi
 
 # ══════════════════════════════════════════════════
+if python3 "$SCRIPT_DIR/test-deployment-assessment.py" > /dev/null 2>&1; then
+    pass "Deployment assessment identity, grouping and VEX tests"
+else
+    fail "Deployment assessment regression tests failed"
+fi
+if python3 "$SCRIPT_DIR/test-oci-layer-inventory.py" > /dev/null 2>&1; then
+    pass "OCI inventory lower-layer retention test"
+else
+    fail "OCI inventory regression test failed"
+fi
 if python3 "$SCRIPT_DIR/test-publish-release.py"; then
     pass "Production publication scenarios with isolated remote adapters"
 else

@@ -44,8 +44,8 @@ from pathlib import Path
 directory = Path(sys.argv[1])
 sboms = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
 sums = "SHA256SUMS"
-scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json"}
-payload = sboms | scans | {"release-manifest.json"}
+scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json"}
+payload = sboms | scans | {"oci-layer-inventory.json", "release-manifest.json"}
 allowed = payload | {sums}
 
 def digest(path):
@@ -87,29 +87,7 @@ except (OSError, ValueError) as exc:
 print("PASS: exact regular-file set and checksums verified")
 PYEOF
 
-python3 - "$DIR" <<'PYEOF'
-import json, sys
-from pathlib import Path
-
-directory = Path(sys.argv[1])
-for service in ("nyravio", "tika", "db"):
-    report = json.loads((directory / f"grype-{service}.json").read_text())
-    matches = report.get("matches")
-    if not isinstance(matches, list):
-        raise SystemExit(f"FAIL: invalid Grype report for {service}")
-    blocking = [m for m in matches if m.get("vulnerability", {}).get("severity") in ("High", "Critical")]
-    if blocking:
-        raise SystemExit(f"FAIL: {len(blocking)} release-blocking findings for {service}")
-metadata = json.loads((directory / "grype-metadata.json").read_text())
-if not isinstance(metadata.get("scanner"), str) or "Version:" not in metadata["scanner"]:
-    raise SystemExit("FAIL: missing scanner version")
-if not isinstance(metadata.get("database"), str) or "Built:" not in metadata["database"]:
-    raise SystemExit("FAIL: missing advisory database build time")
-images = metadata.get("images")
-if not isinstance(images, list) or {item.get("service") for item in images} != {"nyravio", "tika", "db"}:
-    raise SystemExit("FAIL: incomplete deployment image identities")
-print("PASS: deployment image scan reports verified")
-PYEOF
+python3 "$SCRIPT_DIR/assess-deployment-vulnerabilities.py" "$DIR" "$DIR/deployment-vex.json" --verify "$DIR/deployment-assessment.json"
 
 bash "$SCRIPT_DIR/validate-sbom.sh" "${STRICT[@]}" \
     "$DIR/backend-sbom.cdx.json" "$DIR/frontend-sbom.cdx.json" "$DIR/container-sbom.cdx.json"

@@ -274,10 +274,12 @@ jobs:
           cp backend/build/reports/backend-sbom.json "$PACKAGE/assets/backend-sbom.cdx.json"
           cp "$RUNNER_TEMP/frontend-sbom.cdx.json" "$PACKAGE/assets/frontend-sbom.cdx.json"
           cp "$RUNNER_TEMP/deployment-scans"/grype-*.json "$PACKAGE/assets/"
+          cp "$RUNNER_TEMP/deployment-scans"/deployment-{assessment,vex}.json "$PACKAGE/assets/"
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
           docker save nyravio:verify -o "$PACKAGE/image.tar"
           python3 scripts/ci/check-image-layers.py "$PACKAGE/image.tar"
+          python3 scripts/ci/oci-layer-inventory.py "$PACKAGE/image.tar" "$PACKAGE/assets/oci-layer-inventory.json"
           DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           python3 - "$VERSION" "$PACKAGE/notes.md" <<'PY'
@@ -304,13 +306,17 @@ jobs:
             --arg scan_tika "$(sha256sum "$PACKAGE/assets/grype-tika.json" | awk '{print $1}')" \
             --arg scan_db "$(sha256sum "$PACKAGE/assets/grype-db.json" | awk '{print $1}')" \
             --arg scan_metadata "$(sha256sum "$PACKAGE/assets/grype-metadata.json" | awk '{print $1}')" \
+            --arg assessment "$(sha256sum "$PACKAGE/assets/deployment-assessment.json" | awk '{print $1}')" \
+            --arg vex "$(sha256sum "$PACKAGE/assets/deployment-vex.json" | awk '{print $1}')" \
+            --arg oci_inventory "$(sha256sum "$PACKAGE/assets/oci-layer-inventory.json" | awk '{print $1}')" \
             '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
               registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
               workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
+              oci_inventory_sha256:$oci_inventory,
               sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container},
-              scan_sha256:{"grype-nyravio.json":$scan_nyravio,"grype-tika.json":$scan_tika,"grype-db.json":$scan_db,"grype-metadata.json":$scan_metadata}}' \
+              scan_sha256:{"grype-nyravio.json":$scan_nyravio,"grype-tika.json":$scan_tika,"grype-db.json":$scan_db,"grype-metadata.json":$scan_metadata,"deployment-assessment.json":$assessment,"deployment-vex.json":$vex}}' \
             > "$PACKAGE/assets/release-manifest.json"
-          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json release-manifest.json > SHA256SUMS)
+          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS)
           bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
           # Prove the real schema validator rejects a schema-only defect.
           INVALID_SBOM="$RUNNER_TEMP/invalid-schema.cdx.json"

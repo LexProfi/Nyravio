@@ -197,7 +197,7 @@ from pathlib import Path
 p = Path(sys.argv[1])
 m = json.loads(p.read_text())
 files = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
-scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json"}
+scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json"}
 try:
     if type(m.get("schema_version")) is not int or m["schema_version"] != 1:
         raise ValueError("unsupported manifest schema")
@@ -216,6 +216,8 @@ try:
     for name in scans:
         if hashlib.sha256((p.parent / name).read_bytes()).hexdigest() != scan_hashes[name]:
             raise ValueError("signed scan checksum mismatch: " + name)
+    if hashlib.sha256((p.parent / "oci-layer-inventory.json").read_bytes()).hexdigest() != m["oci_inventory_sha256"]:
+        raise ValueError("signed OCI inventory checksum mismatch")
 except (OSError, ValueError, TypeError, KeyError) as exc:
     print("FAIL: " + str(exc), file=sys.stderr)
     sys.exit(1)
@@ -339,7 +341,7 @@ sync_release_assets() (
     local -a missing=()
     data=$(gh release view "$tag" --json body,assets,isDraft) || return 1
     jq -e '(.body | type == "string") and (.isDraft | type == "boolean")
-        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "SHA256SUMS", "release-manifest.json")))
+        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json", "oci-layer-inventory.json", "SHA256SUMS", "release-manifest.json")))
         and (([.assets[].name] | unique | length) == (.assets | length))' <<< "$data" >/dev/null || return 1
     dir=$(mktemp -d) || return 1
     trap 'rm -rf "$dir"' EXIT

@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""Regression test for package records retained in lower OCI layers."""
+import importlib.util
+import io
+import json
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).with_name("oci-layer-inventory.py")
+spec = importlib.util.spec_from_file_location("oci_inventory", SCRIPT)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+
+
+def tar_bytes(files):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, data in files.items():
+            payload = data.encode()
+            entry = tarfile.TarInfo(name)
+            entry.size = len(payload)
+            archive.addfile(entry, io.BytesIO(payload))
+    return buffer.getvalue()
+
+
+def apk(name):
+    return f"P:{name}\nV:1.0-r0\nL:GPL-2.0-only\no:{name}\nc:{'a' * 40}\n\n"
+
+
+class InventoryTest(unittest.TestCase):
+    def test_removed_package_stays_in_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "image.tar"
+            layers = [tar_bytes({"lib/apk/db/installed": apk("busybox") + apk("gnupg"),
+                                 "opt/java/openjdk/release": 'JAVA_VERSION="21.0.13"\n'}),
+                      tar_bytes({"lib/apk/db/installed": apk("busybox"),
+                                 "usr/bin/.wh.gnupg": ""})]
+            with tarfile.open(path, "w") as archive:
+                manifest = json.dumps([{"Layers": ["layer1.tar", "layer2.tar"]}]).encode()
+                entry = tarfile.TarInfo("manifest.json")
+                entry.size = len(manifest)
+                archive.addfile(entry, io.BytesIO(manifest))
+                for index, blob in enumerate(layers, 1):
+                    entry = tarfile.TarInfo(f"layer{index}.tar")
+                    entry.size = len(blob)
+                    archive.addfile(entry, io.BytesIO(blob))
+            result = module.inventory(path)
+            self.assertEqual(len(result["layers"]), 2)
+            self.assertEqual(result["layers"][1]["whiteouts"], 1)
+            packages = {p["name"]: p for p in result["packages"]}
+            self.assertTrue(packages["busybox"]["final"])
+            self.assertFalse(packages["gnupg"]["final"])
+            self.assertEqual(packages["gnupg"]["layers"], [1])
+
+
+if __name__ == "__main__":
+    unittest.main()
