@@ -19,6 +19,8 @@ plugins {
     id("org.cyclonedx.bom") version "2.3.0"
 }
 
+extra["tomcat.version"] = "11.0.30"
+
 group = "ai.evacortex.nyravio"
 version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
 

@@ -20,7 +20,7 @@ A copy of this license is included at `licenses/third-party/Apache-2.0.txt`.
 - Spring Security 7.1.3 — Copyright Pivotal, Inc. and contributors
 - Jackson 3.1.8 (tools.jackson.core) — Copyright tools.jackson contributors
 - Jackson 2.21.x (com.fasterxml.jackson.core, jackson-datatype-jsr310) — Copyright FasterXML, LLC
-- Apache Tomcat 11.0.27 (tomcat-embed-core, el, websocket) — Copyright The Apache Software Foundation
+- Apache Tomcat 11.0.30 (tomcat-embed-core, el, websocket) — Copyright The Apache Software Foundation
 - Netty 4.2.20.Final — Copyright The Netty Project
 - Project Reactor 3.8.9 (reactor-core) — Copyright Pivotal, Inc. and contributors
 - Reactor Netty 1.3.9 (reactor-netty-core, reactor-netty-http) — Copyright Pivotal, Inc. and contributors

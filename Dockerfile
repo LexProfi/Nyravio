@@ -65,6 +65,16 @@ FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4e
 ARG NYRAVIO_VERSION=dev
 LABEL org.opencontainers.image.version="${NYRAVIO_VERSION}"
 
+RUN apk add --no-cache \
+    'busybox=1.37.0-r32' \
+    'busybox-binsh=1.37.0-r32' \
+    'ssl_client=1.37.0-r32' \
+    'openssl=3.5.10-r0' \
+    'libcrypto3=3.5.10-r0' \
+    'libssl3=3.5.10-r0' \
+    'sqlite-libs=3.54.1-r0' \
+    'zlib=1.4-r0'
+
 RUN addgroup -S nyravio && adduser -S nyravio -G nyravio
 
 RUN mkdir -p /app/data/uploads /app/frontend/static \

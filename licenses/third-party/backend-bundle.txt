@@ -176,9 +176,9 @@ spring-tx-7.0.11.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
 spring-web-7.0.11.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
 spring-webflux-7.0.11.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
 spring-webmvc-7.0.11.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
-tomcat-embed-core-11.0.27.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
-tomcat-embed-el-11.0.27.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
-tomcat-embed-websocket-11.0.27.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
+tomcat-embed-core-11.0.30.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
+tomcat-embed-el-11.0.30.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
+tomcat-embed-websocket-11.0.30.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
 txw2-4.0.9.jar | BSD-3-Clause | licenses/third-party/BSD-3-Clause.txt
 velocity-engine-core-2.4.1.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
 xmlsec-3.0.6.jar | Apache-2.0 | licenses/third-party/Apache-2.0.txt
