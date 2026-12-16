@@ -69,9 +69,9 @@ LABEL org.opencontainers.image.version="${NYRAVIO_VERSION}"
 RUN addgroup -S -g 101 nyravio && adduser -S -u 100 nyravio -G nyravio
 
 RUN apk add --no-cache \
-    'busybox=1.37.0-r32' \
-    'busybox-binsh=1.37.0-r32' \
-    'ssl_client=1.37.0-r32' \
+    'busybox=1.37.0-r34' \
+    'busybox-binsh=1.37.0-r34' \
+    'ssl_client=1.37.0-r34' \
     'openssl=3.5.10-r0' \
     'libcrypto3=3.5.10-r0' \
     'libssl3=3.5.10-r0' \
