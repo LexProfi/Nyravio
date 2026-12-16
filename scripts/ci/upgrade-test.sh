@@ -229,6 +229,10 @@ verify_container_image "$EXPECTED_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.e
 echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
 TARGET_UID=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" exec -T nyravio id -u)
 echo "Target runtime UID: $TARGET_UID"
+if [ "$BASELINE_UID" != "$TARGET_UID" ]; then
+    echo "FAIL: Runtime UID changed across upgrade: $BASELINE_UID -> $TARGET_UID"
+    exit 1
+fi
 
 # Guard: upgrade test is meaningless if baseline and target are the same image.
 if [ "$BASELINE_IMAGE_ID" = "$EXPECTED_IMAGE_ID" ]; then
