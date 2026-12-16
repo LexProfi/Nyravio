@@ -552,8 +552,8 @@ fi
 # Recreate only the application container when changing its environment.
 # Preserve the restored database and mounted uploads, and never rebuild.
 recreate_restore_app() {
-    local key="$1" previous="$RESTORE_APP"
-    NYRAVIO_ADMIN_ENCRYPTION_KEY="$key" NYRAVIO_IMAGE="$CANDIDATE_IMAGE" \
+    local key="$1" signing_secret="${2:-$SIGNING_SECRET}" previous="$RESTORE_APP"
+    NYRAVIO_SIGNING_SECRET="$signing_secret" NYRAVIO_ADMIN_ENCRYPTION_KEY="$key" NYRAVIO_IMAGE="$CANDIDATE_IMAGE" \
         docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" \
         up -d --no-deps --no-build --pull never --force-recreate nyravio
     RESTORE_APP=$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" ps -q nyravio)
@@ -563,6 +563,8 @@ recreate_restore_app() {
     }
     docker inspect "$RESTORE_APP" | jq -e --arg expected "NYRAVIO_ADMIN_ENCRYPTION_KEY=$key" \
         '.[0].Config.Env | map(select(startswith("NYRAVIO_ADMIN_ENCRYPTION_KEY="))) == [$expected]' >/dev/null
+    docker inspect "$RESTORE_APP" | jq -e --arg expected "NYRAVIO_SIGNING_SECRET=$signing_secret" \
+        '.[0].Config.Env | map(select(startswith("NYRAVIO_SIGNING_SECRET="))) == [$expected]' >/dev/null
     [ "$(docker compose -p "$RESTORE_PROJECT" --env-file "$TEST_ENV_DIR/restore.env" ps -q db)" = "$RESTORE_DB" ]
     verify_container_image "$EXPECTED_IMAGE_ID" "$RESTORE_PROJECT" "$TEST_ENV_DIR/restore.env" nyravio
     wait_for_ready "$RESTORE_URL" 120
@@ -652,10 +654,12 @@ verify_thread "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
 verify_file_content "$RESTORE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
 echo "Application operational after failed restore — original data fully accessible"
 
-echo "Phase 7: Verify rejection of wrong encryption key..."
+echo "Phase 7: Verify rejection of wrong signing-derived encryption key..."
 WRONG_KEY=$(openssl rand -base64 32)
+WRONG_SIGNING_SECRET=$(openssl rand -base64 48)
 [ "$WRONG_KEY" != "$ENCRYPTION_KEY" ]
-recreate_restore_app "$WRONG_KEY"
+[ "$WRONG_SIGNING_SECRET" != "$SIGNING_SECRET" ]
+recreate_restore_app "$WRONG_KEY" "$WRONG_SIGNING_SECRET"
 [ "$(read_catalogue "$RESTORE_DB")" = "$SOURCE_CATALOGUE" ]
 expect_decryption_failure
 echo "Wrong encryption key rejected by AES-GCM"
