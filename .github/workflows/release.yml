@@ -293,7 +293,9 @@ jobs:
               python3 scripts/ci/assemble-oci-sources.py --verify \
                 "$directory/oci-corresponding-sources.tar.gz" "$directory/oci-layer-inventory.json" "$directory/image.tar"
             fi
-            (cd "$directory" && sha256sum image.tar image-id.txt manifest-digest.txt oci-layer-inventory.json sbom.cdx.json > SHA256SUMS)
+            files=(image.tar image-id.txt manifest-digest.txt oci-layer-inventory.json sbom.cdx.json)
+            if [ "$service" = db ]; then files+=(oci-corresponding-sources.tar.gz); fi
+            (cd "$directory" && sha256sum "${files[@]}" > SHA256SUMS)
           done
       - name: Upload OCI diagnostic
         if: always()
@@ -323,6 +325,12 @@ jobs:
           ORCH_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
+          # Both deployment derivatives require exact, verified redistribution materials.
+          test -s "$RUNNER_TEMP/oci-diagnostic/db/oci-corresponding-sources.tar.gz"
+          if [ ! -s "$RUNNER_TEMP/oci-diagnostic/tika/oci-corresponding-sources.tar.gz" ]; then
+            echo '::error::Tika corresponding-source and notice bundle is required before package approval'
+            exit 1
+          fi
           PACKAGE="$RUNNER_TEMP/release-package"
           mkdir -p "$PACKAGE/assets"
           cp backend/build/reports/backend-sbom.json "$PACKAGE/assets/backend-sbom.cdx.json"
