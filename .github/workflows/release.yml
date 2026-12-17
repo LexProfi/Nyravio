@@ -24,6 +24,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  evaluate-deployment-images:
+    name: Experimental deployment image evaluation
+    if: ${{ inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@b5ca514318bd6ebac0fb2aedd5d36ec1b5c232a2 # v3
+      - name: Install existing release tools
+        run: bash scripts/ci/install-release-tools.sh prepare
+      - name: Build bounded candidate images
+        run: |
+          set -euo pipefail
+          docker build -f experiments/Dockerfile.pgvector -t pgvector:experiment .
+          docker build -f experiments/Dockerfile.tika -t tika:experiment .
+          docker image inspect --format '{{.Id}}' pgvector:experiment
+          docker image inspect --format '{{.Id}}' tika:experiment
+      - name: Scan exact candidates
+        run: |
+          set -euo pipefail
+          mkdir -p experimental-scans
+          grype version > experimental-scans/grype-version.txt
+          grype db update
+          grype db status > experimental-scans/grype-db-status.txt
+          docker image inspect pgvector:experiment > experimental-scans/pgvector-identity.json
+          docker image inspect tika:experiment > experimental-scans/tika-identity.json
+          grype docker:pgvector:experiment -o json > experimental-scans/pgvector.json
+          grype docker:tika:experiment -o json > experimental-scans/tika.json
+          for service in pgvector tika; do
+            jq -r --arg service "$service" '[.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")] | {service:$service,high_critical:length,ids:([.[].vulnerability.id] | unique)}' "experimental-scans/$service.json"
+          done
+      - name: Check PostgreSQL extension and Tika response
+        run: |
+          set -euo pipefail
+          docker run -d --name pgvector-experiment -e POSTGRES_PASSWORD=test pgvector:experiment
+          for _ in $(seq 1 30); do
+            if docker exec pgvector-experiment pg_isready -U postgres; then break; fi
+            sleep 2
+          done
+          docker exec pgvector-experiment psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE EXTENSION vector; SELECT extversion FROM pg_extension WHERE extname = '\''vector'\'';'
+          docker run -d --name tika-experiment tika:experiment
+          for _ in $(seq 1 60); do
+            if docker exec tika-experiment bash -c 'echo > /dev/tcp/localhost/9998' 2>/dev/null; then break; fi
+            sleep 2
+          done
+          docker exec tika-experiment bash -c 'echo > /dev/tcp/localhost/9998'
+      - name: Preserve experimental reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: experimental-deployment-${{ github.run_id }}
+          path: experimental-scans/
+          if-no-files-found: ignore
+          retention-days: 14
   validate:
     name: Validate release
     runs-on: ubuntu-latest

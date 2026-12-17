@@ -1,0 +1,10 @@
+FROM postgres:16.16-alpine3.25@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585 AS build
+RUN apk add --no-cache build-base git \
+    && git clone --depth 1 --branch v1.0.0 https://github.com/pgvector/pgvector.git /src/pgvector \
+    && test "$(git -C /src/pgvector rev-parse HEAD)" = 5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc \
+    && make -C /src/pgvector \
+    && make -C /src/pgvector DESTDIR=/out install
+
+FROM postgres:16.16-alpine3.25@sha256:32d89e53fae4fdd5b1dfc4d5b3bab30ddc63bc11828467ac89f80e4fcb9ae585
+COPY --from=build /out/usr/local/lib/postgresql/vector.so /usr/local/lib/postgresql/vector.so
+COPY --from=build /out/usr/local/share/postgresql/extension/ /usr/local/share/postgresql/extension/
