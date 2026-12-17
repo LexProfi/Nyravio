@@ -191,15 +191,18 @@ runtime image is recorded from every shipped OCI layer in
 `oci-corresponding-sources.tar.gz` with matching source archives, Alpine build
 recipes and patches, OpenJDK source and Temurin build materials, and available
 upstream legal files. `release-manifest.json` and `SHA256SUMS` bind these files
-to the exact image archive.
+to the exact image archive. The source bundle is a versioned GitHub release
+asset delivered alongside the Nyravio application image; it is retained with
+that release, not only in a temporary CI diagnostic.
 
+The initial alpha distributes only the Nyravio application image through GHCR.
 The default Compose deployment builds separate PostgreSQL 16/pgvector 1.0.0
 and Apache Tika 3.4.0.0 images from `deploy/pgvector/` and `deploy/tika/`.
 Their upstream base images are pinned in the Dockerfiles. These images are
-separate from the Nyravio application image and have separate OCI layer,
-license, notice, corresponding-source and security inventories. Versioned
-binary distribution of either deployment image must include its own verified
-compliance materials and immutable digest identity.
+built locally by the operator and are not included in the Nyravio image or
+release package. The release security gate still scans the exact locally built
+default deployment images. Nyravio does not publish their binary layers in
+the initial alpha.
 
 ---
 

@@ -1,7 +1,11 @@
 FROM postgres:16.16-alpine3.24@sha256:39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3 AS build
-RUN apk add --no-cache build-base git $DOCKER_PG_LLVM_DEPS \
-    && git clone --depth 1 --branch v1.0.0 https://github.com/pgvector/pgvector.git /src/pgvector \
-    && test "$(git -C /src/pgvector rev-parse HEAD)" = 5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc \
+RUN apk add --no-cache 'build-base=0.5-r4' 'llvm22-dev=22.1.3-r1' 'clang22=22.1.3-r2' \
+    && mkdir -p /src \
+    && wget -q -O /tmp/pgvector.tar.gz https://github.com/pgvector/pgvector/archive/5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc.tar.gz \
+    && echo 'da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247  /tmp/pgvector.tar.gz' | sha256sum -c - \
+    && tar -xzf /tmp/pgvector.tar.gz -C /src \
+    && mv /src/pgvector-5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc /src/pgvector \
+    && rm /tmp/pgvector.tar.gz \
     && make -C /src/pgvector \
     && make -C /src/pgvector DESTDIR=/out install
 

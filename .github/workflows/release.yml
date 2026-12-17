@@ -145,6 +145,7 @@ jobs:
             org.opencontainers.image.version=${{ needs.validate.outputs.version }}
             org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/releases/tag/v${{ needs.validate.outputs.version }}
             org.opencontainers.image.licenses=Apache-2.0
             io.nyravio.release.run-id=${{ github.run_id }}
             io.nyravio.release.run-attempt=${{ github.run_attempt }}
@@ -155,6 +156,7 @@ jobs:
           ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
           [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.version"}}' nyravio:verify)" = "$VERSION" ]
           [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' nyravio:verify)" = "$SOURCE_SHA" ]
+          [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.documentation"}}' nyravio:verify)" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION" ]
           container=$(docker create nyravio:verify)
           trap 'docker rm -f "$container" >/dev/null' EXIT
           docker cp "$container:/app/app.jar" "$RUNNER_TEMP/app.jar"
@@ -266,12 +268,15 @@ jobs:
           set -euo pipefail
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           mkdir -p "$RUNNER_TEMP/oci-diagnostic"
-          docker save nyravio:verify -o "$RUNNER_TEMP/oci-diagnostic/image.tar"
-          python3 scripts/ci/check-image-layers.py "$RUNNER_TEMP/oci-diagnostic/image.tar"
-          python3 scripts/ci/oci-layer-inventory.py "$RUNNER_TEMP/oci-diagnostic/image.tar" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json"
-          python3 scripts/ci/assemble-oci-sources.py "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$RUNNER_TEMP/oci-diagnostic/image.tar" "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz"
-          python3 scripts/ci/assemble-oci-sources.py --verify "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$RUNNER_TEMP/oci-diagnostic/image.tar"
-          (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image.tar oci-layer-inventory.json oci-corresponding-sources.tar.gz > SHA256SUMS)
+          archive="$RUNNER_TEMP/application-image.tar"
+          docker save nyravio:verify -o "$archive"
+          printf '%s\n' "$EXPECTED_ID" > "$RUNNER_TEMP/oci-diagnostic/image-id.txt"
+          crane digest --tarball "$archive" > "$RUNNER_TEMP/oci-diagnostic/manifest-digest.txt"
+          python3 scripts/ci/check-image-layers.py "$archive"
+          python3 scripts/ci/oci-layer-inventory.py "$archive" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json"
+          python3 scripts/ci/assemble-oci-sources.py "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$archive" "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz"
+          python3 scripts/ci/assemble-oci-sources.py --verify "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$archive"
+          (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image-id.txt manifest-digest.txt oci-layer-inventory.json oci-corresponding-sources.tar.gz > SHA256SUMS)
       - name: Preserve derivative image diagnostics
         run: |
           set -euo pipefail
@@ -280,22 +285,24 @@ jobs:
               db) image=nyravio-pgvector:local ;;
               tika) image=nyravio-tika:local ;;
             esac
-            directory="$RUNNER_TEMP/oci-diagnostic/$service"
+            directory="$RUNNER_TEMP/oci-diagnostic/deployment/$service"
+            archive="$RUNNER_TEMP/deployment-$service-image.tar"
             mkdir -p "$directory"
-            docker save "$image" -o "$directory/image.tar"
+            docker save "$image" -o "$archive"
             docker inspect --format='{{.Id}}' "$image" > "$directory/image-id.txt"
-            crane digest --tarball "$directory/image.tar" > "$directory/manifest-digest.txt"
-            python3 scripts/ci/oci-layer-inventory.py --deployment "$directory/image.tar" "$directory/oci-layer-inventory.json"
+            crane digest --tarball "$archive" > "$directory/manifest-digest.txt"
+            python3 scripts/ci/oci-layer-inventory.py --deployment "$archive" "$directory/oci-layer-inventory.json"
             syft "$image" -o "cyclonedx-json=$directory/sbom.cdx.json"
             if [ "$service" = db ]; then
               python3 scripts/ci/assemble-oci-sources.py --deployment-pgvector \
-                "$directory/oci-layer-inventory.json" "$directory/image.tar" "$directory/oci-corresponding-sources.tar.gz"
+                "$directory/oci-layer-inventory.json" "$archive" "$directory/oci-corresponding-sources.tar.gz"
               python3 scripts/ci/assemble-oci-sources.py --verify \
-                "$directory/oci-corresponding-sources.tar.gz" "$directory/oci-layer-inventory.json" "$directory/image.tar"
+                "$directory/oci-corresponding-sources.tar.gz" "$directory/oci-layer-inventory.json" "$archive"
             fi
-            files=(image.tar image-id.txt manifest-digest.txt oci-layer-inventory.json sbom.cdx.json)
+            files=(image-id.txt manifest-digest.txt oci-layer-inventory.json sbom.cdx.json)
             if [ "$service" = db ]; then files+=(oci-corresponding-sources.tar.gz); fi
             (cd "$directory" && sha256sum "${files[@]}" > SHA256SUMS)
+            printf '%s  image.tar\n' "$(sha256sum "$archive" | cut -d ' ' -f 1)" >> "$directory/SHA256SUMS"
           done
       - name: Upload OCI diagnostic
         if: always()
@@ -325,12 +332,7 @@ jobs:
           ORCH_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
-          # Both deployment derivatives require exact, verified redistribution materials.
-          test -s "$RUNNER_TEMP/oci-diagnostic/db/oci-corresponding-sources.tar.gz"
-          if [ ! -s "$RUNNER_TEMP/oci-diagnostic/tika/oci-corresponding-sources.tar.gz" ]; then
-            echo '::error::Tika corresponding-source and notice bundle is required before package approval'
-            exit 1
-          fi
+          # Only the application OCI archive is distributed in this package.
           PACKAGE="$RUNNER_TEMP/release-package"
           mkdir -p "$PACKAGE/assets"
           cp backend/build/reports/backend-sbom.json "$PACKAGE/assets/backend-sbom.cdx.json"
@@ -339,7 +341,7 @@ jobs:
           cp "$RUNNER_TEMP/deployment-scans"/deployment-{assessment,vex}.json "$PACKAGE/assets/"
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
-          cp "$RUNNER_TEMP/oci-diagnostic/image.tar" "$PACKAGE/image.tar"
+          cp "$RUNNER_TEMP/application-image.tar" "$PACKAGE/image.tar"
           cp "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$PACKAGE/assets/oci-layer-inventory.json"
           cp "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$PACKAGE/assets/oci-corresponding-sources.tar.gz"
           DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
@@ -373,6 +375,7 @@ jobs:
             --arg oci_inventory "$(sha256sum "$PACKAGE/assets/oci-layer-inventory.json" | awk '{print $1}')" \
             --arg oci_sources "$(sha256sum "$PACKAGE/assets/oci-corresponding-sources.tar.gz" | awk '{print $1}')" \
             '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
+              distribution_scope:{published_images:["nyravio"],deployment_images:"local-source-build"},
               registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
               workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
               oci_inventory_sha256:$oci_inventory,

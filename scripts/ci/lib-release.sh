@@ -201,6 +201,9 @@ scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metada
 try:
     if type(m.get("schema_version")) is not int or m["schema_version"] != 1:
         raise ValueError("unsupported manifest schema")
+    if m.get("distribution_scope") != {"published_images": ["nyravio"],
+                                       "deployment_images": "local-source-build"}:
+        raise ValueError("invalid distribution scope")
     for field in ("archive_sha256", "notes_sha256"):
         if not re.fullmatch(r"[0-9a-f]{64}", m[field]):
             raise ValueError("invalid " + field)

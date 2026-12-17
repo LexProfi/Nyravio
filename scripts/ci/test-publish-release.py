@@ -234,6 +234,7 @@ def run_scenarios():
             (package / "image.tar").write_text("fixture archive")
             (package / "notes.md").write_text("Release notes for " + version)
             manifest = {"schema_version": 1, "version": version, "source_sha": SHA, "orchestration_sha": ORCH,
+                        "distribution_scope": {"published_images": ["nyravio"], "deployment_images": "local-source-build"},
                         "candidate_image_id": config_id, "registry_digest": digest, "expected_digest": digest,
                         "registry_image": IMAGE + ":" + version, "workflow_run_id": "1", "run_attempt": "1",
                         "archive_sha256": hash_bytes((package / "image.tar").read_bytes()),
