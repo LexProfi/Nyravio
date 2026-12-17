@@ -21,3 +21,4 @@ COPY db-entrypoint.sh /usr/local/bin/nyravio-db-entrypoint
 COPY init-volume-marker.sh /docker-entrypoint-initdb.d/00-nyravio-volume-marker.sh
 RUN chmod 755 /usr/local/bin/nyravio-db-entrypoint /docker-entrypoint-initdb.d/00-nyravio-volume-marker.sh
 ENTRYPOINT ["nyravio-db-entrypoint"]
+CMD ["postgres"]

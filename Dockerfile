@@ -68,16 +68,21 @@ LABEL org.opencontainers.image.version="${NYRAVIO_VERSION}"
 # Preserve ownership of upload volumes created by earlier images.
 RUN addgroup -S -g 101 nyravio && adduser -S -u 100 nyravio -G nyravio
 
-RUN apk add --no-cache \
-    'busybox=1.37.0-r34' \
-    'busybox-binsh=1.37.0-r34' \
-    'ssl_client=1.37.0-r34' \
+RUN set -eu; \
+    for package in busybox busybox-binsh ssl_client; do \
+      wget -q -O "/tmp/${package}.apk" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/${package}-1.37.0-r34.apk"; \
+    done; \
+    echo '2e1cdc1b658f482e97ce8d58edea938e3673f6a2bea9055d12db7166948181ef  /tmp/busybox.apk' | sha256sum -c -; \
+    echo '75f91880569d1342c8a88fb053892e9b549eca0343dd87b9f121a40e7d8c0a88  /tmp/busybox-binsh.apk' | sha256sum -c -; \
+    echo 'c597b511431c129f2e3b942560e345da52a7bfcb800dd89082b6a9b75224e66e  /tmp/ssl_client.apk' | sha256sum -c -; \
+    apk add --no-cache /tmp/busybox.apk /tmp/busybox-binsh.apk /tmp/ssl_client.apk \
     'openssl=3.5.10-r0' \
     'libcrypto3=3.5.10-r0' \
     'libssl3=3.5.10-r0' \
-    'zlib=1.4-r0' \
-    && apk del gnupg \
-    && ! apk info -e sqlite-libs
+    'zlib=1.4-r0'; \
+    rm /tmp/busybox.apk /tmp/busybox-binsh.apk /tmp/ssl_client.apk; \
+    apk del gnupg; \
+    ! apk info -e sqlite-libs
 
 RUN mkdir -p /app/data/uploads /app/frontend/static \
     && chown -R nyravio:nyravio /app
