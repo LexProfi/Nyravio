@@ -97,7 +97,7 @@ jobs:
             sleep 2
           done
           docker exec old-db psql -U postgres -v ON_ERROR_STOP=1 -c \
-            "CREATE EXTENSION vector; CREATE TABLE migration_probe (name text PRIMARY KEY, embedding vector(3)); INSERT INTO migration_probe VALUES ('zebra','[1,2,3]'), ('äpfel','[3,2,1]'); SELECT current_setting('lc_collate'), datcollversion FROM pg_database WHERE datname=current_database();"
+            "CREATE EXTENSION vector; CREATE TABLE migration_probe (name text PRIMARY KEY, embedding vector(3)); INSERT INTO migration_probe VALUES ('zebra','[1,2,3]'), ('äpfel','[3,2,1]'); SELECT datcollate, datctype, datcollversion FROM pg_database WHERE datname=current_database();"
           docker stop old-db
           docker rm old-db
           docker run -d --name new-db -e POSTGRES_PASSWORD=test -v "$volume:/var/lib/postgresql/data" pgvector:experiment
@@ -108,7 +108,7 @@ jobs:
           done
           if [ "$ready" != true ]; then docker logs new-db; exit 1; fi
           docker exec new-db psql -U postgres -v ON_ERROR_STOP=1 -c \
-            "SELECT name, embedding FROM migration_probe ORDER BY name; SELECT current_setting('lc_collate'), datcollversion, pg_database_collation_actual_version(oid) FROM pg_database WHERE datname=current_database();"
+            "SELECT name, embedding FROM migration_probe ORDER BY name; SELECT datcollate, datctype, datcollversion, pg_database_collation_actual_version(oid) FROM pg_database WHERE datname=current_database();"
       - name: Preserve experimental reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
