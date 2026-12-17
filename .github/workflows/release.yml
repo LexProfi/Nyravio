@@ -89,7 +89,9 @@ jobs:
           set -euo pipefail
           volume="pgvector-migration-${GITHUB_RUN_ID}"
           docker volume create "$volume"
-          trap 'docker rm -f old-db new-db >/dev/null 2>&1 || true; docker volume rm "$volume" >/dev/null 2>&1 || true' EXIT
+          fresh_volume="${volume}-fresh"
+          docker volume create "$fresh_volume"
+          trap 'docker rm -f old-db new-db fresh-db >/dev/null 2>&1 || true; docker volume rm "$volume" "$fresh_volume" >/dev/null 2>&1 || true' EXIT
           docker run -d --name old-db -e POSTGRES_PASSWORD=test -v "$volume:/var/lib/postgresql/data" \
             pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
           for _ in $(seq 1 30); do
@@ -98,6 +100,7 @@ jobs:
           done
           docker exec old-db psql -U postgres -v ON_ERROR_STOP=1 -c \
             "CREATE EXTENSION vector; CREATE TABLE migration_probe (name text PRIMARY KEY, embedding vector(3)); INSERT INTO migration_probe VALUES ('zebra','[1,2,3]'), ('äpfel','[3,2,1]'); SELECT datcollate, datctype, datcollversion FROM pg_database WHERE datname=current_database();"
+          docker exec old-db pg_dump -U postgres -Fc > "$RUNNER_TEMP/legacy-postgres.dump"
           docker stop old-db
           docker rm old-db
           docker run -d --name new-db -e POSTGRES_PASSWORD=test -v "$volume:/var/lib/postgresql/data" pgvector:experiment
@@ -109,6 +112,21 @@ jobs:
           if [ "$ready" != true ]; then docker logs new-db; exit 1; fi
           docker exec new-db psql -U postgres -v ON_ERROR_STOP=1 -c \
             "SELECT name, embedding FROM migration_probe ORDER BY name; SELECT datcollate, datctype, datcollversion, pg_database_collation_actual_version(oid) FROM pg_database WHERE datname=current_database();"
+          direct_versions=$(docker exec new-db psql -At -U postgres -c \
+            "SELECT coalesce(datcollversion,'') || '|' || coalesce(pg_database_collation_actual_version(oid),'') FROM pg_database WHERE datname=current_database();")
+          [ "$direct_versions" = '2.41|' ] || { echo "Unexpected direct-volume collation state: $direct_versions"; exit 1; }
+          docker run -d --name fresh-db -e POSTGRES_PASSWORD=test -v "$fresh_volume:/var/lib/postgresql/data" pgvector:experiment
+          ready=false
+          for _ in $(seq 1 30); do
+            if docker exec fresh-db pg_isready -U postgres; then ready=true; break; fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then docker logs fresh-db; exit 1; fi
+          docker exec -i fresh-db pg_restore -U postgres --no-owner --no-acl --exit-on-error -d postgres < "$RUNNER_TEMP/legacy-postgres.dump"
+          docker exec fresh-db psql -U postgres -v ON_ERROR_STOP=1 -c \
+            "SELECT name, embedding FROM migration_probe ORDER BY name; SELECT extversion FROM pg_extension WHERE extname='vector';"
+          docker exec fresh-db psql -At -U postgres -c \
+            "SELECT datcollversion IS NOT DISTINCT FROM pg_database_collation_actual_version(oid) FROM pg_database WHERE datname=current_database();" | grep -qx t
       - name: Preserve experimental reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
