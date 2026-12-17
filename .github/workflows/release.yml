@@ -250,6 +250,26 @@ jobs:
           npm ci
           npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --package-lock-only --omit dev --omit optional --output-file "$RUNNER_TEMP/frontend-sbom.cdx.json"
           python3 ../scripts/ci/complete-frontend-sbom.py "$RUNNER_TEMP/frontend-sbom.cdx.json"
+      - name: Preserve exact OCI diagnostic
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: |
+          set -euo pipefail
+          [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
+          mkdir -p "$RUNNER_TEMP/oci-diagnostic"
+          docker save nyravio:verify -o "$RUNNER_TEMP/oci-diagnostic/image.tar"
+          python3 scripts/ci/check-image-layers.py "$RUNNER_TEMP/oci-diagnostic/image.tar"
+          python3 scripts/ci/oci-layer-inventory.py "$RUNNER_TEMP/oci-diagnostic/image.tar" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json"
+          (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image.tar oci-layer-inventory.json > SHA256SUMS)
+      - name: Upload OCI diagnostic
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oci-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/oci-diagnostic/
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
       - name: Scan default deployment images
         env:
           EXPECTED_ID: ${{ steps.image.outputs.id }}
@@ -277,9 +297,8 @@ jobs:
           cp "$RUNNER_TEMP/deployment-scans"/deployment-{assessment,vex}.json "$PACKAGE/assets/"
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
-          docker save nyravio:verify -o "$PACKAGE/image.tar"
-          python3 scripts/ci/check-image-layers.py "$PACKAGE/image.tar"
-          python3 scripts/ci/oci-layer-inventory.py "$PACKAGE/image.tar" "$PACKAGE/assets/oci-layer-inventory.json"
+          cp "$RUNNER_TEMP/oci-diagnostic/image.tar" "$PACKAGE/image.tar"
+          cp "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$PACKAGE/assets/oci-layer-inventory.json"
           DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           python3 - "$VERSION" "$PACKAGE/notes.md" <<'PY'
