@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
@@ -37,6 +38,38 @@
 	);
 
 	const reducedMotion = $derived(reducedMotionStore.active);
+
+	let listEl = $state<HTMLElement>();
+	let allFilterButton = $state<HTMLButtonElement>();
+	let unreadFilterButton = $state<HTMLButtonElement>();
+
+	function listItems(): HTMLElement[] {
+		return listEl ? Array.from(listEl.querySelectorAll<HTMLElement>('[role="listitem"]')) : [];
+	}
+
+	// When the focused notification leaves the list (for example, it is marked as
+	// read while the Unread filter is active), keep keyboard focus inside the panel:
+	// move it to the notification that took its place, or to the active filter
+	// button when the list is now empty.
+	// $effect.pre runs before the DOM is updated, so the focused item is still
+	// rendered; tick() then waits for the update before restoring focus.
+	$effect.pre(() => {
+		const nextCount = filtered.length;
+
+		const focusedIndex = listItems().findIndex((item) => item.contains(document.activeElement));
+		if (focusedIndex === -1) return;
+
+		tick().then(() => {
+			const focusLost = !document.activeElement || document.activeElement === document.body;
+			if (!focusLost) return;
+
+			const next = listItems()[Math.min(focusedIndex, nextCount - 1)];
+			const target =
+				next?.querySelector<HTMLElement>('button') ??
+				(filter === 'unread' ? unreadFilterButton : allFilterButton);
+			target?.focus();
+		});
+	});
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
@@ -84,6 +117,7 @@
 		<button
 			type="button"
 			class="panel-filter"
+			bind:this={allFilterButton}
 			aria-pressed={filter === 'all'}
 			onclick={() => (filter = 'all')}
 		>
@@ -93,6 +127,7 @@
 		<button
 			type="button"
 			class="panel-filter"
+			bind:this={unreadFilterButton}
 			aria-pressed={filter === 'unread'}
 			onclick={() => (filter = 'unread')}
 		>
@@ -102,7 +137,7 @@
 {/snippet}
 
 {#snippet notificationList()}
-	<div class="panel-body" role="list" aria-label="Notification list">
+	<div class="panel-body" role="list" aria-label="Notification list" bind:this={listEl}>
 		{#if filtered.length === 0}
 			<div class="panel-empty">
 				{filter === 'unread' ? 'No unread notifications' : 'No notifications'}
