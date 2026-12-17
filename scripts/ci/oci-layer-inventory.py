@@ -28,6 +28,8 @@ def parse_apk(data):
             if len(line) > 2 and line[1] == ":" and line[0] in "PVLoc":
                 fields[line[0]] = line[2:]
         if "P" in fields:
+            if fields["P"].startswith(".") and not any(fields.get(key) for key in ("L", "o", "c")):
+                continue  # apk virtual dependency group, not an installed binary package
             if not all(fields.get(key) for key in ("P", "V", "L", "o", "c")):
                 raise ValueError(f"incomplete APK package record: {fields.get('P')}")
             result.append({"name": fields["P"], "version": fields["V"],

@@ -30,6 +30,12 @@ def apk(name):
 
 
 class InventoryTest(unittest.TestCase):
+    def test_virtual_apk_group_does_not_hide_incomplete_real_package(self):
+        virtual = "P:.postgresql-rundeps\nV:20261217.1\n\n"
+        self.assertEqual(module.parse_apk((virtual + apk("busybox")).encode()), module.parse_apk(apk("busybox").encode()))
+        with self.assertRaisesRegex(ValueError, "incomplete APK package record: busybox"):
+            module.parse_apk((virtual + "P:busybox\nV:1.0-r0\n\n").encode())
+
     def test_replaced_dpkg_package_stays_in_deployment_inventory(self):
         def status(version):
             return ("Package: passwd\nStatus: install ok installed\n"
