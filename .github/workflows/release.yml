@@ -70,6 +70,13 @@ jobs:
             sleep 2
           done
           docker exec tika-experiment bash -c 'echo > /dev/tcp/localhost/9998'
+          cat > experiments/compose.override.yaml <<'YAML'
+          services:
+            tika:
+              image: tika:experiment
+          YAML
+          COMPOSE_FILE=compose.yaml:experiments/compose.override.yaml docker compose up -d tika
+          COMPOSE_FILE=compose.yaml:experiments/compose.override.yaml bash scripts/ci/tika-smoke-test.sh
       - name: Preserve experimental reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
