@@ -89,20 +89,6 @@ jobs:
     name: PostgreSQL Integration Tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    services:
-      postgres:
-        image: pgvector/pgvector:1.0.0-pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
-        env:
-          POSTGRES_DB: nyravio_ci_test
-          POSTGRES_USER: nyravio_test
-          POSTGRES_PASSWORD: ci-test-only
-        ports:
-          - 5432/tcp
-        options: >-
-          --health-cmd "pg_isready -U nyravio_test -d nyravio_ci_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 12
     env:
       NYRAVIO_TEST_DB_USERNAME: nyravio_test
       NYRAVIO_TEST_DB_PASSWORD: ci-test-only
@@ -119,15 +105,28 @@ jobs:
         with:
           cache-provider: basic
           cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Build and start deployment database
+        run: |
+          set -euo pipefail
+          docker build -t nyravio-pgvector:ci deploy/pgvector
+          docker run -d --name nyravio-postgres-ci -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_DB=nyravio_ci_test -e POSTGRES_USER=nyravio_test \
+            -e POSTGRES_PASSWORD=ci-test-only nyravio-pgvector:ci
+          for _ in $(seq 1 60); do
+            if docker exec nyravio-postgres-ci pg_isready -U nyravio_test -d nyravio_ci_test; then break; fi
+            sleep 2
+          done
+          docker exec nyravio-postgres-ci pg_isready -U nyravio_test -d nyravio_ci_test
       - name: Initialize pgvector
-        env:
-          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-        run: docker exec -i "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U nyravio_test -d nyravio_ci_test < backend/src/integrationTest/resources/init-pgvector.sql
+        run: docker exec -i nyravio-postgres-ci psql -v ON_ERROR_STOP=1 -U nyravio_test -d nyravio_ci_test < backend/src/integrationTest/resources/init-pgvector.sql
       - name: PostgreSQL integration tests
         working-directory: backend
         env:
-          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:${{ job.services.postgres.ports[5432] }}/nyravio_ci_test
+          NYRAVIO_TEST_DB_URL: jdbc:postgresql://127.0.0.1:5432/nyravio_ci_test
         run: ./gradlew clean postgresIntegrationTest --no-daemon
+      - name: Stop deployment database
+        if: always()
+        run: docker rm -f nyravio-postgres-ci 2>/dev/null || true
 
   sbom:
     name: SBOM Generation

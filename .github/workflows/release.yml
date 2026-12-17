@@ -208,6 +208,13 @@ jobs:
             test -n "$(ls -A /app/licenses/third-party/)"
           '
           echo "id=$ID" >> "$GITHUB_OUTPUT"
+      - name: Build default deployment images
+        run: |
+          set -euo pipefail
+          docker build -t nyravio-pgvector:local deploy/pgvector
+          docker build -t nyravio-tika:local deploy/tika
+          docker image inspect --format '{{.Id}}' nyravio-pgvector:local
+          docker image inspect --format '{{.Id}}' nyravio-tika:local
       - name: Smoke test
         env:
           CI: "true"
@@ -218,6 +225,8 @@ jobs:
           bash scripts/ci/tika-smoke-test.sh
           bash scripts/ci/smoke-test.sh
           docker compose down --volumes --remove-orphans --timeout 30
+      - name: Debian to Alpine database migration
+        run: bash scripts/ci/postgres-volume-migration-test.sh
       - name: Backup and restore
         env:
           EXPECTED_ID: ${{ steps.image.outputs.id }}
@@ -263,6 +272,29 @@ jobs:
           python3 scripts/ci/assemble-oci-sources.py "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$RUNNER_TEMP/oci-diagnostic/image.tar" "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz"
           python3 scripts/ci/assemble-oci-sources.py --verify "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$RUNNER_TEMP/oci-diagnostic/image.tar"
           (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image.tar oci-layer-inventory.json oci-corresponding-sources.tar.gz > SHA256SUMS)
+      - name: Preserve derivative image diagnostics
+        run: |
+          set -euo pipefail
+          for service in db tika; do
+            case "$service" in
+              db) image=nyravio-pgvector:local ;;
+              tika) image=nyravio-tika:local ;;
+            esac
+            directory="$RUNNER_TEMP/oci-diagnostic/$service"
+            mkdir -p "$directory"
+            docker save "$image" -o "$directory/image.tar"
+            docker inspect --format='{{.Id}}' "$image" > "$directory/image-id.txt"
+            crane digest --tarball "$directory/image.tar" > "$directory/manifest-digest.txt"
+            python3 scripts/ci/oci-layer-inventory.py --deployment "$directory/image.tar" "$directory/oci-layer-inventory.json"
+            syft "$image" -o "cyclonedx-json=$directory/sbom.cdx.json"
+            if [ "$service" = db ]; then
+              python3 scripts/ci/assemble-oci-sources.py --deployment-pgvector \
+                "$directory/oci-layer-inventory.json" "$directory/image.tar" "$directory/oci-corresponding-sources.tar.gz"
+              python3 scripts/ci/assemble-oci-sources.py --verify \
+                "$directory/oci-corresponding-sources.tar.gz" "$directory/oci-layer-inventory.json" "$directory/image.tar"
+            fi
+            (cd "$directory" && sha256sum image.tar image-id.txt manifest-digest.txt oci-layer-inventory.json sbom.cdx.json > SHA256SUMS)
+          done
       - name: Upload OCI diagnostic
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

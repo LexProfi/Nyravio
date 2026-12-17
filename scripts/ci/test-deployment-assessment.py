@@ -24,7 +24,7 @@ class AssessmentTest(unittest.TestCase):
         now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.metadata = {"scanner": "Version: 0.122.1", "database": "Built: " + now,
                          "scanned_at": now, "candidate_image_id": IDENT,
-                         "images": [{"service": service, "image": ref} for service, ref in self.refs.items()]}
+                         "images": [{"service": service, "image": ref, "image_id": IDENT} for service, ref in self.refs.items()]}
         self.write("grype-metadata.json", self.metadata)
         for service, ref in self.refs.items():
             self.write(f"grype-{service}.json", {"source": {"target": {"userInput": ref,
@@ -51,12 +51,17 @@ class AssessmentTest(unittest.TestCase):
         report = json.loads((self.root / "grype-tika.json").read_text())
         report["matches"] = [self.finding()]
         self.write("grype-tika.json", report)
-        statement = {"service": "tika", "image": self.refs["tika"], "vulnerability": "CVE-TEST",
+        statement = {"service": "tika", "image": self.refs["tika"], "image_id": IDENT, "vulnerability": "CVE-TEST",
                      "source_component": "source", "package": "binary", "version": "1.0",
                      "status": "not_affected", "justification": "The affected binary is absent from the running service.",
                      "evidence": ["https://example.org/advisory"]}
         self.write("deployment-vex.json", {"schema_version": 1, "statements": [statement]})
         self.assertEqual(module.assessment(self.root, self.vex)["unresolved"], 0)
+        statement["image_id"] = "sha256:" + "b" * 64
+        self.write("deployment-vex.json", {"schema_version": 1, "statements": [statement]})
+        with self.assertRaises(ValueError):
+            module.assessment(self.root, self.vex)
+        statement["image_id"] = IDENT
         statement["version"] = "2.0"
         self.write("deployment-vex.json", {"schema_version": 1, "statements": [statement]})
         with self.assertRaises(ValueError):

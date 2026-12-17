@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble verified corresponding sources for the exact Nyravio OCI archive."""
+"""Assemble verified corresponding sources for exact Alpine OCI archives."""
 import gzip
 import hashlib
 import io
@@ -20,6 +20,8 @@ JDK_SHA256 = "427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c"
 TEMURIN_COMMIT = "8d9fd6fa96e5066571a13823b07c2934e5958d8b"
 TEMURIN_SHA256 = "0c9489a96b3c58c463327af7b33c147f2855da79a032ccad7aca2b9f377e5eea"
 SPDX_COMMIT = "31ba1a50e5397e00a304dbadc76531740e89ee48"  # license-list-data v3.29.0
+PGVECTOR_SOURCE = "pgvector-5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc.tar.gz"
+PGVECTOR_SHA256 = "da29e434fa3eca443878bd6f7995b1ed9479130185a83d5e8dd7214e940dc247"
 HEADERS = {"User-Agent": "Nyravio-OCI-source-assembly/1.0"}
 LEGAL = re.compile(r"(?i)^(copying|copyright|licen[cs]e|notice)([._-].*)?$")
 
@@ -124,12 +126,14 @@ def java_legal(image_tar, target):
     return count
 
 
-def bundle(inventory_path, image_path, output_path, cache):
+def bundle(inventory_path, image_path, output_path, cache, kind="application"):
     inventory = json.loads(inventory_path.read_text())
     if inventory["archive_sha256"] != sha(image_path):
         raise ValueError("OCI inventory does not match image archive")
-    if 'IMPLEMENTOR_VERSION="Temurin-21.0.13.1+2"' not in inventory["openjdk_release"]:
+    if kind == "application" and 'IMPLEMENTOR_VERSION="Temurin-21.0.13.1+2"' not in inventory["openjdk_release"]:
         raise ValueError("unsupported OpenJDK source identity")
+    if kind == "pgvector" and "openjdk_release" in inventory:
+        raise ValueError("unexpected OpenJDK in pgvector image")
     origins = sorted({(item["source_origin"], item["aports_commit"])
                       for item in inventory["packages"]})
     with tempfile.TemporaryDirectory() as temporary:
@@ -201,35 +205,60 @@ def bundle(inventory_path, image_path, output_path, cache):
                   root / name)
             license_rows.append({"identifier": identifier, "file": name,
                                  "sha256": sha(root / name)})
-        jdk = root / JDK_SOURCE
-        cached_jdk = cache / JDK_SOURCE
-        if cached_jdk.exists() and sha(cached_jdk) == JDK_SHA256:
-            shutil.copyfile(cached_jdk, jdk)
+        extras = {}
+        if kind == "application":
+            jdk = root / JDK_SOURCE
+            cached_jdk = cache / JDK_SOURCE
+            if cached_jdk.exists() and sha(cached_jdk) == JDK_SHA256:
+                shutil.copyfile(cached_jdk, jdk)
+            else:
+                fetch("https://github.com/adoptium/temurin21-binaries/releases/download/"
+                      "jdk-21.0.13.1%2B2/" + JDK_SOURCE, jdk, JDK_SHA256)
+            build_name = f"temurin-build-{TEMURIN_COMMIT}.tar.gz"
+            build = root / build_name
+            cached_build = cache / build_name
+            if cached_build.exists() and sha(cached_build) == TEMURIN_SHA256:
+                shutil.copyfile(cached_build, build)
+            else:
+                fetch(f"https://github.com/adoptium/temurin-build/archive/{TEMURIN_COMMIT}.tar.gz",
+                      build, TEMURIN_SHA256)
+            legal_count = java_legal(image_path, root)
+            extras = {"openjdk_sources": {"file": JDK_SOURCE, "sha256": JDK_SHA256},
+                      "temurin_build": {"file": build_name, "commit": TEMURIN_COMMIT,
+                                        "sha256": TEMURIN_SHA256},
+                      "openjdk_legal_files": legal_count}
         else:
-            fetch("https://github.com/adoptium/temurin21-binaries/releases/download/"
-                  "jdk-21.0.13.1%2B2/" + JDK_SOURCE, jdk, JDK_SHA256)
-        build_name = f"temurin-build-{TEMURIN_COMMIT}.tar.gz"
-        build = root / build_name
-        cached_build = cache / build_name
-        if cached_build.exists() and sha(cached_build) == TEMURIN_SHA256:
-            shutil.copyfile(cached_build, build)
-        else:
-            fetch(f"https://github.com/adoptium/temurin-build/archive/{TEMURIN_COMMIT}.tar.gz",
-                  build, TEMURIN_SHA256)
-        legal_count = java_legal(image_path, root)
+            source = root / PGVECTOR_SOURCE
+            cached_source = cache / PGVECTOR_SOURCE
+            if cached_source.exists() and sha(cached_source) == PGVECTOR_SHA256:
+                shutil.copyfile(cached_source, source)
+            else:
+                fetch(f"https://github.com/pgvector/pgvector/archive/5ffa949c3f286ec8fe3b37ec4c17dd24d2522afc.tar.gz",
+                      source, PGVECTOR_SHA256)
+            build_files = []
+            for name in ("Dockerfile", "db-entrypoint.sh", "init-volume-marker.sh"):
+                path = f"build-materials/{name}"
+                target = root / path
+                target.parent.mkdir(exist_ok=True)
+                shutil.copyfile(Path(__file__).resolve().parents[2] / "deploy/pgvector" / name, target)
+                build_files.append({"file": path, "sha256": sha(target)})
+            extras = {"pgvector_source": {"file": PGVECTOR_SOURCE, "sha256": PGVECTOR_SHA256},
+                      "build_materials": build_files}
+            legal_count = 0
         legal_index = {}
         for row in distfile_rows:
             name = Path(row["file"]).name
             legal_index[name] = ["source-legal/" + path for path in
                                  legal_files(root / row["file"], name, root / "source-legal")]
+        if kind == "pgvector":
+            legal_index[PGVECTOR_SOURCE] = ["source-legal/" + path for path in
+                                            legal_files(root / PGVECTOR_SOURCE, PGVECTOR_SOURCE, root / "source-legal")]
         metadata = {"schema_version": 1, "image_archive_sha256": sha(image_path),
+                    "kind": kind,
                     "inventory_sha256": sha(inventory_path), "packages": inventory["packages"],
                     "aports": recipe_rows, "distfiles": distfile_rows,
                     "spdx_license_list_commit": SPDX_COMMIT, "license_texts": license_rows,
-                    "openjdk_sources": {"file": JDK_SOURCE, "sha256": JDK_SHA256},
-                    "temurin_build": {"file": build_name, "commit": TEMURIN_COMMIT,
-                                      "sha256": TEMURIN_SHA256},
-                    "openjdk_legal_files": legal_count, "source_legal_index": legal_index}
+                    "source_legal_index": legal_index, **extras}
         (root / "manifest.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")
         with open(output_path, "wb") as destination, gzip.GzipFile(fileobj=destination, mode="wb", mtime=0) as compressed:
             with tarfile.open(fileobj=compressed, mode="w|") as archive:
@@ -240,7 +269,7 @@ def bundle(inventory_path, image_path, output_path, cache):
                         entry.uname = entry.gname = ""
                         with open(path, "rb") as source:
                             archive.addfile(entry, source)
-    print(f"OCI source bundle: {len(origins)} recipes, {len(distfile_rows)} verified distfiles, "
+    print(f"OCI {kind} source bundle: {len(origins)} recipes, {len(distfile_rows)} verified distfiles, "
           f"{legal_count} OpenJDK legal files; SHA-256 {sha(output_path)}")
 
 
@@ -259,12 +288,20 @@ def verify(bundle_path, inventory_path, image_path):
         if {(row["origin"], row["commit"]) for row in manifest["aports"]} != {
                 (item["source_origin"], item["aports_commit"]) for item in inventory["packages"]}:
             raise ValueError("incomplete source recipe set")
-        expected = {"manifest.json", JDK_SOURCE, manifest["temurin_build"]["file"]}
+        kind = manifest.get("kind", "application")
+        expected = {"manifest.json"}
+        if kind == "application":
+            expected.update((JDK_SOURCE, manifest["temurin_build"]["file"]))
+        elif kind == "pgvector":
+            expected.add(PGVECTOR_SOURCE)
+            expected.update(row["file"] for row in manifest["build_materials"])
+        else:
+            raise ValueError("unknown OCI source bundle kind")
         expected.update(row["file"] for row in manifest["aports"] + manifest["distfiles"])
         expected.update(row["file"] for row in manifest["license_texts"])
         expected.update(name for entries in manifest["source_legal_index"].values() for name in entries)
         java_legal_names = {name for name in names if name.startswith("opt/java/openjdk/legal/")}
-        if len(java_legal_names) != manifest["openjdk_legal_files"]:
+        if len(java_legal_names) != manifest.get("openjdk_legal_files", 0):
             raise ValueError("OpenJDK legal material count mismatch")
         expected.update(java_legal_names)
         if set(names) != expected:
@@ -272,8 +309,12 @@ def verify(bundle_path, inventory_path, image_path):
         checked = {row["file"]: ("sha256", row["sha256"]) for row in manifest["aports"]}
         checked.update({row["file"]: ("sha512", row["sha512"]) for row in manifest["distfiles"]})
         checked.update({row["file"]: ("sha256", row["sha256"]) for row in manifest["license_texts"]})
-        checked[JDK_SOURCE] = ("sha256", JDK_SHA256)
-        checked[manifest["temurin_build"]["file"]] = ("sha256", TEMURIN_SHA256)
+        if kind == "application":
+            checked[JDK_SOURCE] = ("sha256", JDK_SHA256)
+            checked[manifest["temurin_build"]["file"]] = ("sha256", TEMURIN_SHA256)
+        else:
+            checked[PGVECTOR_SOURCE] = ("sha256", PGVECTOR_SHA256)
+            checked.update({row["file"]: ("sha256", row["sha256"]) for row in manifest["build_materials"]})
         for name, (algorithm, expected_hash) in checked.items():
             digest = hashlib.new(algorithm)
             with archive.extractfile(name) as source:
@@ -287,6 +328,9 @@ def verify(bundle_path, inventory_path, image_path):
 if __name__ == "__main__":
     if len(sys.argv) == 5 and sys.argv[1] == "--verify":
         verify(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]))
+    elif len(sys.argv) in (5, 6) and sys.argv[1] == "--deployment-pgvector":
+        bundle(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]),
+               Path(sys.argv[5]) if len(sys.argv) == 6 else Path("/nonexistent"), "pgvector")
     elif len(sys.argv) in (4, 5):
         bundle(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]),
                Path(sys.argv[4]) if len(sys.argv) == 5 else Path("/nonexistent"))

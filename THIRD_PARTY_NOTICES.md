@@ -193,11 +193,13 @@ recipes and patches, OpenJDK source and Temurin build materials, and available
 upstream legal files. `release-manifest.json` and `SHA256SUMS` bind these files
 to the exact image archive.
 
-The compose deployment references `pgvector/pgvector:1.0.0-pg16` and
-`apache/tika:3.4.0.0`, each pinned by immutable digest in `compose.yaml`.
-These are independently pulled deployment images, not
-layers or components of the Nyravio candidate image. Their license and
-vulnerability inventories must be assessed separately for a deployment.
+The default Compose deployment builds separate PostgreSQL 16/pgvector 1.0.0
+and Apache Tika 3.4.0.0 images from `deploy/pgvector/` and `deploy/tika/`.
+Their upstream base images are pinned in the Dockerfiles. These images are
+separate from the Nyravio application image and have separate OCI layer,
+license, notice, corresponding-source and security inventories. Versioned
+binary distribution of either deployment image must include its own verified
+compliance materials and immutable digest identity.
 
 ---
 

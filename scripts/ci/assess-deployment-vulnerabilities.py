@@ -29,16 +29,19 @@ def assessment(directory, statements):
     if built_at > scanned_at + timedelta(hours=1) or scanned_at - built_at > timedelta(days=7):
         raise ValueError("advisory database is stale or future-dated")
     images = {item["service"]: item["image"] for item in metadata["images"]}
-    if set(images) != set(SERVICES) or not DIGEST.fullmatch(metadata.get("candidate_image_id", "")):
+    image_ids = {item["service"]: item["image_id"] for item in metadata["images"]}
+    if (set(images) != set(SERVICES) or set(image_ids) != set(SERVICES)
+            or not all(DIGEST.fullmatch(value) for value in image_ids.values())
+            or image_ids["nyravio"] != metadata.get("candidate_image_id")):
         raise ValueError("incomplete image identities")
     vex = read_json(statements)
     if vex.get("schema_version") != 1 or not isinstance(vex.get("statements"), list):
         raise ValueError("invalid VEX document")
     allowed = {}
     for item in vex["statements"]:
-        key = tuple(item.get(field) for field in ("service", "image", "vulnerability", "source_component", "package", "version"))
-        if (len(key) != 6 or any(not isinstance(part, str) or not part for part in key)
-                or key[0] not in SERVICES or key[1] != images[key[0]]
+        key = tuple(item.get(field) for field in ("service", "image", "image_id", "vulnerability", "source_component", "package", "version"))
+        if (len(key) != 7 or any(not isinstance(part, str) or not part for part in key)
+                or key[0] not in SERVICES or key[1] != images[key[0]] or key[2] != image_ids[key[0]]
                 or item.get("status") != "not_affected"
                 or not item.get("justification") or not item.get("evidence")
                 or not all(isinstance(url, str) and url.startswith("https://") for url in item["evidence"])
@@ -54,12 +57,15 @@ def assessment(directory, statements):
         report = json.loads(raw)
         target = report.get("source", {}).get("target", {})
         ref = images[service] if service != "nyravio" else "nyravio:verify"
-        identity = metadata["candidate_image_id"] if service == "nyravio" else images[service].split("@")[-1]
-        if target.get("userInput") != ref or not DIGEST.fullmatch(identity):
+        identity = image_ids[service]
+        if target.get("userInput") != ref:
             raise ValueError(f"scan target mismatch: {service}")
-        if service != "nyravio" and not re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", ref):
+        local_ref = {"tika": "nyravio-tika:local", "db": "nyravio-pgvector:local"}.get(service)
+        if (service != "nyravio" and ref != local_ref
+                and not re.fullmatch(r"[^@]+@sha256:[0-9a-f]{64}", ref)):
             raise ValueError(f"mutable image reference: {service}")
-        if not any(value.endswith("@" + identity) for value in target.get("repoDigests", [])):
+        report_identity = ref.split("@")[-1] if "@" in ref else identity
+        if not any(value.endswith("@" + report_identity) for value in target.get("repoDigests", [])):
             raise ValueError(f"scan identity mismatch: {service}")
         if not isinstance(report.get("matches"), list):
             raise ValueError(f"invalid scan matches: {service}")
@@ -73,11 +79,11 @@ def assessment(directory, statements):
             upstreams = artifact.get("upstreams") or []
             source = upstreams[0].get("name") if upstreams else artifact["name"]
             source = source or artifact["name"]
-            key = (service, images[service], vuln["id"], source, artifact["name"], artifact["version"])
+            key = (service, images[service], identity, vuln["id"], source, artifact["name"], artifact["version"])
             grouped.setdefault(key, {"key": key, "severity": vuln["severity"], "matches": 0})["matches"] += 1
         for key, finding in grouped.items():
-            finding = {"service": key[0], "image": key[1], "vulnerability": key[2],
-                       "source_component": key[3], "package": key[4], "version": key[5],
+            finding = {"service": key[0], "image": key[1], "image_id": key[2], "vulnerability": key[3],
+                       "source_component": key[4], "package": key[5], "version": key[6],
                        "severity": finding["severity"], "matches": finding["matches"]}
             if key in allowed:
                 used.add(key)
@@ -91,7 +97,7 @@ def assessment(directory, statements):
         raise ValueError("VEX statement has no exact matching finding")
     findings.sort(key=lambda f: (f["service"], f["vulnerability"], f["source_component"], f["package"], f["version"]))
     return {"schema_version": 1, "candidate_image_id": metadata["candidate_image_id"],
-            "images": images, "report_sha256": reports,
+            "images": images, "image_ids": image_ids, "report_sha256": reports,
             "vex_sha256": hashlib.sha256(statements.read_bytes()).hexdigest(),
             "findings": findings,
             "unresolved": sum(f["status"] == "unresolved" for f in findings)}

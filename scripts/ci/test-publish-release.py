@@ -225,7 +225,7 @@ def run_scenarios():
             (assets / "grype-metadata.json").write_text(json.dumps({
                 "scanner": "Version: 0.122.1", "database": "Built: " + now,
                 "scanned_at": now, "candidate_image_id": config_id,
-                "images": [{"service": service, "image": ref} for service, ref in refs.items()]}))
+                "images": [{"service": service, "image": ref, "image_id": config_id} for service, ref in refs.items()]}))
             (assets / "deployment-vex.json").write_text('{"schema_version":1,"statements":[]}\n')
             subprocess.run([sys.executable, str(SCRIPT / "assess-deployment-vulnerabilities.py"),
                             str(assets), str(assets / "deployment-vex.json")], check=True, capture_output=True)

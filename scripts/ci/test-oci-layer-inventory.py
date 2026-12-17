@@ -30,6 +30,31 @@ def apk(name):
 
 
 class InventoryTest(unittest.TestCase):
+    def test_replaced_dpkg_package_stays_in_deployment_inventory(self):
+        def status(version):
+            return ("Package: passwd\nStatus: install ok installed\n"
+                    f"Version: {version}\nArchitecture: amd64\n"
+                    "Source: shadow (1:4.17.4-2ubuntu3.2)\n\n")
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "image.tar"
+            layers = [tar_bytes({"var/lib/dpkg/status": status("1:4.17.4-2ubuntu3.1")}),
+                      tar_bytes({"var/lib/dpkg/status": status("1:4.17.4-2ubuntu3.2")})]
+            with tarfile.open(path, "w") as archive:
+                manifest = json.dumps([{"Layers": ["layer1.tar", "layer2.tar"]}]).encode()
+                entry = tarfile.TarInfo("manifest.json")
+                entry.size = len(manifest)
+                archive.addfile(entry, io.BytesIO(manifest))
+                for index, blob in enumerate(layers, 1):
+                    entry = tarfile.TarInfo(f"layer{index}.tar")
+                    entry.size = len(blob)
+                    archive.addfile(entry, io.BytesIO(blob))
+            result = module.inventory(path, deployment=True)
+            packages = {p["version"]: p for p in result["packages"]}
+            self.assertFalse(packages["1:4.17.4-2ubuntu3.1"]["final"])
+            self.assertTrue(packages["1:4.17.4-2ubuntu3.2"]["final"])
+            self.assertEqual(packages["1:4.17.4-2ubuntu3.1"]["source_origin"], "shadow")
+            self.assertEqual(packages["1:4.17.4-2ubuntu3.2"]["source_version"], "1:4.17.4-2ubuntu3.2")
+
     def test_removed_package_stays_in_inventory(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "image.tar"

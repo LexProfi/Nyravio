@@ -878,9 +878,9 @@ for service, ref in refs.items():
 now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 metadata = {"scanner": "Version: 0.122.1", "database": "Built: " + now,
             "scanned_at": now, "candidate_image_id": ident,
-            "images": [{"service": service, "image": ref} for service, ref in refs.items()]}
+            "images": [{"service": service, "image": ref, "image_id": ident} for service, ref in refs.items()]}
 (directory / "grype-metadata.json").write_text(json.dumps(metadata))
-(directory / "deployment-vex.json").write_text((root / "security/deployment-vex.json").read_text())
+(directory / "deployment-vex.json").write_text('{"schema_version":1,"statements":[]}\n')
 PY
     python3 "$REPO_ROOT/scripts/ci/assess-deployment-vulnerabilities.py" "$1" "$1/deployment-vex.json" > /dev/null
 }
