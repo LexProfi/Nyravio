@@ -56,6 +56,9 @@ jobs:
             jq -r --arg service "$service" '[.matches[] | select(.vulnerability.severity == "High" or .vulnerability.severity == "Critical")] | {service:$service,high_critical:length,ids:([.[].vulnerability.id] | unique)}' "experimental-scans/$service.json"
           done
       - name: Check PostgreSQL extension and Tika response
+        env:
+          POSTGRES_PASSWORD: test
+          NYRAVIO_SIGNING_SECRET: test
         run: |
           set -euo pipefail
           docker run -d --name pgvector-experiment -e POSTGRES_PASSWORD=test pgvector:experiment
