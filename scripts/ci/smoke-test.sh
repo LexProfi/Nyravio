@@ -26,6 +26,9 @@
 #   smoke-test.sh [base_url]
 #
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib-smoke.sh
+source "$SCRIPT_DIR/lib-smoke.sh"
 
 BASE_URL="${1:-http://127.0.0.1:8080}"
 SETUP_TOKEN="${SETUP_TOKEN:-$(grep '^NYRAVIO_SETUP_TOKEN=' .env | cut -d= -f2-)}"
@@ -67,10 +70,8 @@ else
 fi
 
 echo "Flyway migrations..."
-# Capture logs into a variable first to avoid SIGPIPE from grep -q
-# closing the pipe early (causes exit 141 under pipefail).
 FLYWAY_LOGS=$(docker compose logs nyravio 2>&1) || true
-if echo "$FLYWAY_LOGS" | grep -qE "Successfully applied|Successfully validated|No migration necessary"; then
+if flyway_migrations_confirmed "$FLYWAY_LOGS"; then
     pass "Flyway migrations confirmed"
 else
     fail "Flyway migration not confirmed in logs"

@@ -2304,6 +2304,12 @@ if python3 "$SCRIPT_DIR/test-oci-layer-inventory.py" > /dev/null 2>&1; then
 else
     fail "OCI inventory regression test failed"
 fi
+if bash "$SCRIPT_DIR/test-smoke-flyway.sh" > /dev/null; then
+    pass "Flyway smoke log detection handles early matches under pipefail"
+else
+    fail "Flyway smoke log detection regression"
+fi
+
 if python3 "$SCRIPT_DIR/test-publish-release.py"; then
     pass "Production publication scenarios with isolated remote adapters"
 else
