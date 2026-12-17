@@ -40,6 +40,7 @@ PY
     [ "$(sha256sum "$package/image.tar" | awk '{print $1}')" = "$(jq -er '.archive_sha256' "$manifest")" ]
     python3 "$SCRIPT_DIR/oci-layer-inventory.py" "$package/image.tar" "$RUNNER_TEMP/verified-oci-layer-inventory.json"
     cmp "$package/assets/oci-layer-inventory.json" "$RUNNER_TEMP/verified-oci-layer-inventory.json"
+    python3 "$SCRIPT_DIR/assemble-oci-sources.py" --verify "$package/assets/oci-corresponding-sources.tar.gz" "$package/assets/oci-layer-inventory.json" "$package/image.tar"
     [ "$(sha256sum "$package/notes.md" | awk '{print $1}')" = "$(jq -er '.notes_sha256' "$manifest")" ]
     [ "$(jq -er '.workflow_run_id' "$manifest")" = "$GITHUB_RUN_ID" ]
     digest=$(crane digest --tarball "$package/image.tar")

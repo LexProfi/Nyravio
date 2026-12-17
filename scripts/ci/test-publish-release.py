@@ -35,7 +35,7 @@ IMAGE = "ghcr.io/test/nyravio"
 SBOMS = ("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json")
 SCANS = ("grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json",
          "deployment-assessment.json", "deployment-vex.json")
-ASSETS = (*SBOMS, *SCANS, "oci-layer-inventory.json", "release-manifest.json", "SHA256SUMS")
+ASSETS = (*SBOMS, *SCANS, "oci-layer-inventory.json", "oci-corresponding-sources.tar.gz", "release-manifest.json", "SHA256SUMS")
 
 
 def hash_bytes(data):
@@ -230,6 +230,7 @@ def run_scenarios():
             subprocess.run([sys.executable, str(SCRIPT / "assess-deployment-vulnerabilities.py"),
                             str(assets), str(assets / "deployment-vex.json")], check=True, capture_output=True)
             (assets / "oci-layer-inventory.json").write_text('{"schema_version":1,"layers":[],"packages":[]}\n')
+            (assets / "oci-corresponding-sources.tar.gz").write_bytes(b"source fixture\n")
             (package / "image.tar").write_text("fixture archive")
             (package / "notes.md").write_text("Release notes for " + version)
             manifest = {"schema_version": 1, "version": version, "source_sha": SHA, "orchestration_sha": ORCH,
@@ -239,7 +240,8 @@ def run_scenarios():
                         "notes_sha256": hash_bytes((package / "notes.md").read_bytes()),
                         "sbom_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SBOMS},
                         "scan_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SCANS},
-                        "oci_inventory_sha256": hash_bytes((assets / "oci-layer-inventory.json").read_bytes())}
+                        "oci_inventory_sha256": hash_bytes((assets / "oci-layer-inventory.json").read_bytes()),
+                        "oci_sources_sha256": hash_bytes((assets / "oci-corresponding-sources.tar.gz").read_bytes())}
             (assets / "release-manifest.json").write_text(json.dumps(manifest))
             (assets / "SHA256SUMS").write_text("".join(hash_bytes((assets / name).read_bytes()) + "  " + name + "\n" for name in ASSETS[:-1]))
             save_state()

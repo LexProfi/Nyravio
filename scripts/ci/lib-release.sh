@@ -218,6 +218,8 @@ try:
             raise ValueError("signed scan checksum mismatch: " + name)
     if hashlib.sha256((p.parent / "oci-layer-inventory.json").read_bytes()).hexdigest() != m["oci_inventory_sha256"]:
         raise ValueError("signed OCI inventory checksum mismatch")
+    if hashlib.sha256((p.parent / "oci-corresponding-sources.tar.gz").read_bytes()).hexdigest() != m["oci_sources_sha256"]:
+        raise ValueError("signed OCI source checksum mismatch")
 except (OSError, ValueError, TypeError, KeyError) as exc:
     print("FAIL: " + str(exc), file=sys.stderr)
     sys.exit(1)
@@ -341,7 +343,7 @@ sync_release_assets() (
     local -a missing=()
     data=$(gh release view "$tag" --json body,assets,isDraft) || return 1
     jq -e '(.body | type == "string") and (.isDraft | type == "boolean")
-        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json", "oci-layer-inventory.json", "SHA256SUMS", "release-manifest.json")))
+        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json", "oci-layer-inventory.json", "oci-corresponding-sources.tar.gz", "SHA256SUMS", "release-manifest.json")))
         and (([.assets[].name] | unique | length) == (.assets | length))' <<< "$data" >/dev/null || return 1
     dir=$(mktemp -d) || return 1
     trap 'rm -rf "$dir"' EXIT

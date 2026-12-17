@@ -45,7 +45,7 @@ directory = Path(sys.argv[1])
 sboms = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
 sums = "SHA256SUMS"
 scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json"}
-payload = sboms | scans | {"oci-layer-inventory.json", "release-manifest.json"}
+payload = sboms | scans | {"oci-layer-inventory.json", "oci-corresponding-sources.tar.gz", "release-manifest.json"}
 allowed = payload | {sums}
 
 def digest(path):

@@ -902,6 +902,7 @@ SBOM
     done
     create_scan_fixture "$dir"
     printf '{"schema_version":1,"layers":[],"packages":[]}\n' > "$dir/oci-layer-inventory.json"
+    printf 'source fixture\n' > "$dir/oci-corresponding-sources.tar.gz"
     cat > "$dir/release-manifest.json" <<MANIFEST
 {
   "version": "1.0.0",
@@ -916,7 +917,7 @@ SBOM
 }
 MANIFEST
     cd "$dir"
-    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS
+    sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json oci-corresponding-sources.tar.gz release-manifest.json > SHA256SUMS
     cd - > /dev/null
 }
 
@@ -930,7 +931,7 @@ fi
 
 create_valid_assets "$ASSETS_TEST_DIR"
 printf '{"matches":[{"vulnerability":{"severity":"High"}}]}\n' > "$ASSETS_TEST_DIR/grype-tika.json"
-(cd "$ASSETS_TEST_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS)
+(cd "$ASSETS_TEST_DIR" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json oci-corresponding-sources.tar.gz release-manifest.json > SHA256SUMS)
 if bash "$REPO_ROOT/scripts/ci/validate-release-assets.sh" "$ASSETS_TEST_DIR" > /dev/null 2>&1; then
     fail "validate-release-assets.sh: blocking deployment finding should fail"
 else
@@ -2079,6 +2080,7 @@ done
 
 create_scan_fixture "$ASSETS_TEST_DIR"
 printf '{"schema_version":1,"layers":[],"packages":[]}\n' > "$ASSETS_TEST_DIR/oci-layer-inventory.json"
+printf 'source fixture\n' > "$ASSETS_TEST_DIR/oci-corresponding-sources.tar.gz"
 
 # Create a valid release manifest
 cat > "$ASSETS_TEST_DIR/release-manifest.json" <<'MANIFEST'
@@ -2097,7 +2099,7 @@ MANIFEST
 
 # Create SHA256SUMS
 cd "$ASSETS_TEST_DIR"
-sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS
+sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json oci-corresponding-sources.tar.gz release-manifest.json > SHA256SUMS
 cd "$REPO_ROOT"
 
 # 9v. Valid asset set passes

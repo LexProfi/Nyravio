@@ -182,11 +182,16 @@ checks that inventory against a build from the release source.
 The Docker runtime image is based on Eclipse Temurin 21 JRE on Alpine Linux.
 
 - Eclipse Temurin (Adoptium) — Apache-2.0 (Temurin-specific), GPL-2.0-with-classpath-exception (OpenJDK)
-- Alpine Linux base — musl libc (MIT), BusyBox (GPL-2.0-only), apk-tools (GPL-2.0-only), other system packages (mixed permissive/GPL-2.0)
+- Alpine Linux base — musl libc (MIT), BusyBox (GPL-2.0-only), apk-tools (GPL-2.0-only), other system packages under their individual permissive, GPL, LGPL, MPL, and custom terms
 
 Note: Alpine Linux is not uniformly MIT-licensed. Core utilities (BusyBox) and the
 package manager (apk-tools) are GPL-2.0-only. The exact package inventory in the
-runtime image should be verified against the built Docker image.
+runtime image is recorded from every shipped OCI layer in
+`oci-layer-inventory.json`. A verified release package includes
+`oci-corresponding-sources.tar.gz` with matching source archives, Alpine build
+recipes and patches, OpenJDK source and Temurin build materials, and available
+upstream legal files. `release-manifest.json` and `SHA256SUMS` bind these files
+to the exact image archive.
 
 The compose deployment references `pgvector/pgvector:1.0.0-pg16` and
 `apache/tika:3.4.0.0`, each pinned by immutable digest in `compose.yaml`.

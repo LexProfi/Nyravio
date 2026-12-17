@@ -260,7 +260,9 @@ jobs:
           docker save nyravio:verify -o "$RUNNER_TEMP/oci-diagnostic/image.tar"
           python3 scripts/ci/check-image-layers.py "$RUNNER_TEMP/oci-diagnostic/image.tar"
           python3 scripts/ci/oci-layer-inventory.py "$RUNNER_TEMP/oci-diagnostic/image.tar" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json"
-          (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image.tar oci-layer-inventory.json > SHA256SUMS)
+          python3 scripts/ci/assemble-oci-sources.py "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$RUNNER_TEMP/oci-diagnostic/image.tar" "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz"
+          python3 scripts/ci/assemble-oci-sources.py --verify "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$RUNNER_TEMP/oci-diagnostic/image.tar"
+          (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image.tar oci-layer-inventory.json oci-corresponding-sources.tar.gz > SHA256SUMS)
       - name: Upload OCI diagnostic
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -299,6 +301,7 @@ jobs:
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
           cp "$RUNNER_TEMP/oci-diagnostic/image.tar" "$PACKAGE/image.tar"
           cp "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$PACKAGE/assets/oci-layer-inventory.json"
+          cp "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$PACKAGE/assets/oci-corresponding-sources.tar.gz"
           DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           python3 - "$VERSION" "$PACKAGE/notes.md" <<'PY'
@@ -328,14 +331,16 @@ jobs:
             --arg assessment "$(sha256sum "$PACKAGE/assets/deployment-assessment.json" | awk '{print $1}')" \
             --arg vex "$(sha256sum "$PACKAGE/assets/deployment-vex.json" | awk '{print $1}')" \
             --arg oci_inventory "$(sha256sum "$PACKAGE/assets/oci-layer-inventory.json" | awk '{print $1}')" \
+            --arg oci_sources "$(sha256sum "$PACKAGE/assets/oci-corresponding-sources.tar.gz" | awk '{print $1}')" \
             '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
               registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
               workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
               oci_inventory_sha256:$oci_inventory,
+              oci_sources_sha256:$oci_sources,
               sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container},
               scan_sha256:{"grype-nyravio.json":$scan_nyravio,"grype-tika.json":$scan_tika,"grype-db.json":$scan_db,"grype-metadata.json":$scan_metadata,"deployment-assessment.json":$assessment,"deployment-vex.json":$vex}}' \
             > "$PACKAGE/assets/release-manifest.json"
-          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json release-manifest.json > SHA256SUMS)
+          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json oci-corresponding-sources.tar.gz release-manifest.json > SHA256SUMS)
           bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
           # Prove the real schema validator rejects a schema-only defect.
           INVALID_SBOM="$RUNNER_TEMP/invalid-schema.cdx.json"
