@@ -241,6 +241,21 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
+    void modelWithoutFunctionCallingReceivesNoTools() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = new ChatCompletionRequest(
+                "test-model", List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                false, null, null,
+                List.of(new ToolDefinition("caller", "Unapproved", "{}")),
+                null, null, null, null,
+                Map.of(ToolInjectionPipelineStage.MODEL_SUPPORTS_TOOLS, "false"));
+
+        var prepared = stg.preDispatch(request, ROUTE);
+        assertThat(prepared.tools()).isEmpty();
+        assertThat(stg.beforeModelDispatch(prepared, ROUTE).tools()).isEmpty();
+    }
+
+    @Test
     void clientToolCannotGrantExecutableCapability() {
         var callerTool = new ToolDefinition(
                 "custom_tool", "Custom", "{}");

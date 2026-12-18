@@ -73,7 +73,7 @@ export interface StreamCallbacks {
 
 const COMPLETION_ENDPOINT = '/api/v1/chat/completions';
 const DONE_SENTINEL = '[DONE]';
-const DATA_PREFIX = 'data: ';
+const DATA_PREFIX = 'data:';
 
 export function parseSseLine(line: string): StreamChunk | null {
 	if (!line.startsWith(DATA_PREFIX)) return null;

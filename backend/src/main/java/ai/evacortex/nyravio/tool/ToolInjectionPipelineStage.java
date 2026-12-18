@@ -46,6 +46,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     ToolInjectionPipelineStage.class);
 
     static final int PRIORITY = 10;
+    public static final String MODEL_SUPPORTS_TOOLS = "nyravio.model_supports_tools";
 
     private final ToolInjectionProperties properties;
     private final BuiltInToolRegistry registry;
@@ -95,7 +96,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.modelIdentifier(), request.messages(), request.streaming(), request.samplingParameters(),
                 request.maxOutputTokens(), request.tools(), request.responseFormat(), request.thinkingBudget(),
                 request.routingHints(), request.metadata(), java.util.Collections.unmodifiableMap(auxiliary));
-        if (!properties.enabled()) {
+        if (!properties.enabled() || !supportsTools(request)) {
             return withoutCallerToolDefinitions(request);
         }
 
@@ -112,7 +113,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         if (existing == null || existing.isEmpty()) {
             return request;
         }
-        if (!properties.enabled()) {
+        if (!properties.enabled() || !supportsTools(request)) {
             return withoutCallerToolDefinitions(request);
         }
         boolean hasKnowledge = existing.stream().anyMatch(tool -> SearchKnowledgeToolHandler.TOOL_NAME.equals(tool.name()));
@@ -136,6 +137,11 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), List.copyOf(tools), request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private static boolean supportsTools(ChatCompletionRequest request) {
+        return request.auxiliaryFields() == null
+                || !"false".equals(request.auxiliaryFields().get(MODEL_SUPPORTS_TOOLS));
     }
 
     private KnowledgeRetrievalMode resolveKnowledgeMode(ProviderRoute route, ChatCompletionRequest request) {

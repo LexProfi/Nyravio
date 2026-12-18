@@ -84,6 +84,11 @@ describe('parseSseLine', () => {
 		expect(chunk!.choices![0].delta.content).toBe('Hello');
 	});
 
+	it('parses data lines without an optional space', () => {
+		const chunk = parseSseLine('data:{"choices":[{"delta":{"content":"Hello"},"index":0}]}');
+		expect(chunk?.choices?.[0].delta.content).toBe('Hello');
+	});
+
 	it('returns null for [DONE] sentinel', () => {
 		expect(parseSseLine('data: [DONE]')).toBeNull();
 	});
@@ -468,6 +473,24 @@ describe('streamCompletion', () => {
 
 		expect(cb.contentParts).toEqual(['Hello ', 'world']);
 		expect(cb.finishReasons).toEqual(['stop']);
+	});
+
+	it('recognizes a terminal marker without an optional space', async () => {
+		const { streamCompletion } = await import('../streaming');
+		const cb = makeCallbacks();
+		fetchMock.mockResolvedValue({
+			ok: true,
+			status: 200,
+			body: makeReadableStream([
+				'data:{"choices":[{"delta":{"content":"OK"},"index":0}]}',
+				'data:{"choices":[{"delta":{},"index":0,"finish_reason":"stop"}]}',
+				'data:[DONE]'
+			])
+		});
+		await streamCompletion({ messages: [], stream: true }, cb, new AbortController().signal);
+		expect(cb.contentParts).toEqual(['OK']);
+		expect(cb.finishReasons).toEqual(['stop']);
+		expect(cb.errors).toHaveLength(0);
 	});
 
 	it('does not equate a model finish reason with persistence acknowledgement', async () => {

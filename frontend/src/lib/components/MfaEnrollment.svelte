@@ -24,6 +24,7 @@
 		TrustedDevice
 	} from '#lib/api/types.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
+	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import Button from './Button.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -55,6 +56,13 @@
 	let revokingDeviceId: string | null = $state(null);
 	let showRevokeAllDevicesConfirm = $state(false);
 	let isRevokingAllDevices = $state(false);
+	let requiresSignIn = $state(false);
+
+	$effect(() => {
+		if (step === 'showingCodes' && requiresSignIn && errorStore.sessionExpired) {
+			errorStore.dismissSessionExpired();
+		}
+	});
 
 	onMount(async () => {
 		if (mfaEnabled) {
@@ -105,6 +113,7 @@
 				totpCode: verifyCode
 			});
 			recoveryCodes = result.recoveryCodes;
+			requiresSignIn = true;
 			step = 'showingCodes';
 			onMfaChange?.();
 		} catch (err) {
@@ -182,6 +191,10 @@
 		step = 'idle';
 		recoveryCodes = [];
 		codesConfirmed = false;
+		if (requiresSignIn) {
+			window.location.assign('/login');
+			return;
+		}
 		if (mfaEnabled) {
 			loadTrustedDevices();
 		}
