@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.model.ModelCapability;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import java.util.Locale;
@@ -82,6 +83,14 @@ public class KnowledgeRetrievalModeResolver {
     private KnowledgeRetrievalMode modelMode(RegisteredModel model) {
         String capabilities = model.getCapabilities();
         if (capabilities == null || capabilities.isBlank()) {
+            return null;
+        }
+        if (!capabilities.strip().startsWith("{")) {
+            // Model management stores capability flags as comma-separated enum names.
+            // They carry no retrieval override, so retain the tenant policy.
+            for (String capability : capabilities.split(",", -1)) {
+                ModelCapability.valueOf(capability.strip().toUpperCase(Locale.ROOT));
+            }
             return null;
         }
         JsonNode node = objectMapper.readTree(capabilities);
