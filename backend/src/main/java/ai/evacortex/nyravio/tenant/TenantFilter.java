@@ -33,7 +33,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 /** Resolves and sets the ambient {@link TenantContext} for every request. */
 @Component
-@Order(10)
+// JWT state validation queries the tenant database, so routing must be set
+// before Spring Security's servlet filter chain (order -100).
+@Order(-101)
 public class TenantFilter extends OncePerRequestFilter {
 
     private final TenantProperties properties;

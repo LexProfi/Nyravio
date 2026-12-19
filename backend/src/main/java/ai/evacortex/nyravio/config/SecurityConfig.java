@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.identity.CsrfValidationFilter;
 import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
 import ai.evacortex.nyravio.identity.OriginValidationService;
 import ai.evacortex.nyravio.identity.TokenService;
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -87,6 +88,9 @@ public class SecurityConfig {
                         .authenticationEntryPoint((request, response, authException) ->
                                 response.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
                 .authorizeHttpRequests(auth -> auth
+                        // The initial REQUEST dispatch is authenticated; streaming completion
+                        // resumes as ASYNC without the request thread's security context.
+                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa/verify", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset/request", "/api/auth/password-reset/confirm").permitAll()
                         .requestMatchers("/api/auth/sso/**").permitAll()

@@ -16,6 +16,7 @@
 import { redirectIfAuthenticated } from '#lib/auth/guard.ts';
 import type { LayoutLoad } from './$types';
 
-export const load: LayoutLoad = () => {
+export const load: LayoutLoad = async ({ parent }) => {
+	await parent();
 	redirectIfAuthenticated();
 };

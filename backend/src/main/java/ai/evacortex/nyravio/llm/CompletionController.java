@@ -174,6 +174,7 @@ public class CompletionController {
         if (managedRequestId != null) {
             AtomicBoolean providerFailed = new AtomicBoolean(false);
             AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
+            var finishContext = ai.evacortex.nyravio.common.AsyncContextSnapshot.captureRequiringTenant();
             events = events
                     .doOnNext(e -> {
                         if (e instanceof StreamEvent.FinishEvent finish) {
@@ -197,15 +198,15 @@ public class CompletionController {
                     .transform(source -> ExecutionControl.untilCancelled(source, managedHistory.cancellationSignal(
                             managedRequestId, claims.tenantId(), claims.subject(),
                             Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()))))
-                    .doOnComplete(() -> managedHistory.finishTurn(managedRequestId,
-                            claims.tenantId(), claims.subject(),
-                            terminalFinishReceived.get() && !providerFailed.get()))
-                    .doOnError(e -> managedHistory.finishTurn(managedRequestId,
-                            claims.tenantId(), claims.subject(), false))
+                    .doOnComplete(() -> finishContext.wrap(() -> managedHistory.finishTurn(
+                            managedRequestId, claims.tenantId(), claims.subject(),
+                            terminalFinishReceived.get() && !providerFailed.get())).run())
+                    .doOnError(e -> finishContext.wrap(() -> managedHistory.finishTurn(
+                            managedRequestId, claims.tenantId(), claims.subject(), false)).run())
                     .doFinally(signal -> {
                         if (signal == SignalType.CANCEL) {
-                            managedHistory.finishTurn(managedRequestId,
-                                    claims.tenantId(), claims.subject(), false);
+                            finishContext.wrap(() -> managedHistory.finishTurn(
+                                    managedRequestId, claims.tenantId(), claims.subject(), false)).run();
                         }
                     });
         }

@@ -33,7 +33,9 @@ SHA = "a" * 40
 ORCH = "b" * 40
 IMAGE = "ghcr.io/test/nyravio"
 SBOMS = ("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json")
-ASSETS = (*SBOMS, "release-manifest.json", "SHA256SUMS")
+SCANS = ("grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json",
+         "deployment-assessment.json", "deployment-vex.json")
+ASSETS = (*SBOMS, *SCANS, "oci-layer-inventory.json", "oci-corresponding-sources.tar.gz", "release-manifest.json", "SHA256SUMS")
 
 
 def hash_bytes(data):
@@ -211,14 +213,36 @@ def run_scenarios():
                 (assets / name).write_text(json.dumps({"bomFormat": "CycloneDX", "specVersion": "1.5",
                     "metadata": {"component": {"name": "test", "version": version, "type": "application"}},
                     "components": [{"type": "library", "name": "dependency", "version": "1.0.0"}]}))
+            refs = {"nyravio": "nyravio:verify", "tika": "apache/tika:3.4.0.0@" + config_id,
+                    "db": "pgvector/pgvector:1.0.0-pg16@" + config_id}
+            for service, ref in refs.items():
+                (assets / f"grype-{service}.json").write_text(json.dumps({
+                    "source": {"target": {"userInput": ref,
+                                          "repoDigests": [ref.split("@")[0] + "@" + config_id]}},
+                    "matches": []}))
+            from datetime import datetime, timezone
+            now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            (assets / "grype-metadata.json").write_text(json.dumps({
+                "scanner": "Version: 0.122.1", "database": "Built: " + now,
+                "scanned_at": now, "candidate_image_id": config_id,
+                "images": [{"service": service, "image": ref, "image_id": config_id} for service, ref in refs.items()]}))
+            (assets / "deployment-vex.json").write_text('{"schema_version":1,"statements":[]}\n')
+            subprocess.run([sys.executable, str(SCRIPT / "assess-deployment-vulnerabilities.py"),
+                            str(assets), str(assets / "deployment-vex.json")], check=True, capture_output=True)
+            (assets / "oci-layer-inventory.json").write_text('{"schema_version":1,"layers":[],"packages":[]}\n')
+            (assets / "oci-corresponding-sources.tar.gz").write_bytes(b"source fixture\n")
             (package / "image.tar").write_text("fixture archive")
             (package / "notes.md").write_text("Release notes for " + version)
             manifest = {"schema_version": 1, "version": version, "source_sha": SHA, "orchestration_sha": ORCH,
+                        "distribution_scope": {"published_images": ["nyravio"], "deployment_images": "local-source-build"},
                         "candidate_image_id": config_id, "registry_digest": digest, "expected_digest": digest,
                         "registry_image": IMAGE + ":" + version, "workflow_run_id": "1", "run_attempt": "1",
                         "archive_sha256": hash_bytes((package / "image.tar").read_bytes()),
                         "notes_sha256": hash_bytes((package / "notes.md").read_bytes()),
-                        "sbom_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SBOMS}}
+                        "sbom_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SBOMS},
+                        "scan_sha256": {name: hash_bytes((assets / name).read_bytes()) for name in SCANS},
+                        "oci_inventory_sha256": hash_bytes((assets / "oci-layer-inventory.json").read_bytes()),
+                        "oci_sources_sha256": hash_bytes((assets / "oci-corresponding-sources.tar.gz").read_bytes())}
             (assets / "release-manifest.json").write_text(json.dumps(manifest))
             (assets / "SHA256SUMS").write_text("".join(hash_bytes((assets / name).read_bytes()) + "  " + name + "\n" for name in ASSETS[:-1]))
             save_state()

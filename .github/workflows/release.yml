@@ -125,8 +125,14 @@ jobs:
           [ "$(git -C .release-work/orchestration rev-parse HEAD)" = "$ORCH_SHA" ]
       - name: Install release tooling
         run: bash .release-work/orchestration/scripts/ci/install-release-tools.sh prepare
+      - name: Verify browser bundle licenses
+        run: |
+          set -euo pipefail
+          (cd frontend && npm ci --ignore-scripts && npm run build -- --sourcemap)
+          python3 scripts/ci/browser-license-inventory.py
+          (cd frontend && npm run build)
       - name: Build once
-        uses: docker/build-push-action@263435318d21b8e681c14492fe198e19c816612b # v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
           push: false
@@ -139,6 +145,7 @@ jobs:
             org.opencontainers.image.version=${{ needs.validate.outputs.version }}
             org.opencontainers.image.revision=${{ needs.validate.outputs.sha }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.documentation=${{ github.server_url }}/${{ github.repository }}/releases/tag/v${{ needs.validate.outputs.version }}
             org.opencontainers.image.licenses=Apache-2.0
             io.nyravio.release.run-id=${{ github.run_id }}
             io.nyravio.release.run-attempt=${{ github.run_attempt }}
@@ -149,9 +156,47 @@ jobs:
           ID=$(docker inspect --format='{{.Id}}' nyravio:verify)
           [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.version"}}' nyravio:verify)" = "$VERSION" ]
           [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' nyravio:verify)" = "$SOURCE_SHA" ]
+          [ "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.documentation"}}' nyravio:verify)" = "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/v$VERSION" ]
           container=$(docker create nyravio:verify)
           trap 'docker rm -f "$container" >/dev/null' EXIT
           docker cp "$container:/app/app.jar" "$RUNNER_TEMP/app.jar"
+          mkdir -p "$RUNNER_TEMP/image-frontend"
+          docker cp "$container:/app/frontend/static/." "$RUNNER_TEMP/image-frontend/"
+          python3 - "$RUNNER_TEMP/image-frontend" <<'PY'
+          import hashlib, json, re, sys
+          from pathlib import Path
+
+          def contents(root):
+              version = json.loads((root / "_app/version.json").read_text())["version"]
+              assert isinstance(version, str) and re.fullmatch(r"[0-9]{13}", version)
+              result = {}
+              for path in root.rglob("*"):
+                  if not path.is_file():
+                      continue
+                  name = str(path.relative_to(root))
+                  content = path.read_bytes()
+                  # SvelteKit generates a timestamp and identifier on each build.
+                  if name in ("index.html", "_app/version.json"):
+                      stamp = version.encode()
+                      assert content.count(stamp) == 1, f"unexpected build version in {name}"
+                      content = content.replace(stamp, b"<build-version>")
+                      if name == "index.html":
+                          content, count = re.subn(rb"__sveltekit_[a-z0-9]+", b"__sveltekit_<build-id>", content)
+                          assert count == 2, "unexpected generated SvelteKit identifier"
+                  result[name] = hashlib.sha256(content).hexdigest()
+              return result
+
+          local = contents(Path("frontend/build"))
+          shipped = contents(Path(sys.argv[1]))
+          if local != shipped:
+              print(f"Browser bundle file counts: source={len(local)}, image={len(shipped)}")
+              print("Only in source:", sorted(local.keys() - shipped.keys())[:20])
+              print("Only in image:", sorted(shipped.keys() - local.keys())[:20])
+              print("Different bytes:", sorted(name for name in local.keys() & shipped.keys()
+                                               if local[name] != shipped[name])[:20])
+          assert local and local == shipped, "shipped browser bundle differs from licensed build"
+          print(f"PASS: shipped browser bundle equals licensed source build ({len(local)} files)")
+          PY
           python3 - "$RUNNER_TEMP/app.jar" "$VERSION" <<'PY'
           import re, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as jar:
@@ -165,6 +210,13 @@ jobs:
             test -n "$(ls -A /app/licenses/third-party/)"
           '
           echo "id=$ID" >> "$GITHUB_OUTPUT"
+      - name: Build default deployment images
+        run: |
+          set -euo pipefail
+          docker build -t nyravio-pgvector:local deploy/pgvector
+          docker build -t nyravio-tika:local deploy/tika
+          docker image inspect --format '{{.Id}}' nyravio-pgvector:local
+          docker image inspect --format '{{.Id}}' nyravio-tika:local
       - name: Smoke test
         env:
           CI: "true"
@@ -172,8 +224,11 @@ jobs:
           set -euo pipefail
           bash setup.sh
           NYRAVIO_IMAGE=nyravio:verify docker compose up -d --no-build --wait --wait-timeout 240
+          bash scripts/ci/tika-smoke-test.sh
           bash scripts/ci/smoke-test.sh
           docker compose down --volumes --remove-orphans --timeout 30
+      - name: Debian to Alpine database migration
+        run: bash scripts/ci/postgres-volume-migration-test.sh
       - name: Backup and restore
         env:
           EXPECTED_ID: ${{ steps.image.outputs.id }}
@@ -197,12 +252,79 @@ jobs:
       - name: Backend SBOM
         working-directory: backend
         run: ./gradlew cyclonedxBom -PreleaseVersion="$VERSION" --no-daemon
+      - name: Verify backend JAR licenses
+        run: python3 scripts/ci/backend-license-inventory.py "$RUNNER_TEMP/app.jar" backend/build/reports/backend-sbom.json
       - name: Frontend SBOM
         working-directory: frontend
         run: |
           set -euo pipefail
           npm ci
           npx --yes @cyclonedx/cyclonedx-npm@6.0.1 --package-lock-only --omit dev --omit optional --output-file "$RUNNER_TEMP/frontend-sbom.cdx.json"
+          python3 ../scripts/ci/complete-frontend-sbom.py "$RUNNER_TEMP/frontend-sbom.cdx.json"
+      - name: Preserve exact OCI diagnostic
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: |
+          set -euo pipefail
+          [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
+          mkdir -p "$RUNNER_TEMP/oci-diagnostic"
+          archive="$RUNNER_TEMP/application-image.tar"
+          docker save nyravio:verify -o "$archive"
+          printf '%s\n' "$EXPECTED_ID" > "$RUNNER_TEMP/oci-diagnostic/image-id.txt"
+          crane digest --tarball "$archive" > "$RUNNER_TEMP/oci-diagnostic/manifest-digest.txt"
+          python3 scripts/ci/check-image-layers.py "$archive"
+          python3 scripts/ci/oci-layer-inventory.py "$archive" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json"
+          python3 scripts/ci/assemble-oci-sources.py "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$archive" "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz"
+          python3 scripts/ci/assemble-oci-sources.py --verify "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$archive"
+          (cd "$RUNNER_TEMP/oci-diagnostic" && sha256sum image-id.txt manifest-digest.txt oci-layer-inventory.json oci-corresponding-sources.tar.gz > SHA256SUMS)
+      - name: Preserve derivative image diagnostics
+        run: |
+          set -euo pipefail
+          for service in db tika; do
+            case "$service" in
+              db) image=nyravio-pgvector:local ;;
+              tika) image=nyravio-tika:local ;;
+            esac
+            directory="$RUNNER_TEMP/oci-diagnostic/deployment/$service"
+            archive="$RUNNER_TEMP/deployment-$service-image.tar"
+            mkdir -p "$directory"
+            docker save "$image" -o "$archive"
+            docker inspect --format='{{.Id}}' "$image" > "$directory/image-id.txt"
+            crane digest --tarball "$archive" > "$directory/manifest-digest.txt"
+            python3 scripts/ci/oci-layer-inventory.py --deployment "$archive" "$directory/oci-layer-inventory.json"
+            syft "$image" -o "cyclonedx-json=$directory/sbom.cdx.json"
+            if [ "$service" = db ]; then
+              python3 scripts/ci/assemble-oci-sources.py --deployment-pgvector \
+                "$directory/oci-layer-inventory.json" "$archive" "$directory/oci-corresponding-sources.tar.gz"
+              python3 scripts/ci/assemble-oci-sources.py --verify \
+                "$directory/oci-corresponding-sources.tar.gz" "$directory/oci-layer-inventory.json" "$archive"
+            fi
+            files=(image-id.txt manifest-digest.txt oci-layer-inventory.json sbom.cdx.json)
+            if [ "$service" = db ]; then files+=(oci-corresponding-sources.tar.gz); fi
+            (cd "$directory" && sha256sum "${files[@]}" > SHA256SUMS)
+            printf '%s  image.tar\n' "$(sha256sum "$archive" | cut -d ' ' -f 1)" >> "$directory/SHA256SUMS"
+          done
+      - name: Upload OCI diagnostic
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oci-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/oci-diagnostic/
+          if-no-files-found: ignore
+          retention-days: 14
+          compression-level: 0
+      - name: Scan default deployment images
+        env:
+          EXPECTED_ID: ${{ steps.image.outputs.id }}
+        run: bash scripts/ci/scan-deployment-images.sh "$RUNNER_TEMP/deployment-scans" "$EXPECTED_ID"
+      - name: Preserve deployment scan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: deployment-scans-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deployment-scans/
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Prepare immutable package
         id: package
         env:
@@ -210,13 +332,18 @@ jobs:
           ORCH_SHA: ${{ github.workflow_sha }}
         run: |
           set -euo pipefail
+          # Only the application OCI archive is distributed in this package.
           PACKAGE="$RUNNER_TEMP/release-package"
           mkdir -p "$PACKAGE/assets"
           cp backend/build/reports/backend-sbom.json "$PACKAGE/assets/backend-sbom.cdx.json"
           cp "$RUNNER_TEMP/frontend-sbom.cdx.json" "$PACKAGE/assets/frontend-sbom.cdx.json"
+          cp "$RUNNER_TEMP/deployment-scans"/grype-*.json "$PACKAGE/assets/"
+          cp "$RUNNER_TEMP/deployment-scans"/deployment-{assessment,vex}.json "$PACKAGE/assets/"
           [ "$(docker inspect --format='{{.Id}}' nyravio:verify)" = "$EXPECTED_ID" ]
           syft nyravio:verify -o "cyclonedx-json=$PACKAGE/assets/container-sbom.cdx.json"
-          docker save nyravio:verify -o "$PACKAGE/image.tar"
+          cp "$RUNNER_TEMP/application-image.tar" "$PACKAGE/image.tar"
+          cp "$RUNNER_TEMP/oci-diagnostic/oci-layer-inventory.json" "$PACKAGE/assets/oci-layer-inventory.json"
+          cp "$RUNNER_TEMP/oci-diagnostic/oci-corresponding-sources.tar.gz" "$PACKAGE/assets/oci-corresponding-sources.tar.gz"
           DIGEST=$(crane digest --tarball "$PACKAGE/image.tar")
           [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           python3 - "$VERSION" "$PACKAGE/notes.md" <<'PY'
@@ -239,12 +366,24 @@ jobs:
             --arg backend "$(sha256sum "$PACKAGE/assets/backend-sbom.cdx.json" | awk '{print $1}')" \
             --arg frontend "$(sha256sum "$PACKAGE/assets/frontend-sbom.cdx.json" | awk '{print $1}')" \
             --arg container "$(sha256sum "$PACKAGE/assets/container-sbom.cdx.json" | awk '{print $1}')" \
+            --arg scan_nyravio "$(sha256sum "$PACKAGE/assets/grype-nyravio.json" | awk '{print $1}')" \
+            --arg scan_tika "$(sha256sum "$PACKAGE/assets/grype-tika.json" | awk '{print $1}')" \
+            --arg scan_db "$(sha256sum "$PACKAGE/assets/grype-db.json" | awk '{print $1}')" \
+            --arg scan_metadata "$(sha256sum "$PACKAGE/assets/grype-metadata.json" | awk '{print $1}')" \
+            --arg assessment "$(sha256sum "$PACKAGE/assets/deployment-assessment.json" | awk '{print $1}')" \
+            --arg vex "$(sha256sum "$PACKAGE/assets/deployment-vex.json" | awk '{print $1}')" \
+            --arg oci_inventory "$(sha256sum "$PACKAGE/assets/oci-layer-inventory.json" | awk '{print $1}')" \
+            --arg oci_sources "$(sha256sum "$PACKAGE/assets/oci-corresponding-sources.tar.gz" | awk '{print $1}')" \
             '{schema_version:1,version:$version,source_sha:$sha,orchestration_sha:$orch,
+              distribution_scope:{published_images:["nyravio"],deployment_images:"local-source-build"},
               registry_image:$image,candidate_image_id:$id,registry_digest:$digest,expected_digest:$digest,
               workflow_run_id:$run,run_attempt:$attempt,archive_sha256:$archive,notes_sha256:$notes,
-              sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container}}' \
+              oci_inventory_sha256:$oci_inventory,
+              oci_sources_sha256:$oci_sources,
+              sbom_sha256:{"backend-sbom.cdx.json":$backend,"frontend-sbom.cdx.json":$frontend,"container-sbom.cdx.json":$container},
+              scan_sha256:{"grype-nyravio.json":$scan_nyravio,"grype-tika.json":$scan_tika,"grype-db.json":$scan_db,"grype-metadata.json":$scan_metadata,"deployment-assessment.json":$assessment,"deployment-vex.json":$vex}}' \
             > "$PACKAGE/assets/release-manifest.json"
-          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json release-manifest.json > SHA256SUMS)
+          (cd "$PACKAGE/assets" && sha256sum backend-sbom.cdx.json frontend-sbom.cdx.json container-sbom.cdx.json grype-nyravio.json grype-tika.json grype-db.json grype-metadata.json deployment-assessment.json deployment-vex.json oci-layer-inventory.json oci-corresponding-sources.tar.gz release-manifest.json > SHA256SUMS)
           bash .release-work/orchestration/scripts/ci/validate-release-assets.sh --strict "$PACKAGE/assets"
           # Prove the real schema validator rejects a schema-only defect.
           INVALID_SBOM="$RUNNER_TEMP/invalid-schema.cdx.json"

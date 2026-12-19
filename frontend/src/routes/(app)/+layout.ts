@@ -16,6 +16,7 @@
 import { requireAuth } from '#lib/auth/guard.ts';
 import type { LayoutLoad } from './$types';
 
-export const load: LayoutLoad = ({ url }) => {
+export const load: LayoutLoad = async ({ url, parent }) => {
+	await parent();
 	requireAuth(url);
 };

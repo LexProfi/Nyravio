@@ -44,7 +44,8 @@ from pathlib import Path
 directory = Path(sys.argv[1])
 sboms = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
 sums = "SHA256SUMS"
-payload = sboms | {"release-manifest.json"}
+scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json"}
+payload = sboms | scans | {"oci-layer-inventory.json", "oci-corresponding-sources.tar.gz", "release-manifest.json"}
 allowed = payload | {sums}
 
 def digest(path):
@@ -85,6 +86,8 @@ except (OSError, ValueError) as exc:
     sys.exit(1)
 print("PASS: exact regular-file set and checksums verified")
 PYEOF
+
+python3 "$SCRIPT_DIR/assess-deployment-vulnerabilities.py" "$DIR" "$DIR/deployment-vex.json" --verify "$DIR/deployment-assessment.json"
 
 bash "$SCRIPT_DIR/validate-sbom.sh" "${STRICT[@]}" \
     "$DIR/backend-sbom.cdx.json" "$DIR/frontend-sbom.cdx.json" "$DIR/container-sbom.cdx.json"

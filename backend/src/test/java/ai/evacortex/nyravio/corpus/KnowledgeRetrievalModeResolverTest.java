@@ -168,6 +168,20 @@ class KnowledgeRetrievalModeResolverTest {
     }
 
     @Test
+    void perModelCapabilitiesFromManagementUiUseTenantRetrievalMode() {
+        RegisteredModel model = createModelWithCapabilities(
+                "TEXT_INPUT,TEXT_OUTPUT,STREAMING,FUNCTION_CALLING");
+        when(modelRepository.findByIdAndTenantId("resolved", TENANT))
+                .thenReturn(Optional.of(model));
+        when(adminConfigRepository.findByTenantIdAndConfigKey(
+                TENANT, KnowledgeRetrievalModeResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(Optional.empty());
+
+        assertThat(resolver.resolve(TENANT, MODEL, "resolved"))
+                .isEqualTo(KnowledgeRetrievalMode.AUTOMATIC);
+    }
+
+    @Test
     void perModelInvalidJson_fallsThrough() {
         RegisteredModel model = createModelWithCapabilities("not-json");
         when(modelRepository

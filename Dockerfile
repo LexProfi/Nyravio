@@ -65,7 +65,24 @@ FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4e
 ARG NYRAVIO_VERSION=dev
 LABEL org.opencontainers.image.version="${NYRAVIO_VERSION}"
 
-RUN addgroup -S nyravio && adduser -S nyravio -G nyravio
+# Preserve ownership of upload volumes created by earlier images.
+RUN addgroup -S -g 101 nyravio && adduser -S -u 100 nyravio -G nyravio
+
+RUN set -eu; \
+    for package in busybox busybox-binsh ssl_client; do \
+      wget -q -O "/tmp/${package}.apk" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/${package}-1.37.0-r35.apk"; \
+    done; \
+    echo 'a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2  /tmp/busybox.apk' | sha256sum -c -; \
+    echo 'be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e  /tmp/busybox-binsh.apk' | sha256sum -c -; \
+    echo '80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf  /tmp/ssl_client.apk' | sha256sum -c -; \
+    apk add --no-cache /tmp/busybox.apk /tmp/busybox-binsh.apk /tmp/ssl_client.apk \
+    'openssl=3.5.10-r0' \
+    'libcrypto3=3.5.10-r0' \
+    'libssl3=3.5.10-r0' \
+    'zlib=1.4-r0'; \
+    rm /tmp/busybox.apk /tmp/busybox-binsh.apk /tmp/ssl_client.apk; \
+    apk del gnupg; \
+    ! apk info -e sqlite-libs
 
 RUN mkdir -p /app/data/uploads /app/frontend/static \
     && chown -R nyravio:nyravio /app

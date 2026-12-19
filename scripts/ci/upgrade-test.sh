@@ -154,6 +154,8 @@ wait_for_ready "$BASE_URL" 120
 BASELINE_IMAGE_ID=$(docker inspect --format='{{.Id}}' "$BASELINE")
 verify_container_image "$BASELINE_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.env" "nyravio"
 echo "Baseline started (image verified: ${BASELINE_IMAGE_ID:0:24}...)"
+BASELINE_UID=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" exec -T nyravio id -u)
+echo "Baseline runtime UID: $BASELINE_UID"
 
 # ── Phase 2: Create data on baseline ──
 echo ""
@@ -225,6 +227,12 @@ fi
 
 verify_container_image "$EXPECTED_IMAGE_ID" "$COMPOSE_PROJECT" "$TEST_ENV_DIR/.env" "nyravio"
 echo "Image identity verified: ${EXPECTED_IMAGE_ID:0:24}..."
+TARGET_UID=$(docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" exec -T nyravio id -u)
+echo "Target runtime UID: $TARGET_UID"
+if [ "$BASELINE_UID" != "$TARGET_UID" ]; then
+    echo "FAIL: Runtime UID changed across upgrade: $BASELINE_UID -> $TARGET_UID"
+    exit 1
+fi
 
 # Guard: upgrade test is meaningless if baseline and target are the same image.
 if [ "$BASELINE_IMAGE_ID" = "$EXPECTED_IMAGE_ID" ]; then
@@ -246,7 +254,14 @@ verify_thread "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_THREAD_ID" "$THREAD_TITLE"
 echo "Data persistence verified: thread $SAVED_THREAD_ID intact"
 
 # Verify uploaded file content survived upgrade
-verify_file_content "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"
+if ! verify_file_content "$BASE_URL" "$ACCESS_TOKEN" "$SAVED_FILE_ID" "$TEST_FILE_SHA"; then
+    echo "Upgrade file diagnostics:"
+    docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+        exec -T nyravio sh -c 'id; stat -c "%u:%g %a %n" /app/data/uploads; ls -lR /app/data/uploads' || true
+    docker compose -p "$COMPOSE_PROJECT" --env-file "$TEST_ENV_DIR/.env" \
+        logs --tail=80 nyravio || true
+    exit 1
+fi
 echo "File verified after upgrade: $SAVED_FILE_ID content intact"
 
 # Verify post-upgrade migration count (fail-closed: database container must be accessible)

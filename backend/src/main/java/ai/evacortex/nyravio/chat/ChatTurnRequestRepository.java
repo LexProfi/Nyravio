@@ -15,10 +15,13 @@
 
 package ai.evacortex.nyravio.chat;
 
+import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest, String> {
+    List<ChatTurnRequest> findAllByStatus(String status);
+
     Optional<ChatTurnRequest> findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
             String threadId, String status);
 

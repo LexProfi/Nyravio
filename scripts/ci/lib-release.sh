@@ -197,9 +197,13 @@ from pathlib import Path
 p = Path(sys.argv[1])
 m = json.loads(p.read_text())
 files = {"backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json"}
+scans = {"grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json"}
 try:
     if type(m.get("schema_version")) is not int or m["schema_version"] != 1:
         raise ValueError("unsupported manifest schema")
+    if m.get("distribution_scope") != {"published_images": ["nyravio"],
+                                       "deployment_images": "local-source-build"}:
+        raise ValueError("invalid distribution scope")
     for field in ("archive_sha256", "notes_sha256"):
         if not re.fullmatch(r"[0-9a-f]{64}", m[field]):
             raise ValueError("invalid " + field)
@@ -209,6 +213,16 @@ try:
     for name in files:
         if hashlib.sha256((p.parent / name).read_bytes()).hexdigest() != hashes[name]:
             raise ValueError("signed SBOM checksum mismatch: " + name)
+    scan_hashes = m["scan_sha256"]
+    if set(scan_hashes) != scans:
+        raise ValueError("invalid scan hash set")
+    for name in scans:
+        if hashlib.sha256((p.parent / name).read_bytes()).hexdigest() != scan_hashes[name]:
+            raise ValueError("signed scan checksum mismatch: " + name)
+    if hashlib.sha256((p.parent / "oci-layer-inventory.json").read_bytes()).hexdigest() != m["oci_inventory_sha256"]:
+        raise ValueError("signed OCI inventory checksum mismatch")
+    if hashlib.sha256((p.parent / "oci-corresponding-sources.tar.gz").read_bytes()).hexdigest() != m["oci_sources_sha256"]:
+        raise ValueError("signed OCI source checksum mismatch")
 except (OSError, ValueError, TypeError, KeyError) as exc:
     print("FAIL: " + str(exc), file=sys.stderr)
     sys.exit(1)
@@ -332,7 +346,7 @@ sync_release_assets() (
     local -a missing=()
     data=$(gh release view "$tag" --json body,assets,isDraft) || return 1
     jq -e '(.body | type == "string") and (.isDraft | type == "boolean")
-        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "SHA256SUMS", "release-manifest.json")))
+        and (.assets | type == "array") and all(.assets[]; (.name | IN("backend-sbom.cdx.json", "frontend-sbom.cdx.json", "container-sbom.cdx.json", "grype-nyravio.json", "grype-tika.json", "grype-db.json", "grype-metadata.json", "deployment-assessment.json", "deployment-vex.json", "oci-layer-inventory.json", "oci-corresponding-sources.tar.gz", "SHA256SUMS", "release-manifest.json")))
         and (([.assets[].name] | unique | length) == (.assets | length))' <<< "$data" >/dev/null || return 1
     dir=$(mktemp -d) || return 1
     trap 'rm -rf "$dir"' EXIT

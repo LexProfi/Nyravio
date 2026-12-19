@@ -54,10 +54,12 @@ vi.mock('#lib/utils/time.ts', () => ({
 import { api } from '#lib/api/client.ts';
 import { toast } from 'svelte-sonner';
 import { HttpError } from '#lib/api/types.ts';
+import { errorStore } from '#lib/errors/store.svelte.ts';
 import MfaEnrollment from '../MfaEnrollment.svelte';
 
 afterEach(() => {
 	cleanup();
+	errorStore.clearOnLogout();
 	vi.clearAllMocks();
 });
 
@@ -177,6 +179,9 @@ describe('MfaEnrollment — enrollment flow', () => {
 		expect(screen.getByText('AAAAA-BBBBB')).toBeTruthy();
 		expect(screen.getByText('OOOOO-PPPPP')).toBeTruthy();
 		expect(onMfaChange).toHaveBeenCalled();
+		errorStore.setSessionExpired('/account');
+		await waitFor(() => expect(errorStore.sessionExpired).toBe(false));
+		expect(screen.getByText('Save your recovery codes')).toBeTruthy();
 	});
 
 	it('shows verification error for invalid code', async () => {

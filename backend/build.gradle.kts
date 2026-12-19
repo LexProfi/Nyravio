@@ -19,6 +19,8 @@ plugins {
     id("org.cyclonedx.bom") version "2.3.0"
 }
 
+extra["tomcat.version"] = "11.0.30"
+
 group = "ai.evacortex.nyravio"
 version = findProperty("releaseVersion")?.toString() ?: "0.0.1-SNAPSHOT"
 
@@ -49,6 +51,13 @@ dependencies {
 
     implementation("com.nimbusds:nimbus-jose-jwt:10.11")
     implementation("org.springframework.security:spring-security-saml2-service-provider")
+
+    constraints {
+        implementation("com.google.guava:guava:33.7.2-jre")
+        implementation("org.bouncycastle:bcprov-jdk18on:1.85")
+        implementation("org.bouncycastle:bcpkix-jdk18on:1.85")
+        implementation("org.bouncycastle:bcutil-jdk18on:1.85")
+    }
 
     implementation("org.jsoup:jsoup:1.24.1")
     implementation("com.pgvector:pgvector:0.1.6")
@@ -126,6 +135,7 @@ tasks.register("printVersion") {
 }
 
 tasks.named<org.cyclonedx.gradle.CycloneDxTask>("cyclonedxBom") {
+    setIncludeConfigs(listOf("runtimeClasspath"))
     setProjectType("application")
     setIncludeLicenseText(true)
     setOutputFormat("json")

@@ -15,20 +15,22 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
-import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
+import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.corpus.DocumentCitationController;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.model.ModelCapability;
 import ai.evacortex.nyravio.model.ModelNotFoundException;
-import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.ModelRepository;
+import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
-import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tool.ToolInjectionPipelineStage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -445,6 +447,15 @@ public class CompletionService {
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
         safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         safeAux.put("nyravio.resolved_model_id", model.getId());
+        String capabilities = model.getCapabilities();
+        if (capabilities != null && !capabilities.isBlank()) {
+            boolean supportsTools = java.util.Arrays.stream(capabilities.split(","))
+                    .map(String::trim)
+                    .anyMatch(capability -> capability.equalsIgnoreCase(ModelCapability.FUNCTION_CALLING.name())
+                            || capability.equalsIgnoreCase(ModelCapability.PARALLEL_FUNCTION_CALLING.name()));
+            safeAux.put(ToolInjectionPipelineStage.MODEL_SUPPORTS_TOOLS,
+                    Boolean.toString(supportsTools));
+        }
         safeAux.put(SystemPromptProvider.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
         return new ChatCompletionRequest(
                 baseModelId,

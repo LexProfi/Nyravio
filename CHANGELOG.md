@@ -6,15 +6,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+## [0.0.1-alpha]
+
+- Interrupted chat generations are reconciled after an application restart, allowing another response in the same conversation without leaving an active request behind.
+- Streaming completion and background maintenance retain the correct tenant database context, including user revocation and scheduled cleanup in multi-tenant installations.
+
+- Default deployment images are pinned to immutable digests. Apache Tika is updated to the supported 3.4.0 line, and release verification now scans every default Compose image and checks PDF extraction.
+
 - PostgreSQL chat messages now bind embeddings using the column-compatible JDBC type, and failed managed turns restore their active head while excluding committed intermediate responses.
 
 - Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.
+
+### Known limitations
+
+- Initial setup creates the first administrator; adding further local accounts is not yet supported. [Issue #46](https://github.com/LexProfi/Nyravio/issues/46) tracks the local provisioning flow.
+- Operational validation covers a single application instance. Horizontal scaling has not been validated for this alpha.
+- External LLM integrations have not received live validation. Complex answer quality depends on the selected model.
 
 ### Added
 
 - **Document citations**: Chat answers can link to document passages that were sent to the model. Opening a link checks current document and project access. Re-ingest existing documents to enable citations for their indexed passages.
 
-- **Backend foundation**: Java 21, Spring Boot 4.1.1, Gradle 9.8.1, Flyway, PostgreSQL 16 (production), H2 (dev).
+- **Backend foundation**: Java 21, Spring Boot 4.1.3, Gradle 9.8.1, Flyway, PostgreSQL 16 (production), H2 (dev).
 - **Frontend foundation**: TypeScript, Svelte 5, SvelteKit 3 (static adapter), Tailwind CSS 4, Vite.
 - **Identity and access**: JWT authentication with token rotation, account lockout, MFA/TOTP with recovery codes, trusted devices, password reset with rate limiting, session management with FIFO eviction, API key lifecycle.
 - **Federated identity**: OIDC authorization code flow with PKCE, SAML 2.0 SP-initiated SSO, JIT user provisioning, SSO-only mode.
@@ -84,6 +97,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 - **Background task execution**: Spring-managed `SimpleAsyncTaskExecutor` with virtual threads, concurrency limits (256 tenant-scoped / 128 infrastructure), and task rejection policy (`setRejectTasksWhenLimitReached`) replaces static thread pools.
 
 ### Security
+
+- Runtime and PostgreSQL deployment images now use BusyBox 1.37.0-r35, which resolves the High findings in the previous pinned revision. An obsolete Tika scan exception was removed after the advisory disappeared from the current scanner database.
 
 - Chat and tool retrieval limit explicit collection filters to the current search scope. Collection management search honors collection read permissions.
 - Search verifies current document and collection access against the database before returning indexed content. Deleting a document from either the upload API or its collection removes its search chunks and ingestion jobs. Scheduled ingestion and recovery run in each active tenant's database.

@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.toolserver;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.time.Instant;
 import java.sql.Timestamp;
 import java.security.MessageDigest;
@@ -56,6 +59,7 @@ public class ToolTrustService {
     private final ToolTrustPreferenceRepository repository;
     private final PersonalToolServerConfigService configService;
     private final JdbcTemplate jdbc;
+    private final TenantRepository tenants;
 
     /**
      * Session trust state: conversationId → set of qualified tool
@@ -68,10 +72,19 @@ public class ToolTrustService {
     public ToolTrustService(
             ToolTrustPreferenceRepository repository,
             PersonalToolServerConfigService configService,
-            JdbcTemplate jdbc) {
+            JdbcTemplate jdbc,
+            TenantRepository tenants) {
         this.repository = repository;
         this.configService = configService;
         this.jdbc = jdbc;
+        this.tenants = tenants;
+    }
+
+    public ToolTrustService(
+            ToolTrustPreferenceRepository repository,
+            PersonalToolServerConfigService configService,
+            JdbcTemplate jdbc) {
+        this(repository, configService, jdbc, null);
     }
 
     // Existing unit tests construct this component without a database.
@@ -322,13 +335,18 @@ public class ToolTrustService {
      */
     @Scheduled(fixedDelay = 3600_000)
     void cleanupStaleSessions() {
-        try {
-            if (jdbc != null) {
-                jdbc.update("DELETE FROM tool_trust_session_grants WHERE expires_at<=?",
-                        Timestamp.from(Instant.now()));
+        if (jdbc != null && tenants != null) {
+            for (String tenantId : tenants.findIdsByStatus(TenantStatus.ACTIVE)) {
+                TenantContext.set(tenantId);
+                try {
+                    jdbc.update("DELETE FROM tool_trust_session_grants WHERE expires_at<=?",
+                            Timestamp.from(Instant.now()));
+                } catch (Exception e) {
+                    log.warn("Failed to purge stale tool trust DB entries for tenant {}", tenantId, e);
+                } finally {
+                    TenantContext.clear();
+                }
             }
-        } catch (Exception e) {
-            log.warn("Failed to purge stale tool trust DB entries", e);
         }
         long cutoff = System.currentTimeMillis() - SESSION_TTL_MILLIS;
         int removed = 0;
