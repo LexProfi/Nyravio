@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
@@ -28,7 +29,47 @@
 
 	const isMobile = $derived(breakpointStore.isCompact);
 
+	let filter = $state<'all' | 'unread'>('all');
+
+	const filtered = $derived(
+		filter === 'unread'
+			? notificationStore.visible.filter((n) => !n.read)
+			: notificationStore.visible
+	);
+
 	const reducedMotion = $derived(reducedMotionStore.active);
+
+	let listEl = $state<HTMLElement>();
+	let allFilterButton = $state<HTMLButtonElement>();
+	let unreadFilterButton = $state<HTMLButtonElement>();
+
+	function listItems(): HTMLElement[] {
+		return listEl ? Array.from(listEl.querySelectorAll<HTMLElement>('[role="listitem"]')) : [];
+	}
+
+	// When the focused notification leaves the list (for example, it is marked as
+	// read while the Unread filter is active), keep keyboard focus inside the panel:
+	// move it to the notification that took its place, or to the active filter
+	// button when the list is now empty.
+	// $effect.pre runs before the DOM is updated, so the focused item is still
+	// rendered; tick() then waits for the update before restoring focus.
+	$effect.pre(() => {
+		const nextCount = filtered.length;
+
+		const focusedIndex = listItems().findIndex((item) => item.contains(document.activeElement));
+		if (focusedIndex === -1) return;
+
+		tick().then(() => {
+			const focusLost = !document.activeElement || document.activeElement === document.body;
+			if (!focusLost) return;
+
+			const next = listItems()[Math.min(focusedIndex, nextCount - 1)];
+			const target =
+				next?.querySelector<HTMLElement>('button') ??
+				(filter === 'unread' ? unreadFilterButton : allFilterButton);
+			target?.focus();
+		});
+	});
 
 	function handleKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
@@ -70,6 +111,44 @@
 </script>
 
 <svelte:window onkeydown={handleKeydown} />
+
+{#snippet filterBar()}
+	<div class="panel-filters" role="group" aria-label="Filter notifications">
+		<button
+			type="button"
+			class="panel-filter"
+			bind:this={allFilterButton}
+			aria-pressed={filter === 'all'}
+			onclick={() => (filter = 'all')}
+		>
+			All
+		</button>
+
+		<button
+			type="button"
+			class="panel-filter"
+			bind:this={unreadFilterButton}
+			aria-pressed={filter === 'unread'}
+			onclick={() => (filter = 'unread')}
+		>
+			Unread
+		</button>
+	</div>
+{/snippet}
+
+{#snippet notificationList()}
+	<div class="panel-body" role="list" aria-label="Notification list" bind:this={listEl}>
+		{#if filtered.length === 0}
+			<div class="panel-empty">
+				{filter === 'unread' ? 'No unread notifications' : 'No notifications'}
+			</div>
+		{:else}
+			{#each filtered as notification (notification.id)}
+				<NotificationItem {notification} onnavigate={handleNavigate} />
+			{/each}
+		{/if}
+	</div>
+{/snippet}
 
 {#if isMobile}
 	<div
@@ -119,15 +198,8 @@
 			</div>
 		</div>
 
-		<div class="panel-body" role="list" aria-label="Notification list">
-			{#if notificationStore.visible.length === 0}
-				<div class="panel-empty">No notifications</div>
-			{:else}
-				{#each notificationStore.visible as notification (notification.id)}
-					<NotificationItem {notification} onnavigate={handleNavigate} />
-				{/each}
-			{/if}
-		</div>
+		{@render filterBar()}
+		{@render notificationList()}
 	</div>
 {:else}
 	<div
@@ -151,15 +223,8 @@
 			{/if}
 		</div>
 
-		<div class="panel-body" role="list" aria-label="Notification list">
-			{#if notificationStore.visible.length === 0}
-				<div class="panel-empty">No notifications</div>
-			{:else}
-				{#each notificationStore.visible as notification (notification.id)}
-					<NotificationItem {notification} onnavigate={handleNavigate} />
-				{/each}
-			{/if}
-		</div>
+		{@render filterBar()}
+		{@render notificationList()}
 	</div>
 {/if}
 
@@ -249,6 +314,44 @@
 		outline-offset: -2px;
 	}
 
+	.panel-filters {
+		display: flex;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-4);
+		border-bottom: 1px solid var(--color-border-subtle);
+		flex-shrink: 0;
+	}
+
+	.panel-filter {
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		background: none;
+		color: var(--color-text-secondary);
+		font-family: var(--font-sans);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		border-radius: var(--radius-sm);
+		cursor: pointer;
+		transition:
+			background-color var(--duration-fast) var(--ease-out),
+			color var(--duration-fast) var(--ease-out);
+	}
+
+	.panel-filter:hover {
+		background-color: var(--color-state-hover-bg);
+		color: var(--color-text-primary);
+	}
+
+	.panel-filter[aria-pressed='true'] {
+		background-color: var(--color-state-selected-bg);
+		color: var(--color-accent);
+	}
+
+	.panel-filter:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: -2px;
+	}
+
 	.panel-close {
 		display: flex;
 		align-items: center;
@@ -292,7 +395,8 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.panel-mark-read,
-		.panel-close {
+		.panel-close,
+		.panel-filter {
 			transition: none;
 		}
 	}

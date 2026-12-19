@@ -18,8 +18,9 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import type { Notification, NotificationSeverity } from '../types.ts';
 
-const { mockMarkAllRead } = vi.hoisted(() => ({
-	mockMarkAllRead: vi.fn()
+const { mockMarkAllRead, mockBreakpoint } = vi.hoisted(() => ({
+	mockMarkAllRead: vi.fn(),
+	mockBreakpoint: { isCompact: false }
 }));
 
 vi.mock('../store.svelte.ts', () => {
@@ -50,7 +51,7 @@ vi.mock('../store.svelte.ts', () => {
 vi.mock('#lib/stores/breakpoint.svelte.ts', () => ({
 	breakpointStore: {
 		get isCompact() {
-			return false;
+			return mockBreakpoint.isCompact;
 		},
 		get current() {
 			return 'expanded';
@@ -86,6 +87,7 @@ function makeNotification(overrides: Partial<Notification> = {}): Notification {
 
 afterEach(() => {
 	setNotifications([]);
+	mockBreakpoint.isCompact = false;
 	vi.clearAllMocks();
 	cleanup();
 });
@@ -142,5 +144,66 @@ describe('NotificationPanel', () => {
 	it('renders panel title', () => {
 		render(NotificationPanel, { onclose: vi.fn() });
 		expect(screen.getByText('Notifications')).toBeTruthy();
+	});
+
+	it('shows only unread notifications when Unread is selected', async () => {
+		setNotifications([
+			makeNotification({ title: 'Unread one' }),
+			makeNotification({ title: 'Read one', read: true })
+		]);
+		render(NotificationPanel, { onclose: vi.fn() });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
+
+		expect(screen.getByText('Unread one')).toBeTruthy();
+		expect(screen.queryByText('Read one')).toBeNull();
+	});
+
+	it('shows the unread empty state when every notification is read', async () => {
+		setNotifications([makeNotification({ title: 'Read one', read: true })]);
+		render(NotificationPanel, { onclose: vi.fn() });
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
+
+		expect(screen.getByText('No unread notifications')).toBeTruthy();
+		expect(screen.queryByText('No notifications')).toBeNull();
+	});
+
+	it('shows read notifications again when switching back to All', async () => {
+		setNotifications([
+			makeNotification({ title: 'Unread one' }),
+			makeNotification({ title: 'Read one', read: true })
+		]);
+		render(NotificationPanel, { onclose: vi.fn() });
+
+		const allButton = screen.getByRole('button', { name: 'All' });
+		const unreadButton = screen.getByRole('button', { name: 'Unread' });
+		expect(allButton.getAttribute('aria-pressed')).toBe('true');
+
+		await fireEvent.click(unreadButton);
+		expect(unreadButton.getAttribute('aria-pressed')).toBe('true');
+		expect(screen.queryByText('Read one')).toBeNull();
+
+		await fireEvent.click(allButton);
+		expect(allButton.getAttribute('aria-pressed')).toBe('true');
+		expect(unreadButton.getAttribute('aria-pressed')).toBe('false');
+		expect(screen.getByText('Unread one')).toBeTruthy();
+		expect(screen.getByText('Read one')).toBeTruthy();
+	});
+
+	it('filters unread notifications in the mobile layout', async () => {
+		mockBreakpoint.isCompact = true;
+		setNotifications([
+			makeNotification({ title: 'Unread one' }),
+			makeNotification({ title: 'Read one', read: true })
+		]);
+		render(NotificationPanel, { onclose: vi.fn() });
+
+		expect(screen.getByRole('dialog').getAttribute('aria-modal')).toBe('true');
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Unread' }));
+
+		expect(screen.getByText('Unread one')).toBeTruthy();
+		expect(screen.queryByText('Read one')).toBeNull();
 	});
 });
