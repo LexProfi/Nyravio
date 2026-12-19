@@ -6,18 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
-### Fixed
+## [0.0.1-alpha]
 
 - Interrupted chat generations are reconciled after an application restart, allowing another response in the same conversation without leaving an active request behind.
 - Streaming completion and background maintenance retain the correct tenant database context, including user revocation and scheduled cleanup in multi-tenant installations.
-
-## [0.0.1-alpha]
 
 - Default deployment images are pinned to immutable digests. Apache Tika is updated to the supported 3.4.0 line, and release verification now scans every default Compose image and checks PDF extraction.
 
 - PostgreSQL chat messages now bind embeddings using the column-compatible JDBC type, and failed managed turns restore their active head while excluding committed intermediate responses.
 
 - Managed completions now require a durable assistant response; oversized streamed fragments fail explicitly. Agent intermediate history and final task state respect cancellation, branch restoration and execution ownership.
+
+### Known limitations
+
+- Initial setup creates the first administrator; adding further local accounts is not yet supported. [Issue #46](https://github.com/LexProfi/Nyravio/issues/46) tracks the local provisioning flow.
+- Operational validation covers a single application instance. Horizontal scaling has not been validated for this alpha.
+- External LLM integrations have not received live validation. Complex answer quality depends on the selected model.
 
 ### Added
 

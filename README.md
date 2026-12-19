@@ -287,6 +287,8 @@ Application data is preserved in Docker volumes.
 
 Detailed installation, configuration, upgrade, backup, and recovery instructions are available in the [Installation Guide](docs/INSTALL.md).
 
+For **0.0.1-alpha**, the documented deployment is a single application instance. Horizontal scaling and live external LLM integrations have not been validated. Complex answers depend on the model you connect. A supported local flow for adding ordinary users is still pending in [Issue #46](https://github.com/LexProfi/Nyravio/issues/46).
+
 ## Architecture
 
 Nyravio is built on Java 21 and a modern web stack, with clear separation between the user interface, application logic, data, and external integrations.
