@@ -98,6 +98,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ### Security
 
+- Runtime and PostgreSQL deployment images now use BusyBox 1.37.0-r35, which resolves the High findings in the previous pinned revision. An obsolete Tika scan exception was removed after the advisory disappeared from the current scanner database.
+
 - Chat and tool retrieval limit explicit collection filters to the current search scope. Collection management search honors collection read permissions.
 - Search verifies current document and collection access against the database before returning indexed content. Deleting a document from either the upload API or its collection removes its search chunks and ingestion jobs. Scheduled ingestion and recovery run in each active tenant's database.
 

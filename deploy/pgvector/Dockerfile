@@ -12,11 +12,11 @@ RUN apk add --no-cache 'build-base=0.5-r4' 'llvm22-dev=22.1.3-r1' 'clang22=22.1.
 FROM postgres:16.16-alpine3.24@sha256:39c81b2e7ff2cfdfbe6397eb75bffe03963fe596e17cfe73c0836fc6a8a79ca3
 RUN set -eu; \
     for package in busybox busybox-binsh ssl_client; do \
-      wget -q -O "/tmp/${package}.apk" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/${package}-1.37.0-r34.apk"; \
+      wget -q -O "/tmp/${package}.apk" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/${package}-1.37.0-r35.apk"; \
     done; \
-    echo '2e1cdc1b658f482e97ce8d58edea938e3673f6a2bea9055d12db7166948181ef  /tmp/busybox.apk' | sha256sum -c -; \
-    echo '75f91880569d1342c8a88fb053892e9b549eca0343dd87b9f121a40e7d8c0a88  /tmp/busybox-binsh.apk' | sha256sum -c -; \
-    echo 'c597b511431c129f2e3b942560e345da52a7bfcb800dd89082b6a9b75224e66e  /tmp/ssl_client.apk' | sha256sum -c -; \
+    echo 'a3b1ce37f7196f6996a01815b530cbabbef2240880d453302b5a6e5bc9f24dc2  /tmp/busybox.apk' | sha256sum -c -; \
+    echo 'be137b9cc3e728ce2535d1f32eaeb7700865e7595562c61a2962913e21bf7b6e  /tmp/busybox-binsh.apk' | sha256sum -c -; \
+    echo '80d68aab6e9dbab419e3c0b1db4ad09ba3bd383fcb70661508fc2f1a2625bbcf  /tmp/ssl_client.apk' | sha256sum -c -; \
     apk add --no-cache /tmp/busybox.apk /tmp/busybox-binsh.apk /tmp/ssl_client.apk; \
     rm /tmp/busybox.apk /tmp/busybox-binsh.apk /tmp/ssl_client.apk
 COPY --from=build /out/usr/local/lib/postgresql/vector.so /usr/local/lib/postgresql/vector.so

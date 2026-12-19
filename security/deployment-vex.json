@@ -1,29 +1,4 @@
 {
   "schema_version": 1,
-  "statements": [
-    {
-      "service": "tika",
-      "image": "nyravio-tika:local",
-      "image_id": "$TIKA_IMAGE_ID",
-      "vulnerability": "CVE-2026-150246",
-      "source_component": "shadow",
-      "package": "login.defs",
-      "version": "1:4.17.4-2ubuntu3.2",
-      "status": "not_affected",
-      "justification": "Ubuntu records this exact resolute shadow package version as fixed; the scanner advisory has not incorporated the distribution fix.",
-      "evidence": ["https://ubuntu.com/security/CVE-2026-150246"]
-    },
-    {
-      "service": "tika",
-      "image": "nyravio-tika:local",
-      "image_id": "$TIKA_IMAGE_ID",
-      "vulnerability": "CVE-2026-150246",
-      "source_component": "shadow",
-      "package": "passwd",
-      "version": "1:4.17.4-2ubuntu3.2",
-      "status": "not_affected",
-      "justification": "Ubuntu records this exact resolute shadow package version as fixed; the scanner advisory has not incorporated the distribution fix.",
-      "evidence": ["https://ubuntu.com/security/CVE-2026-150246"]
-    }
-  ]
+  "statements": []
 }
