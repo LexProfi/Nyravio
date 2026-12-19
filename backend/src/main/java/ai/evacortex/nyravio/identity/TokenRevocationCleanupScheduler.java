@@ -14,12 +14,14 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
 @Component
 public class TokenRevocationCleanupScheduler {
@@ -27,21 +29,30 @@ public class TokenRevocationCleanupScheduler {
     private static final Logger log = LoggerFactory.getLogger(TokenRevocationCleanupScheduler.class);
 
     private final TokenRevocationRepository repository;
+    private final TenantRepository tenants;
 
-    public TokenRevocationCleanupScheduler(TokenRevocationRepository repository) {
+    public TokenRevocationCleanupScheduler(TokenRevocationRepository repository,
+                                           TenantRepository tenants) {
         this.repository = repository;
+        this.tenants = tenants;
     }
 
     @Scheduled(fixedDelayString = "${nyravio.identity.revocation-cleanup-interval-ms:3600000}")
-    @Transactional
     public void purgeExpired() {
-        try {
-            int deleted = repository.deleteExpiredBefore(Instant.now());
-            if (deleted > 0) {
-                log.info("Purged {} expired token revocation entries", deleted);
+        Instant cutoff = Instant.now();
+        for (String tenantId : tenants.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                int deleted = repository.deleteExpiredBefore(cutoff);
+                if (deleted > 0) {
+                    log.info("Purged {} expired token revocation entries for tenant {}", deleted,
+                            tenantId);
+                }
+            } catch (Exception e) {
+                log.warn("Token revocation cleanup failed for tenant {}", tenantId, e);
+            } finally {
+                TenantContext.clear();
             }
-        } catch (Exception e) {
-            log.warn("Token revocation cleanup failed", e);
         }
     }
 }

@@ -14,6 +14,11 @@
  */
 package ai.evacortex.nyravio.agent;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -22,6 +27,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
+import java.util.ArrayList;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -33,6 +39,7 @@ class AgentTaskRecoverySchedulerTest {
 
     @Mock private AgentTaskService taskService;
     @Mock private InstanceIdentity instanceIdentity;
+    @Mock private TenantRepository tenants;
 
     private AgentTaskRecoveryScheduler scheduler;
 
@@ -40,7 +47,8 @@ class AgentTaskRecoverySchedulerTest {
     void setUp() {
         org.mockito.Mockito.lenient().when(instanceIdentity.getInstanceId())
                 .thenReturn("test-instance-1");
-        scheduler = new AgentTaskRecoveryScheduler(taskService, instanceIdentity);
+        when(tenants.findIdsByStatus(TenantStatus.ACTIVE)).thenReturn(List.of("tenant"));
+        scheduler = new AgentTaskRecoveryScheduler(taskService, instanceIdentity, tenants);
     }
 
     @Test
@@ -55,6 +63,22 @@ class AgentTaskRecoverySchedulerTest {
         verify(taskService).failOrphanedTasksForInstance(
                 "test-instance-1",
                 "Server restarted while task was in-flight");
+    }
+
+    @Test
+    void startupRecoveryRunsWithinEachTenantContext() {
+        when(tenants.findIdsByStatus(TenantStatus.ACTIVE)).thenReturn(List.of("a", "b"));
+        List<String> observed = new ArrayList<>();
+        when(taskService.failOrphanedTasksForInstance(anyString(), anyString()))
+                .thenAnswer(invocation -> {
+                    observed.add(TenantContext.require());
+                    return 0;
+                });
+
+        scheduler.recoverOnStartup();
+
+        assertEquals(List.of("a", "b"), observed);
+        assertThrows(IllegalStateException.class, TenantContext::require);
     }
 
     @Test

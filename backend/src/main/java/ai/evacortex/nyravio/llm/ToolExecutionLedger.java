@@ -5,6 +5,9 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -50,12 +53,18 @@ public class ToolExecutionLedger {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
+    private TenantRepository tenants;
 
     @Autowired
     public ToolExecutionLedger(JdbcTemplate jdbc, PlatformTransactionManager manager) {
         this.jdbc = jdbc;
         this.transactions = new TransactionTemplate(manager);
         this.transactions.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
+
+    @Autowired
+    void configureTenants(TenantRepository tenants) {
+        this.tenants = tenants;
     }
 
     public Reservation reserve(ToolDispatchContext context, AccumulatedToolCall call) {
@@ -319,6 +328,21 @@ public class ToolExecutionLedger {
 
     @Scheduled(fixedDelay = 60_000)
     public void reconcileOrphanedExecutions() {
+        if (tenants == null) {
+            reconcileCurrentTenant();
+            return;
+        }
+        for (String tenantId : tenants.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                reconcileCurrentTenant();
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private void reconcileCurrentTenant() {
         // STARTED actions remain UNKNOWN, never retryable. RESERVED actions
         // never crossed the start checkpoint and may safely be cancelled.
         Instant cutoff = Instant.now().minusSeconds(600);

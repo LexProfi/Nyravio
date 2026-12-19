@@ -18,6 +18,9 @@ import java.time.Instant;
 import ai.evacortex.nyravio.agent.AgentTaskRepository;
 import ai.evacortex.nyravio.agent.TaskState;
 import ai.evacortex.nyravio.llm.ToolNameRouter;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -62,6 +65,7 @@ public class ToolApprovalService {
     private final SharedToolPolicy sharedToolPolicy;
     private final ToolApprovalProperties approvalProperties;
     private final AgentTaskRepository agentTaskRepository;
+    private TenantRepository tenantRepository;
 
     private final Map<String, PendingApproval> pending =
             new ConcurrentHashMap<>();
@@ -104,6 +108,11 @@ public class ToolApprovalService {
         this(trustService, null, null, null, null, null);
     }
 
+    @Autowired
+    void configureTenants(TenantRepository tenantRepository) {
+        this.tenantRepository = tenantRepository;
+    }
+
     private long timeoutSeconds() {
         return approvalProperties != null
                 ? approvalProperties.approvalTimeoutSeconds()
@@ -121,6 +130,21 @@ public class ToolApprovalService {
         if (durable == null) {
             return;
         }
+        if (tenantRepository == null) {
+            rebuildCurrentTenant();
+            return;
+        }
+        for (String tenantId : tenantRepository.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                rebuildCurrentTenant();
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private void rebuildCurrentTenant() {
         try {
             List<DurableToolApprovals.Row> rows = durable.findAllPending();
             if (rows.isEmpty()) {
@@ -444,6 +468,21 @@ public class ToolApprovalService {
     @Scheduled(fixedDelay = 500)
     void synchronizeDecisions() {
         if (durable == null) return;
+        if (tenantRepository == null) {
+            synchronizeCurrentTenant();
+            return;
+        }
+        for (String tenantId : tenantRepository.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                synchronizeCurrentTenant();
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private void synchronizeCurrentTenant() {
         durable.expire();
         Map<String, ApprovalDecision> resolved =
                 durable.resolved(pending.keySet());

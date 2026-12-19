@@ -75,7 +75,9 @@ class EventPublisherTest {
         });
 
         publisher = new EventPublisher(router, connectionRegistry, sequenceService,
-                eventLogRepository, props, objectMapper, java.util.Optional.empty());
+                eventLogRepository, props, objectMapper, java.util.Optional.empty(),
+                org.mockito.Mockito.mock(ai.evacortex.nyravio.tenant.TenantRepository.class),
+                org.mockito.Mockito.mock(org.springframework.transaction.PlatformTransactionManager.class));
     }
 
     @Nested

@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and versions
 
 ## [Unreleased]
 
+### Fixed
+
+- Interrupted chat generations are reconciled after an application restart, allowing another response in the same conversation without leaving an active request behind.
+- Streaming completion and background maintenance retain the correct tenant database context, including user revocation and scheduled cleanup in multi-tenant installations.
+
 ## [0.0.1-alpha]
 
 - Default deployment images are pinned to immutable digests. Apache Tika is updated to the supported 3.4.0 line, and release verification now scans every default Compose image and checks PDF extraction.

@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.agent;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -48,15 +51,29 @@ class AgentTaskRecoveryScheduler {
 
     private final AgentTaskService taskService;
     private final InstanceIdentity instanceIdentity;
+    private final TenantRepository tenants;
 
     AgentTaskRecoveryScheduler(AgentTaskService taskService,
-                               InstanceIdentity instanceIdentity) {
+                               InstanceIdentity instanceIdentity,
+                               TenantRepository tenants) {
         this.taskService = taskService;
         this.instanceIdentity = instanceIdentity;
+        this.tenants = tenants;
     }
 
     @EventListener(ApplicationReadyEvent.class)
     void recoverOnStartup() {
+        for (String tenantId : tenants.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                recoverCurrentTenantOnStartup();
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private void recoverCurrentTenantOnStartup() {
         try {
             int count = taskService.failOrphanedTasksForInstance(
                     instanceIdentity.getInstanceId(), STARTUP_REASON);
@@ -71,6 +88,17 @@ class AgentTaskRecoveryScheduler {
 
     @Scheduled(fixedDelay = 300_000, initialDelay = 300_000)
     void periodicRecovery() {
+        for (String tenantId : tenants.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                recoverCurrentTenantPeriodically();
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private void recoverCurrentTenantPeriodically() {
         try {
             int count = taskService.failStaleTasks(
                     PERIODIC_REASON, STALE_GRACE_SECONDS);

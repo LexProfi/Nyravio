@@ -14,6 +14,9 @@
  */
 package ai.evacortex.nyravio.event;
 
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
@@ -28,8 +31,10 @@ import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 @Service
@@ -46,13 +51,16 @@ public class EventPublisher {
     private final RealtimeEventProperties properties;
     private final ObjectMapper objectMapper;
     private final Optional<PostgresEventNotifier> crossInstanceNotifier;
+    private final TenantRepository tenants;
+    private final TransactionTemplate cleanupTransactions;
     private final ConcurrentHashMap<String, TenantEventBuffer> buffers = new ConcurrentHashMap<>();
 
     public EventPublisher(EventRouter router, ConnectionRegistry connectionRegistry,
                           EventLogSequenceService sequenceService,
                           EventLogRepository eventLogRepository,
                           RealtimeEventProperties properties, ObjectMapper objectMapper,
-                          Optional<PostgresEventNotifier> crossInstanceNotifier) {
+                          Optional<PostgresEventNotifier> crossInstanceNotifier,
+                          TenantRepository tenants, PlatformTransactionManager manager) {
         this.router = router;
         this.connectionRegistry = connectionRegistry;
         this.sequenceService = sequenceService;
@@ -60,6 +68,8 @@ public class EventPublisher {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.crossInstanceNotifier = crossInstanceNotifier;
+        this.tenants = tenants;
+        this.cleanupTransactions = new TransactionTemplate(manager);
     }
 
     /**
@@ -242,9 +252,19 @@ public class EventPublisher {
     }
 
     @Scheduled(cron = "0 0 * * * *")
-    @Transactional
     void cleanupOldEventLogEntries() {
         Instant cutoff = Instant.now().minus(Duration.ofHours(24));
+        for (String tenantId : tenants.findIdsByStatus(TenantStatus.ACTIVE)) {
+            TenantContext.set(tenantId);
+            try {
+                cleanupTransactions.executeWithoutResult(status -> cleanupCurrentTenant(cutoff));
+            } finally {
+                TenantContext.clear();
+            }
+        }
+    }
+
+    private void cleanupCurrentTenant(Instant cutoff) {
         int totalDeleted = 0;
         int batch;
         do {
