@@ -48,7 +48,6 @@ preflight() {
 case "${1:-}" in
     image)
         preflight
-        gh api "repos/$GITHUB_REPOSITORY/attestations/$DIGEST" | jq -e '.attestations | type == "array"' >/dev/null
         if [ "$REGISTRY_STATE" = NOT_FOUND ]; then
             [ "$(check_tag_via_api "$IMAGE:$VERSION")" = NOT_FOUND ]
             crane push "$PACKAGE/image.tar" "$IMAGE:$VERSION" >&2

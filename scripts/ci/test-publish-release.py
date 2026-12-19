@@ -306,20 +306,21 @@ def run_scenarios():
         run("image", env, False)
         assert state["mutations"] == before
         state["registry_error"] = False
-        state["attestations_unavailable"] = True
-        save_state()
-        run("image", env, False)
-        assert state["mutations"] == before
-        state["attestations_unavailable"] = False
         state["git_tags"]["v2.0.0"] = "c" * 40
         save_state()
         run("image", env, False)
         assert state["mutations"] == before
         del state["git_tags"]["v2.0.0"]
         save_state()
-        print("PASS: registry conflict, unknown state, unavailable attestation API and wrong Git tag block writes")
+        print("PASS: registry conflict, unknown state and wrong Git tag block writes")
 
+        state["attestations_unavailable"] = True
+        save_state()
         run("image", env)
+        assert state["mutations"] == before + ["push"]
+        state["attestations_unavailable"] = False
+        save_state()
+        print("PASS: first image push precedes image attestation")
         state["bad_provenance"] = True
         save_state()
         before = list(state["mutations"])
