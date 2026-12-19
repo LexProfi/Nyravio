@@ -23,8 +23,7 @@ The application will be available at `http://localhost:8080`.
 
 ## Prebuilt Application Image
 
-> **Note**: No stable releases have been published yet. The examples below
-> show the intended workflow once the Nyravio application image is available in GHCR.
+> **Note**: The 0.0.1-alpha application image is published in GHCR.
 > PostgreSQL/pgvector and Tika images are built locally from this repository;
 > they are not published by Nyravio for the initial alpha release.
 > The matching GitHub release includes the application's OCI inventory,
