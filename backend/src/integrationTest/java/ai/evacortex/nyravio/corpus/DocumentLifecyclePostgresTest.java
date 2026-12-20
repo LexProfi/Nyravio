@@ -27,6 +27,16 @@ import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.context.ContextEnginePipelineStage;
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.OpenAiAdapter;
+import ai.evacortex.nyravio.llm.PromptPipeline;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.RequestMetadata;
+import ai.evacortex.nyravio.model.ModelRepository;
+import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.project.Project;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.project.ProjectRepository;
@@ -77,6 +87,10 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     @Autowired private CorpusAccessPolicy corpusAccess;
     @Autowired private EmbeddingProperties embeddingProperties;
     @Autowired private KnowledgeRetrievalProperties retrievalProperties;
+    @Autowired private KnowledgeRetrievalModeResolver modeResolver;
+    @Autowired private ContextEnginePipelineStage contextStage;
+    @Autowired private ModelRepository models;
+    @Autowired private tools.jackson.databind.ObjectMapper objectMapper;
     @Autowired private LexicalDocumentSearch lexicalSearch;
     @Autowired private PlatformTransactionManager transactionManager;
     @MockitoBean private EmbeddingAdapterResolver embeddings;
@@ -130,6 +144,30 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         assertThat(search.openCitation(invalidRange)).isEmpty();
         uploads.softDelete(chunk.getFileId(), tenant, user);
         assertThat(search.openCitation(locator)).isEmpty();
+    }
+
+    @Test
+    void registeredModelCsvCapabilitiesKeepRetrievedDocumentInOutboundPayload() {
+        Corpus corpus = privateCorpus();
+        indexedDocument(corpus, "Quarterly risk reserve is 17 units.", "test-embedding-v1", vector);
+        RegisteredModel model = new RegisteredModel(tenant, user, "Document model", "provider-model");
+        model.setCapabilities("TEXT_INPUT,TEXT_OUTPUT,STREAMING,FUNCTION_CALLING");
+        model = models.saveAndFlush(model);
+
+        var request = new ChatCompletionRequest("provider-model",
+                List.of(new MessageEntry(LlmRole.USER, "query", null, null)), true,
+                null, null, null, null, null, null,
+                new RequestMetadata(user, null, "retrieval-test", Role.USER),
+                java.util.Map.of("nyravio.resolved_model_id", model.getId()));
+        var route = new ProviderRoute(null, tenant, "retrieval-test");
+        var pipeline = new PromptPipeline(List.of(contextStage,
+                new DocumentEvidenceDispatchStage(search, modeResolver)));
+        var assembled = pipeline.applyPreDispatch(request, route);
+        assertThat(assembled.messages()).anyMatch(message ->
+                message.content() != null && message.content().contains("Quarterly risk reserve"));
+        var validated = pipeline.validateFinalRequest(assembled, route);
+        String payload = new OpenAiAdapter(objectMapper).translateRequest(validated, route);
+        assertThat(payload).contains("Quarterly risk reserve is 17 units.");
     }
 
     @ParameterizedTest

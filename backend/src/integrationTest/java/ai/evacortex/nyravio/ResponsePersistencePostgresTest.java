@@ -42,6 +42,7 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     @Autowired MessageService messageService;
     @Autowired ChatTurnRequestRepository turns;
     @Autowired ManagedConversationHistoryService history;
+    @Autowired InterruptedChatTurnRecovery recovery;
     @Autowired ChatCompletionHandler handler;
     @Autowired AgentTaskService tasks;
     @Autowired AgentTaskRepository taskRepository;
@@ -132,6 +133,37 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         ChatMessage answer = messages.findById(head).orElseThrow();
         assertThat(answer.getContent()).isEqualTo("Answer");
         assertThat(answer.getEmbedding()).isNull();
+    }
+
+    @Test void interruptedManagedTurnRestoresHeadAndAllowsNextRequest() {
+        ChatThread thread = fixture();
+        String interruptedId = UUID.randomUUID().toString();
+        ChatCompletionRequest interrupted = prepare(thread, interruptedId);
+        String interruptedUser = interrupted.auxiliaryFields().get("nyravio.prepared_user_message_id");
+        assertThat(turns.findById(interruptedId).orElseThrow().getStatus()).isEqualTo("IN_PROGRESS");
+
+        TenantContext.clear();
+        recovery.recover();
+        assertThat(TenantContext.get()).isNull();
+        TenantContext.set(thread.getTenantId());
+        assertThat(turns.findById(interruptedId).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId())
+                .isEqualTo(interruptedUser);
+        assertThat(messages.findById(interruptedUser).orElseThrow().isTruncated()).isFalse();
+
+        String nextId = UUID.randomUUID().toString();
+        ChatCompletionRequest next = prepare(threads.findById(thread.getId()).orElseThrow(), nextId);
+        String nextUser = next.auxiliaryFields().get("nyravio.prepared_user_message_id");
+        assertThat(messages.findById(nextUser).orElseThrow().getParentMessageId()).isEqualTo(interruptedUser);
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.ContentDelta("Recovered answer"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                next, thread.getTenantId(), thread.getOwnerId())).expectNextCount(2).verifyComplete();
+        assertThat(turns.findById(nextId).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+        ChatMessage answer = messages.findById(threads.findById(thread.getId()).orElseThrow()
+                .getActiveHeadMessageId()).orElseThrow();
+        assertThat(answer.getParentMessageId()).isEqualTo(nextUser);
+        assertThat(answer.getContent()).isEqualTo("Recovered answer");
     }
 
     @Test void vectorUpdateSearchAndEditUseNativePostgresType() {
