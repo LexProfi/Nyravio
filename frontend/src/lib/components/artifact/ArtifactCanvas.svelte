@@ -1438,15 +1438,9 @@
 		gap: var(--space-1);
 		padding: var(--space-1_5) var(--space-3);
 		border-bottom: 1px solid var(--color-border-subtle);
-		overflow-x: auto;
-		scrollbar-width: none;
+		flex-wrap: wrap;
 		flex-shrink: 0;
 	}
-
-	.canvas-actions::-webkit-scrollbar {
-		display: none;
-	}
-
 	.action-btn {
 		display: inline-flex;
 		align-items: center;

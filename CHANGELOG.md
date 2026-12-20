@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Canvas wraps artifact tabs, open files and actions onto additional rows in narrow panels.
 - Canvas saves edits as new versions and keeps unsaved changes visible when a save fails. Editing an older revision cannot silently overwrite a newer one.
 - HTML documents open in an isolated preview with adjustable width. Charts and SVGs with only a view box render correctly. Mermaid and SVG previews can be exported as PNG.
 - Opening the command palette with repeated category headings no longer interrupts the chat. Temporary chat messages skip sibling lookups until the server returns their IDs.

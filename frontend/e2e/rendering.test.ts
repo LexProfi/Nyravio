@@ -127,7 +127,8 @@ async function setupMathThread(page: import('@playwright/test').Page, content = 
 async function setupArtifactThread(
 	page: import('@playwright/test').Page,
 	type = 'diagram',
-	content = MERMAID_DIAGRAM_SOURCE
+	content = MERMAID_DIAGRAM_SOURCE,
+	titles?: string[]
 ) {
 	await mockAuthenticatedApi(page);
 
@@ -188,7 +189,14 @@ async function setupArtifactThread(
 		route.fulfill({
 			status: 200,
 			contentType: 'application/json',
-			body: JSON.stringify([artifactSummary])
+			body: JSON.stringify(
+				titles?.map((title, i) => ({
+					...artifactSummary,
+					id: 'item-' + i,
+					artifactId: i === 0 ? artifactSummary.artifactId : 'item-' + i,
+					title
+				})) ?? [artifactSummary]
+			)
 		})
 	);
 
@@ -395,4 +403,46 @@ test('a rejected save keeps the code draft editable', async ({ page }) => {
 	await page.getByRole('button', { name: 'Save changes' }).click();
 	await expect(page.locator('.canvas-panel [role=alert]')).toContainText('Could not save');
 	await expect(editor).toContainText('draft');
+});
+
+test('narrow Canvas wraps tabs and actions without horizontal scrolling', async ({ page }) => {
+	const titles = [
+		'Flow',
+		'Sequence',
+		'Python',
+		'Bars',
+		'Table',
+		'Vector',
+		'Picture',
+		'Widget',
+		'Web',
+		'Report',
+		'Notes',
+		'Draft',
+		'Chart',
+		'Sheet',
+		'Addition',
+		'Flight',
+		'Orbit Web'
+	];
+	await setupArtifactThread(page, 'code', 'print(42)', titles);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').first().click();
+	const panel = page.locator('.canvas-panel');
+	await panel.evaluate((el) => (el.style.width = '320px'));
+	const tabs = panel.getByRole('tab');
+	await expect(tabs).toHaveCount(titles.length);
+	for (const group of [
+		panel.getByRole('tablist'),
+		panel.getByRole('toolbar', { name: 'Artifact actions' })
+	]) {
+		expect(await group.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
+	expect(
+		await tabs.evaluateAll((items) => new Set(items.map((el) => el.offsetTop)).size)
+	).toBeGreaterThan(1);
+	await expect(tabs.last()).toBeInViewport();
+	await tabs.first().press('End');
+	await expect(tabs.last()).toBeFocused();
+	await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
 });

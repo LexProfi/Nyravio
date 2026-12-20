@@ -25,6 +25,20 @@
 		onselect: (artifactId: string) => void;
 	} = $props();
 
+	let tabBar: HTMLDivElement;
+	$effect(() => {
+		if (!activeId) return;
+		const active = tabBar.querySelector<HTMLElement>('[aria-selected="true"]');
+		if (!active) return;
+		const observer = new ResizeObserver(() => {
+			const bounds = tabBar.getBoundingClientRect();
+			const tab = active.getBoundingClientRect();
+			if (tab.top < bounds.top) tabBar.scrollTop += tab.top - bounds.top;
+			else if (tab.bottom > bounds.bottom) tabBar.scrollTop += tab.bottom - bounds.bottom;
+		});
+		observer.observe(tabBar);
+		return () => observer.disconnect();
+	});
 	function handleKeyDown(e: KeyboardEvent) {
 		const currentIdx = artifacts.findIndex((a) => a.artifactId === activeId);
 		if (currentIdx < 0) return;
@@ -50,12 +64,19 @@
 </script>
 
 <!-- svelte-ignore a11y_interactive_supports_focus -->
-<div class="artifact-tab-bar" role="tablist" aria-label="Artifacts" onkeydown={handleKeyDown}>
+<div
+	bind:this={tabBar}
+	class="artifact-tab-bar"
+	role="tablist"
+	aria-label="Artifacts"
+	onkeydown={handleKeyDown}
+>
 	{#each artifacts as artifact (artifact.artifactId)}
 		<button
 			type="button"
 			role="tab"
 			class="artifact-tab"
+			title={artifact.title ?? 'Untitled'}
 			class:active={artifact.artifactId === activeId}
 			aria-selected={artifact.artifactId === activeId}
 			tabindex={artifact.artifactId === activeId ? 0 : -1}
@@ -232,26 +253,28 @@
 <style>
 	.artifact-tab-bar {
 		display: flex;
+		flex-wrap: wrap;
+		align-content: flex-start;
+		flex-shrink: 0;
 		gap: var(--space-1);
-		padding: 0 var(--space-3);
+		padding: var(--space-1_5) var(--space-2);
+		max-height: 36%;
+		overflow-y: auto;
+		scrollbar-width: thin;
 		border-bottom: 1px solid var(--color-border-subtle);
-		overflow-x: auto;
-		scrollbar-width: none;
 	}
-
-	.artifact-tab-bar::-webkit-scrollbar {
-		display: none;
-	}
-
 	.artifact-tab {
 		display: flex;
 		align-items: center;
 		gap: var(--space-1_5);
-		padding: var(--space-2) var(--space-3);
+		padding: var(--space-1) var(--space-2);
+		min-height: 1.875rem;
+		max-width: 100%;
+		border-radius: var(--radius-md);
 		border: none;
 		background: none;
 		cursor: pointer;
-		font-size: var(--font-size-sm);
+		font-size: var(--font-size-xs);
 		color: var(--color-text-secondary);
 		white-space: nowrap;
 		border-bottom: 2px solid transparent;

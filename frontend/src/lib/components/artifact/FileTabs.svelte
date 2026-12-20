@@ -219,16 +219,13 @@
 
 	.tabs-scroll {
 		display: flex;
-		overflow-x: auto;
-		scrollbar-width: none;
 		flex: 1;
 		min-width: 0;
+		flex-wrap: wrap;
+		max-height: min(12rem, 25vh);
+		overflow-y: auto;
+		scrollbar-width: thin;
 	}
-
-	.tabs-scroll::-webkit-scrollbar {
-		display: none;
-	}
-
 	.file-tab {
 		display: flex;
 		align-items: center;
@@ -245,7 +242,7 @@
 		cursor: pointer;
 		white-space: nowrap;
 		flex-shrink: 0;
-		max-width: 10rem;
+		max-width: min(10rem, 100%);
 		transition: background-color 0.1s ease;
 	}
 
