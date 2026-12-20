@@ -24,6 +24,7 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 
 import ai.evacortex.nyravio.error.NyravioException;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -39,6 +40,61 @@ class CompletionControllerTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final SseEventSerializer serializer = new SseEventSerializer(objectMapper);
     private final SseProperties sseProperties = new SseProperties(15, 10);
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(TerminalSignal.class)
+    void managedStreamTerminalCallbacksUseAndClearTenantContext(TerminalSignal signal) {
+        var history = mock(ManagedConversationHistoryService.class);
+        var threadService = mock(ai.evacortex.nyravio.chat.ThreadService.class);
+        var thread = mock(ai.evacortex.nyravio.chat.ChatThread.class);
+        when(threadService.getThread("thread", "test-tenant", "user-1")).thenReturn(thread);
+        var userMessage = new MessageEntry(LlmRole.USER, "hello", null, null);
+        when(history.prepareTurn("thread", "test-tenant", "user-1", "hello",
+                "request-1", null, null, null, null)).thenReturn(
+                new ManagedConversationHistoryService.PreparedTurn(
+                        List.of(userMessage), "user-message", "user-message", 0, List.of()));
+        when(history.cancellationSignal(any(), any(), any(), any())).thenReturn(reactor.core.publisher.Mono.never());
+        var observed = new java.util.concurrent.atomic.AtomicReference<String>();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            observed.set(TenantContext.get());
+            return null;
+        }).when(history).finishTurn(any(), any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
+        var handler = mock(ChatCompletionHandler.class);
+        when(handler.wrapWithPersistence(any(), any(), any(), any()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        Flux<StreamEvent> source = switch (signal) {
+            case SUCCESS -> Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+            case ERROR -> Flux.error(new IllegalStateException("provider disconnected"));
+            case CANCELLATION -> Flux.never();
+        };
+        var controller = new CompletionController(stubService(source), serializer, sseProperties,
+                handler, threadService, mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
+                history, mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
+        var body = new SseCompletionRequest("model", List.of(new SseCompletionRequest.SseMessage(
+                "user", "hello", null, null, null)), true, null, null, null, null, null,
+                null, "thread", null, null, null,
+                java.util.Map.of("managed_history", "true", "request_id", "request-1"));
+        try {
+            TenantContext.set("test-tenant");
+            var stream = controller.complete(body, requestWithClaims());
+            TenantContext.clear();
+            if (signal == TerminalSignal.CANCELLATION) {
+                var subscription = stream.subscribe();
+                subscription.dispose();
+            } else {
+                assertThat(stream.collectList().block(Duration.ofSeconds(3)))
+                        .extracting(ServerSentEvent::data).contains("[DONE]");
+            }
+            assertThat(observed.get()).isEqualTo("test-tenant");
+            assertThat(TenantContext.get()).isNull();
+            org.mockito.Mockito.verify(history).finishTurn("request-1", "test-tenant", "user-1",
+                    signal == TerminalSignal.SUCCESS);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    private enum TerminalSignal { SUCCESS, ERROR, CANCELLATION }
 
     @Test
     void promptLibraryComponentCrossesTheRequestBoundaryAsOneTurnUserText() {

@@ -43,6 +43,105 @@ const TEST_EMAIL = process.env.TEST_EMAIL ?? 'ci-admin@nyravio.test';
 const TEST_PASSWORD = process.env.TEST_PASSWORD ?? 'CiTest!Pass42x';
 
 test.describe('Production browser security verification', () => {
+	test('authenticated streaming POST completes through servlet async dispatch', async ({
+		page
+	}) => {
+		await page.goto('/login');
+		await page.getByLabel(/email/i).fill(TEST_EMAIL);
+		await page.locator('#password').fill(TEST_PASSWORD);
+		const login = page.waitForResponse(
+			(r) => r.url().includes('/api/auth/login') && r.status() === 200
+		);
+		await page.getByRole('button', { name: /sign in/i }).click();
+		const { accessToken, csrfToken } = await (await login).json();
+		const request = {
+			model: 'unconfigured-regression-model',
+			messages: [{ role: 'user', content: 'hello' }],
+			stream: true
+		};
+		const result = await page.evaluate(
+			async ({ token, csrf, body }) => {
+				const response = await fetch('/api/chat/completions', {
+					method: 'POST',
+					headers: {
+						'Content-Type': 'application/json',
+						Authorization: `Bearer ${token}`,
+						'X-CSRF-Token': csrf
+					},
+					body: JSON.stringify(body)
+				});
+				return {
+					status: response.status,
+					type: response.headers.get('content-type'),
+					text: await response.text()
+				};
+			},
+			{ token: accessToken as string, csrf: csrfToken as string, body: request }
+		);
+		expect(result.status).toBe(200);
+		expect(result.type).toContain('text/event-stream');
+		expect(result.text).toMatch(/data:\s*\[DONE\]/);
+		expect(result.text).not.toContain('Access Denied');
+	});
+
+	test('cold chat and project links retain route and data after session recovery', async ({
+		context
+	}) => {
+		const owner = await context.newPage();
+		await owner.goto('/login');
+		await owner.getByLabel(/email/i).fill(TEST_EMAIL);
+		await owner.locator('#password').fill(TEST_PASSWORD);
+		const login = owner.waitForResponse(
+			(r) => r.url().includes('/api/auth/login') && r.status() === 200
+		);
+		await owner.getByRole('button', { name: /sign in/i }).click();
+		const { accessToken, csrfToken } = await (await login).json();
+		const ids = await owner.evaluate(
+			async ({ token, csrf }) => {
+				const headers = {
+					'Content-Type': 'application/json',
+					Authorization: `Bearer ${token}`,
+					'X-CSRF-Token': csrf
+				};
+				const thread = await fetch('/api/threads', {
+					method: 'POST',
+					headers,
+					body: JSON.stringify({ title: 'Cold route thread' })
+				});
+				const project = await fetch('/api/projects', {
+					method: 'POST',
+					headers,
+					body: JSON.stringify({ name: 'Cold route project' })
+				});
+				if (!thread.ok || !project.ok)
+					throw new Error(`Fixture creation failed: ${thread.status}, ${project.status}`);
+				return {
+					threadId: (await thread.json()).id as string,
+					projectId: (await project.json()).id as string
+				};
+			},
+			{ token: accessToken as string, csrf: csrfToken as string }
+		);
+		await owner.close();
+
+		for (const [path, label] of [
+			[`/chat/${ids.threadId}`, 'Cold route thread'],
+			[`/projects/${ids.projectId}`, 'Cold route project']
+		]) {
+			const cold = await context.newPage();
+			const loaded = cold.waitForResponse(
+				(r) =>
+					r.url().includes('/api/') &&
+					r.url().includes(path.split('/').at(-1)!) &&
+					r.status() === 200
+			);
+			await cold.goto(path);
+			await loaded;
+			await expect(cold).toHaveURL(new RegExp(`${path}$`));
+			await expect(cold.getByText(label).first()).toBeVisible({ timeout: 30_000 });
+			await cold.close();
+		}
+	});
 	test('SPA loads without CSP violations', async ({ page }) => {
 		// Collect console errors — CSP violations appear as error-level console messages.
 		const cspViolations: string[] = [];
