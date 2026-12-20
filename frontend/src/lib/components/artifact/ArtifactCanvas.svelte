@@ -84,7 +84,7 @@
 		makefile: 'Makefile'
 	};
 
-	let { threadId }: { threadId: string | null } = $props();
+	let { threadId, streamActive }: { threadId: string | null; streamActive: boolean } = $props();
 
 	// All artifacts (persisted + streaming) for this thread
 	const allArtifacts = $derived(artifactStore.getCurrentThreadArtifacts(threadId));
@@ -244,7 +244,7 @@
 	const isInterrupted = $derived.by(() => {
 		if (!activeEntry) return false;
 		if (!('isComplete' in activeEntry)) return false;
-		return !activeEntry.isComplete && !isStreaming;
+		return !activeEntry.isComplete && !streamActive;
 	});
 
 	const rawEffectiveContent = $derived(
@@ -943,9 +943,11 @@
 							<span>Failed to load artifact content.</span>
 						</div>
 					{:else if isViewingHistory && versionContent === null}
-						<GenerationMask label="Loading version" />
+						<GenerationMask loading label="Loading version" />
 					{:else if loadedContent === null && !isStreaming && !isViewingHistory}
-						<GenerationMask label="Loading artifact" />
+						<GenerationMask loading label="Loading artifact" />
+					{:else if isInterrupted && !isViewingHistory}
+						{#if effectiveContent}<pre class="fallback-content">{effectiveContent}</pre>{/if}
 					{:else if isStreaming && !isViewingHistory && ((!isCode && !isMarkdown) || !effectiveContent)}
 						<GenerationMask
 							label={isImage
@@ -1079,7 +1081,11 @@
 								<line x1="12" y1="8" x2="12" y2="12" />
 								<line x1="12" y1="16" x2="12.01" y2="16" />
 							</svg>
-							<span>Generation interrupted — partial content displayed</span>
+							<span
+								>Generation interrupted{effectiveContent
+									? ' — partial content displayed'
+									: ''}</span
+							>
 						</div>
 					{/if}
 				{:else}
@@ -1301,6 +1307,7 @@
 	}
 
 	.canvas-content {
+		position: relative;
 		flex: 1;
 		overflow: hidden;
 		display: flex;

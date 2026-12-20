@@ -17,7 +17,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Changed
 
-- Canvas and image generation use a wave animation that respects reduced motion. Canvas refreshes saved artifact references after a response completes.
+- During generation, Canvas gently fades groups of stationary dots in and out. Image generation in chat uses a compact text status. Both respect reduced motion. Saved previews use a static loading status. Canvas refreshes saved artifact references after a response completes.
 - The thread owner can append a revision with `POST /api/artifacts/{artifactId}/versions`. Send JSON with `content` (up to 2,000,000 UTF-16 code units) and `baseVersion` (the positive integer from the current artifact). A successful request returns HTTP 201 with the version summary. On HTTP 409, preserve the draft and fetch the latest version before reconciling changes.
 
 ## [0.0.1-alpha]

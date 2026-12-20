@@ -40,6 +40,7 @@
 </script>
 
 {#if isStreaming && activeLabel === 'Generating image'}<GenerationMask
+		compact
 		label={activeLabel}
 	/>{:else if isStreaming && activeLabel}
 	<div class="status-indicator" role="status" aria-live="polite">

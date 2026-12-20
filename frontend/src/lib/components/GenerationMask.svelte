@@ -13,68 +13,139 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	let { label }: { label: string } = $props();
+	let {
+		label,
+		compact = false,
+		loading = false
+	}: {
+		label: string;
+		compact?: boolean;
+		loading?: boolean;
+	} = $props();
 </script>
 
-<div class="generation" role="status">
-	<div class="field" aria-hidden="true">
-		{#each [0, 1] as layer (layer)}
-			<svg viewBox="0 0 360 164" fill="none" stroke="currentColor" stroke-width="1">
-				{#each Array.from({ length: 38 }, (_, index) => index) as i (i)}
-					<path
-						d={`M-10 ${52 + i * 1.6} C 86 ${-48 + i * 5} 190 ${215 - i * 4} 370 ${56 + i * 1.7}`}
-					/>
-				{/each}
-			</svg>
-		{/each}
-	</div>
+<div class="generation" class:compact class:loading role="status">
+	{#if !loading && !compact}
+		<div class="glass" aria-hidden="true">
+			<div class="ice"></div>
+			<div class="iris"></div>
+			<div class="pearl"></div>
+		</div>
+	{/if}
 	<span>{label}</span>
 </div>
 
 <style>
 	.generation {
-		display: grid;
-		place-items: center;
-		align-content: center;
-		min-height: min(100%, 22rem);
-		height: 100%;
-		padding: var(--space-4);
-		color: var(--color-text-secondary);
-		font-size: var(--font-size-sm);
-	}
-	.field {
-		position: relative;
-		width: min(100%, 24rem);
-		aspect-ratio: 360/164;
-		overflow: hidden;
-		mask-image: linear-gradient(90deg, transparent, black 24% 76%, transparent);
-	}
-	.field svg {
-		overflow: visible;
 		position: absolute;
 		inset: 0;
-		width: 100%;
-		height: 100%;
-		color: var(--color-accent);
-		opacity: 0.72;
-		animation: drift 5s ease-in-out infinite alternate;
+		display: grid;
+		align-items: end;
+		justify-items: start;
+		overflow: hidden;
+		isolation: isolate;
+		pointer-events: none;
+		background: var(--color-surface);
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-xs);
+		font-weight: var(--font-weight-medium);
+		letter-spacing: 0.025em;
 	}
-	.field svg + svg {
-		color: color-mix(in oklch, var(--color-accent), mediumorchid 55%);
-		animation-duration: 7s;
-		animation-delay: -4s;
-		scale: -1 1;
+	.glass {
+		--ice: oklch(57% 0.12 217);
+		--iris: oklch(54% 0.16 291);
+		--pearl: oklch(58% 0.13 323);
+		--blue: var(--color-accent);
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		mask: radial-gradient(circle, black 1px, transparent 1.75px) center / 10px 10px;
+		background: color-mix(in oklch, var(--blue) 9%, transparent);
 	}
-	@keyframes drift {
-		from {
-			transform: translate(-3%, 4%) rotate(-6deg) scaleY(0.8);
+	:global(.dark) .glass {
+		--ice: oklch(84% 0.1 209);
+		--iris: oklch(74% 0.13 291);
+		--pearl: oklch(88% 0.08 316);
+	}
+	.glass > div {
+		position: absolute;
+		inset: 0;
+		opacity: 0.55;
+	}
+	.ice {
+		background:
+			radial-gradient(ellipse 23% 31% at 33% 55%, var(--ice), transparent),
+			radial-gradient(ellipse 31% 25% at 77% 18%, var(--blue), transparent),
+			radial-gradient(ellipse 26% 40% at 90% 85%, var(--ice), transparent);
+	}
+	.iris {
+		background:
+			radial-gradient(ellipse 35% 31% at 58% 38%, var(--iris), transparent),
+			radial-gradient(ellipse 24% 42% at 12% 16%, var(--blue), transparent),
+			radial-gradient(ellipse 27% 26% at 41% 90%, var(--iris), transparent);
+	}
+	.pearl {
+		background:
+			radial-gradient(ellipse 15% 27% at 68% 59%, var(--pearl), transparent),
+			radial-gradient(ellipse 21% 25% at 41% 31%, var(--ice), transparent),
+			radial-gradient(ellipse 22% 27% at 17% 76%, var(--blue), transparent);
+	}
+	@keyframes illuminate {
+		0%,
+		100% {
+			opacity: 0.08;
 		}
-		to {
-			transform: translate(3%, -2%) rotate(6deg) scaleY(1.04);
+		42% {
+			opacity: 0.95;
+		}
+		72% {
+			opacity: 0.36;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.ice {
+			animation: illuminate 7.7s ease-in-out -2.6s infinite;
+		}
+		.iris {
+			animation: illuminate 9.3s ease-in-out -6s infinite;
+		}
+		.pearl {
+			animation: illuminate 6.1s ease-in-out -0.4s infinite;
+		}
+	}
+
+	span {
+		padding: var(--space-4);
+		background: radial-gradient(ellipse at bottom left, var(--color-surface) 15%, transparent 76%);
+	}
+	.compact {
+		position: relative;
+		display: inline-grid;
+		background: transparent;
+		font-size: var(--font-size-sm);
+	}
+	.compact span {
+		padding: 0;
+		background: none;
+		animation: breathe 3.8s ease-in-out infinite;
+	}
+	@keyframes breathe {
+		50% {
+			opacity: 0.78;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.generation:not(.loading) {
+			animation: appear 0.4s ease-out both;
+		}
+	}
+	@keyframes appear {
+		from {
+			opacity: 0;
 		}
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.field svg {
+		.compact span {
 			animation: none;
 		}
 	}

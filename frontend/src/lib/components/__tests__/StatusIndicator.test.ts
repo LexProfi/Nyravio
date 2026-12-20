@@ -16,6 +16,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/svelte';
+import GenerationMask from '../GenerationMask.svelte';
 import StatusIndicator from '../StatusIndicator.svelte';
 import type { ToolCallInfo, ToolCallStatus } from '#lib/chat/types.ts';
 
@@ -27,7 +28,24 @@ afterEach(() => {
 	cleanup();
 });
 
+describe('GenerationMask', () => {
+	it('announces a saved preview load without allocating a canvas', () => {
+		render(GenerationMask, { label: 'Loading version', loading: true });
+		const status = screen.getByRole('status');
+		expect(status.textContent).toContain('Loading version');
+		expect(status.querySelector('canvas')).toBeNull();
+	});
+});
+
 describe('StatusIndicator', () => {
+	it('retains a compact, accessible status for image generation without WebGL', () => {
+		render(StatusIndicator, { toolCalls: [tc('image_generation', 'running')], isStreaming: true });
+		const status = screen.getByRole('status');
+		expect(status.textContent).toContain('Generating image');
+		expect(status.classList.contains('compact')).toBe(true);
+		expect(status.querySelector('canvas')).toBeNull();
+	});
+
 	it('renders nothing when not streaming', () => {
 		render(StatusIndicator, {
 			toolCalls: [tc('web_search', 'running')],

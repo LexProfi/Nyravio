@@ -757,11 +757,11 @@
 						Back
 					</button>
 				</div>
-				<ArtifactCanvas threadId={data.threadId} />
+				<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
 			</div>
 		{:else}
 			<div class="canvas-column" style={canvasColumnStyle}>
-				<ArtifactCanvas threadId={data.threadId} />
+				<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
 			</div>
 		{/if}
 	{/if}
