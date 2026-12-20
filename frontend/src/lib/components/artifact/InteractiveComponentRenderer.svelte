@@ -468,11 +468,7 @@
 			<pre class="crash-source"><code>{content}</code></pre>
 		</div>
 	{:else if canPreview}
-		<div
-			class="preview-container"
-			class:fixed-preview={webPage && previewWidth > 0}
-			style:--preview-width={previewWidth + 'px'}
-		>
+		<div class="preview-container" class:fixed-preview={webPage && previewWidth > 0}>
 			{#if !iframeLoaded}
 				<div class="loading-overlay">
 					<div class="shimmer-block" aria-label="Loading component..."></div>
@@ -482,6 +478,7 @@
 				<iframe
 					bind:this={sandboxFrame}
 					class="sandbox-frame"
+					style:width={webPage && previewWidth > 0 ? previewWidth + 'px' : undefined}
 					class:loaded={iframeLoaded}
 					src={sandboxUrl}
 					sandbox="allow-scripts"
@@ -618,7 +615,6 @@
 		background: var(--color-surface-sunken);
 	}
 	.fixed-preview .sandbox-frame {
-		width: var(--preview-width);
 		margin-inline: auto;
 		display: block;
 	}
