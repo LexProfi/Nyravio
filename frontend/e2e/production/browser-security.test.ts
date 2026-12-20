@@ -41,8 +41,20 @@ import { expect, test } from '@playwright/test';
 
 const TEST_EMAIL = process.env.TEST_EMAIL ?? 'ci-admin@nyravio.test';
 const TEST_PASSWORD = process.env.TEST_PASSWORD ?? 'CiTest!Pass42x';
+const UNCONFIGURED_STREAM_REQUEST = {
+	model: 'unconfigured-regression-model',
+	messages: [{ role: 'user', content: 'hello' }],
+	stream: true
+};
 
 test.describe('Production browser security verification', () => {
+	test('unauthenticated streaming POST returns HTTP 401', async ({ request }) => {
+		const response = await request.post('/api/chat/completions', {
+			data: UNCONFIGURED_STREAM_REQUEST
+		});
+		expect(response.status()).toBe(401);
+	});
+
 	test('authenticated streaming POST completes through servlet async dispatch', async ({
 		page
 	}) => {
@@ -54,11 +66,6 @@ test.describe('Production browser security verification', () => {
 		);
 		await page.getByRole('button', { name: /sign in/i }).click();
 		const { accessToken, csrfToken } = await (await login).json();
-		const request = {
-			model: 'unconfigured-regression-model',
-			messages: [{ role: 'user', content: 'hello' }],
-			stream: true
-		};
 		const result = await page.evaluate(
 			async ({ token, csrf, body }) => {
 				const response = await fetch('/api/chat/completions', {
@@ -76,12 +83,20 @@ test.describe('Production browser security verification', () => {
 					text: await response.text()
 				};
 			},
-			{ token: accessToken as string, csrf: csrfToken as string, body: request }
+			{ token: accessToken as string, csrf: csrfToken as string, body: UNCONFIGURED_STREAM_REQUEST }
 		);
 		expect(result.status).toBe(200);
 		expect(result.type).toContain('text/event-stream');
-		expect(result.text).toMatch(/data:\s*\[DONE\]/);
-		expect(result.text).not.toContain('Access Denied');
+		const events = result.text
+			.split(/\r?\n/)
+			.filter((line) => line.startsWith('data:'))
+			.map((line) => line.slice('data:'.length).trimStart());
+		expect(events).toHaveLength(2);
+		expect(JSON.parse(events[0])).toEqual({
+			error: { message: 'No configured model provider', type: 'provider_error', code: null }
+		});
+		expect(events[1]).toBe('[DONE]');
+		expect(result.text).not.toMatch(/unauthori[sz]ed|access denied|forbidden/i);
 	});
 
 	test('cold chat and project links retain route and data after session recovery', async ({
