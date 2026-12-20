@@ -34,7 +34,7 @@
 
 	let canvasEl: HTMLCanvasElement | null = $state(null);
 	let chartInstance: Awaited<ReturnType<typeof createChart>> | null = null;
-	let parsed = $state<ReturnType<typeof parseChartContent> | null>(null);
+	let parsed = $state.raw<ReturnType<typeof parseChartContent> | null>(null);
 	let renderError = $state<string | null>(null);
 	let rendering = $state(false);
 	let showSource = $state(false);

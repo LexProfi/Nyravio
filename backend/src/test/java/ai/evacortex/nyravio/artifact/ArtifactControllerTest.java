@@ -254,6 +254,28 @@ class ArtifactControllerTest {
         verify(threadService).getThread(THREAD_ID, TENANT, USER_ID);
     }
 
+    @Test
+    void createsVersionForThreadOwner() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+        Artifact base = makeArtifact(1);
+        when(artifactService.getLatestArtifact(ARTIFACT_ID, TENANT)).thenReturn(base);
+        when(artifactService.saveEdit(base, USER_ID, "updated")).thenReturn(makeArtifact(2));
+        var response = controller.createVersion(ARTIFACT_ID,
+                new ArtifactController.VersionRequest("updated", 1), httpRequest);
+        verify(threadService).getThread(THREAD_ID, TENANT, USER_ID);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        assertThat(response.getBody().version()).isEqualTo(2);
+    }
+
+    @Test
+    void rejectsStaleVersionBeforeSaving() {
+        when(httpRequest.getAttribute("tokenClaims")).thenReturn(claims);
+        when(artifactService.getLatestArtifact(ARTIFACT_ID, TENANT)).thenReturn(makeArtifact(2));
+        var response = controller.createVersion(ARTIFACT_ID,
+                new ArtifactController.VersionRequest("updated", 1), httpRequest);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+    }
+
     // ---- helpers ----
 
     private Artifact makeArtifact(int version) {

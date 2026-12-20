@@ -21,6 +21,8 @@ import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -57,6 +59,28 @@ public class ArtifactController {
         // Verify the requesting user owns the parent thread
         threadService.getThread(artifact.getThreadId(), claims.tenantId(), claims.subject());
         return ResponseEntity.ok(ArtifactResponse.from(artifact));
+    }
+
+    public record VersionRequest(String content, int baseVersion) {}
+
+    @PostMapping("/artifacts/{artifactId}/versions")
+    public ResponseEntity<ArtifactVersionSummary> createVersion(
+            @PathVariable String artifactId, @RequestBody VersionRequest edit, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        if (edit.content() == null || edit.baseVersion() < 1) return ResponseEntity.badRequest().build();
+        if (edit.content().length() > 2_000_000) return ResponseEntity.status(413).build();
+        Artifact latest = artifactService.getLatestArtifact(artifactId, claims.tenantId());
+        if (latest == null) return ResponseEntity.notFound().build();
+        threadService.getThread(latest.getThreadId(), claims.tenantId(), claims.subject());
+        if (latest.getVersion() != edit.baseVersion()) return ResponseEntity.status(409).build();
+        try {
+            Artifact saved = artifactService.saveEdit(latest, claims.subject(), edit.content());
+            return ResponseEntity.status(201).body(ArtifactVersionSummary.from(saved));
+        } catch (org.springframework.dao.DataIntegrityViolationException conflict) {
+            // The unique version constraint arbitrates concurrent edits of the same revision.
+            return ResponseEntity.status(409).build();
+        }
     }
 
     @GetMapping("/artifacts/{artifactId}/versions")

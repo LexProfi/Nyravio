@@ -602,7 +602,7 @@
 									prevMsg?.role === 'assistant' &&
 									prevMsg.modelId &&
 									message.modelId !== prevMsg.modelId}
-								{@const siblings = getSiblingInfo(message.id)}
+								{@const siblings = message.optimistic ? undefined : getSiblingInfo(message.id)}
 								{#if showModelDivider}
 									<ModelSwitchDivider
 										modelName={modelStore.models.find((m) => m.id === message.modelId)
@@ -618,7 +618,10 @@
 										showModelBadge={hasMultipleModels}
 										onregenerate={handleRegenerate}
 										onedit={handleEdit}
-										onartifactclick={(artifactId) => artifactStore.setActiveArtifact(artifactId)}
+										onartifactclick={(artifactId) => {
+											if (!artifactStore.isDirty || window.confirm('Discard unsaved changes?'))
+												artifactStore.setActiveArtifact(artifactId);
+										}}
 										searchQuery={chatSearchStore.query}
 										matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
 										activeMatchIndex={chatSearchStore.currentIndex}

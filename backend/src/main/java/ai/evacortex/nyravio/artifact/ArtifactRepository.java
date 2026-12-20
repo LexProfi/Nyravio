@@ -27,8 +27,6 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
 
     Optional<Artifact> findTopByArtifactIdAndTenantIdOrderByVersionDesc(String artifactId, String tenantId);
 
-    int countByArtifactIdAndTenantId(String artifactId, String tenantId);
-
     @Query("SELECT a FROM Artifact a WHERE a.threadId = :threadId AND a.tenantId = :tenantId "
             + "AND a.version = (SELECT MAX(a2.version) FROM Artifact a2 "
             + "WHERE a2.artifactId = a.artifactId AND a2.tenantId = a.tenantId) "

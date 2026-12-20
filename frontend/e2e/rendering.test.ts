@@ -124,7 +124,11 @@ async function setupMathThread(page: import('@playwright/test').Page, content = 
  * Mermaid code blocks in chat messages render as syntax-highlighted CodeBlock,
  * NOT as diagrams. Only the Artifact system triggers real mermaid rendering.
  */
-async function setupDiagramThread(page: import('@playwright/test').Page) {
+async function setupArtifactThread(
+	page: import('@playwright/test').Page,
+	type = 'diagram',
+	content = MERMAID_DIAGRAM_SOURCE
+) {
 	await mockAuthenticatedApi(page);
 
 	const artifactSummary = {
@@ -132,7 +136,7 @@ async function setupDiagramThread(page: import('@playwright/test').Page) {
 		artifactId: 'art-diagram-1',
 		threadId: 't-render',
 		messageId: 'm-asst-diagram',
-		type: 'diagram',
+		type,
 		title: 'Math Diagram',
 		language: null,
 		version: 1,
@@ -141,7 +145,7 @@ async function setupDiagramThread(page: import('@playwright/test').Page) {
 
 	const artifactFull = {
 		...artifactSummary,
-		content: MERMAID_DIAGRAM_SOURCE
+		content
 	};
 
 	await page.route(/\/api\/threads(\?|$)/, (route) => {
@@ -244,7 +248,7 @@ test.describe('Mermaid diagram rendering', () => {
 		const errors: string[] = [];
 		page.on('pageerror', (err) => errors.push(err.message));
 
-		await setupDiagramThread(page);
+		await setupArtifactThread(page);
 		await navigateToThread(page, 't-render');
 
 		// Click the artifact reference card to open the canvas
@@ -306,4 +310,89 @@ test('opening a historical document citation reloads access and clears a revoked
 	await citation.click();
 	await expect(page.getByText('Source unavailable')).toBeVisible();
 	await expect(page.getByText('The authorized excerpt')).toHaveCount(0);
+});
+
+test.describe('Canvas previews', () => {
+	for (const [type, content, selector] of [
+		[
+			'chart',
+			JSON.stringify({
+				kind: 'bar',
+				labels: ['Jan', 'Feb'],
+				series: [{ name: 'Visits', values: [3, 7] }]
+			}),
+			'canvas'
+		],
+		[
+			'vector_graphic',
+			'<svg viewBox="0 0 100 50"><circle cx="25" cy="25" r="20"/></svg>',
+			'.vector-svg-wrapper svg'
+		],
+		['document', '<h1>Orbital flight</h1>', 'iframe'],
+		['diagram', 'flowchart LR\nA[Start] --> B[End]', '.diagram-svg-wrapper svg']
+	]) {
+		test('renders ' + type, async ({ page }) => {
+			await setupArtifactThread(page, type, content);
+			await navigateToThread(page, 't-render');
+			await page.locator('.artifact-ref-card').click();
+			const preview = page.locator('.canvas-content').locator(selector).first();
+			await expect(preview).toBeVisible({ timeout: 15000 });
+			if (type === 'document') {
+				await expect(preview).toHaveAttribute('sandbox', 'allow-scripts');
+				await expect(preview.contentFrame().locator('h1')).toHaveText('Orbital flight');
+				await page.getByLabel('Preview width').selectOption({ label: 'Mobile · 390' });
+				await expect(preview).toHaveCSS('width', '390px');
+				await page.getByLabel('Preview width').selectOption({ label: 'Tablet · 768' });
+				await expect(preview).toHaveCSS('width', '768px');
+			}
+			if (type === 'diagram' || type === 'vector_graphic') {
+				const downloaded = page.waitForEvent('download');
+				await page.getByRole('button', { name: 'Download PNG' }).click();
+				const file = await downloaded;
+				expect(file.suggestedFilename()).toMatch(/\.png$/);
+				expect(await file.failure()).toBeNull();
+			}
+			if (type === 'chart') {
+				await expect
+					.poll(() =>
+						preview.evaluate((node: HTMLCanvasElement) => {
+							const ctx = node.getContext('2d');
+							return ctx
+								?.getImageData(0, 0, node.width, node.height)
+								.data.some((value) => value !== 0);
+						})
+					)
+					.toBe(true);
+			}
+		});
+	}
+	test('keeps malformed Mermaid source available without leaking error graphics', async ({
+		page
+	}) => {
+		await setupArtifactThread(page, 'diagram', 'invalid graph text');
+		await navigateToThread(page, 't-render');
+		await page.locator('.artifact-ref-card').click();
+		await expect(page.locator('.canvas-content')).toContainText('Diagram render failed', {
+			timeout: 15000
+		});
+		await expect(page.locator('.canvas-content')).toContainText('invalid graph text');
+		await expect(page.locator('body > div[id^="dmermaid"]')).toHaveCount(0);
+	});
+});
+
+test('a rejected save keeps the code draft editable', async ({ page }) => {
+	await setupArtifactThread(page, 'code', 'const a = 1;');
+	await page.route('**/api/artifacts/art-diagram-1/versions', (route) =>
+		route.fulfill({ status: 404 })
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await page.getByRole('button', { name: 'Edit code' }).click();
+	const editor = page.locator('.cm-content');
+	await editor.click();
+	await page.keyboard.press('Control+End');
+	await page.keyboard.insertText(' // draft');
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect(page.locator('.canvas-panel [role=alert]')).toContainText('Could not save');
+	await expect(editor).toContainText('draft');
 });

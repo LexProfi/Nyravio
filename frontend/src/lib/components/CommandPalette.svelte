@@ -436,7 +436,7 @@
 				</div>
 			{:else}
 				{@const groups = groupItems(items)}
-				{#each groups as group, gi (group.label)}
+				{#each groups as group, gi (group.items[0].id)}
 					{#if group.label}
 						<div class="palette-group-label">{group.label}</div>
 					{/if}

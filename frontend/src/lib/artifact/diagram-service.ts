@@ -29,7 +29,8 @@ function getMermaid(): Promise<MermaidAPI> {
 				mermaid.initialize({
 					startOnLoad: false,
 					theme: currentThemeDark ? 'dark' : 'default',
-					securityLevel: 'strict'
+					securityLevel: 'strict',
+					suppressErrorRendering: true
 				});
 				return mermaid as unknown as MermaidAPI;
 			})
@@ -54,12 +55,17 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 	const renderId = id ?? `mermaid-${++renderCounter}`;
 	try {
 		const mermaid = await getMermaid();
+		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const result = await Promise.race([
 			mermaid.render(renderId, source),
-			new Promise<never>((_, reject) =>
-				setTimeout(() => reject(new Error('Diagram render timed out')), RENDER_TIMEOUT_MS)
+			new Promise<never>(
+				(_, reject) =>
+					(timeout = setTimeout(
+						() => reject(new Error('Diagram render timed out')),
+						RENDER_TIMEOUT_MS
+					))
 			)
-		]);
+		]).finally(() => clearTimeout(timeout));
 		return { svg: result.svg, error: null };
 	} catch (e) {
 		return { svg: null, error: e instanceof Error ? e.message : 'Failed to render diagram' };
@@ -74,7 +80,8 @@ export async function updateMermaidTheme(dark: boolean): Promise<void> {
 		mermaid.initialize({
 			startOnLoad: false,
 			theme: dark ? 'dark' : 'default',
-			securityLevel: 'strict'
+			securityLevel: 'strict',
+			suppressErrorRendering: true
 		});
 	} catch {
 		// mermaid not yet loaded or failed to load — theme will apply on next successful load

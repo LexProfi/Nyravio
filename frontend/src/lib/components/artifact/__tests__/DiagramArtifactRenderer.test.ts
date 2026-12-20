@@ -41,7 +41,7 @@ vi.mock('#lib/theme/store.svelte.ts', () => ({
 
 beforeEach(() => {
 	mockRenderDiagram.mockReset();
-	mockUpdateMermaidTheme.mockReset();
+	mockUpdateMermaidTheme.mockReset().mockResolvedValue(undefined);
 	Object.assign(navigator, {
 		clipboard: { writeText: vi.fn().mockResolvedValue(undefined) }
 	});

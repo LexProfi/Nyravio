@@ -8,6 +8,17 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Fixed
+
+- Canvas saves edits as new versions and keeps unsaved changes visible when a save fails. Editing an older revision cannot silently overwrite a newer one.
+- HTML documents open in an isolated preview with adjustable width. Charts and SVGs with only a view box render correctly. Mermaid and SVG previews can be exported as PNG.
+- Opening the command palette with repeated category headings no longer interrupts the chat. Temporary chat messages skip sibling lookups until the server returns their IDs.
+
+### Changed
+
+- Canvas and image generation use a wave animation that respects reduced motion. Canvas refreshes saved artifact references after a response completes.
+- The thread owner can append a revision with `POST /api/artifacts/{artifactId}/versions`. Send JSON with `content` (up to 2,000,000 UTF-16 code units) and `baseVersion` (the positive integer from the current artifact). A successful request returns HTTP 201 with the version summary. On HTTP 409, preserve the draft and fetch the latest version before reconciling changes.
+
 ## [0.0.1-alpha]
 
 ### Models change. Your work remains.
