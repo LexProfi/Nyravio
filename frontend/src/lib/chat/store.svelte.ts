@@ -369,6 +369,7 @@ async function sendMessage(
 		: (messagesCache.get(targetThreadId)?.at(-1)?.id ?? null);
 	const userMessage: ChatMessage = {
 		id: crypto.randomUUID(),
+		optimistic: true,
 		threadId: targetThreadId,
 		role: 'user',
 		content,
@@ -454,6 +455,7 @@ async function sendMessage(
 		if (streamingContent) {
 			const assistantMessage: ChatMessage = {
 				id: crypto.randomUUID(),
+				optimistic: true,
 				threadId: capturedThreadId,
 				role: 'assistant',
 				content: streamingContent,
@@ -614,6 +616,7 @@ async function sendMessage(
 					streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
 				const partialMessage: ChatMessage = {
 					id: crypto.randomUUID(),
+					optimistic: true,
 					threadId: capturedThreadId,
 					role: 'assistant',
 					content: streamingContent,
@@ -961,6 +964,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		if (streamingContent) {
 			const assistantMessage: ChatMessage = {
 				id: crypto.randomUUID(),
+				optimistic: true,
 				threadId: capturedThreadId,
 				role: 'assistant',
 				content: streamingContent,
@@ -1109,6 +1113,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 					streamingToolCalls.length > 0 ? [...streamingToolCalls] : undefined;
 				const partialMessage: ChatMessage = {
 					id: crypto.randomUUID(),
+					optimistic: true,
 					threadId: capturedThreadId,
 					role: 'assistant',
 					content: streamingContent,

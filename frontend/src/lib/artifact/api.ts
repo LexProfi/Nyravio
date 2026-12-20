@@ -42,9 +42,11 @@ export async function fetchArtifactVersion(
 
 export async function createArtifactVersion(
 	artifactId: string,
-	content: string
+	content: string,
+	baseVersion: number
 ): Promise<ArtifactVersionCreateResponse> {
 	return api.post<ArtifactVersionCreateResponse>(`/api/artifacts/${artifactId}/versions`, {
-		content
+		content,
+		baseVersion
 	});
 }

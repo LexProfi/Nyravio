@@ -27,12 +27,14 @@
 	let {
 		content,
 		isStreaming,
+		readonly = false,
 		isEditing = false,
 		onstartedit,
 		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
+		readonly?: boolean;
 		isEditing?: boolean;
 		onstartedit?: () => void;
 		oncontentchange?: (content: string) => void;
@@ -53,6 +55,10 @@
 
 	$effect(() => {
 		if (!isEditing && wasEditingLast) {
+			const original = parseTableContent(content);
+			columns = original.columns;
+			rows = original.rows;
+			editingCell = null;
 			modified = false;
 		}
 		wasEditingLast = isEditing;
@@ -116,7 +122,10 @@
 					first !== null && typeof first === 'object' && !Array.isArray(first)
 						? raw.length
 						: raw.length - 1;
-				return dataRows > MAX_ROWS;
+				return (
+					dataRows > MAX_ROWS ||
+					(first != null && typeof first === 'object' && Object.keys(first).length > MAX_COLS)
+				);
 			}
 		} catch {
 			/* ignore */
@@ -144,20 +153,13 @@
 	}
 
 	function startEdit(rowIndex: number, colIndex: number) {
-		if (isStreaming) return;
+		if (isStreaming || readonly || truncated) return;
 		editingCell = { row: rowIndex, col: colIndex };
 		editValue = displayRows[rowIndex]?.[colIndex] ?? '';
 	}
 
 	function serializeContent() {
-		const data = rows.map((row) => {
-			const obj: Record<string, string> = {};
-			columns.forEach((col, i) => {
-				obj[col] = row[i] ?? '';
-			});
-			return obj;
-		});
-		return JSON.stringify(data, null, 2);
+		return JSON.stringify([columns, ...rows]);
 	}
 
 	function commitEdit() {
@@ -424,7 +426,7 @@
 									</button>
 								</th>
 							{/each}
-							{#if !isStreaming}
+							{#if !isStreaming && !readonly && !truncated}
 								<th class="add-col-header">
 									<button type="button" class="add-btn" onclick={addColumn} aria-label="Add column">
 										+
@@ -448,7 +450,7 @@
 									/>
 								</td>
 							{/each}
-							{#if !isStreaming}
+							{#if !isStreaming && !readonly && !truncated}
 								<td></td>
 							{/if}
 						</tr>
@@ -478,7 +480,7 @@
 										{/if}
 									</td>
 								{/each}
-								{#if !isStreaming}
+								{#if !isStreaming && !readonly && !truncated}
 									<td></td>
 								{/if}
 							</tr>
@@ -486,7 +488,7 @@
 					</tbody>
 				</table>
 			</div>
-			{#if !isStreaming}
+			{#if !isStreaming && !readonly && !truncated}
 				<div class="add-row-bar">
 					<button type="button" class="add-row-btn" onclick={addRow} aria-label="Add row">
 						+ Add row

@@ -74,6 +74,7 @@ export interface ReactionInfo {
 }
 
 export interface ChatMessage {
+	optimistic?: boolean;
 	id: string;
 	threadId: string;
 	role: 'user' | 'assistant' | 'system' | 'tool';

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import GenerationMask from './GenerationMask.svelte';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 
 	let {
@@ -38,7 +39,10 @@
 	});
 </script>
 
-{#if isStreaming && activeLabel}
+{#if isStreaming && activeLabel === 'Generating image'}<GenerationMask
+		compact
+		label={activeLabel}
+	/>{:else if isStreaming && activeLabel}
 	<div class="status-indicator" role="status" aria-live="polite">
 		<svg
 			class="spinner-icon"

@@ -78,7 +78,7 @@ public final class ResponseAccumulator {
         if (idx < 0) {
             current = new AccumulatedArtifact(
                     event.artifactId(),
-                    event.type(),
+                    event.type() == null || event.type().isBlank() ? "code" : event.type(),
                     event.title(),
                     event.language(),
                     new StringBuilder(),

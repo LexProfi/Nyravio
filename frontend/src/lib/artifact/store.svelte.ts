@@ -21,7 +21,7 @@ import {
 	fetchArtifactVersion,
 	createArtifactVersion
 } from './api.ts';
-import { HttpError } from '#lib/api/types.ts';
+
 import { authService } from '#lib/auth/service.svelte.ts';
 import type {
 	ArtifactSummary,
@@ -87,6 +87,14 @@ async function loadArtifacts(threadId: string): Promise<void> {
 	try {
 		const result = await fetchThreadArtifacts(threadId);
 		if (!guard.isValid()) return;
+		const previous = artifacts.get(threadId);
+		for (const item of result) {
+			const cached = previous?.find((entry) => entry.artifactId === item.artifactId);
+			if (cached && item.version !== cached.version) {
+				artifactContents.delete(item.artifactId);
+				versionLists.delete(item.artifactId);
+			}
+		}
 		artifacts.set(threadId, result);
 	} catch {
 		// supplementary data, silently fail
@@ -151,7 +159,11 @@ function finalizeStreamingArtifacts(threadId: string): void {
 		}
 	}
 	if (newSummaries.length > 0) {
-		artifacts.set(threadId, [...existing, ...newSummaries]);
+		void loadArtifacts(threadId);
+		artifacts.set(threadId, [
+			...existing.filter((a) => !streamingArtifacts.has(a.artifactId)),
+			...newSummaries
+		]);
 	}
 	// Clear streaming artifacts for this thread
 	const toDelete: string[] = [];
@@ -254,7 +266,7 @@ function getCurrentThreadArtifacts(
 	for (const [, art] of streamingArtifacts) {
 		if (art.threadId === threadId) streaming.push(art);
 	}
-	return [...persisted, ...streaming];
+	return [...persisted.filter((a) => !streamingArtifacts.has(a.artifactId)), ...streaming];
 }
 
 function getActiveArtifactContent(): string | null {
@@ -400,17 +412,18 @@ function cancelEditing(): void {
 	editOriginalContent = null;
 }
 
-async function saveEditedContent(artifactId: string): Promise<boolean> {
+async function saveEditedContent(artifactId: string, baseVersion: number): Promise<boolean> {
 	if (editedContent === null) return false;
 	const guard = authService.createSessionGuard();
 	const contentSnapshot = editedContent;
 	try {
 		const response: ArtifactVersionCreateResponse = await createArtifactVersion(
 			artifactId,
-			contentSnapshot
+			contentSnapshot,
+			baseVersion
 		);
 		if (!guard.isValid()) return false;
-		// Update local cache with new content
+		versionLists.delete(artifactId);
 		artifactContents.set(artifactId, contentSnapshot);
 		// Update version in artifact summaries
 		for (const [threadId, list] of artifacts) {
@@ -423,16 +436,9 @@ async function saveEditedContent(artifactId: string): Promise<boolean> {
 				break;
 			}
 		}
-		cancelEditing();
+		if (editingArtifactId === artifactId && editedContent === contentSnapshot) cancelEditing();
 		return true;
-	} catch (err: unknown) {
-		if (!guard.isValid()) return false;
-		if (err instanceof HttpError && err.status === 404) {
-			// Backend endpoint not yet available — save to local cache only
-			artifactContents.set(artifactId, contentSnapshot);
-			cancelEditing();
-			return true;
-		}
+	} catch {
 		return false;
 	}
 }

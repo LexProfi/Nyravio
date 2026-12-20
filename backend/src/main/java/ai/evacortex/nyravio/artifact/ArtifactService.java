@@ -38,9 +38,25 @@ public class ArtifactService {
     public Artifact saveArtifact(String threadId, String tenantId, String createdBy,
                                  String messageId, String artifactId, String type,
                                  String title, String language, String content) {
-        int existingCount = artifactRepository.countByArtifactIdAndTenantId(artifactId, tenantId);
+        Artifact previous = getLatestArtifact(artifactId, tenantId);
+        if (previous != null && !previous.getThreadId().equals(threadId)) {
+            throw new IllegalArgumentException("Artifact identifier already assigned to another thread");
+        }
+        return append(threadId, tenantId, createdBy, messageId, artifactId, type, title, language, content,
+                previous == null ? 1 : previous.getVersion() + 1);
+    }
+
+    @Transactional
+    public Artifact saveEdit(Artifact base, String userId, String content) {
+        return append(base.getThreadId(), base.getTenantId(), userId, base.getMessageId(), base.getArtifactId(),
+                base.getType(), base.getTitle(), base.getLanguage(), content, base.getVersion() + 1);
+    }
+
+    private Artifact append(String threadId, String tenantId, String createdBy, String messageId,
+                            String artifactId, String type, String title, String language, String content,
+                            int version) {
         Artifact artifact = new Artifact(threadId, tenantId, artifactId, type, createdBy);
-        artifact.setVersion(existingCount + 1);
+        artifact.setVersion(version);
         artifact.setMessageId(messageId);
         artifact.setTitle(title);
         artifact.setLanguage(language);

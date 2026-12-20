@@ -64,6 +64,23 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         return thread;
     }
 
+    @Test
+    void artifactEditPreservesHistoryAndRejectsCompetingRevision() {
+        var thread = fixture();
+        var base = artifacts.saveArtifact(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
+                null, "plot", "code", "Plot", "python", "first");
+        var saved = artifacts.saveEdit(base, thread.getOwnerId(), "second");
+        assertThat(saved.getVersion()).isEqualTo(2);
+        assertThatThrownBy(() -> artifacts.saveEdit(base, thread.getOwnerId(), "stale"))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(artifacts.getArtifactVersion("plot", thread.getTenantId(), 1).getContent()).isEqualTo("first");
+        assertThat(artifacts.getLatestArtifact("plot", thread.getTenantId()).getContent()).isEqualTo("second");
+        assertThat(artifacts.getLatestArtifact("plot", "other")).isNull();
+        assertThatThrownBy(() -> artifacts.saveArtifact("another", thread.getTenantId(), thread.getOwnerId(),
+                null, "plot", "code", "Plot", "python", "other"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     private ChatCompletionRequest prepare(ChatThread thread, String id) {
         var prepared = history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
                 "Question", id, null, null, thread.getActiveHeadMessageId());

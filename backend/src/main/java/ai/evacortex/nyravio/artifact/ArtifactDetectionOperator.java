@@ -291,6 +291,10 @@ public class ArtifactDetectionOperator {
                                      String tagText,
                                      FluxSink<StreamEvent> sink) {
         st.currentArtifactId = extractAttr(ATTR_IDENTIFIER, tagText);
+        // Keep all deltas addressable even when a provider omits the identifier.
+        if (st.currentArtifactId == null || st.currentArtifactId.isBlank()) {
+            st.currentArtifactId = java.util.UUID.randomUUID().toString();
+        }
         st.currentType       = extractAttr(ATTR_TYPE,       tagText);
         st.currentTitle      = extractAttr(ATTR_TITLE,      tagText);
         st.currentLanguage   = extractAttr(ATTR_LANGUAGE,   tagText);

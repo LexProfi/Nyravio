@@ -19,6 +19,7 @@
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
 	import ArtifactTabBar from './ArtifactTabBar.svelte';
+	import GenerationMask from '../GenerationMask.svelte';
 	import CodeArtifactRenderer from './CodeArtifactRenderer.svelte';
 	import MarkdownArtifactRenderer from './MarkdownArtifactRenderer.svelte';
 	import DataTableRenderer from './DataTableRenderer.svelte';
@@ -83,7 +84,7 @@
 		makefile: 'Makefile'
 	};
 
-	let { threadId }: { threadId: string | null } = $props();
+	let { threadId, streamActive }: { threadId: string | null; streamActive: boolean } = $props();
 
 	// All artifacts (persisted + streaming) for this thread
 	const allArtifacts = $derived(artifactStore.getCurrentThreadArtifacts(threadId));
@@ -165,16 +166,16 @@
 	const activeTitle = $derived(activeEntry?.title ?? null);
 	const isCode = $derived(activeType === 'code');
 	const isMarkdown = $derived(
-		activeType === 'document' ||
-			activeType === 'formatted_document' ||
-			activeType === 'rich_document'
+		activeType === 'formatted_document' || activeType === 'rich_document'
 	);
 	const isDataTable = $derived(activeType === 'data_table');
 	const isImage = $derived(activeType === 'image');
 	const isDiagram = $derived(activeType === 'diagram');
 	const isVectorGraphic = $derived(activeType === 'vector_graphic');
 	const isChart = $derived(activeType === 'chart');
-	const isInteractiveComponent = $derived(activeType === 'interactive_component');
+	const isInteractiveComponent = $derived(
+		activeType === 'interactive_component' || activeType === 'document'
+	);
 	const isSpreadsheet = $derived(activeType === 'spreadsheet');
 
 	// Multi-file detection
@@ -243,13 +244,15 @@
 	const isInterrupted = $derived.by(() => {
 		if (!activeEntry) return false;
 		if (!('isComplete' in activeEntry)) return false;
-		return !activeEntry.isComplete && !isStreaming;
+		return !activeEntry.isComplete && !streamActive;
 	});
 
 	const rawEffectiveContent = $derived(
 		selectedVersion !== null ? (versionContent ?? '') : displayContent
 	);
-	const isTruncated = $derived(rawEffectiveContent.length > MAX_DISPLAY_SIZE);
+	const isTruncated = $derived(
+		(isCode || isMarkdown) && rawEffectiveContent.length > MAX_DISPLAY_SIZE
+	);
 	let showFullContent = $state(false);
 
 	$effect(() => {
@@ -272,6 +275,7 @@
 	);
 
 	function confirmDiscardIfDirty(): boolean {
+		if (saving) return false;
 		if (!editIsDirty) return true;
 		return window.confirm('Discard unsaved changes?');
 	}
@@ -299,7 +303,7 @@
 	}
 
 	function handleMinimizedItemClick(artifactId: string) {
-		artifactStore.setActiveArtifact(artifactId);
+		handleTabSelect(artifactId);
 	}
 
 	function handleToggleVersionPanel() {
@@ -329,8 +333,10 @@
 	}
 
 	function handleStartEdit() {
-		if (!activeEntry || isStreaming || isViewingHistory) return;
+		if (!activeEntry || isStreaming || isViewingHistory || isEditingActive) return;
+		saveFailed = false;
 		const content = displayContent;
+		editBaseVersion = currentVersion;
 		artifactStore.startEditing(activeEntry.artifactId, content);
 	}
 
@@ -338,12 +344,15 @@
 		artifactStore.updateEditedContent(content);
 	}
 
+	let editBaseVersion = $state(1);
 	let saving = $state(false);
+	let saveFailed = $state(false);
 
 	async function handleSave() {
 		if (!editingArtifactId || saving) return;
 		saving = true;
-		const success = await artifactStore.saveEditedContent(editingArtifactId);
+		const success = await artifactStore.saveEditedContent(editingArtifactId, editBaseVersion);
+		saveFailed = !success;
 		saving = false;
 		if (success) {
 			// Refresh displayed content from cache
@@ -406,8 +415,8 @@
 	}
 
 	function handleCopyContent() {
-		if (!displayContent) return;
-		navigator.clipboard.writeText(displayContent);
+		if (!rawEffectiveContent) return;
+		navigator.clipboard.writeText(rawEffectiveContent);
 	}
 
 	function resolveDownloadExtension(): string {
@@ -417,7 +426,7 @@
 		}
 		const extensionMap: Record<string, string> = {
 			code: '.txt',
-			document: '.md',
+			document: '.html',
 			formatted_document: '.md',
 			rich_document: '.md',
 			data_table: '.json',
@@ -434,6 +443,7 @@
 	function resolveMimeType(): string {
 		const mimeMap: Record<string, string> = {
 			vector_graphic: 'image/svg+xml;charset=utf-8',
+			document: 'text/html;charset=utf-8',
 			interactive_component: 'text/html;charset=utf-8',
 			image: 'image/png'
 		};
@@ -464,7 +474,7 @@
 		const currentId = artifactStore.activeArtifactId;
 		const idx = allArtifacts.findIndex((a) => a.artifactId === currentId);
 		const nextIdx = (idx + 1) % allArtifacts.length;
-		artifactStore.setActiveArtifact(allArtifacts[nextIdx].artifactId);
+		handleTabSelect(allArtifacts[nextIdx].artifactId);
 	}
 
 	function handlePreviousArtifact() {
@@ -472,7 +482,7 @@
 		const currentId = artifactStore.activeArtifactId;
 		const idx = allArtifacts.findIndex((a) => a.artifactId === currentId);
 		const prevIdx = (idx - 1 + allArtifacts.length) % allArtifacts.length;
-		artifactStore.setActiveArtifact(allArtifacts[prevIdx].artifactId);
+		handleTabSelect(allArtifacts[prevIdx].artifactId);
 	}
 
 	onMount(() => {
@@ -699,6 +709,7 @@
 					<button
 						type="button"
 						class="edit-action-btn cancel-btn"
+						disabled={saving}
 						onclick={handleCancelEdit}
 						aria-label="Cancel editing"
 					>
@@ -714,7 +725,7 @@
 						{#if saving}Saving...{:else}Save{/if}
 					</button>
 				{/if}
-				{#if showVersionBtn}
+				{#if showVersionBtn && !isEditingActive}
 					<button
 						type="button"
 						class="header-btn"
@@ -911,8 +922,11 @@
 			/>
 		{/if}
 
+		{#if saveFailed && isEditingActive}<div role="alert" class="save-error">
+				Could not save this version. Copy your changes before reloading.
+			</div>{/if}
 		<div class="canvas-body" class:with-version-panel={versionPanelOpen}>
-			<div class="canvas-content">
+			<div class="canvas-content" inert={saving}>
 				{#if isDiffActive && diffBaseVer !== null && diffCompareVer !== null}
 					<DiffViewer
 						oldContent={diffOldContent}
@@ -929,18 +943,21 @@
 							<span>Failed to load artifact content.</span>
 						</div>
 					{:else if isViewingHistory && versionContent === null}
-						<div class="loading-skeleton" aria-label="Loading version" aria-busy="true">
-							<div class="streaming-shimmer" style="width: 80%"></div>
-							<div class="streaming-shimmer" style="width: 60%"></div>
-							<div class="streaming-shimmer" style="width: 70%"></div>
-						</div>
+						<GenerationMask loading label="Loading version" />
 					{:else if loadedContent === null && !isStreaming && !isViewingHistory}
-						<div class="loading-skeleton" aria-label="Loading artifact" aria-busy="true">
-							<div class="streaming-shimmer" style="width: 80%"></div>
-							<div class="streaming-shimmer" style="width: 60%"></div>
-							<div class="streaming-shimmer" style="width: 70%"></div>
-							<div class="streaming-shimmer" style="width: 50%"></div>
-						</div>
+						<GenerationMask loading label="Loading artifact" />
+					{:else if isInterrupted && !isViewingHistory}
+						{#if effectiveContent}<pre class="fallback-content">{effectiveContent}</pre>{/if}
+					{:else if isStreaming && !isViewingHistory && ((!isCode && !isMarkdown) || !effectiveContent)}
+						<GenerationMask
+							label={isImage
+								? 'Generating image'
+								: isDiagram
+									? 'Drawing diagram'
+									: isInteractiveComponent
+										? 'Building preview'
+										: 'Generating artifact'}
+						/>
 					{:else if isMultiFile && activeFiles}
 						<MultiFileRenderer
 							files={activeFiles}
@@ -952,7 +969,7 @@
 							language={activeLanguage}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
+							onstartedit={isViewingHistory ? undefined : handleStartEdit}
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isMarkdown}
@@ -961,7 +978,7 @@
 							isStreaming={isViewingHistory ? false : isStreaming}
 							type={activeType ?? 'document'}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
+							onstartedit={isViewingHistory ? undefined : handleStartEdit}
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isDataTable}
@@ -979,7 +996,7 @@
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
+							onstartedit={isViewingHistory ? undefined : handleStartEdit}
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isVectorGraphic}
@@ -987,7 +1004,7 @@
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
+							onstartedit={isViewingHistory ? undefined : handleStartEdit}
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isChart}
@@ -995,25 +1012,29 @@
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
+							onstartedit={isViewingHistory ? undefined : handleStartEdit}
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isInteractiveComponent}
 						<InteractiveComponentRenderer
+							webPage={activeType === 'document'}
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
+							onstartedit={isViewingHistory ? undefined : handleStartEdit}
 							oncontentchange={handleEditContentChange}
 						/>
 					{:else if isSpreadsheet}
-						<SpreadsheetRenderer
-							content={effectiveContent}
-							isStreaming={isViewingHistory ? false : isStreaming}
-							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
-							onstartedit={handleStartEdit}
-							oncontentchange={handleEditContentChange}
-						/>
+						{#key activeEntry.artifactId + String(selectedVersion)}
+							<SpreadsheetRenderer
+								readonly={isViewingHistory}
+								content={effectiveContent}
+								isStreaming={isViewingHistory ? false : isStreaming}
+								isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
+								onstartedit={isViewingHistory ? undefined : handleStartEdit}
+								oncontentchange={handleEditContentChange}
+							/>
+						{/key}
 					{:else}
 						<div class="fallback-renderer">
 							<div class="fallback-header">
@@ -1060,7 +1081,11 @@
 								<line x1="12" y1="8" x2="12" y2="12" />
 								<line x1="12" y1="16" x2="12.01" y2="16" />
 							</svg>
-							<span>Generation interrupted — partial content displayed</span>
+							<span
+								>Generation interrupted{effectiveContent
+									? ' — partial content displayed'
+									: ''}</span
+							>
 						</div>
 					{/if}
 				{:else}
@@ -1282,6 +1307,7 @@
 	}
 
 	.canvas-content {
+		position: relative;
 		flex: 1;
 		overflow: hidden;
 		display: flex;
@@ -1343,36 +1369,11 @@
 		color: var(--color-accent-emphasis);
 	}
 
-	/* Loading skeleton shimmer */
-	.loading-skeleton {
-		display: flex;
-		flex-direction: column;
-		padding: var(--space-4);
-		gap: var(--space-3);
+	.save-error {
+		padding: var(--space-3);
+		color: var(--color-text-primary);
+		background: var(--color-surface-elevated);
 	}
-
-	.streaming-shimmer {
-		height: var(--space-4);
-		background: linear-gradient(
-			90deg,
-			var(--color-surface-sunken) 25%,
-			var(--color-surface-elevated) 50%,
-			var(--color-surface-sunken) 75%
-		);
-		background-size: 200% 100%;
-		animation: shimmer 1.5s ease-in-out infinite;
-		border-radius: var(--radius-sm);
-	}
-
-	@keyframes shimmer {
-		0% {
-			background-position: 200% 0;
-		}
-		100% {
-			background-position: -200% 0;
-		}
-	}
-
 	/* Fallback renderer */
 	.fallback-renderer {
 		display: flex;
@@ -1444,15 +1445,9 @@
 		gap: var(--space-1);
 		padding: var(--space-1_5) var(--space-3);
 		border-bottom: 1px solid var(--color-border-subtle);
-		overflow-x: auto;
-		scrollbar-width: none;
+		flex-wrap: wrap;
 		flex-shrink: 0;
 	}
-
-	.canvas-actions::-webkit-scrollbar {
-		display: none;
-	}
-
 	.action-btn {
 		display: inline-flex;
 		align-items: center;

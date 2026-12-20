@@ -20,18 +20,21 @@
 	let {
 		content,
 		isStreaming,
+		webPage = false,
 		isEditing = false,
 		onstartedit,
 		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
+		webPage?: boolean;
 		isEditing?: boolean;
 		onstartedit?: () => void;
 		oncontentchange?: (content: string) => void;
 	} = $props();
 
 	let showSource = $state(false);
+	let previewWidth = $state(0);
 	let copied = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 	let iframeLoaded = $state(false);
@@ -237,7 +240,14 @@
 
 <div class="ic-renderer">
 	<div class="ic-header">
-		<span class="ic-label">Interactive Component</span>
+		{#if webPage && !showSource && !isEditing}
+			<select aria-label="Preview width" bind:value={previewWidth}>
+				<option value={0}>Fit</option>
+				<option value={390}>Mobile · 390</option>
+				<option value={768}>Tablet · 768</option>
+				<option value={1280}>Desktop · 1280</option>
+			</select>
+		{:else}<span class="ic-label">{webPage ? 'Web page' : 'Interactive Component'}</span>{/if}
 		<div class="header-actions">
 			<button
 				type="button"
@@ -458,7 +468,7 @@
 			<pre class="crash-source"><code>{content}</code></pre>
 		</div>
 	{:else if canPreview}
-		<div class="preview-container">
+		<div class="preview-container" class:fixed-preview={webPage && previewWidth > 0}>
 			{#if !iframeLoaded}
 				<div class="loading-overlay">
 					<div class="shimmer-block" aria-label="Loading component..."></div>
@@ -468,6 +478,7 @@
 				<iframe
 					bind:this={sandboxFrame}
 					class="sandbox-frame"
+					style:width={webPage && previewWidth > 0 ? previewWidth + 'px' : undefined}
 					class:loaded={iframeLoaded}
 					src={sandboxUrl}
 					sandbox="allow-scripts"
@@ -599,6 +610,25 @@
 		transition: opacity var(--duration-fast) var(--ease-out);
 	}
 
+	.fixed-preview {
+		overflow: auto;
+		background: var(--color-surface-sunken);
+	}
+	.fixed-preview .sandbox-frame {
+		margin-inline: auto;
+		display: block;
+	}
+	.ic-header {
+		flex-wrap: wrap;
+	}
+	.ic-header select {
+		font: inherit;
+		color: inherit;
+		border: 1px solid var(--color-border-subtle);
+		background: var(--color-surface);
+		border-radius: var(--radius-sm);
+		padding: var(--space-1);
+	}
 	.sandbox-frame.loaded {
 		opacity: 1;
 	}

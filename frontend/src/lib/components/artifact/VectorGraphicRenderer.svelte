@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { downloadSvgPng } from '#lib/artifact/svg-export.ts';
 	import { onDestroy } from 'svelte';
 	import DOMPurify from 'dompurify';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
@@ -85,39 +86,16 @@
 		URL.revokeObjectURL(url);
 	}
 
-	function downloadPng() {
-		const svgBlob = new Blob([sanitizedSvg], { type: 'image/svg+xml;charset=utf-8' });
-		const url = URL.createObjectURL(svgBlob);
-		const img = new Image();
-		img.onload = () => {
-			const dpr = window.devicePixelRatio || 2;
-			const canvas = document.createElement('canvas');
-			canvas.width = img.naturalWidth * dpr;
-			canvas.height = img.naturalHeight * dpr;
-			const ctx = canvas.getContext('2d');
-			if (!ctx) {
-				URL.revokeObjectURL(url);
-				return;
-			}
-			ctx.scale(dpr, dpr);
-			ctx.drawImage(img, 0, 0);
-			canvas.toBlob((blob) => {
-				if (!blob) return;
-				const pngUrl = URL.createObjectURL(blob);
-				const a = document.createElement('a');
-				a.href = pngUrl;
-				a.download = 'graphic.png';
-				a.click();
-				URL.revokeObjectURL(pngUrl);
-			}, 'image/png');
-			URL.revokeObjectURL(url);
-		};
-		img.onerror = () => {
-			URL.revokeObjectURL(url);
-		};
-		img.src = url;
+	let exportError = $state(false);
+	async function downloadPng() {
+		if (!sanitizedSvg) return;
+		exportError = false;
+		try {
+			await downloadSvgPng(sanitizedSvg, 'graphic.png');
+		} catch {
+			exportError = true;
+		}
 	}
-
 	function handleWheel(e: WheelEvent) {
 		e.preventDefault();
 		const delta = e.deltaY * -0.001;
@@ -158,6 +136,8 @@
 		panY = 0;
 	}
 </script>
+
+{#if exportError}<div role="alert">PNG export failed. Download SVG instead.</div>{/if}
 
 <div class="vector-renderer">
 	<div class="vector-header">
@@ -515,10 +495,16 @@
 	}
 
 	.vector-svg-wrapper {
+		width: 100%;
+		display: grid;
+		place-items: center;
 		transform-origin: center center;
 		transition: none;
 	}
 
+	.vector-svg-wrapper :global(svg:not([width])) {
+		width: 100%;
+	}
 	.vector-svg-wrapper :global(svg) {
 		max-width: 100%;
 		height: auto;

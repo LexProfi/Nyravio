@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { downloadSvgPng } from '#lib/artifact/svg-export.ts';
 	import { onDestroy } from 'svelte';
 	import { renderDiagram, updateMermaidTheme } from '#lib/artifact/diagram-service.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
@@ -96,7 +97,8 @@
 		}
 
 		rendering = true;
-		renderDiagram(source)
+		updateMermaidTheme(isDark)
+			.then(() => (cancelled ? { svg: null, error: null } : renderDiagram(source)))
 			.then((result) => {
 				if (cancelled) return;
 				svgHtml = result.svg;
@@ -112,11 +114,6 @@
 		return () => {
 			cancelled = true;
 		};
-	});
-
-	$effect(() => {
-		const isDark = themeStore.resolved === 'dark';
-		updateMermaidTheme(isDark);
 	});
 
 	onDestroy(() => {
@@ -144,37 +141,16 @@
 		URL.revokeObjectURL(url);
 	}
 
-	function downloadPng() {
+	let exportError = $state(false);
+	async function downloadPng() {
 		if (!svgHtml) return;
-		const svgBlob = new Blob([svgHtml], { type: 'image/svg+xml;charset=utf-8' });
-		const url = URL.createObjectURL(svgBlob);
-		const img = new Image();
-		img.onload = () => {
-			const dpr = window.devicePixelRatio || 2;
-			const canvas = document.createElement('canvas');
-			canvas.width = img.naturalWidth * dpr;
-			canvas.height = img.naturalHeight * dpr;
-			const ctx = canvas.getContext('2d');
-			if (!ctx) {
-				URL.revokeObjectURL(url);
-				return;
-			}
-			ctx.scale(dpr, dpr);
-			ctx.drawImage(img, 0, 0);
-			canvas.toBlob((blob) => {
-				if (!blob) return;
-				const pngUrl = URL.createObjectURL(blob);
-				const a = document.createElement('a');
-				a.href = pngUrl;
-				a.download = 'diagram.png';
-				a.click();
-				URL.revokeObjectURL(pngUrl);
-			}, 'image/png');
-			URL.revokeObjectURL(url);
-		};
-		img.src = url;
+		exportError = false;
+		try {
+			await downloadSvgPng(svgHtml, 'diagram.png');
+		} catch {
+			exportError = true;
+		}
 	}
-
 	function handleWheel(e: WheelEvent) {
 		e.preventDefault();
 		const delta = e.deltaY * -0.001;
@@ -215,6 +191,8 @@
 		panY = 0;
 	}
 </script>
+
+{#if exportError}<div role="alert">PNG export failed. Download SVG instead.</div>{/if}
 
 <div class="diagram-renderer">
 	<div class="diagram-header">
@@ -704,6 +682,9 @@
 	}
 
 	.diagram-svg-wrapper {
+		width: 100%;
+		display: grid;
+		place-items: center;
 		transform-origin: center center;
 		transition: none;
 	}

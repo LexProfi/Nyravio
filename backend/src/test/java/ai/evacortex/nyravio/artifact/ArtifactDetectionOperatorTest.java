@@ -208,6 +208,16 @@ class ArtifactDetectionOperatorTest {
     // -------------------------------------------------------------------------
 
     @Test
+    void assignsOneIdentifierAcrossDeltasWhenProviderOmitsIt() {
+        var events = collectAll(Flux.just(delta("<antArtifact type=\"document\">"),
+                delta("<h1>Moon</h1>"), delta("</antArtifact>")));
+        var first = (StreamEvent.ArtifactEvent) events.get(0);
+        assertThat(first.artifactId()).isNotBlank();
+        assertThat(events).allSatisfy(event -> assertThat(((StreamEvent.ArtifactEvent) event).artifactId())
+                .isEqualTo(first.artifactId()));
+    }
+
+    @Test
     void missingAttributesAreNull() {
         String input = "<antArtifact identifier=\"only-id\">content</antArtifact>";
         Flux<StreamEvent> stream = Flux.just(delta(input));
