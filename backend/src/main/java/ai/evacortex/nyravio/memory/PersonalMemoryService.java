@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.memory.UserFactRepository.ActiveFactKey;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -735,7 +736,7 @@ public class PersonalMemoryService {
         MemoryOperationPolicy.PolicyDecision exportPolicy =
                 operationPolicy.checkExport(tenantId);
         if (!exportPolicy.allowed()) {
-            return new MemoryExportResponse(1, tenantId, Instant.now(), 0, List.of());
+            return new MemoryExportResponse(MemoryExportResponse.FORMAT_VERSION, tenantId, Instant.now(), 0, List.of());
         }
 
         // Apply specifications at the query level so project-inaccessible
@@ -748,7 +749,7 @@ public class PersonalMemoryService {
         List<MemoryExportEntry> entries = accessibleFacts.stream()
                 .map(MemoryExportEntry::from)
                 .toList();
-        return new MemoryExportResponse(1, tenantId, Instant.now(),
+        return new MemoryExportResponse(MemoryExportResponse.FORMAT_VERSION, tenantId, Instant.now(),
                 accessibleFacts.size(), entries);
     }
 
@@ -762,6 +763,10 @@ public class PersonalMemoryService {
                     "Import denied: " + importPolicy.reason());
         }
 
+        if (request.version() != MemoryExportResponse.FORMAT_VERSION) {
+            return new MemoryImportResponse(0, 0, request.facts() == null ? 0 : request.facts().size(),
+                    "Unsupported memory format version. Expected version " + MemoryExportResponse.FORMAT_VERSION + ".");
+        }
         if (request.facts() == null || request.facts().isEmpty()) {
             return new MemoryImportResponse(0, 0, 0, "No facts to import.");
         }
@@ -776,44 +781,37 @@ public class PersonalMemoryService {
 
         advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
 
-        MemoryModuleConfig config = configResolver.resolve();
-        int maxFacts = config.maxFactsPerUser();
-        long activeCount = repository.countByTenantIdAndUserIdAndForgottenFalse(
-                tenantId, userId);
-
-        Set<String> existingContent = repository
-                .findAllByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, FACT_LIMIT)
-                .getContent().stream()
-                .map(f -> f.getContent().toLowerCase(Locale.ROOT))
-                .collect(Collectors.toCollection(HashSet::new));
-
-        int imported = 0;
-        int skipped = 0;
+        int maxFacts = configResolver.resolve().maxFactsPerUser();
+        // Below quota this projection contains every active key. At quota no insert is permitted.
+        List<ActiveFactKey> active = maxFacts > 0
+                ? repository.findKeysByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, PageRequest.of(0, maxFacts))
+                : List.of();
+        Set<ActiveFactKey> seen = new HashSet<>(active);
+        Map<String, Boolean> projectAccess = new LinkedHashMap<>();
+        int duplicates = 0;
+        int unavailable = 0;
+        int overQuota = 0;
         int failed = 0;
         List<UserFact> importedFacts = new ArrayList<>();
 
         for (MemoryExportEntry entry : request.facts()) {
-            if (activeCount >= maxFacts) {
-                failed += request.facts().size() - imported - skipped - failed;
-                break;
-            }
-
-            if (entry.content() == null || entry.content().isBlank()
-                    || entry.content().length() > MAX_CONTENT_LENGTH) {
+            if (entry == null || entry.content() == null || entry.content().isBlank()
+                    || entry.content().length() > MAX_CONTENT_LENGTH
+                    || (entry.conversationId() != null && entry.conversationId().length() > 255)) {
                 failed++;
                 continue;
             }
-
-            // Project availability check
-            if (entry.projectId() != null
-                    && !projectAccessPolicy.canAccess(tenantId, userId, entry.projectId())) {
-                skipped++;
+            if (active.size() + importedFacts.size() >= maxFacts) {
+                overQuota++;
                 continue;
             }
-
-            String normalizedContent = entry.content().strip().toLowerCase(Locale.ROOT);
-            if (existingContent.contains(normalizedContent)) {
-                skipped++;
+            if (entry.projectId() != null && !projectAccess.computeIfAbsent(entry.projectId(),
+                    id -> projectAccessPolicy.canAccess(tenantId, userId, id))) {
+                unavailable++;
+                continue;
+            }
+            if (!seen.add(new ActiveFactKey(entry.projectId(), entry.content()))) {
+                duplicates++;
                 continue;
             }
 
@@ -828,9 +826,6 @@ public class PersonalMemoryService {
             }
             repository.save(fact);
             importedFacts.add(fact);
-            existingContent.add(normalizedContent);
-            activeCount++;
-            imported++;
         }
 
         // Schedule batch vector indexing after commit
@@ -841,9 +836,11 @@ public class PersonalMemoryService {
                         .actorId(userId)
                         .build());
 
+        int imported = importedFacts.size();
+        int skipped = duplicates + unavailable + overQuota;
         return new MemoryImportResponse(imported, skipped, failed,
-                "Import complete: " + imported + " imported, "
-                        + skipped + " skipped, " + failed + " failed.");
+                "%d imported, %d skipped (duplicates: %d, unavailable projects: %d, quota: %d), %d invalid."
+                        .formatted(imported, skipped, duplicates, unavailable, overQuota, failed));
     }
 
     // ---- Stats ----

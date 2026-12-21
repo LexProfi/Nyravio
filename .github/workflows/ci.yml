@@ -41,6 +41,19 @@ jobs:
       - name: Build and test
         working-directory: backend
         run: ./gradlew clean build --no-daemon
+      - name: Record production class checksums
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test -s build/jacoco/test.exec
+          find build/classes/java/main -name '*.class' -print0 | sort -z | xargs -0 sha256sum > build/jacoco/test.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jacoco-unit
+          path: backend/build/jacoco/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
 
   frontend:
     name: Frontend
@@ -127,6 +140,57 @@ jobs:
       - name: Stop deployment database
         if: always()
         run: docker rm -f nyravio-postgres-ci 2>/dev/null || true
+      - name: Record production class checksums
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          test -s build/jacoco/postgresIntegrationTest.exec
+          find build/classes/java/main -name '*.class' -print0 | sort -z | xargs -0 sha256sum > build/jacoco/postgresIntegrationTest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jacoco-postgres
+          path: backend/build/jacoco/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  coverage:
+    name: Backend coverage
+    needs: [backend, postgres-integration]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.source_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-provider: basic
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: jacoco-*
+          merge-multiple: true
+          path: backend/build/jacoco
+      - name: Combine coverage for identical production bytecode
+        working-directory: backend
+        run: |
+          set -euo pipefail
+          ./gradlew classes jacocoCombinedReport -x test -x postgresIntegrationTest --no-daemon
+          find build/classes/java/main -name '*.class' -print0 | sort -z | xargs -0 sha256sum > build/report.sha256
+          cmp build/report.sha256 build/jacoco/test.sha256
+          cmp build/report.sha256 build/jacoco/postgresIntegrationTest.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: backend-coverage
+          path: backend/build/reports/jacoco/jacocoCombinedReport/
+          if-no-files-found: error
+          overwrite: true
 
   sbom:
     name: SBOM Generation
@@ -272,7 +336,7 @@ jobs:
   quality-gate:
     name: Quality Gate
     if: always()
-    needs: [backend, frontend, postgres-integration, sbom, safety, secret-scanning, infrastructure, docker-smoke]
+    needs: [backend, frontend, postgres-integration, coverage, sbom, safety, secret-scanning, infrastructure, docker-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -286,7 +350,7 @@ jobs:
           echo ""
 
           # Explicit expected job names — catches renamed/removed/added jobs
-          EXPECTED_JOBS="backend frontend postgres-integration sbom safety secret-scanning infrastructure docker-smoke"
+          EXPECTED_JOBS="backend frontend postgres-integration coverage sbom safety secret-scanning infrastructure docker-smoke"
           for job in $EXPECTED_JOBS; do
             if ! echo "$JOB_RESULTS" | jq -e --arg j "$job" '.[$j]' > /dev/null 2>&1; then
               echo "FAIL: Expected job '$job' not found in results"
@@ -294,7 +358,7 @@ jobs:
             fi
           done
 
-          EXPECTED=8
+          EXPECTED=9
           ACTUAL=$(echo "$JOB_RESULTS" | jq 'length')
           if [ "$ACTUAL" -ne "$EXPECTED" ]; then
             echo "FAIL: Expected $EXPECTED jobs but found $ACTUAL"

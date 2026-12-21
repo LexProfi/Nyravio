@@ -23,4 +23,6 @@ public record MemoryExportResponse(
         Instant exportedAt,
         int totalFacts,
         List<MemoryExportEntry> facts
-) {}
+) {
+    static final int FORMAT_VERSION = 1;
+}

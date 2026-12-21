@@ -27,6 +27,16 @@ public interface UserRepository extends JpaRepository<User, String> {
 
     Optional<User> findByTenantIdAndEmail(String tenantId, String email);
 
+    // Hibernate targets only the tenant/email key and renders the dialect-specific insert.
+    @Modifying
+    @Query("""
+            insert into User (id, tenantId, email, displayName, passwordHash, role, createdAt, updatedAt)
+            values (:#{#user.id}, :#{#user.tenantId}, :#{#user.email}, :#{#user.displayName},
+                    :#{#user.passwordHash}, :#{#user.role}, :#{#user.createdAt}, :#{#user.updatedAt})
+            on conflict (tenantId, email) do nothing
+            """)
+    int insertProvisionedUser(@Param("user") User user);
+
     Optional<User> findByApiKeyHash(String apiKeyHash);
 
     boolean existsByTenantId(String tenantId);

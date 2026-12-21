@@ -18,7 +18,7 @@
 	import { toast } from 'svelte-sonner';
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
 	import { KNOWN_CATEGORIES } from '#lib/memory/types.ts';
-	import type { MemoryFact, SortOption, MemoryExportEntry } from '#lib/memory/types.ts';
+	import type { MemoryFact, SortOption, MemoryImportRequest } from '#lib/memory/types.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -38,7 +38,8 @@
 	// Import/export
 	let showImportDialog = $state(false);
 	let importFile: File | null = $state(null);
-	let importPreview: MemoryExportEntry[] | null = $state(null);
+	let importRequest = $state.raw<MemoryImportRequest | null>(null);
+	let importPreview = $derived(importRequest?.facts.slice(0, 10));
 	let isImporting = $state(false);
 	let isExporting = $state(false);
 
@@ -183,46 +184,42 @@
 
 	function openImportDialog() {
 		importFile = null;
-		importPreview = null;
+		importRequest = null;
 		showImportDialog = true;
 	}
 
 	async function handleImportFileSelect(e: Event) {
 		const input = e.target as HTMLInputElement;
 		const file = input.files?.[0];
+		importFile = file ?? null;
+		importRequest = null;
 		if (!file) return;
-		importFile = file;
-		importPreview = null;
 		try {
-			const text = await file.text();
-			const data = JSON.parse(text);
-			if (data.facts && Array.isArray(data.facts)) {
-				importPreview = data.facts.slice(0, 10);
-			} else {
+			const data = JSON.parse(await file.text());
+			if (importFile !== file) return;
+			if (!Array.isArray(data?.facts)) {
 				toast.error('File does not contain a valid facts array');
-				importFile = null;
+				return;
 			}
+			if (!Number.isInteger(data.version)) {
+				toast.error('Missing or invalid memory format version');
+				return;
+			}
+			importRequest = { version: data.version, tenantId: data.tenantId, facts: data.facts };
 		} catch {
-			toast.error('Invalid file format');
-			importFile = null;
+			if (importFile === file) toast.error('Invalid file format');
 		}
 	}
 
 	async function handleImport() {
-		if (!importFile) return;
+		if (!importRequest) return;
 		isImporting = true;
 		try {
-			const text = await importFile.text();
-			const data = JSON.parse(text);
-			if (!data.facts || !Array.isArray(data.facts)) {
-				toast.error('File does not contain a valid facts array');
+			const result = await memoryStore.importMemories(importRequest);
+			if (result.failed > 0 && result.imported === 0) {
+				toast.error(result.message);
 				return;
 			}
-			const result = await memoryStore.importMemories({
-				version: data.version ?? 1,
-				tenantId: data.tenantId,
-				facts: data.facts
-			});
 			toast.success(result.message);
 			showImportDialog = false;
 		} catch {
@@ -655,15 +652,21 @@
 			{#if importPreview}
 				<div class="import-preview">
 					<p class="import-preview-title">
-						Preview ({importPreview.length} of {importFile ? '...' : '0'} facts)
+						Preview ({importPreview.length} of {importRequest?.facts.length} facts)
 					</p>
 					<div class="import-preview-list">
 						{#each importPreview as entry, i (i)}
 							<div class="import-preview-item">
-								<span class="import-preview-content"
-									>{entry.content.slice(0, 80)}{entry.content.length > 80 ? '...' : ''}</span
-								>
-								<span class="import-preview-category">{categoryLabel(entry.category)}</span>
+								{#if typeof entry?.content === 'string'}
+									<span class="import-preview-content"
+										>{entry.content.slice(0, 80)}{entry.content.length > 80 ? '...' : ''}</span
+									>
+									{#if typeof entry.category === 'string'}
+										<span class="import-preview-category">{categoryLabel(entry.category)}</span>
+									{/if}
+								{:else}
+									<span class="import-preview-content">Missing content</span>
+								{/if}
 							</div>
 						{/each}
 					</div>
@@ -677,7 +680,7 @@
 					variant="primary"
 					size="sm"
 					loading={isImporting}
-					disabled={!importFile || !importPreview}
+					disabled={!importRequest}
 					onclick={handleImport}
 				>
 					Import

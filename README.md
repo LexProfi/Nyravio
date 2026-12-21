@@ -355,6 +355,32 @@ Integration tests with PostgreSQL and pgvector:
 
 Integration tests require an available Docker daemon.
 
+**Backend coverage and dependency boundaries**
+
+Choose a report from `backend/` with JDK 21. The first command runs the
+regular tests and architecture checks without Docker or PostgreSQL.
+
+```bash
+./gradlew jacocoTestReport
+./gradlew jacocoPostgresIntegrationTestReport
+./gradlew clean jacocoCombinedReport
+```
+
+The combined task runs both suites and merges JaCoCo execution data against
+one set of production classes, including Java migrations. Open
+`build/reports/jacoco/jacocoCombinedReport/html/index.html` or read
+`build/reports/jacoco/jacocoCombinedReport/jacocoCombinedReport.xml`
+for line and branch coverage. CI publishes the `backend-coverage` artifact
+after verifying that production bytecode matches across jobs. Coverage
+percentages are informational.
+
+`./gradlew test --tests '*ArchitectureTest'` checks resolved Java source
+references, including inlined constants. Identity cannot depend on admin
+or event, and llm cannot depend on task or toolserver. Code outside HTTP
+controllers must avoid dependencies on controllers. The test names the
+remaining citation dependencies explicitly. Remove each exception when
+its caller migrates and extend the forbidden pairs as boundaries are established.
+
 **Frontend verification**
 
 Start from the repository root.

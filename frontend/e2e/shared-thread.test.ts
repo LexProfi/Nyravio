@@ -49,7 +49,8 @@ test.describe('Shared thread (public view)', () => {
 						{
 							id: 'm-1',
 							threadId: 't-shared',
-							role: 'USER',
+							role: 'user',
+							reactions: [{ emoji: '👍' }],
 							content: 'What is machine learning?',
 							contentType: 'text/plain',
 							createdAt: new Date(Date.now() - 120_000).toISOString()
@@ -57,7 +58,7 @@ test.describe('Shared thread (public view)', () => {
 						{
 							id: 'm-2',
 							threadId: 't-shared',
-							role: 'ASSISTANT',
+							role: 'assistant',
 							content: 'Machine learning is a branch of artificial intelligence.',
 							contentType: 'text/plain',
 							createdAt: new Date(Date.now() - 60_000).toISOString()

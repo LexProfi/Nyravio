@@ -71,7 +71,7 @@ export interface MemoryExportResponse {
 export interface MemoryImportRequest {
 	version: number;
 	tenantId?: string;
-	facts: MemoryExportEntry[];
+	facts: (MemoryExportEntry | null)[];
 }
 
 export interface MemoryImportResponse {

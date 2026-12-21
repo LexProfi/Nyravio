@@ -24,6 +24,8 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
@@ -72,6 +74,16 @@ class JitProvisioningServiceTest {
 
         assertThat(matched.getId()).isEqualTo(existing.getId());
         assertThat(matched.getDisplayName()).isEqualTo("Different Name");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"SYSTEM_ADMIN", "UNKNOWN_ROLE"})
+    void unsafeProviderDefaultsCannotElevateNewUsers(String configuredRole) {
+        provider.setDefaultRole(configuredRole);
+
+        User user = jitService.provisionOrMatch("new@example.com", "New User", "test-tenant", provider);
+
+        assertThat(userRepository.findById(user.getId()).orElseThrow().getRole()).isEqualTo(Role.USER);
     }
 
     @Test
