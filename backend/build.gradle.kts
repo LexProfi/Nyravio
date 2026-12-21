@@ -14,6 +14,7 @@
  */
 plugins {
     java
+    jacoco
     id("org.springframework.boot") version "4.1.3"
     id("io.spring.dependency-management") version "1.1.7"
     id("org.cyclonedx.bom") version "2.3.0"
@@ -74,7 +75,21 @@ dependencies {
     testImplementation("io.projectreactor:reactor-test")
 }
 
+jacoco {
+    toolVersion = "0.8.14"
+}
+
+tasks.test {
+    // The boundary test resolves source symbols before javac inlines constants.
+    systemProperty("nyravio.mainClasspath", sourceSets.main.get().compileClasspath.asPath)
+    inputs.files(sourceSets.main.get().allJava).withPathSensitivity(PathSensitivity.RELATIVE)
+}
+
 tasks.withType<Test> {
+    extensions.configure<JacocoTaskExtension> {
+        // Cover both production roots without instrumenting the framework and JDBC driver.
+        includes = listOf("ai.evacortex.nyravio.*", "db.migration.*")
+    }
     useJUnitPlatform()
     testLogging {
         events("failed")
@@ -105,13 +120,41 @@ dependencies {
     "integrationTestRuntimeOnly"("org.flywaydb:flyway-database-postgresql")
 }
 
-tasks.register<Test>("postgresIntegrationTest") {
+val postgresIntegrationTest = tasks.register<Test>("postgresIntegrationTest") {
     description = "Runs integration tests against real PostgreSQL 16 + pgvector"
     group = "verification"
     testClassesDirs = sourceSets["integrationTest"].output.classesDirs
     classpath = sourceSets["integrationTest"].runtimeClasspath
     useJUnitPlatform()
     shouldRunAfter(tasks.test)
+}
+
+tasks.withType<JacocoReport>().configureEach {
+    reports {
+        html.required.set(true)
+        xml.required.set(true)
+    }
+}
+
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+}
+
+tasks.register<JacocoReport>("jacocoPostgresIntegrationTestReport") {
+    dependsOn(postgresIntegrationTest)
+    sourceSets(sourceSets.main.get())
+    executionData(postgresIntegrationTest.get())
+}
+
+tasks.register<JacocoReport>("jacocoCombinedReport") {
+    group = "verification"
+    description = "Report coverage of production classes across both backend test suites"
+    dependsOn(tasks.test, postgresIntegrationTest)
+    sourceSets(sourceSets.main.get())
+    executionData(tasks.test.get(), postgresIntegrationTest.get())
+    doFirst {
+        executionData.files.forEach { check(it.length() > 0) { "Missing coverage data: $it" } }
+    }
 }
 
 tasks.withType<JavaCompile> {

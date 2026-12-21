@@ -1,0 +1,169 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.architecture;
+
+import com.sun.source.tree.ClassTree;
+import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.MemberSelectTree;
+import com.sun.source.util.JavacTask;
+import com.sun.source.util.TreePathScanner;
+import com.sun.source.util.Trees;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
+import javax.lang.model.element.Element;
+import javax.lang.model.element.TypeElement;
+import javax.tools.Diagnostic;
+import javax.tools.DiagnosticCollector;
+import javax.tools.JavaFileObject;
+import javax.tools.ToolProvider;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.stereotype.Controller;
+import org.springframework.web.bind.annotation.RestController;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+class ArchitectureTest {
+    private static final String ROOT = "ai.evacortex.nyravio.";
+    private static final Map<String, Set<String>> FORBIDDEN = Map.of(
+            "identity", Set.of("admin", "event"),
+            "llm", Set.of("task", "toolserver"));
+
+    @Test
+    void productionDependenciesRespectBoundaries() throws IOException {
+        // Remove each exception as its caller is decoupled from citation HTTP handling.
+        assertEquals(Set.of(
+                "llm.CompletionService -> corpus.DocumentCitationController",
+                "llm.DispatchedDocumentEvidence -> corpus.DocumentCitationController",
+                "corpus.VectorSearchService -> corpus.DocumentCitationController"
+        ), violations(Path.of("src/main/java")));
+    }
+
+    @Test
+    void detectsConstantsQualifiedTypesAndControllerReferences(@TempDir Path sources) throws IOException {
+        Files.writeString(sources.resolve("Keys.java"),
+                "package ai.evacortex.nyravio.admin; public interface Keys { String VALUE = \"a\"; }");
+        Files.writeString(sources.resolve("Event.java"),
+                "package ai.evacortex.nyravio.event; public class Event {}");
+        Files.writeString(sources.resolve("Subject.java"), """
+                package ai.evacortex.nyravio.identity.nested;
+                import static ai.evacortex.nyravio.admin.Keys.VALUE;
+                class Subject {
+                    static final String KEY = VALUE;
+                    ai.evacortex.nyravio.event.Event event;
+                }
+                """);
+        Files.writeString(sources.resolve("Job.java"),
+                "package ai.evacortex.nyravio.task; public class Job {}");
+        Files.writeString(sources.resolve("Port.java"),
+                "package ai.evacortex.nyravio.toolserver; public interface Port {}");
+        Files.writeString(sources.resolve("Client.java"), """
+                package ai.evacortex.nyravio.llm;
+                import ai.evacortex.nyravio.task.*;
+                import ai.evacortex.nyravio.toolserver.Port;
+                class Client implements Port {
+                    Job job;
+                    Endpoint.Response response;
+                }
+                @org.springframework.web.bind.annotation.RestController
+                class Endpoint { record Response() {} }
+                """);
+        assertEquals(Set.of(
+                "identity.nested.Subject -> admin.Keys",
+                "identity.nested.Subject -> event.Event",
+                "llm.Client -> task.Job",
+                "llm.Client -> toolserver.Port",
+                "llm.Client -> llm.Endpoint"
+        ), violations(sources));
+    }
+
+    // Resolve symbols before bytecode generation, including statically imported constants.
+    private static Set<String> violations(Path sources) throws IOException {
+        var compiler = ToolProvider.getSystemJavaCompiler();
+        var diagnostics = new DiagnosticCollector<JavaFileObject>();
+        try (var paths = Files.walk(sources);
+             var files = compiler.getStandardFileManager(diagnostics, null, null)) {
+            var inputs = paths.filter(p -> p.toString().endsWith(".java")).toList();
+            assertFalse(inputs.isEmpty());
+            var options = List.of("-proc:none", "-classpath",
+                    System.getProperty("nyravio.mainClasspath", System.getProperty("java.class.path")));
+            var task = (JavacTask) compiler.getTask(null, files, diagnostics, options, null,
+                    files.getJavaFileObjectsFromPaths(inputs));
+            var units = task.parse();
+            task.analyze();
+            assertEquals(List.of(), diagnostics.getDiagnostics().stream()
+                    .filter(d -> d.getKind() == Diagnostic.Kind.ERROR).toList());
+            var scanner = new DependencyScanner(Trees.instance(task));
+            for (var unit : units) scanner.scan(unit, null);
+            return scanner.violations;
+        }
+    }
+
+    private static final class DependencyScanner extends TreePathScanner<Void, TypeElement> {
+        private final Set<String> violations = new TreeSet<>();
+        private final Trees trees;
+
+        DependencyScanner(Trees trees) {
+            this.trees = trees;
+        }
+
+        @Override
+        public Void visitClass(ClassTree node, TypeElement source) {
+            if (source == null) source = (TypeElement) trees.getElement(getCurrentPath());
+            return super.visitClass(node, source);
+        }
+
+        @Override
+        public Void visitIdentifier(IdentifierTree node, TypeElement source) {
+            check(source);
+            return null;
+        }
+
+        @Override
+        public Void visitMemberSelect(MemberSelectTree node, TypeElement source) {
+            check(source);
+            return super.visitMemberSelect(node, source);
+        }
+
+        private void check(TypeElement source) {
+            if (source == null) return;
+            Element element = trees.getElement(getCurrentPath());
+            if (element == null) return;
+            if (!(element instanceof TypeElement)) element = element.getEnclosingElement();
+            if (!(element instanceof TypeElement target)) return;
+            while (target.getEnclosingElement() instanceof TypeElement outer) target = outer;
+            if (source.equals(target) || !target.getQualifiedName().toString().startsWith(ROOT)) return;
+
+            String from = source.getQualifiedName().toString();
+            if (!from.startsWith(ROOT)) return;
+            from = from.substring(ROOT.length());
+            String to = target.getQualifiedName().toString().substring(ROOT.length());
+            if (FORBIDDEN.getOrDefault(from.split("\\.", 2)[0], Set.of()).contains(to.split("\\.", 2)[0])
+                    || isController(target) && !isController(source)) {
+                violations.add(from + " -> " + to);
+            }
+        }
+
+        private static boolean isController(TypeElement type) {
+            return type.getAnnotation(RestController.class) != null || type.getAnnotation(Controller.class) != null;
+        }
+    }
+}
