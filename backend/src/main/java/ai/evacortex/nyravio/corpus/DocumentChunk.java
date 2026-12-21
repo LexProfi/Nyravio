@@ -14,23 +14,14 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.embedding.EmbeddingJdbcType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
-import java.sql.CallableStatement;
-import java.sql.PreparedStatement;
-import java.sql.SQLException;
-import java.sql.Types;
 import java.time.Instant;
 import org.hibernate.annotations.JdbcType;
-import org.hibernate.dialect.PostgreSQLDialect;
-import org.hibernate.type.descriptor.ValueBinder;
-import org.hibernate.type.descriptor.WrapperOptions;
-import org.hibernate.type.descriptor.java.JavaType;
-import org.hibernate.type.descriptor.jdbc.BasicBinder;
-import org.hibernate.type.descriptor.jdbc.VarcharJdbcType;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -158,42 +149,4 @@ public class DocumentChunk {
         return "DocumentChunk{id='" + id + "', fileId='" + fileId
                 + "', chunkIndex=" + chunkIndex + "}";
     }
-    public static class EmbeddingJdbcType extends VarcharJdbcType {
-        @Override
-        public <T> ValueBinder<T> getBinder(JavaType<T> javaType) {
-            return new BasicBinder<>(javaType, this) {
-                @Override
-                protected void doBind(PreparedStatement statement, T value, int index,
-                                      WrapperOptions options) throws SQLException {
-                    statement.setObject(index, javaType.unwrap(value, String.class, options),
-                            bindingType(options));
-                }
-
-                @Override
-                protected void doBind(CallableStatement statement, T value, String name,
-                                      WrapperOptions options) throws SQLException {
-                    statement.setObject(name, javaType.unwrap(value, String.class, options),
-                            bindingType(options));
-                }
-
-                @Override
-                protected void doBindNull(PreparedStatement statement, int index,
-                                          WrapperOptions options) throws SQLException {
-                    statement.setNull(index, bindingType(options));
-                }
-
-                @Override
-                protected void doBindNull(CallableStatement statement, String name,
-                                          WrapperOptions options) throws SQLException {
-                    statement.setNull(name, bindingType(options));
-                }
-            };
-        }
-
-        // PostgreSQL infers either vector or text from the column when the parameter is untyped.
-        private static int bindingType(WrapperOptions options) {
-            return options.getDialect() instanceof PostgreSQLDialect ? Types.OTHER : Types.VARCHAR;
-        }
-    }
-
 }

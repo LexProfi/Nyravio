@@ -16,6 +16,8 @@ package ai.evacortex.nyravio;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.chat.ChatMessage;
+import jakarta.persistence.EntityManager;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -31,6 +33,9 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
 
     @Autowired
     private DataSource dataSource;
+
+    @Autowired
+    private EntityManager entities;
 
     @Test
     void embeddingColumnIsVectorType() {
@@ -50,7 +55,7 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
 
     @Test
     @Transactional
-    void cosineDistanceOperatorWorks() {
+    void cosineDistanceAndHibernateBindingWorkWithNativeVectors() {
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
 
         // Query the vector dimension from the column type modifier
@@ -94,6 +99,17 @@ class PgvectorEmbeddingPostgresTest extends PostgresIntegrationTestBase {
                         + "FROM chat_messages WHERE id = 'm1'",
                 Double.class);
         assertThat(self).isNotNull().isEqualTo(0.0);
+
+        ChatMessage message = entities.find(ChatMessage.class, "m1");
+        message.setEmbedding(vecB);
+        entities.flush();
+        entities.refresh(message);
+        assertThat(message.getEmbedding()).isEqualTo(vecB);
+
+        message.setEmbedding(null);
+        entities.flush();
+        entities.refresh(message);
+        assertThat(message.getEmbedding()).isNull();
     }
 
     /** Builds a vector string like {@code [0,0,...,1,...,0]} with 1 at {@code oneIndex}. */

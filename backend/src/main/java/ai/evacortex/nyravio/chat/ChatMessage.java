@@ -14,9 +14,9 @@
  */
 package ai.evacortex.nyravio.chat;
 
+import ai.evacortex.nyravio.embedding.EmbeddingJdbcType;
 import jakarta.persistence.Column;
 import org.hibernate.annotations.JdbcType;
-import ai.evacortex.nyravio.corpus.DocumentChunk;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -84,7 +84,7 @@ public class ChatMessage {
     @Column(name = "edit_count", nullable = false)
     private int editCount;
 
-    @JdbcType(DocumentChunk.EmbeddingJdbcType.class)
+    @JdbcType(EmbeddingJdbcType.class)
     @Column(name = "embedding", columnDefinition = "TEXT")
     private String embedding;
 
