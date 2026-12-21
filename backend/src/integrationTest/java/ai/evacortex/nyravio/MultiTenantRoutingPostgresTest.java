@@ -21,6 +21,9 @@ import ai.evacortex.nyravio.corpus.CorpusScope;
 import ai.evacortex.nyravio.corpus.CorpusService;
 import ai.evacortex.nyravio.corpus.CreateCorpusRequest;
 import ai.evacortex.nyravio.error.TenantResolutionException;
+import ai.evacortex.nyravio.identity.AuthController;
+import ai.evacortex.nyravio.identity.LoginRequest;
+import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.upload.FileUploadService;
 import java.nio.charset.StandardCharsets;
@@ -40,6 +43,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
@@ -147,6 +152,45 @@ class MultiTenantRoutingPostgresTest {
     @Autowired private ApplicationContext applicationContext;
     @Autowired private CorpusService corpusService;
     @Autowired private FileUploadService uploads;
+
+    @Test
+    void passwordAttemptsAndSessionsCommitOnlyInTheRoutedTenant(
+            @Autowired AuthController auth, @Autowired PasswordService passwords) {
+        provisioningService.provision("login-a", "Login A", TENANT_A_PG.jdbcUrl(),
+                TENANT_A_PG.username(), "plain:" + TENANT_A_PG.password());
+        provisioningService.provision("login-b", "Login B", TENANT_B_PG.jdbcUrl(),
+                TENANT_B_PG.username(), "plain:" + TENANT_B_PG.password());
+
+        var jdbc = new JdbcTemplate(dataSource);
+        String id = UUID.randomUUID().toString();
+        String email = id + "@example.test";
+        String password = "local-test-password1";
+        for (String tenant : java.util.List.of("login-a", "login-b")) {
+            TenantContext.set(tenant);
+            jdbc.update("""
+                    INSERT INTO users (id, tenant_id, email, display_name, password_hash, role)
+                    VALUES (?, ?, ?, 'Login test', ?, 'USER')
+                    """, id, tenant, email, passwords.hash(password));
+        }
+
+        TenantContext.set("login-a");
+        var request = new MockHttpServletRequest();
+        assertThat(auth.login(new LoginRequest(email, "wrong"), "login-a", request,
+                new MockHttpServletResponse()).getStatusCode().value()).isEqualTo(401);
+        String attempts = "SELECT failed_login_attempts FROM users WHERE id = ?";
+        assertThat(jdbc.queryForObject(attempts, Integer.class, id)).isOne();
+
+        TenantContext.set("login-b");
+        assertThat(jdbc.queryForObject(attempts, Integer.class, id)).isZero();
+        assertThat(auth.login(new LoginRequest(email, password), "login-b", request,
+                new MockHttpServletResponse()).getStatusCode().value()).isEqualTo(200);
+        String sessions = "SELECT count(*) FROM sessions WHERE user_id = ?";
+        assertThat(jdbc.queryForObject(sessions, Integer.class, id)).isOne();
+
+        TenantContext.set("login-a");
+        assertThat(jdbc.queryForObject(attempts, Integer.class, id)).isOne();
+        assertThat(jdbc.queryForObject(sessions, Integer.class, id)).isZero();
+    }
 
     @Test
     void scheduledPipelineAndRecoveryRunInEachActivePhysicalDatabase() {

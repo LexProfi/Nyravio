@@ -14,10 +14,7 @@
  */
 package ai.evacortex.nyravio.federation;
 
-import ai.evacortex.nyravio.error.TenantResolutionException;
-import ai.evacortex.nyravio.tenant.TenantProperties;
-import ai.evacortex.nyravio.tenant.TenantRepository;
-import ai.evacortex.nyravio.tenant.TenantStatus;
+import ai.evacortex.nyravio.tenant.ActiveTenantResolver;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -30,40 +27,22 @@ import org.springframework.web.bind.annotation.RestController;
 public class SsoProvidersController {
 
     private final FederationProviderService providerService;
-    private final TenantProperties tenantProperties;
-    private final TenantRepository tenantRepository;
+    private final ActiveTenantResolver tenants;
 
     public SsoProvidersController(FederationProviderService providerService,
-                                  TenantProperties tenantProperties,
-                                  TenantRepository tenantRepository) {
+                                  ActiveTenantResolver tenants) {
         this.providerService = providerService;
-        this.tenantProperties = tenantProperties;
-        this.tenantRepository = tenantRepository;
+        this.tenants = tenants;
     }
 
     @GetMapping
     public ResponseEntity<List<SsoProviderInfo>> listProviders(
             @RequestParam(required = false) String tenantId) {
-        String resolvedTenantId = resolveTenant(tenantId);
+        String resolvedTenantId = tenants.fromParameter(tenantId);
         List<SsoProviderInfo> providers = providerService.listEnabledProviders(resolvedTenantId)
                 .stream()
                 .map(SsoProviderInfo::from)
                 .toList();
         return ResponseEntity.ok(providers);
-    }
-
-    private String resolveTenant(String tenantParam) {
-        if (tenantProperties.singleTenant()) {
-            return tenantProperties.defaultId();
-        }
-        if (tenantParam == null || tenantParam.isBlank()) {
-            throw new TenantResolutionException("Missing tenantId parameter");
-        }
-        if (!TenantProperties.TENANT_ID_PATTERN.matcher(tenantParam).matches()) {
-            throw new TenantResolutionException("Invalid tenantId format");
-        }
-        tenantRepository.findByIdAndStatus(tenantParam, TenantStatus.ACTIVE)
-                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
-        return tenantParam;
     }
 }

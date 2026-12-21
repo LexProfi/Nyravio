@@ -12,10 +12,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 
-public record DeleteAccountRequest(
-        @NotBlank String password
+public record UpdateProfileRequest(
+        @Size(min = 2, max = 100) String displayName
 ) {}

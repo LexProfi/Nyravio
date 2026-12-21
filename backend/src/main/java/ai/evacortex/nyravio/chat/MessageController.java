@@ -15,19 +15,13 @@
 package ai.evacortex.nyravio.chat;
 
 import ai.evacortex.nyravio.identity.TokenClaims;
-import ai.evacortex.nyravio.upload.FileUpload;
-import ai.evacortex.nyravio.upload.FileUploadRepository;
-import ai.evacortex.nyravio.upload.FileUploadStatus;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -48,19 +42,16 @@ public class MessageController {
     private final MessageService messageService;
     private final ReactionService reactionService;
     private final FeedbackService feedbackService;
-    private final MessageAttachmentRepository attachmentRepository;
-    private final FileUploadRepository fileUploadRepository;
+    private final MessageAttachmentReader attachments;
 
-    public MessageController(MessageService messageService,
-                             ReactionService reactionService,
-                             FeedbackService feedbackService,
-                             MessageAttachmentRepository attachmentRepository,
-                             FileUploadRepository fileUploadRepository) {
+    MessageController(MessageService messageService,
+                      ReactionService reactionService,
+                      FeedbackService feedbackService,
+                      MessageAttachmentReader attachments) {
         this.messageService = messageService;
         this.reactionService = reactionService;
         this.feedbackService = feedbackService;
-        this.attachmentRepository = attachmentRepository;
-        this.fileUploadRepository = fileUploadRepository;
+        this.attachments = attachments;
     }
 
     @PostMapping
@@ -105,8 +96,7 @@ public class MessageController {
                 .collect(Collectors.toSet());
 
         Map<String, List<AttachmentInfo>> attachmentsByMessage =
-                buildAttachmentMap(messagePage.getContent(),
-                        claims.tenantId());
+                attachments.forMessages(messageIds, claims.tenantId());
 
         Map<String, List<ReactionResponse>> reactionsByMessage =
                 reactionService.batchLoadReactions(messageIds);
@@ -249,47 +239,6 @@ public class MessageController {
                 claims.tenantId(), claims.subject(),
                 messageId, body.rating(), body.comment());
         return ResponseEntity.ok(feedback);
-    }
-
-    private Map<String, List<AttachmentInfo>> buildAttachmentMap(
-            List<ChatMessage> messages, String tenantId) {
-        if (messages.isEmpty()) {
-            return Map.of();
-        }
-        Set<String> messageIds = messages.stream()
-                .map(ChatMessage::getId)
-                .collect(Collectors.toSet());
-
-        List<MessageAttachment> allAttachments =
-                attachmentRepository.findAllByIdMessageIdInOrderByDisplayOrderAsc(
-                        messageIds, PageRequest.of(0, 5_000));
-        if (allAttachments.isEmpty()) {
-            return Map.of();
-        }
-
-        Set<String> fileIds = allAttachments.stream()
-                .map(MessageAttachment::getFileId)
-                .collect(Collectors.toSet());
-        Map<String, FileUpload> filesById = fileUploadRepository
-                .findAllByIdInAndTenantIdAndStatus(fileIds, tenantId,
-                        FileUploadStatus.READY)
-                .stream()
-                .collect(Collectors.toMap(FileUpload::getId, f -> f,
-                        (a, b) -> a));
-
-        Map<String, List<AttachmentInfo>> result = new HashMap<>();
-        for (MessageAttachment ma : allAttachments) {
-            FileUpload file = filesById.get(ma.getFileId());
-            if (file == null) continue;
-            result.computeIfAbsent(ma.getMessageId(),
-                            k -> new ArrayList<>())
-                    .add(new AttachmentInfo(
-                            file.getId(),
-                            file.getOriginalFilename(),
-                            file.getFileSize(),
-                            file.getContentType()));
-        }
-        return result;
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

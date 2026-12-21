@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.federation;
 
+import ai.evacortex.nyravio.tenant.ActiveTenantResolver;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.identity.AuthCookieService;
 import ai.evacortex.nyravio.identity.IdentityProperties;
@@ -195,7 +196,7 @@ class OidcPostgresTest extends FederationPostgresSupport {
         assertThat(state.getNonce()).isNotEqualTo(first.getNonce());
         assertThat(state.getCodeVerifier()).isNotEqualTo(first.getCodeVerifier());
         exchange(state, claims(state));
-        var controller = new OidcController(oidc, cookies, tenantProperties, tenants);
+        var controller = new OidcController(oidc, cookies, new ActiveTenantResolver(tenantProperties, tenants));
         var response = new MockHttpServletResponse();
         var login = controller.callback(new OidcCallbackRequest("local-code", state.getId()),
                 new MockHttpServletRequest(), response).getBody();

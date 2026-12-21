@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
 import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
@@ -21,6 +21,12 @@ import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import ai.evacortex.nyravio.identity.AccountLockoutService;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.SecurityEpochCacheService;
+import ai.evacortex.nyravio.identity.SessionService;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.permission.PermissionService;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
@@ -90,7 +96,7 @@ public class UserAdminService {
 
         if (roleChanged) {
             userRepository.incrementSecurityEpoch(userId);
-            evictEpochCacheAfterCommit(userId);
+            epochCache.evictAfterCommit(userId);
             invalidatePermissionAfterCommit(tenantId, userId);
             sessionService.revokeAllForUser(userId, tenantId);
             auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.USER)
@@ -126,7 +132,7 @@ public class UserAdminService {
         userRepository.save(user);
 
         userRepository.incrementSecurityEpoch(userId);
-        evictEpochCacheAfterCommit(userId);
+        epochCache.evictAfterCommit(userId);
         invalidatePermissionAfterCommit(tenantId, userId);
         sessionService.revokeAllForUser(userId, tenantId);
 
@@ -148,7 +154,7 @@ public class UserAdminService {
         // and increment the security epoch to invalidate any cached tokens.
         sessionService.revokeAllForUser(userId, tenantId);
         userRepository.incrementSecurityEpoch(userId);
-        evictEpochCacheAfterCommit(userId);
+        epochCache.evictAfterCommit(userId);
 
         user.setEnabled(true);
         userRepository.save(user);
@@ -184,15 +190,6 @@ public class UserAdminService {
             @Override
             public void afterCommit() {
                 permissionService.invalidate(tenantId, userId);
-            }
-        });
-    }
-
-    private void evictEpochCacheAfterCommit(String userId) {
-        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-            @Override
-            public void afterCommit() {
-                epochCache.evict(userId);
             }
         });
     }

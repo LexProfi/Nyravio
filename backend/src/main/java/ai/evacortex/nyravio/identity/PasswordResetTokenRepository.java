@@ -14,10 +14,23 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import java.time.Instant;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 
 public interface PasswordResetTokenRepository extends JpaRepository<PasswordResetToken, String> {
 
     Optional<PasswordResetToken> findByTokenHash(String tokenHash);
+
+    @Modifying
+    @Query("UPDATE PasswordResetToken t SET t.usedAt = :now WHERE t.tenantId = :tenantId "
+            + "AND t.userId = :userId AND t.usedAt IS NULL AND t.expiresAt >= :now")
+    int invalidateActive(String tenantId, String userId, Instant now);
+
+    @Modifying
+    @Query("UPDATE PasswordResetToken t SET t.usedAt = :now WHERE t.id = :id "
+            + "AND t.tenantId = :tenantId AND t.usedAt IS NULL AND t.expiresAt >= :now")
+    int consume(String id, String tenantId, Instant now);
 }

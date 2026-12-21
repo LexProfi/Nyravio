@@ -16,12 +16,15 @@ package ai.evacortex.nyravio;
 
 import ai.evacortex.nyravio.chat.*;
 import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.identity.TokenType;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.tenant.*;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -36,6 +39,7 @@ import static org.assertj.core.api.Assertions.*;
 
 class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
     @Autowired SharedThreadController shared;
+    @Autowired MessageController privateMessages;
     @Autowired ThreadService service;
     @Autowired MessageService messages;
     @Autowired ReactionService reactions;
@@ -141,8 +145,21 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         attachments.save(new MessageAttachment(first.getId(), one.getId(), 0));
         attachments.save(new MessageAttachment(first.getId(), deleted.getId(), 2));
         reactions.addReaction(tenant, owner, first.getId(), "👍");
+        var authenticated = new MockHttpServletRequest();
+        authenticated.setAttribute("tokenClaims", new TokenClaims(owner, tenant, Role.USER, TokenType.ACCESS,
+                UUID.randomUUID().toString(), Instant.now().plusSeconds(300)));
+        var privatePage = privateMessages.list(thread, PageRequest.of(0, 2), authenticated).getBody();
+        var privateMessage = privatePage.getContent().getFirst();
+        assertThat(privateMessage.reactions()).extracting(ReactionResponse::userId).containsExactly(owner);
+        assertThat(privatePage.getContent().getLast().attachments()).isEmpty();
+        authenticated.setAttribute("tokenClaims", new TokenClaims("other", tenant, Role.USER, TokenType.ACCESS,
+                UUID.randomUUID().toString(), Instant.now().plusSeconds(300)));
+        assertThatThrownBy(() -> privateMessages.list(thread, PageRequest.of(0, 2), authenticated))
+                .isInstanceOf(ThreadNotFoundException.class);
+
         var key = service.generateShareId(tenant, owner, thread);
         var result = shared.getSharedMessages(key, PageRequest.of(0, 1), request).getBody().getContent().getFirst();
+        assertThat(privateMessage.attachments()).isEqualTo(result.attachments());
         assertThat(result.attachments()).containsExactly(
                 new AttachmentInfo(one.getId(), "first.txt", 42, "text/plain"),
                 new AttachmentInfo(two.getId(), "second.txt", 42, "text/plain"));

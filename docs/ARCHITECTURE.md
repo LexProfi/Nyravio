@@ -11,6 +11,27 @@ Nyravio separates the user-facing workspace from provider-specific model, retrie
 - **Tool gateway:** per-user and per-tenant policy enforcement, approval, rate limits, audit, and sandboxing of untrusted operations.
 - **Optional services:** additional retrieval, audio processing, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
 
+## HTTP and application services
+
+Spring MVC controllers validate transport inputs, extract authenticated claims and
+map application results to HTTP or SSE. Application services coordinate persistence,
+access checks and transaction boundaries within the owning feature package.
+`ArchitectureTest` resolves Java symbols for controller stereotypes, including
+composed annotations. It rejects direct dependencies on Spring Data and custom
+repositories, declarative and programmatic transaction management in controllers,
+and references from application services to controllers or their nested types.
+
+Private message pages and public shares authorize access separately. Both supply
+the authorized page IDs to `MessageAttachmentReader`. It reads up to 5,000 links
+in display order and fetches ready files for the tenant in one batch. Empty pages
+skip both queries. Each endpoint retains its own reaction and message projection.
+
+`GeneratedImageService` checks tenant and owner before accessing stored content.
+Thread listings also require access to the conversation. File removal follows
+the database commit, including when a caller supplies an enclosing transaction.
+Storage cleanup is best effort. A storage failure after commit can leave an
+unreferenced file and is logged for operators.
+
 ## Prompt pipeline and tool dispatch
 
 The `llm` package owns the request and the `PipelineRequestKeys` used to pass
@@ -40,6 +61,43 @@ before returning the excerpt.
 
 Chat messages and document chunks use `embedding.EmbeddingJdbcType` for
 Hibernate writes to native PostgreSQL vector columns and text storage.
+
+## Authentication and MFA
+
+Within `identity`, `AuthController` and `MfaController` handle request validation, headers, cookies and response mapping. `LoginService` coordinates password and MFA sign-in, `SessionAuthenticationService` handles refresh and logout, and `MfaEnrollmentService` manages enrollment and recovery code replacement. `MfaService` owns authenticator and recovery code verification.
+
+Each operation runs in a tenant-routed service transaction. Invalid credentials return a rejection so that failed attempts and lockouts can commit. Rejection after refresh rotation throws to roll back the rotation and revocations together. Controllers receive credentials only after the transaction commits. Session and security epoch cache invalidation runs after commit.
+
+## Account management
+
+The `account` package coordinates initial setup, profile operations and user administration.
+It depends on `identity` for users, credentials and sessions. User administration also
+coordinates permission cache invalidation. Profile export reads preferences in a
+read-only transaction. Avatar uploads keep file metadata, profile updates and the
+event log in one transaction. A rollback removes the newly written file. Removing an
+avatar from a profile only clears the reference.
+
+Only an atomic database increment changes the security epoch after account creation.
+Hibernate excludes the column from ordinary user updates so flushing a previously
+loaded user cannot restore an older epoch. Epoch and permission cache invalidation
+for administrative reactivation runs after commit.
+
+Setup checks the configured token or network policy before starting a serializable
+transaction. The first administrator, setup marker and session commit together.
+The controller writes the session cookie after the transaction returns.
+
+Password recovery, API keys and trusted devices stay in `identity`. Password reset
+requests reserve a slot in the tenant and email rate window before account lookup.
+Issuance and confirmation lock the same user row. Issuance retires earlier links
+and inserts the replacement in one transaction. Confirmation conditionally consumes
+the submitted token, retires any remaining links, updates credentials and revokes
+sessions together. A rollback restores the previous token state. Invalid links
+produce the same HTTP response as a successful reset.
+
+In multi-tenant mode, `ActiveTenantResolver` verifies the requested tenant against
+the control plane. It can reuse an exact match verified by the request filter.
+Federation parameters and authentication headers retain separate validation errors.
+A tenant context set by a background job does not establish active status.
 
 ## Cross-cutting invariants
 

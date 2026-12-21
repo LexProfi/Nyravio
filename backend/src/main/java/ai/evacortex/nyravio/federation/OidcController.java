@@ -14,12 +14,9 @@
  */
 package ai.evacortex.nyravio.federation;
 
-import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.identity.AuthCookieService;
 import ai.evacortex.nyravio.identity.LoginResponse;
-import ai.evacortex.nyravio.tenant.TenantProperties;
-import ai.evacortex.nyravio.tenant.TenantRepository;
-import ai.evacortex.nyravio.tenant.TenantStatus;
+import ai.evacortex.nyravio.tenant.ActiveTenantResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -38,17 +35,14 @@ public class OidcController {
 
     private final OidcService oidcService;
     private final AuthCookieService authCookieService;
-    private final TenantProperties tenantProperties;
-    private final TenantRepository tenantRepository;
+    private final ActiveTenantResolver tenants;
 
     public OidcController(OidcService oidcService,
                           AuthCookieService authCookieService,
-                          TenantProperties tenantProperties,
-                          TenantRepository tenantRepository) {
+                          ActiveTenantResolver tenants) {
         this.oidcService = oidcService;
         this.authCookieService = authCookieService;
-        this.tenantProperties = tenantProperties;
-        this.tenantRepository = tenantRepository;
+        this.tenants = tenants;
     }
 
     @GetMapping("/{providerId}/authorize")
@@ -56,7 +50,7 @@ public class OidcController {
             @PathVariable String providerId,
             @RequestParam String redirectUri,
             @RequestParam(required = false) String tenantId) {
-        String resolvedTenantId = resolveTenant(tenantId);
+        String resolvedTenantId = tenants.fromParameter(tenantId);
         OidcAuthorizeResponse response = oidcService.authorize(providerId, resolvedTenantId, redirectUri);
         return ResponseEntity.ok(response);
     }
@@ -70,20 +64,5 @@ public class OidcController {
                 request.code(), request.state(), httpRequest.getRemoteAddr());
         authCookieService.setRefreshTokenCookie(httpResponse, response.refreshToken());
         return ResponseEntity.ok(response.withoutSecrets());
-    }
-
-    private String resolveTenant(String tenantParam) {
-        if (tenantProperties.singleTenant()) {
-            return tenantProperties.defaultId();
-        }
-        if (tenantParam == null || tenantParam.isBlank()) {
-            throw new TenantResolutionException("Missing tenantId parameter");
-        }
-        if (!TenantProperties.TENANT_ID_PATTERN.matcher(tenantParam).matches()) {
-            throw new TenantResolutionException("Invalid tenantId format");
-        }
-        tenantRepository.findByIdAndStatus(tenantParam, TenantStatus.ACTIVE)
-                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
-        return tenantParam;
     }
 }

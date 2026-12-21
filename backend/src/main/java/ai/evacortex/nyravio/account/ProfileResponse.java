@@ -12,36 +12,31 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
+import ai.evacortex.nyravio.identity.User;
 import java.time.Instant;
 
-public record UserAdminResponse(
+public record ProfileResponse(
         String id,
         String email,
         String displayName,
-        Role role,
-        boolean enabled,
+        String role,
         boolean mfaEnabled,
-        boolean locked,
-        Instant lockedUntil,
-        Instant lastActive,
-        Instant createdAt,
-        Instant updatedAt
+        String avatarUrl,
+        Instant createdAt
 ) {
-    static UserAdminResponse from(User user) {
-        return new UserAdminResponse(
+    public static ProfileResponse from(User user) {
+        String avatarUrl = user.getAvatarFileId() != null
+                ? "/api/files/" + user.getAvatarFileId() + "/content"
+                : null;
+        return new ProfileResponse(
                 user.getId(),
                 user.getEmail(),
                 user.getDisplayName(),
-                user.getRole(),
-                user.isEnabled(),
+                user.getRole().name(),
                 user.isMfaEnabled(),
-                user.isLockedAt(Instant.now()),
-                user.getLockedUntil(),
-                user.getLastActive(),
-                user.getCreatedAt(),
-                user.getUpdatedAt()
-        );
+                avatarUrl,
+                user.getCreatedAt());
     }
 }

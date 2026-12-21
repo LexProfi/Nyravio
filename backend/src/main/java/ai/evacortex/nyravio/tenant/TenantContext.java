@@ -35,21 +35,36 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
  */
 public final class TenantContext {
 
-    private static final ThreadLocal<String> CURRENT = new ThreadLocal<>();
+    private record Binding(String id, boolean verified) {}
+
+    private static final ThreadLocal<Binding> CURRENT = new ThreadLocal<>();
 
     private TenantContext() {}
 
     public static void set(String tenantId) {
+        bind(tenantId, false);
+    }
+
+    static void setVerified(String tenantId) {
+        bind(tenantId, true);
+    }
+
+    static boolean isVerified(String id) {
+        Binding binding = CURRENT.get();
+        return binding != null && binding.verified() && binding.id().equals(id);
+    }
+
+    private static void bind(String tenantId, boolean verified) {
         if (tenantId == null || tenantId.isBlank()) {
             throw new IllegalArgumentException("Tenant ID must not be null or blank");
         }
         rejectIfBoundToOtherTenant(tenantId);
-        CURRENT.set(tenantId);
+        CURRENT.set(new Binding(tenantId, verified));
         bindToTransactionIfActive(tenantId);
     }
 
     public static String require() {
-        String id = CURRENT.get();
+        String id = get();
         if (id == null) {
             throw new IllegalStateException("No tenant context — tenant must be resolved before access");
         }
@@ -57,7 +72,8 @@ public final class TenantContext {
     }
 
     public static String get() {
-        return CURRENT.get();
+        Binding binding = CURRENT.get();
+        return binding == null ? null : binding.id();
     }
 
     public static void clear() {

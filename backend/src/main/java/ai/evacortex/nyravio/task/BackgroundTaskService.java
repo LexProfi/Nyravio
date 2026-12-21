@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
@@ -200,6 +201,15 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                 conversationContent, config.syncTimeoutSeconds(),
                 modelId, "follow-up generation");
         return FollowUpOutputParser.parse(rawOutput, objectMapper);
+    }
+
+    Optional<String> suggestEmojiForMessage(String messageId, String tenantId, String ownerId) {
+        return messageRepository.findById(messageId)
+                .filter(message -> message.getTenantId().equals(tenantId))
+                .map(message -> {
+                    ChatThread thread = threadService.getThread(message.getThreadId(), tenantId, ownerId);
+                    return generateEmojiReaction(message.getContent(), tenantId, thread.getModelId());
+                });
     }
 
     public String generateEmojiReaction(String messageText,

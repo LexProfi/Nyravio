@@ -21,15 +21,17 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 /**
- * Asynchronous, fire-and-forget audit recording service.
+ * Asynchronous audit recording and bounded reads of persisted history.
  *
  * <p>Entries are enqueued into a bounded {@link LinkedBlockingQueue} and
  * drained by a single virtual-thread worker. Recording never blocks or
@@ -161,5 +163,10 @@ public class AuditService {
             digest.update(value.getBytes(StandardCharsets.UTF_8));
         }
         digest.update((byte) 0); // field separator
+    }
+
+    public List<AuditEntry> recentHistory(String tenantId, AuditResourceType resourceType, String resourceId) {
+        return repository.findByTenantIdAndResourceTypeAndResourceIdOrderByCreatedAtDesc(
+                tenantId, resourceType, resourceId, PageRequest.of(0, 200));
     }
 }

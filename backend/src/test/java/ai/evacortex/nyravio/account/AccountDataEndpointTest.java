@@ -12,12 +12,21 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.identity.AccountLockoutService;
+import ai.evacortex.nyravio.identity.PasswordService;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.SecurityEpochCacheService;
+import ai.evacortex.nyravio.identity.SessionService;
+import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.identity.TokenType;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.preferences.UserPreferencesService;
 import ai.evacortex.nyravio.upload.FileUploadService;
 import java.time.Instant;
@@ -53,8 +62,9 @@ class AccountDataEndpointTest {
     @BeforeEach
     void setUp() {
         controller = new ProfileController(
-                userRepository, passwordService, lockoutService,
-                auditService, fileUploadService, preferencesService, sessionService, epochCache);
+                new ProfileService(userRepository, fileUploadService, preferencesService, auditService),
+                new AccountSecurityService(userRepository, passwordService, lockoutService,
+                        auditService, sessionService, epochCache));
     }
 
     @Test

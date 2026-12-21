@@ -67,7 +67,6 @@ public class PasswordResetToken {
     public Instant getCreatedAt() { return createdAt; }
 
     public Instant getUsedAt() { return usedAt; }
-    public void setUsedAt(Instant usedAt) { this.usedAt = usedAt; }
 
     public boolean isExpired() {
         return Instant.now().isAfter(expiresAt);

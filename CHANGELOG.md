@@ -10,6 +10,13 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Reactivating a user now preserves the security epoch increase, so credentials issued before the transition stay invalid.
+- Requesting a new password reset link invalidates previous links for that account. Completing a reset also invalidates all other outstanding links, including links issued concurrently before the reset committed.
+- Generated image downloads and thread listings are restricted to the image owner within the tenant. Rolling back a deletion preserves the image file.
+- Concurrent setup requests return a conflict for the losing request and only the committed administrator receives a session cookie.
+- Rolling back a profile update removes newly uploaded avatar data from storage.
+- Concurrent password reset confirmations can consume a token only once.
+- Sign-in and refresh set session cookies only after the database transaction commits. Updating login counters preserves the last accepted authenticator time step.
 - Memory imports reject unsupported file versions and keep identical facts in different projects or global memory. Invalid entries no longer interrupt the batch. The summary distinguishes invalid entries from duplicates, unavailable projects and entries skipped at quota.
 - Reactions in publicly shared conversations now include only the emoji. Private reactions retain their existing fields.
 - Concurrent first SSO sign-ins with the same email in a tenant now use one account without failing on a duplicate email.

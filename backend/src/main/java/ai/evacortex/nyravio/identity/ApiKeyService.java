@@ -14,9 +14,14 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -30,32 +35,64 @@ public class ApiKeyService {
 
     private final UserRepository userRepository;
     private final SecureRandom secureRandom = new SecureRandom();
+    private final ReauthService reauth;
+    private final AuditService audit;
 
-    public ApiKeyService(UserRepository userRepository) {
+    ApiKeyService(UserRepository userRepository, ReauthService reauth, AuditService audit) {
+        this.reauth = reauth;
+        this.audit = audit;
         this.userRepository = userRepository;
     }
 
+    record Status(boolean hasKey, Instant expiresAt, boolean expired) {}
+
+    Optional<Status> status(TokenClaims claims) {
+        return account(claims).map(user -> {
+            boolean present = user.getApiKeyHash() != null;
+            Instant expiry = user.getApiKeyExpiresAt();
+            return new Status(present, expiry, present && expiry != null && expiry.isBefore(Instant.now()));
+        });
+    }
+
     @Transactional
-    public String generateApiKey(User user, Instant expiresAt) {
+    public Optional<ApiKeyResponse> generateApiKey(TokenClaims claims, ApiKeyGenerateRequest request, String address) {
+        User user = account(claims).orElse(null);
+        if (user == null) return Optional.empty();
+        reauth.verifyReauth(user, claims.tenantId(), request.totpCode(), request.recoveryCode(), address);
+
         byte[] keyBytes = new byte[KEY_BYTES];
         secureRandom.nextBytes(keyBytes);
         String rawKey = Base64.getUrlEncoder().withoutPadding().encodeToString(keyBytes);
         String keyHash = MfaService.sha256(rawKey);
 
         user.setApiKeyHash(keyHash);
-        user.setApiKeyExpiresAt(expiresAt);
+        user.setApiKeyExpiresAt(request.expiresAt());
         userRepository.save(user);
 
         log.info("API key generated (userId={})", user.getId());
-        return rawKey;
+        record(claims, AuditAction.API_KEY_GENERATED, address);
+        return Optional.of(new ApiKeyResponse(rawKey, request.expiresAt()));
     }
 
     @Transactional
-    public void revokeApiKey(User user) {
+    public boolean revokeApiKey(TokenClaims claims, String address) {
+        User user = account(claims).orElse(null);
+        if (user == null) return false;
         user.setApiKeyHash(null);
         user.setApiKeyExpiresAt(null);
         userRepository.save(user);
         log.info("API key revoked (userId={})", user.getId());
+        record(claims, AuditAction.API_KEY_REVOKED, address);
+        return true;
+    }
+
+    private Optional<User> account(TokenClaims claims) {
+        return userRepository.findById(claims.subject()).filter(user -> claims.tenantId().equals(user.getTenantId()));
+    }
+
+    private void record(TokenClaims claims, AuditAction action, String address) {
+        audit.record(AuditEntry.builder(claims.tenantId(), action, AuditResourceType.USER)
+                .actorId(claims.subject()).resourceId(claims.subject()).sourceAddress(address).build());
     }
 
     public User authenticateByApiKey(String rawKey) {

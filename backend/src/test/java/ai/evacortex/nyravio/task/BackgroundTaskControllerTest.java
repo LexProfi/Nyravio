@@ -21,11 +21,6 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.chat.ChatMessage;
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.MessageRepository;
-import ai.evacortex.nyravio.chat.MessageRole;
-import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.identity.TokenType;
@@ -47,38 +42,21 @@ class BackgroundTaskControllerTest {
     private static final String TENANT_ID = "tenant-1";
     private static final String OWNER_ID = "owner-1";
     private static final String MESSAGE_ID = "msg-1";
-    private static final String THREAD_ID = "thread-1";
-    private static final String MODEL_ID = "gpt-4o";
 
     @Mock
     private BackgroundTaskService backgroundTaskService;
-    @Mock
-    private MessageRepository messageRepository;
-    @Mock
-    private ThreadService threadService;
 
     private BackgroundTaskController controller;
 
     @BeforeEach
     void setUp() {
-        controller = new BackgroundTaskController(
-                backgroundTaskService, messageRepository, threadService);
+        controller = new BackgroundTaskController(backgroundTaskService);
     }
 
     @Test
     void emojiReactionReturns200() {
-        ChatMessage message = new ChatMessage(
-                THREAD_ID, TENANT_ID,
-                MessageRole.ASSISTANT, "Great job!", "text/plain");
-        when(messageRepository.findById(MESSAGE_ID))
-                .thenReturn(Optional.of(message));
-        ChatThread thread = new ChatThread(
-                TENANT_ID, OWNER_ID, "Title", null, MODEL_ID, null);
-        when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID))
-                .thenReturn(thread);
-        when(backgroundTaskService.generateEmojiReaction(
-                "Great job!", TENANT_ID, MODEL_ID))
-                .thenReturn("\uD83D\uDE80");
+        when(backgroundTaskService.suggestEmojiForMessage(MESSAGE_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(Optional.of("🚀"));
 
         ResponseEntity<EmojiReactionResponse> response =
                 controller.generateEmojiReaction(
@@ -102,26 +80,8 @@ class BackgroundTaskControllerTest {
 
     @Test
     void emojiReactionMessageNotFound404() {
-        when(messageRepository.findById(MESSAGE_ID))
+        when(backgroundTaskService.suggestEmojiForMessage(MESSAGE_ID, TENANT_ID, OWNER_ID))
                 .thenReturn(Optional.empty());
-
-        ResponseEntity<EmojiReactionResponse> response =
-                controller.generateEmojiReaction(
-                        new EmojiReactionRequest(MESSAGE_ID),
-                        authenticatedRequest());
-
-        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
-        verify(backgroundTaskService, never())
-                .generateEmojiReaction(any(), any(), any());
-    }
-
-    @Test
-    void emojiReactionWrongTenant404() {
-        ChatMessage message = new ChatMessage(
-                THREAD_ID, "other-tenant",
-                MessageRole.ASSISTANT, "Hello", "text/plain");
-        when(messageRepository.findById(MESSAGE_ID))
-                .thenReturn(Optional.of(message));
 
         ResponseEntity<EmojiReactionResponse> response =
                 controller.generateEmojiReaction(

@@ -35,8 +35,7 @@ class MessageControllerTrustBoundaryTest {
         MessageService messages = mock(MessageService.class);
         MessageController controller = new MessageController(messages,
                 mock(ReactionService.class), mock(FeedbackService.class),
-                mock(MessageAttachmentRepository.class),
-                mock(ai.evacortex.nyravio.upload.FileUploadRepository.class));
+                mock(MessageAttachmentReader.class));
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("tokenClaims")).thenReturn(new TokenClaims(
                 "owner", "tenant", Role.USER, TokenType.ACCESS,
@@ -59,8 +58,7 @@ class MessageControllerTrustBoundaryTest {
         MessageService messages = mock(MessageService.class);
         MessageController controller = new MessageController(messages,
                 mock(ReactionService.class), mock(FeedbackService.class),
-                mock(MessageAttachmentRepository.class),
-                mock(ai.evacortex.nyravio.upload.FileUploadRepository.class));
+                mock(MessageAttachmentReader.class));
         HttpServletRequest request = mock(HttpServletRequest.class);
         when(request.getAttribute("tokenClaims")).thenReturn(new TokenClaims(
                 "owner", "tenant", Role.USER, TokenType.ACCESS,
