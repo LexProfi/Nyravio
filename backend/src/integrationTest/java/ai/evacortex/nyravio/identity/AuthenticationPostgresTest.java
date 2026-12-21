@@ -50,6 +50,7 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
     private static final String PASSWORD = "local-test-password1";
 
     @Autowired AuthController auth;
+    @Autowired SessionAuthenticationService sessionAuth;
     @Autowired AuditRepository audit;
     @Autowired MfaController mfa;
     @Autowired UserRepository users;
@@ -142,6 +143,32 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(after.getAccessTokenJti()).isEqualTo(before.getAccessTokenJti());
         assertThat(revocations.existsByJti(before.getRefreshTokenJti())).isFalse();
         assertThat(revocations.existsByJti(before.getAccessTokenJti())).isFalse();
+    }
+
+    @Test
+    void rolledBackLogoutKeepsBothCredentialsAndTheSessionUsable() {
+        var cookie = login();
+        var claims = tokens.validate(cookie.getValue());
+        var session = sessions.findById(claims.sessionId()).orElseThrow();
+        String accessJti = session.getAccessTokenJti();
+        String refreshJti = session.getRefreshTokenJti();
+
+        transactions.executeWithoutResult(status -> {
+            assertThat(sessionAuth.logout(claims.sessionId(), null, cookie.getValue(), CLIENT_ADDRESS))
+                    .isEqualTo(SessionAuthenticationService.LogoutResult.CLEAR_COOKIE);
+            sessions.flush();
+            assertThat(sessions.existsById(claims.sessionId())).isFalse();
+            assertThat(revocations.existsByJti(accessJti)).isTrue();
+            assertThat(revocations.existsByJti(refreshJti)).isTrue();
+            status.setRollbackOnly();
+        });
+
+        assertThat(sessions.existsById(claims.sessionId())).isTrue();
+        for (String jti : List.of(accessJti, refreshJti)) {
+            assertThat(revocations.existsByJti(jti)).isFalse();
+            assertThat(revocationCache.isRevoked(jti)).isFalse();
+        }
+        assertThat(refresh(cookie, new MockHttpServletResponse())).isEqualTo(200);
     }
 
     @Test
