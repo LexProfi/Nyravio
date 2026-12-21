@@ -43,7 +43,7 @@ public final class ConversationHistoryCompressor {
 
         // Group into turns BEFORE splitting so a turn is never
         // bisected across the older/recent boundary.
-        List<List<MessageEntry>> turnGroups = groupTurns(messages);
+        List<List<MessageEntry>> turnGroups = ConversationHistory.groupTurns(messages);
         int clampedRecent = Math.max(0,
                 Math.min(minRecentTurns, turnGroups.size()));
         int splitPoint = turnGroups.size() - clampedRecent;
@@ -109,7 +109,7 @@ public final class ConversationHistoryCompressor {
                 ? 1.0
                 : (double) indexInOlderBlock / (olderBlockSize - 1);
 
-        double toolBoost = isToolRelated(turn) ? TOOL_BOOST : 0.0;
+        double toolBoost = ConversationHistory.isToolRelated(turn) ? TOOL_BOOST : 0.0;
 
         int length = contentLength(turn);
         double lengthBoost = Math.min(MAX_LENGTH_BOOST, Math.log1p(length) / LENGTH_LOG_SCALE);
@@ -135,7 +135,7 @@ public final class ConversationHistoryCompressor {
             return List.of();
         }
 
-        List<List<MessageEntry>> turns = groupTurns(olderBlock);
+        List<List<MessageEntry>> turns = ConversationHistory.groupTurns(olderBlock);
         int turnCount = turns.size();
 
         record ScoredTurn(int index, double score, int tokenCost,
@@ -192,7 +192,7 @@ public final class ConversationHistoryCompressor {
             return List.copyOf(recentBlock);
         }
 
-        List<List<MessageEntry>> turns = groupTurns(recentBlock);
+        List<List<MessageEntry>> turns = ConversationHistory.groupTurns(recentBlock);
         while (!turns.isEmpty() && totalCost > budget) {
             totalCost -= estimateCost(turns.removeFirst());
         }
@@ -200,28 +200,6 @@ public final class ConversationHistoryCompressor {
             return List.of();
         }
         return turns.stream().flatMap(List::stream).toList();
-    }
-
-    /**
-     * Groups a flat message list into conversational turns. Each turn
-     * starts with a USER message and includes subsequent non-USER
-     * messages. Leading non-USER messages form a turn of their own.
-     */
-    static List<List<MessageEntry>> groupTurns(
-            List<MessageEntry> messages) {
-        List<List<MessageEntry>> turns = new ArrayList<>();
-        List<MessageEntry> current = new ArrayList<>();
-        for (MessageEntry msg : messages) {
-            if (msg.role() == LlmRole.USER && !ContextAssembler.isServiceContent(msg) && !current.isEmpty()) {
-                turns.add(List.copyOf(current));
-                current = new ArrayList<>();
-            }
-            current.add(msg);
-        }
-        if (!current.isEmpty()) {
-            turns.add(List.copyOf(current));
-        }
-        return turns;
     }
 
     /**
@@ -235,15 +213,6 @@ public final class ConversationHistoryCompressor {
             best = Math.max(best, score(msg, turnIndex, turnCount));
         }
         return best;
-    }
-
-    private static boolean isToolRelated(MessageEntry turn) {
-        if (turn.role() == LlmRole.TOOL) {
-            return true;
-        }
-        return turn.role() == LlmRole.ASSISTANT
-                && turn.toolCalls() != null
-                && !turn.toolCalls().isBlank();
     }
 
     private static int contentLength(MessageEntry turn) {

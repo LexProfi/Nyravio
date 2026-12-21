@@ -44,6 +44,12 @@ remain under the service transaction boundary.
 instructions. The controller checks the limit before managed history writes.
 The prompt stage uses the same contract when injecting instructions at dispatch.
 
+`ContextAssembler` owns provider ordering, budget planning, redistribution and
+the final size check. `ConversationHistory` defines turn boundaries shared by
+classification and compression, and renders selected messages in source order.
+`ContextBlockTrimmer` applies the retention policy for each block, keeping
+whole turns together when dropping older history.
+
 The `llm` package owns the request and the `PipelineRequestKeys` used to pass
 server-resolved prompt and model inputs between stages. Context assembly and
 tool injection consume these keys without exposing their implementations to

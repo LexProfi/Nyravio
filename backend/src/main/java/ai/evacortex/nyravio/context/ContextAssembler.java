@@ -20,7 +20,6 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
-import ai.evacortex.nyravio.llm.ToolCallIntegrity;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
@@ -50,34 +49,6 @@ public class ContextAssembler {
             "IMPORTANT: Extreme context pressure."
                     + " Answer in 1-3 sentences only.";
     static final String UNKNOWN_MODEL = "unknown";
-    static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
-    /** Prefix for all service-injected message names. */
-    static final String SERVICE_NAME_PREFIX = "nyravio.";
-
-    /**
-     * Service content names for messages that are freshly re-injected
-     * on each request (by ContentProviders or pipeline stages) and must
-     * not accumulate as duplicates in conversation history.
-     */
-    static final Set<String> REINJECTED_SERVICE_NAMES = Set.of(
-            RetrievedKnowledgeProvider.RETRIEVAL_BLOCK_NAME,
-            RetrievedKnowledgeProvider.RETRIEVAL_GUIDANCE_BLOCK_NAME,
-            DurableUserFactsProvider.MEMORY_BLOCK_NAME,
-            "nyravio.custom_instructions",
-            "nyravio.style_preferences", SystemPromptProvider.PROJECT_INSTRUCTIONS,
-            SystemPromptProvider.THREAD_INSTRUCTIONS);
-
-    /**
-     * Subset of re-injected content that carries user-defined instructions.
-     * Unlike provider-backed content (retrieval, memory), instruction
-     * service messages have no dedicated ContentProvider to re-supply them
-     * during block building and must be preserved in BASE_INSTRUCTIONS.
-     */
-    static final Set<String> INSTRUCTION_SERVICE_NAMES = Set.of(
-            "nyravio.custom_instructions",
-            "nyravio.style_preferences", SystemPromptProvider.PROJECT_INSTRUCTIONS,
-            SystemPromptProvider.THREAD_INSTRUCTIONS);
-
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
     private final ContextEngineProperties properties;
@@ -141,7 +112,7 @@ public class ContextAssembler {
                 classified, plan, context, fullBaseInstructions);
         blocks = redistributeSurplus(blocks, classified, plan);
 
-        List<MessageEntry> assembled = renderWindow(blocks, request.messages());
+        List<MessageEntry> assembled = ConversationHistory.renderWindow(blocks, request.messages());
 
         int totalPromptTokens =
                 TokenEstimator.estimate(assembled) + toolDescriptionTokens;
@@ -232,37 +203,6 @@ public class ContextAssembler {
     }
 
     /**
-     * Returns true when the message was injected by a server-side
-     * service (memory, retrieval, etc.) rather than originating from
-     * the end user. Classification relies on this to avoid treating
-     * such messages as normal user queries or conversation history.
-     */
-    static boolean isServiceContent(MessageEntry msg) {
-        return msg.name() != null
-                && msg.name().startsWith(SERVICE_NAME_PREFIX);
-    }
-
-    /**
-     * Returns true when the message is re-injected on each request
-     * and should not appear in conversation history bins. Per-turn
-     * service content (web search, attachments) is classified into
-     * history normally.
-     */
-    static boolean isReinjectedServiceContent(MessageEntry msg) {
-        return msg.name() != null
-                && REINJECTED_SERVICE_NAMES.contains(msg.name());
-    }
-
-    /**
-     * Returns true when the message is re-injected instruction content
-     * that must be preserved in BASE_INSTRUCTIONS rather than dropped.
-     */
-    static boolean isInstructionServiceContent(MessageEntry msg) {
-        return msg.name() != null
-                && INSTRUCTION_SERVICE_NAMES.contains(msg.name());
-    }
-
-    /**
      * Extracts the content of the last genuine USER message from the
      * request. Service-injected USER messages are skipped.
      */
@@ -273,7 +213,7 @@ public class ContextAssembler {
         for (int i = messages.size() - 1; i >= 0; i--) {
             MessageEntry msg = messages.get(i);
             if (msg.role() == LlmRole.USER
-                    && !isServiceContent(msg)
+                    && !ConversationHistory.isServiceContent(msg)
                     && msg.content() != null
                     && !msg.content().isBlank()) {
                 return msg.content();
@@ -329,169 +269,7 @@ public class ContextAssembler {
 
     Map<ContentClass, List<MessageEntry>> classifyMessages(
             List<MessageEntry> messages) {
-
-        if (messages == null || messages.isEmpty()) {
-            return Map.of();
-        }
-
-        var result = new EnumMap<ContentClass, List<MessageEntry>>(
-                ContentClass.class);
-
-        int baseEnd = scanBaseInstructions(messages);
-        if (baseEnd > 0) {
-            result.put(ContentClass.BASE_INSTRUCTIONS,
-                    List.copyOf(messages.subList(0, baseEnd)));
-        }
-
-        int currentStart = scanCurrentInteraction(messages, baseEnd);
-        if (currentStart < messages.size()) {
-            List<MessageEntry> current = messages
-                    .subList(currentStart, messages.size())
-                    .stream()
-                    .filter(m -> !isReinjectedServiceContent(m))
-                    .toList();
-            if (!current.isEmpty()) {
-                result.put(ContentClass.CURRENT_INTERACTION,
-                        List.copyOf(current));
-            }
-        }
-
-        classifyMiddleSection(messages, baseEnd, currentStart, result);
-
-        return Collections.unmodifiableMap(result);
-    }
-
-    private int scanBaseInstructions(List<MessageEntry> messages) {
-        int baseEnd = 0;
-        for (int i = 0; i < messages.size(); i++) {
-            LlmRole role = messages.get(i).role();
-            if (role == LlmRole.SYSTEM
-                    || role == LlmRole.DEVELOPER || isInstructionServiceContent(messages.get(i))) {
-                baseEnd = i + 1;
-            } else {
-                break;
-            }
-        }
-        return baseEnd;
-    }
-
-    private int scanCurrentInteraction(
-            List<MessageEntry> messages, int fromIndex) {
-
-        for (int i = messages.size() - 1; i >= fromIndex; i--) {
-            MessageEntry msg = messages.get(i);
-            if (msg.role() == LlmRole.USER
-                    && !isServiceContent(msg)) {
-                // Attached source messages immediately preceding the latest
-                // question belong to the same non-droppable interaction.
-                // Re-injected service content is excluded; per-request
-                // attachments are included.
-                int start = i;
-                while (start > fromIndex
-                        && messages.get(start - 1).role() == LlmRole.USER
-                        && isServiceContent(messages.get(start - 1))
-                        && !isReinjectedServiceContent(
-                                messages.get(start - 1))) {
-                    start--;
-                }
-                return start;
-            }
-        }
-        return messages.size();
-    }
-
-    private void classifyMiddleSection(
-            List<MessageEntry> messages,
-            int baseEnd, int currentStart,
-            Map<ContentClass, List<MessageEntry>> result) {
-
-        List<MessageEntry> instructionService = new ArrayList<>();
-
-        // Filter out re-injected service content, preserving instruction
-        // content that has no dedicated provider.
-        List<MessageEntry> filtered = new ArrayList<>();
-        for (int i = baseEnd; i < currentStart; i++) {
-            MessageEntry msg = messages.get(i);
-            if (isReinjectedServiceContent(msg)) {
-                if (isInstructionServiceContent(msg)) {
-                    instructionService.add(msg);
-                }
-                continue;
-            }
-            filtered.add(msg);
-        }
-
-        if (!instructionService.isEmpty()) {
-            List<MessageEntry> existing = result.getOrDefault(
-                    ContentClass.BASE_INSTRUCTIONS, List.of());
-            List<MessageEntry> merged = new ArrayList<>(existing);
-            merged.addAll(instructionService);
-            result.put(ContentClass.BASE_INSTRUCTIONS,
-                    List.copyOf(merged));
-        }
-
-        if (filtered.isEmpty()) {
-            return;
-        }
-
-        // Group into turns and classify whole turns as a unit.
-        // A turn containing any tool-related message is classified
-        // into REFERENCED_TURNS to prevent orphaning related questions
-        // from their tool chains.
-        List<List<MessageEntry>> turns = groupIntoTurns(filtered);
-        List<MessageEntry> nonTool = new ArrayList<>();
-        List<MessageEntry> referencedTurns = new ArrayList<>();
-
-        for (List<MessageEntry> turn : turns) {
-            boolean hasToolContent =
-                    turn.stream().anyMatch(this::isToolRelated);
-            if (hasToolContent) {
-                referencedTurns.addAll(turn);
-            } else {
-                nonTool.addAll(turn);
-            }
-        }
-
-        if (!nonTool.isEmpty()) {
-            splitNonToolHistory(nonTool, result);
-        }
-        if (!referencedTurns.isEmpty()) {
-            result.put(ContentClass.REFERENCED_TURNS,
-                    List.copyOf(referencedTurns));
-        }
-    }
-
-    private void splitNonToolHistory(
-            List<MessageEntry> nonTool,
-            Map<ContentClass, List<MessageEntry>> result) {
-
-        List<List<MessageEntry>> turnGroups = groupIntoTurns(nonTool);
-        int limit = properties.recentHistoryTurnLimit();
-
-        if (turnGroups.size() <= limit) {
-            result.put(ContentClass.RECENT_RAW_HISTORY,
-                    List.copyOf(nonTool));
-            return;
-        }
-
-        int splitIndex = turnGroups.size() - limit;
-
-        List<MessageEntry> older = turnGroups.subList(0, splitIndex)
-                .stream().flatMap(List::stream).toList();
-        List<MessageEntry> recent = turnGroups.subList(splitIndex, turnGroups.size())
-                .stream().flatMap(List::stream).toList();
-
-        result.put(ContentClass.CONDENSED_HISTORY, List.copyOf(older));
-        result.put(ContentClass.RECENT_RAW_HISTORY, List.copyOf(recent));
-    }
-
-    private boolean isToolRelated(MessageEntry msg) {
-        if (msg.role() == LlmRole.TOOL) {
-            return true;
-        }
-        return msg.role() == LlmRole.ASSISTANT
-                && msg.toolCalls() != null
-                && !msg.toolCalls().isBlank();
+        return ConversationHistory.classify(messages, properties.recentHistoryTurnLimit());
     }
 
     private List<ContentBlock> buildBlocks(
@@ -648,7 +426,7 @@ public class ContextAssembler {
                 expandedBudget = Math.min(expandedBudget, hardCap);
             }
             List<MessageEntry> retrimmed =
-                    trimToBudget(cc, fullMessages, expandedBudget);
+                    ContextBlockTrimmer.trim(cc, fullMessages, expandedBudget, properties);
             int tokens = TokenEstimator.estimate(retrimmed);
             int consumed = tokens - current.tokenCount();
             if (consumed > 0) {
@@ -683,7 +461,7 @@ public class ContextAssembler {
         }
 
         List<MessageEntry> trimmed =
-                trimToBudget(cc, messages, budget);
+                ContextBlockTrimmer.trim(cc, messages, budget, properties);
         int tokens = TokenEstimator.estimate(trimmed);
         boolean degraded = trimmed.size() < messages.size();
         String reason = degraded
@@ -706,97 +484,6 @@ public class ContextAssembler {
         }
         return new ContentBlock(ContentClass.RUNTIME_NOTES,
                 List.of(), 0, 0, 0.0, null, false);
-    }
-
-    private List<MessageEntry> trimToBudget(
-            ContentClass cc, List<MessageEntry> messages,
-            int budget) {
-
-        if (cc == ContentClass.CONDENSED_HISTORY) {
-            return ConversationHistoryCompressor.select(
-                    messages, budget, MIN_COMPRESSOR_RECENT_TURNS);
-        }
-        if (cc == ContentClass.RECENT_RAW_HISTORY) {
-            return trimRecentHistory(messages, budget);
-        }
-        if (cc == ContentClass.REFERENCED_TURNS) {
-            return trimReferencedTurns(messages, budget);
-        }
-        return trimOldestFirst(messages, budget);
-    }
-
-    private List<MessageEntry> trimRecentHistory(
-            List<MessageEntry> messages, int budget) {
-
-        List<List<MessageEntry>> turns = groupIntoTurns(messages);
-        int limit = properties.recentHistoryTurnLimit();
-        if (turns.size() > limit) {
-            turns = new ArrayList<>(
-                    turns.subList(turns.size() - limit, turns.size()));
-        } else {
-            turns = new ArrayList<>(turns);
-        }
-
-        int totalTokens = 0;
-        for (List<MessageEntry> turn : turns) {
-            totalTokens += TokenEstimator.estimate(turn);
-        }
-
-        while (!turns.isEmpty() && totalTokens > budget) {
-            totalTokens -= TokenEstimator.estimate(
-                    turns.removeFirst());
-        }
-
-        if (turns.isEmpty()) {
-            return List.of();
-        }
-        return turns.stream().flatMap(List::stream).toList();
-    }
-
-    private List<MessageEntry> trimReferencedTurns(
-            List<MessageEntry> messages, int budget) {
-
-        List<List<MessageEntry>> turns =
-                groupIntoTurns(messages);
-        int limit = properties.referencedTurnsLimit();
-        if (turns.size() > limit) {
-            turns = new ArrayList<>(
-                    turns.subList(
-                            turns.size() - limit, turns.size()));
-        } else {
-            turns = new ArrayList<>(turns);
-        }
-
-        int totalTokens = 0;
-        for (List<MessageEntry> turn : turns) {
-            totalTokens += TokenEstimator.estimate(turn);
-        }
-
-        while (!turns.isEmpty() && totalTokens > budget) {
-            totalTokens -= TokenEstimator.estimate(
-                    turns.removeFirst());
-        }
-
-        if (turns.isEmpty()) {
-            return List.of();
-        }
-        return turns.stream().flatMap(List::stream).toList();
-    }
-
-    private List<MessageEntry> trimOldestFirst(
-            List<MessageEntry> messages, int budget) {
-
-        int totalTokens = TokenEstimator.estimate(messages);
-        int start = 0;
-        while (start < messages.size() && totalTokens > budget) {
-            totalTokens -= TokenEstimator.estimateMessage(
-                    messages.get(start));
-            start++;
-        }
-        if (start >= messages.size()) {
-            return List.of();
-        }
-        return List.copyOf(messages.subList(start, messages.size()));
     }
 
     /** Unified output reserve that accounts for reasoning model budget
@@ -823,7 +510,7 @@ public class ContextAssembler {
 
     List<List<MessageEntry>> groupIntoTurns(
             List<MessageEntry> messages) {
-        return ConversationHistoryCompressor.groupTurns(messages);
+        return ConversationHistory.groupTurns(messages);
     }
 
     List<List<MessageEntry>> groupIntoToolChains(
@@ -844,61 +531,6 @@ public class ContextAssembler {
             chains.add(List.copyOf(current));
         }
         return chains;
-    }
-
-    /** Render source messages chronologically while keeping tool-call turns atomic.
-     * The content classes determine retention, never conversation ordering. */
-    private List<MessageEntry> renderWindow(
-            List<ContentBlock> blocks, List<MessageEntry> original) {
-        List<MessageEntry> window = new ArrayList<>();
-        java.util.IdentityHashMap<MessageEntry, Boolean> selected =
-                new java.util.IdentityHashMap<>();
-        for (ContentBlock block : blocks) {
-            if (!block.included() || block.messages().isEmpty()) {
-                continue;
-            }
-            switch (block.contentClass()) {
-                case CONDENSED_HISTORY, REFERENCED_TURNS,
-                        RECENT_RAW_HISTORY, CURRENT_INTERACTION -> {
-                    for (MessageEntry message : block.messages()) {
-                        selected.put(message, Boolean.TRUE);
-                    }
-                }
-                default -> window.addAll(block.messages());
-            }
-        }
-        int firstConversationMessage = scanBaseInstructions(original);
-        for (int i = firstConversationMessage; i < original.size();) {
-            MessageEntry message = original.get(i);
-            if (message.role() == LlmRole.ASSISTANT
-                    && message.toolCalls() != null
-                    && !message.toolCalls().isBlank()) {
-                int end = i + 1;
-                while (end < original.size()
-                        && original.get(end).role() == LlmRole.TOOL) {
-                    end++;
-                }
-                boolean complete = end > i + 1;
-                for (int j = i; j < end; j++) {
-                    if (!selected.containsKey(original.get(j))) {
-                        complete = false;
-                        break;
-                    }
-                }
-                if (complete && ToolCallIntegrity.complete(
-                        message, original.subList(i + 1, end))) {
-                    window.addAll(original.subList(i, end));
-                }
-                i = end;
-            } else {
-                // Orphan TOOL messages cannot be sent to a model provider.
-                if (message.role() != LlmRole.TOOL && selected.containsKey(message)) {
-                    window.add(message);
-                }
-                i++;
-            }
-        }
-        return window;
     }
 
     /** Enforce the actual provider prompt budget after all injections and on
@@ -999,7 +631,7 @@ public class ContextAssembler {
         }
         messages.removeIf(removed::contains);
         used = TokenEstimator.estimate(messages) + toolTokens;
-        int current = scanCurrentInteraction(messages, scanBaseInstructions(messages));
+        int current = ConversationHistory.scanCurrentInteraction(messages, ConversationHistory.scanBaseInstructions(messages));
         // Preserve tool-call IDs and roles while bounding untrusted tool output.
         for (int i = current; used > budget && i < messages.size(); i++) {
             MessageEntry entry = messages.get(i);

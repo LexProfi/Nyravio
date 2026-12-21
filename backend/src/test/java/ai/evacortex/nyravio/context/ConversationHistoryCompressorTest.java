@@ -651,7 +651,7 @@ class ConversationHistoryCompressorTest {
 
         @Test
         void turnGroupingPreservesOrder() {
-            var turns = ConversationHistoryCompressor.groupTurns(
+            var turns = ConversationHistory.groupTurns(
                     List.of(
                             user("Q1"), assistant("A1"),
                             user("Q2"), assistant("A2")));
@@ -665,7 +665,7 @@ class ConversationHistoryCompressorTest {
 
         @Test
         void turnGroupingHandlesLeadingAssistant() {
-            var turns = ConversationHistoryCompressor.groupTurns(
+            var turns = ConversationHistory.groupTurns(
                     List.of(
                             assistant("orphan"),
                             user("Q1"), assistant("A1")));

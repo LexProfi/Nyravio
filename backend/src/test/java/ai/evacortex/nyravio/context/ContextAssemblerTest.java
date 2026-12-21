@@ -2192,7 +2192,7 @@ class ContextAssemblerTest {
         List<List<MessageEntry>> fromAssembler =
                 asm.groupIntoTurns(msgs);
         List<List<MessageEntry>> fromCompressor =
-                ConversationHistoryCompressor.groupTurns(msgs);
+                ConversationHistory.groupTurns(msgs);
 
         assertThat(fromAssembler).isEqualTo(fromCompressor);
     }
