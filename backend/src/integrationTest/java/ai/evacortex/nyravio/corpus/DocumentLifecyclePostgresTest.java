@@ -81,6 +81,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     @Autowired private DocumentChunkRepository chunks;
     @MockitoSpyBean private VectorIndex pgvector;
     @Autowired private VectorSearchService search;
+    @Autowired private DocumentCitationService citations;
     @Autowired private CorpusService corpusService;
     @Autowired private FileUploadService uploads;
     @Autowired private IngestStage ingest;
@@ -133,18 +134,24 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         DocumentChunk chunk = indexedDocument(corpus);
         chunk.setSourceProvenance("extraction-version", 10);
         chunks.saveAndFlush(chunk);
-        var locator = new DocumentCitationController.Locator(tenant, user, null,
+        var locator = new DocumentCitationLocator(tenant, user, null,
                 corpus.getId(), chunk.getFileId(), "extraction-version", 10, 17);
         assertThat(search.openCitation(locator)).get()
                 .extracting(VectorSearchService.CitationExcerpt::text).isEqualTo("Example");
-        var wrongUser = new DocumentCitationController.Locator(tenant, UUID.randomUUID().toString(), null,
+        var hit = new VectorSearchResult(chunk.getId(), chunk.getFileId(), corpus.getId(), 0,
+                "Example", null, null, null, null, null, "extraction-version", 10);
+        String token = citations.link(tenant, user, null, hit).substring(DocumentCitationService.PATH.length());
+        assertThat(citations.open(token, tenant, user)).get()
+                .extracting(VectorSearchService.CitationExcerpt::text).isEqualTo("Example");
+        var wrongUser = new DocumentCitationLocator(tenant, UUID.randomUUID().toString(), null,
                 corpus.getId(), chunk.getFileId(), "extraction-version", 10, 17);
         assertThat(search.openCitation(wrongUser)).isEmpty();
-        var invalidRange = new DocumentCitationController.Locator(tenant, user, null,
+        var invalidRange = new DocumentCitationLocator(tenant, user, null,
                 corpus.getId(), chunk.getFileId(), "extraction-version", 10, 99);
         assertThat(search.openCitation(invalidRange)).isEmpty();
         uploads.softDelete(chunk.getFileId(), tenant, user);
         assertThat(search.openCitation(locator)).isEmpty();
+        assertThat(citations.open(token, tenant, user)).isEmpty();
     }
 
     @Test

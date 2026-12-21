@@ -17,7 +17,7 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
-import ai.evacortex.nyravio.corpus.DocumentCitationController;
+import ai.evacortex.nyravio.corpus.DocumentCitationService;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.model.ModelCapability;
@@ -72,7 +72,7 @@ public class CompletionService {
     private final CompletionProperties completionProperties;
 
     @Autowired
-    private DocumentCitationController documentCitations;
+    private DocumentCitationService documentCitations;
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,

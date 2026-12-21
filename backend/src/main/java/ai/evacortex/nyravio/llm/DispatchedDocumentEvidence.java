@@ -14,7 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
-import ai.evacortex.nyravio.corpus.DocumentCitationController;
+import ai.evacortex.nyravio.corpus.DocumentCitationService;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import java.util.ArrayList;
@@ -150,9 +150,9 @@ final class DispatchedDocumentEvidence {
 
     Flux<StreamEvent> validateCitations(
             Flux<StreamEvent> stream, String tenant, RequestMetadata metadata,
-            DocumentCitationController citations) {
+            DocumentCitationService citations) {
         String prefix = "[[evidence:";
-        String citationPath = DocumentCitationController.PATH;
+        String citationPath = DocumentCitationService.PATH;
         StringBuilder pending = new StringBuilder();
         return stream.concatMapIterable(event -> {
                     var output = new ArrayList<StreamEvent>();

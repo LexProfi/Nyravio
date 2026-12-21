@@ -485,7 +485,7 @@ public class VectorSearchService {
 
     record CitationExcerpt(String fileName, String fileId, String extractionVersion, int start, int end, String text) {}
 
-    java.util.Optional<CitationExcerpt> openCitation(DocumentCitationController.Locator locator) {
+    java.util.Optional<CitationExcerpt> openCitation(DocumentCitationLocator locator) {
         var ids = documentChunkRepository.findCitationChunkIds(locator.tenant(), locator.corpus(),
                 locator.file(), locator.version(), locator.start(), org.springframework.data.domain.PageRequest.of(0, 8));
         return revalidateEvidence(locator.tenant(), locator.user(), locator.project(), Set.copyOf(ids)).stream()

@@ -23,6 +23,24 @@ the orchestrator.
 or the external dispatch port and records execution through `ToolExecutionLedger`.
 The `tool` package bounds MCP results before they return to the model loop.
 
+## Managed turns and document citations
+
+At application startup, `llm.InterruptedChatTurnRecovery` visits active tenants
+and delegates interrupted turns to `ManagedConversationHistoryService.finishTurn`.
+The service owns the transaction and checks the current branch before restoring
+history. The listener clears the tenant context even when recovery fails.
+
+The model loop requests citation links from `corpus.DocumentCitationService`
+only for excerpts sent to the model. The service signs the source version,
+Unicode code point range and access scope. When a reader follows a link,
+`DocumentCitationController` supplies the authenticated tenant and user.
+The service verifies the token and passes a `DocumentCitationLocator` to
+`VectorSearchService`, which checks current access and source availability
+before returning the excerpt.
+
+Chat messages and document chunks use `embedding.EmbeddingJdbcType` for
+Hibernate writes to native PostgreSQL vector columns and text storage.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.

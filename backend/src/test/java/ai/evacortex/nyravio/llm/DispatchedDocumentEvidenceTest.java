@@ -14,7 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
-import ai.evacortex.nyravio.corpus.DocumentCitationController;
+import ai.evacortex.nyravio.corpus.DocumentCitationService;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.corpus.VectorSearchResult;
 import java.util.List;
@@ -35,7 +35,7 @@ class DispatchedDocumentEvidenceTest {
         var registry = new DispatchedDocumentEvidence();
         registry.record(registry.admit(request(offered), request(selected)));
 
-        var links = mock(DocumentCitationController.class);
+        var links = mock(DocumentCitationService.class);
         when(links.link("tenant", "user", null, hit)).thenReturn("/verified");
         var events = registry.validateCitations(Flux.just(new StreamEvent.ContentDelta("answer [[evi"),
                 new StreamEvent.ContentDelta("dence:chunk]] [[evidence:unselected]] [[evidence:chunk]]")),
@@ -66,7 +66,7 @@ class DispatchedDocumentEvidenceTest {
         assertThat(accepted.messages().getLast().toolCallId()).isEqualTo("overflow");
         registry.record(accepted);
 
-        var links = mock(DocumentCitationController.class);
+        var links = mock(DocumentCitationService.class);
         var valid = first[0].evidence().hits().getFirst();
         when(links.link("tenant", "user", null, valid)).thenReturn("/valid");
         var events = registry.validateCitations(Flux.just(new StreamEvent.ContentDelta(

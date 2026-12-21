@@ -53,12 +53,7 @@ class ArchitectureTest {
 
     @Test
     void productionDependenciesRespectBoundaries() throws IOException {
-        // Remove each exception as its caller is decoupled from citation HTTP handling.
-        assertEquals(Set.of(
-                "llm.CompletionService -> corpus.DocumentCitationController",
-                "llm.DispatchedDocumentEvidence -> corpus.DocumentCitationController",
-                "corpus.VectorSearchService -> corpus.DocumentCitationController"
-        ), violations(Path.of("src/main/java")));
+        assertEquals(Set.of(), violations(Path.of("src/main/java")));
     }
 
     @Test
@@ -95,9 +90,26 @@ class ArchitectureTest {
                 class Client implements Port {
                     Job job;
                     Endpoint.Response response;
+                    ai.evacortex.nyravio.corpus.CitationEndpoint citation;
                 }
                 @org.springframework.web.bind.annotation.RestController
                 class Endpoint { record Response() {} }
+                """);
+        Files.writeString(sources.resolve("CitationEndpoint.java"), """
+                package ai.evacortex.nyravio.corpus;
+                @org.springframework.web.bind.annotation.RestController
+                public class CitationEndpoint {
+                    public static final String PATH = "/citation";
+                    public record Locator() {}
+                }
+                class Search { CitationEndpoint.Locator locator; }
+                """);
+        Files.writeString(sources.resolve("Evidence.java"), """
+                package ai.evacortex.nyravio.llm;
+                import static ai.evacortex.nyravio.corpus.CitationEndpoint.PATH;
+                class Evidence {
+                    String path = PATH;
+                }
                 """);
         assertEquals(Set.of(
                 "chat.Message -> corpus.Chunk",
@@ -109,6 +121,9 @@ class ArchitectureTest {
                 "identity.nested.Subject -> event.Event",
                 "llm.Client -> task.Job",
                 "llm.Client -> toolserver.Port",
+                "llm.Client -> corpus.CitationEndpoint",
+                "llm.Evidence -> corpus.CitationEndpoint",
+                "corpus.Search -> corpus.CitationEndpoint",
                 "llm.Client -> llm.Endpoint"
         ), violations(sources));
     }
