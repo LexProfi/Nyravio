@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.federation;
 
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.identity.LoginResponse;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.io.ByteArrayInputStream;
@@ -34,16 +35,20 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 class SamlPostgresTest extends FederationPostgresSupport {
     private static SamlResponseFixture idp;
     private static SamlResponseFixture previousIdp;
 
+    @Autowired TransactionTemplate transactions;
     @Autowired SamlController controller;
     @Autowired SamlService saml;
     @Autowired AdminConfigRepository config;
@@ -123,6 +128,82 @@ class SamlPostgresTest extends FederationPostgresSupport {
         assertThat(states.existsById(exchange)).isFalse();
         assertThatThrownBy(() -> saml.exchange(exchange, ADDRESS)).isInstanceOf(InvalidSsoStateException.class);
         assertCookieLogin(login, response, matched, FederationProtocol.SAML);
+    }
+
+    private Callable<String> signedLogin(SsoState state) throws Exception {
+        var expiry = Instant.now().plusSeconds(600);
+        var response = idp.response(state.getAuthnRequestId(), expiry, expiry);
+        return () -> {
+            TenantContext.set(tenant);
+            try {
+                return query(saml.processAcsResponse(response, state.getId(), ADDRESS)).get("ssoExchange");
+            } finally {
+                TenantContext.clear();
+            }
+        };
+    }
+
+    @Test
+    void concurrentFirstLoginsClaimDistinctStatesForOneUser() throws Exception {
+        var other = existingUser(otherTenant);
+        var first = startLogin();
+        var second = startLogin();
+        assertThat(first.getId()).isNotEqualTo(second.getId());
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor();
+             var gate = jdbc.getDataSource().getConnection()) {
+            gate.setAutoCommit(false);
+            try (var statement = gate.createStatement()) {
+                // Allow both lookups to miss, then release the inserts together.
+                statement.execute("lock table users in share mode");
+                var left = pool.submit(signedLogin(first));
+                var right = pool.submit(signedLogin(second));
+                await().atMost(20, TimeUnit.SECONDS).untilAsserted(() -> {
+                    try (var rows = statement.executeQuery("""
+                            select count(distinct pid) from pg_locks
+                            where relation = 'users'::regclass and mode = 'RowExclusiveLock'
+                              and not granted and pg_backend_pid() = any(pg_blocking_pids(pid))
+                            """)) {
+                        rows.next();
+                        assertThat(rows.getInt(1)).isEqualTo(2);
+                    }
+                });
+                gate.commit();
+                assertThat(left.get(10, TimeUnit.SECONDS)).isEqualTo(first.getId());
+                assertThat(right.get(10, TimeUnit.SECONDS)).isEqualTo(second.getId());
+            } finally {
+                gate.rollback();
+            }
+        }
+
+        var user = users.findByTenantIdAndEmail(tenant, EMAIL).orElseThrow();
+        assertThat(users.countByTenantId(tenant)).isOne();
+        assertThat(user.getId()).isNotEqualTo(other.getId());
+        assertThat(users.findByTenantIdAndEmail(otherTenant, EMAIL).orElseThrow().getId()).isEqualTo(other.getId());
+        for (var state : List.of(first, second)) {
+            assertThat(states.findById(state.getId()).orElseThrow().getUserId()).isEqualTo(user.getId());
+            assertThat(saml.exchange(state.getId(), ADDRESS).userId()).isEqualTo(user.getId());
+        }
+        await().untilAsserted(() ->
+                assertThat(auditLog.findByTenantIdOrderByCreatedAtDesc(tenant, PageRequest.of(0, 10)))
+                        .filteredOn(entry -> entry.getAction() == AuditAction.SSO_LOGGED_IN)
+                        .hasSize(2).allSatisfy(entry -> assertThat(entry.getActorId()).isEqualTo(user.getId())));
+        assertThat(sessionCount(tenant)).isEqualTo(2);
+        assertThat(sessionCount(otherTenant)).isZero();
+    }
+
+    @Test
+    void outerRollbackUndoesProvisioningAndStateClaim() throws Exception {
+        var state = startLogin();
+        var expiry = Instant.now().plusSeconds(600);
+        var response = idp.response(state.getAuthnRequestId(), expiry, expiry);
+        transactions.executeWithoutResult(status -> {
+            saml.processAcsResponse(response, state.getId(), ADDRESS);
+            assertThat(users.findByTenantIdAndEmail(tenant, EMAIL)).isPresent();
+            status.setRollbackOnly();
+        });
+        assertThat(users.countByTenantId(tenant)).isZero();
+        assertThat(states.findById(state.getId()).orElseThrow().getUserId()).isNull();
+        assertNoLogin();
     }
 
     @Test

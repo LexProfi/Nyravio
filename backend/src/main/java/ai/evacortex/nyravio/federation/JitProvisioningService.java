@@ -23,7 +23,6 @@ import java.util.Base64;
 import java.util.Locale;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -66,14 +65,7 @@ public class JitProvisioningService {
                         throw new SsoAuthenticationException(
                                 "User not found and JIT provisioning is disabled");
                     }
-                    try {
-                        return createUser(normalizedEmail, displayName, tenantId, provider);
-                    } catch (DataIntegrityViolationException e) {
-                        log.debug("Concurrent JIT provisioning detected, retrying lookup (email={})", normalizedEmail);
-                        return userRepository.findByTenantIdAndEmail(tenantId, normalizedEmail)
-                                .filter(User::isEnabled)
-                                .orElseThrow(() -> new SsoAuthenticationException("Account is disabled"));
-                    }
+                    return createUser(normalizedEmail, displayName, tenantId, provider);
                 });
     }
 
@@ -97,11 +89,19 @@ public class JitProvisioningService {
         String passwordHash = passwordService.hash(randomPassword);
 
         User user = new User(tenantId, email, effectiveDisplayName, passwordHash, role);
-        User saved = userRepository.save(user);
-
-        log.info("JIT provisioned new user (userId={}, tenant={}, provider={})",
-                saved.getId(), tenantId, provider.getProviderName());
-        return saved;
+        // A separate statement sees the winning commit under READ COMMITTED.
+        // Both statements participate in the caller's authentication transaction.
+        int inserted = userRepository.insertProvisionedUser(user);
+        User account = userRepository.findByTenantIdAndEmail(tenantId, email)
+                .orElseThrow(() -> new SsoAuthenticationException("Provisioned account unavailable"));
+        if (!account.isEnabled()) {
+            throw new SsoAuthenticationException("Account is disabled");
+        }
+        if (inserted == 1) {
+            log.info("JIT provisioned new user (userId={}, tenant={}, provider={})",
+                    account.getId(), tenantId, provider.getProviderName());
+        }
+        return account;
     }
 
     private String generateRandomPassword() {
