@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Generated image downloads and thread listings are restricted to the image owner within the tenant. Rolling back a deletion preserves the image file.
 - Concurrent setup requests return a conflict for the losing request and only the committed administrator receives a session cookie.
 - Rolling back a profile update removes newly uploaded avatar data from storage.
 - Concurrent password reset confirmations can consume a token only once.

@@ -22,8 +22,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 public interface GeneratedImageRepository
         extends JpaRepository<GeneratedImage, String> {
 
-    Page<GeneratedImage> findAllByTenantIdAndThreadIdOrderByCreatedAtDesc(
-            String tenantId, String threadId, Pageable pageable);
+    Page<GeneratedImage> findAllByTenantIdAndThreadIdAndUserIdOrderByCreatedAtDesc(
+            String tenantId, String threadId, String userId, Pageable pageable);
 
     long countByTenantIdAndCreatedAtAfter(
             String tenantId, Instant after);
