@@ -14,12 +14,9 @@
  */
 package ai.evacortex.nyravio.federation;
 
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import com.nimbusds.jose.jwk.JWKSet;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
@@ -73,13 +70,8 @@ public class OidcMetadataCache {
                 ? issuerUrl.substring(0, issuerUrl.length() - 1) + WELL_KNOWN_SUFFIX
                 : issuerUrl + WELL_KNOWN_SUFFIX;
 
-        try (InputStream is = restClient.get()
-                .uri(discoveryUrl)
-                .retrieve()
-                .body(InputStream.class)) {
-            String body = is == null ? null
-                    : new String(BoundedBodyHandler.bounded(is, 524_288)
-                            .readAllBytes(), StandardCharsets.UTF_8);
+        try {
+            String body = OidcHttpResponse.read(restClient.get().uri(discoveryUrl));
             JsonNode json = objectMapper.readTree(body);
             String authEndpoint = json.path("authorization_endpoint").asString();
             String tokenEndpoint = json.path("token_endpoint").asString();
@@ -119,13 +111,8 @@ public class OidcMetadataCache {
         // attacker-controlled. Validate against SSRF before fetching.
         endpointValidator.validate(jwksUri);
 
-        try (InputStream jwksIs = restClient.get()
-                .uri(jwksUri)
-                .retrieve()
-                .body(InputStream.class)) {
-            String jwksBody = jwksIs == null ? null
-                    : new String(BoundedBodyHandler.bounded(jwksIs, 524_288)
-                            .readAllBytes(), StandardCharsets.UTF_8);
+        try {
+            String jwksBody = OidcHttpResponse.read(restClient.get().uri(jwksUri));
             JWKSet jwkSet = JWKSet.parse(jwksBody);
             jwksCache.compute(jwksUri, (k, existing) -> {
                 if (existing != null && !existing.isExpired()) return existing;

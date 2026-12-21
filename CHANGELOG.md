@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- OIDC sign-in reads discovery, signing keys and token responses within the 512 KiB limit. SAML sign-in initializes OpenSAML at startup so the first signed response can be processed.
 - Canvas wraps artifact tabs, open files and actions onto additional rows in narrow panels.
 - Canvas saves edits as new versions and keeps unsaved changes visible when a save fails. Editing an older revision cannot silently overwrite a newer one.
 - HTML documents open in an isolated preview with adjustable width. Charts and SVGs with only a view box render correctly. Mermaid and SVG previews can be exported as PNG.

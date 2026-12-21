@@ -35,9 +35,7 @@ import com.nimbusds.jose.proc.SecurityContext;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.proc.DefaultJWTClaimsVerifier;
 import com.nimbusds.jwt.proc.DefaultJWTProcessor;
-import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -184,16 +182,12 @@ public class OidcService {
         tokenParams.add("code_verifier", state.getCodeVerifier());
 
         String tokenResponse;
-        try (InputStream tokenIs = restClient.post()
-                .uri(discovery.tokenEndpoint())
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(tokenParams)
-                .retrieve()
-                .body(InputStream.class)) {
-            tokenResponse = tokenIs == null ? null
-                    : new String(BoundedBodyHandler.bounded(tokenIs, 524_288)
-                            .readAllBytes(), StandardCharsets.UTF_8);
-        } catch (java.io.IOException e) {
+        try {
+            tokenResponse = OidcHttpResponse.read(restClient.post()
+                    .uri(discovery.tokenEndpoint())
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(tokenParams));
+        } catch (org.springframework.web.client.RestClientException e) {
             throw new SsoAuthenticationException("Failed to read token response");
         }
 

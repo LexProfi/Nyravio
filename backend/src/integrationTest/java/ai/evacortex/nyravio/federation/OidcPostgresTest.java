@@ -30,8 +30,6 @@ import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
-import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -44,11 +42,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.http.HttpInputMessage;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpOutputMessage;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.AbstractHttpMessageConverter;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -65,6 +61,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 class OidcPostgresTest extends FederationPostgresSupport {
@@ -104,38 +101,13 @@ class OidcPostgresTest extends FederationPostgresSupport {
         provider.setClientSecretRef("plain:local-fixture");
         providers.save(provider);
 
-        var builder = RestClient.builder().configureMessageConverters(
-                converters -> converters.addCustomConverter(new FixtureBodyReader()));
+        var builder = RestClient.builder();
         server = MockRestServiceServer.bindTo(builder).build();
         var transport = mock(SsrfSafeTransport.class);
         when(transport.newRestClient()).thenReturn(builder.build());
         var cache = new OidcMetadataCache(mapper, mock(OutboundEndpointValidator.class), transport, properties);
         oidc = new OidcService(providers, states, cache, jit, tokens, sessionService, audit, secrets,
                 properties, identity, mapper, transactions, transport, csrf);
-    }
-
-    // The simulated IdP supplies raw response streams. This isolates protocol tests
-    // from the production HTTP client's JSON-to-InputStream conversion.
-    private static final class FixtureBodyReader extends AbstractHttpMessageConverter<InputStream> {
-        FixtureBodyReader() {
-            super(MediaType.APPLICATION_JSON);
-        }
-
-        @Override
-        protected boolean supports(Class<?> type) {
-            return type == InputStream.class;
-        }
-
-        @Override
-        protected InputStream readInternal(Class<? extends InputStream> type, HttpInputMessage message)
-                throws IOException {
-            return message.getBody();
-        }
-
-        @Override
-        protected void writeInternal(InputStream stream, HttpOutputMessage message) {
-            throw new UnsupportedOperationException();
-        }
     }
 
     private void discovery(String document) {
@@ -323,12 +295,52 @@ class OidcPostgresTest extends FederationPostgresSupport {
         assertNoLogin();
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {302, 400, 503})
+    void unsuccessfulDiscoveryStatusRejectsEvenValidMetadata(int status) {
+        server.expect(requestTo(ISSUER + "/.well-known/openid-configuration"))
+                .andRespond(withStatus(HttpStatus.valueOf(status)).body(DISCOVERY)
+                        .contentType(MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> oidc.authorize(provider.getId(), tenant, CALLBACK))
+                .isInstanceOf(SsoAuthenticationException.class);
+        server.verify();
+        assertNoLogin();
+    }
+
     @Test
-    void tokenEndpointErrorStopsBeforeFetchingKeys() throws Exception {
+    void discoveryAcceptsExactlyTheByteLimitAndRejectsOneExtraByte() throws Exception {
+        String atLimit = DISCOVERY + " ".repeat(524_288 - DISCOVERY.getBytes(StandardCharsets.UTF_8).length);
+        discovery(atLimit + " ");
+        discovery(atLimit);
+        assertThatThrownBy(() -> oidc.authorize(provider.getId(), tenant, CALLBACK))
+                .isInstanceOf(SsoAuthenticationException.class);
+        authorize();
+        server.verify();
+        assertNoLogin();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "{", "{\"error\":\"invalid_grant\"}"})
+    void tokenEndpointErrorStopsBeforeFetchingKeys(String body) throws Exception {
         discovery(DISCOVERY);
         var state = authorize();
         server.expect(requestTo(ISSUER + "/token"))
-                .andRespond(withSuccess("{\"error\":\"invalid_grant\"}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess(body, MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> oidc.callback("local-code", state.getId(), ADDRESS))
+                .isInstanceOf(SsoAuthenticationException.class);
+        server.verify();
+        assertThat(users.findByTenantIdAndEmail(tenant, EMAIL)).isEmpty();
+        assertNoLogin();
+    }
+
+    @Test
+    void oversizedJwksCannotValidateAnOtherwiseValidToken() throws Exception {
+        discovery(DISCOVERY);
+        var state = authorize();
+        expectToken(state, claims(state), key);
+        server.expect(requestTo(ISSUER + "/keys"))
+                .andRespond(withSuccess("{\"keys\":[" + key.toPublicJWK() + "]}" + " ".repeat(524_288),
+                        MediaType.APPLICATION_JSON));
         assertThatThrownBy(() -> oidc.callback("local-code", state.getId(), ADDRESS))
                 .isInstanceOf(SsoAuthenticationException.class);
         server.verify();

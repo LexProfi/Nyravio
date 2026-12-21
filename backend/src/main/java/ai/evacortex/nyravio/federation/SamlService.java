@@ -55,6 +55,7 @@ import org.opensaml.xmlsec.signature.Signature;
 import org.opensaml.xmlsec.signature.support.SignatureValidator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.security.saml2.core.OpenSamlInitializationService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.w3c.dom.Document;
@@ -62,6 +63,10 @@ import org.w3c.dom.Element;
 
 @Service
 public class SamlService {
+    // Class initialization makes concurrent Spring contexts wait for the registry to be ready.
+    static {
+        OpenSamlInitializationService.initialize();
+    }
 
     private static final Logger log = LoggerFactory.getLogger(SamlService.class);
     private static final String ENTERPRISE_GATE_KEY = "identity.federation.enterprise.enabled";

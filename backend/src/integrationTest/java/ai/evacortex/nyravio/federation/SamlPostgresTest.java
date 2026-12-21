@@ -36,7 +36,6 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
-import org.springframework.security.saml2.core.OpenSamlInitializationService;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -52,9 +51,6 @@ class SamlPostgresTest extends FederationPostgresSupport {
 
     @BeforeAll
     static void createSigningKeys() throws Exception {
-        // These service-level tests require a populated OpenSAML registry.
-        // Application bootstrap is outside this fixture.
-        OpenSamlInitializationService.initialize();
         idp = new SamlResponseFixture();
         previousIdp = new SamlResponseFixture();
     }
