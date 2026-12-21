@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.context;
 
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -166,9 +167,9 @@ class SystemPromptProviderTest {
                 java.util.List.of(new ai.evacortex.nyravio.llm.MessageEntry(LlmRole.USER, "Question", null, null)),
                 true, null, null, java.util.List.of(), null, null, null,
                 new ai.evacortex.nyravio.llm.RequestMetadata(USER_ID, PROJECT_ID, "request"),
-                java.util.Map.of("chat_id", CHAT_ID, "nyravio.resolved_model_id", "registered",
-                        SystemPromptProvider.MODEL_PROMPT, MODEL_PROMPT,
-                        SystemPromptProvider.THREAD_PROMPT, THREAD_OVERRIDE));
+                java.util.Map.of("chat_id", CHAT_ID, PipelineRequestKeys.RESOLVED_MODEL_ID, "registered",
+                        PipelineRequestKeys.MODEL_PROMPT, MODEL_PROMPT,
+                        PipelineRequestKeys.THREAD_PROMPT, THREAD_OVERRIDE));
         var route = new ai.evacortex.nyravio.llm.ProviderRoute(null, TENANT_ID, "request");
 
         var prepared = pipeline.applyPreDispatch(request, route);

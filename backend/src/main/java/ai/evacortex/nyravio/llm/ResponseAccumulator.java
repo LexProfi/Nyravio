@@ -52,7 +52,7 @@ public final class ResponseAccumulator {
                 if (validated.request() != null) {
                     var request = validated.request();
                     resolvedModelId = request.auxiliaryFields() == null ? request.modelIdentifier()
-                            : request.auxiliaryFields().getOrDefault("nyravio.resolved_model_id", request.modelIdentifier());
+                            : request.auxiliaryFields().getOrDefault(PipelineRequestKeys.RESOLVED_MODEL_ID, request.modelIdentifier());
                 }
             }
             case StreamEvent.TaskStarted started ->

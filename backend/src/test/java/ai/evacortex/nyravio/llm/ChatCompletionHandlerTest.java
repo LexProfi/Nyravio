@@ -463,7 +463,7 @@ class ChatCompletionHandlerTest {
         stubAssistantMessageCreation();
         var validated = new ChatCompletionRequest("provider-model", request.messages(), true,
                 null, null, null, null, null, null, null,
-                Map.of("nyravio.resolved_model_id", "registered-id"));
+                Map.of(PipelineRequestKeys.RESOLVED_MODEL_ID, "registered-id"));
         StepVerifier.create(handler.wrapWithPersistence(Flux.just(
                         new StreamEvent.ValidatedAuxEvent(validated),
                         new StreamEvent.ContentDelta("Response"),

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.tool;
 
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.any;
 import static org.mockito.Mockito.mock;
@@ -248,7 +249,7 @@ class ToolInjectionPipelineStageTest {
                 false, null, null,
                 List.of(new ToolDefinition("caller", "Unapproved", "{}")),
                 null, null, null, null,
-                Map.of(ToolInjectionPipelineStage.MODEL_SUPPORTS_TOOLS, "false"));
+                Map.of(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "false"));
 
         var prepared = stg.preDispatch(request, ROUTE);
         assertThat(prepared.tools()).isEmpty();

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
@@ -158,7 +159,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
                 List.of(new MessageEntry(LlmRole.USER, "query", null, null)), true,
                 null, null, null, null, null, null,
                 new RequestMetadata(user, null, "retrieval-test", Role.USER),
-                java.util.Map.of("nyravio.resolved_model_id", model.getId()));
+                java.util.Map.of(PipelineRequestKeys.RESOLVED_MODEL_ID, model.getId()));
         var route = new ProviderRoute(null, tenant, "retrieval-test");
         var pipeline = new PromptPipeline(List.of(contextStage,
                 new DocumentEvidenceDispatchStage(search, modeResolver)));

@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
@@ -35,8 +36,6 @@ import tools.jackson.databind.JsonNode;
 @Service
 public class SystemPromptProvider implements PipelineStage {
 
-    public static final String MODEL_PROMPT = "nyravio.resolved_model_prompt";
-    public static final String THREAD_PROMPT = "nyravio.verified_thread_prompt";
     static final String SYSTEM_INSTRUCTIONS = "nyravio.system_instructions";
     public static final String PROJECT_INSTRUCTIONS = "nyravio.project_instructions";
     public static final String THREAD_INSTRUCTIONS = "nyravio.thread_instructions";
@@ -93,9 +92,9 @@ public class SystemPromptProvider implements PipelineStage {
         var metadata = request.metadata();
         var context = new AssemblyContext(route.tenantId(), metadata == null ? null : metadata.userId(),
                 metadata == null ? null : metadata.projectId(), route.correlationId(), request.modelIdentifier(),
-                0, 0, aux.get("chat_id"), null, aux.get("nyravio.resolved_model_id"));
-        String model = aux.remove(MODEL_PROMPT);
-        String thread = aux.remove(THREAD_PROMPT);
+                0, 0, aux.get("chat_id"), null, aux.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
+        String model = aux.remove(PipelineRequestKeys.MODEL_PROMPT);
+        String thread = aux.remove(PipelineRequestKeys.THREAD_PROMPT);
         var instructions = resolve(context, model, thread).messages();
         var messages = new ArrayList<>(instructions);
         if (request.messages() != null) {

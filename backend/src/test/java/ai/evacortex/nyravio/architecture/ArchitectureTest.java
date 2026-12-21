@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.architecture;
 
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePathScanner;
@@ -45,7 +46,7 @@ class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
             "identity", Set.of("admin", "event"),
-            "llm", Set.of("task", "toolserver"));
+            "llm", Set.of("context", "task", "toolserver"));
 
     @Test
     void productionDependenciesRespectBoundaries() throws IOException {
@@ -87,11 +88,40 @@ class ArchitectureTest {
                 class Endpoint { record Response() {} }
                 """);
         assertEquals(Set.of(
+                "identity.nested imports static admin.Keys.VALUE",
+                "llm imports task.*",
+                "llm imports toolserver.Port",
                 "identity.nested.Subject -> admin.Keys",
                 "identity.nested.Subject -> event.Event",
                 "llm.Client -> task.Job",
                 "llm.Client -> toolserver.Port",
                 "llm.Client -> llm.Endpoint"
+        ), violations(sources));
+    }
+
+    @Test
+    void detectsContextImportsAndQualifiedReferencesInLlm(@TempDir Path sources) throws IOException {
+        Files.writeString(sources.resolve("Assembler.java"), """
+                package ai.evacortex.nyravio.context;
+                public class Assembler {
+                    public static final String KEY = "window";
+                    public record Budget() {}
+                }
+                """);
+        Files.writeString(sources.resolve("Dispatch.java"), """
+                package ai.evacortex.nyravio.llm;
+                import ai.evacortex.nyravio.context.Assembler.Budget;
+                import static ai.evacortex.nyravio.context.Assembler.KEY;
+                class Dispatch { Budget budget; }
+                class Input { String key = KEY; }
+                class Qualified { ai.evacortex.nyravio.context.Assembler.Budget budget; }
+                """);
+        assertEquals(Set.of(
+                "llm imports context.Assembler.Budget",
+                "llm imports static context.Assembler.KEY",
+                "llm.Dispatch -> context.Assembler",
+                "llm.Input -> context.Assembler",
+                "llm.Qualified -> context.Assembler"
         ), violations(sources));
     }
 
@@ -125,6 +155,21 @@ class ArchitectureTest {
             this.trees = trees;
         }
 
+        // Imports have no enclosing class and may be unused or wildcard imports.
+        @Override
+        public Void visitImport(ImportTree node, TypeElement source) {
+            String from = getCurrentPath().getCompilationUnit().getPackageName().toString();
+            String to = node.getQualifiedIdentifier().toString();
+            if (from.startsWith(ROOT) && to.startsWith(ROOT)) {
+                from = from.substring(ROOT.length());
+                to = to.substring(ROOT.length());
+                if (forbidden(from, to)) {
+                    violations.add(from + " imports " + (node.isStatic() ? "static " : "") + to);
+                }
+            }
+            return null;
+        }
+
         @Override
         public Void visitClass(ClassTree node, TypeElement source) {
             if (source == null) source = (TypeElement) trees.getElement(getCurrentPath());
@@ -156,10 +201,14 @@ class ArchitectureTest {
             if (!from.startsWith(ROOT)) return;
             from = from.substring(ROOT.length());
             String to = target.getQualifiedName().toString().substring(ROOT.length());
-            if (FORBIDDEN.getOrDefault(from.split("\\.", 2)[0], Set.of()).contains(to.split("\\.", 2)[0])
+            if (forbidden(from, to)
                     || isController(target) && !isController(source)) {
                 violations.add(from + " -> " + to);
             }
+        }
+
+        private static boolean forbidden(String from, String to) {
+            return FORBIDDEN.getOrDefault(from.split("\\.", 2)[0], Set.of()).contains(to.split("\\.", 2)[0]);
         }
 
         private static boolean isController(TypeElement type) {

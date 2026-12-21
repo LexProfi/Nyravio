@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.context;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.ToolCallIntegrity;
@@ -51,7 +52,6 @@ public class ContextAssembler {
     static final String UNKNOWN_MODEL = "unknown";
     static final int MIN_COMPRESSOR_RECENT_TURNS = 2;
     /** Prefix for all service-injected message names. */
-    public static final String DISPATCH_CONTEXT_WINDOW = "nyravio.dispatch_context_window";
     static final String SERVICE_NAME_PREFIX = "nyravio.";
 
     /**
@@ -203,7 +203,7 @@ public class ContextAssembler {
                 ? request.auxiliaryFields().get("chat_id") : null;
         String resolvedModelId = request.auxiliaryFields() != null
                 ? request.auxiliaryFields()
-                        .get("nyravio.resolved_model_id") : null;
+                        .get(PipelineRequestKeys.RESOLVED_MODEL_ID) : null;
 
         int effectiveContextBudget = resolveContextBudget(
                 route.tenantId(), request.modelIdentifier(),
@@ -938,7 +938,7 @@ public class ContextAssembler {
         int outputReserve = effectiveOutputReserve(
                 request, properties.reservedOutputBudget());
         var auxiliary = request.auxiliaryFields();
-        String checkedWindow = auxiliary == null ? null : auxiliary.get(DISPATCH_CONTEXT_WINDOW);
+        String checkedWindow = auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW);
         int window;
         if (checkedWindow != null) {
             int declared = checkedWindow.isEmpty() ? 0 : Integer.parseInt(checkedWindow);
@@ -946,7 +946,7 @@ public class ContextAssembler {
                     : properties.totalContextBudget();
         } else {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
-                    auxiliary == null ? null : auxiliary.get("nyravio.resolved_model_id"));
+                    auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
         int budget = Math.max(0, window - outputReserve);
         int toolTokens = TokenEstimator.estimateToolDefinitions(request.tools());

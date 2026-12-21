@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.tool;
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalMode;
 import ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.PromptPipeline;
@@ -46,7 +47,6 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                     ToolInjectionPipelineStage.class);
 
     static final int PRIORITY = 10;
-    public static final String MODEL_SUPPORTS_TOOLS = "nyravio.model_supports_tools";
 
     private final ToolInjectionProperties properties;
     private final BuiltInToolRegistry registry;
@@ -141,12 +141,12 @@ public class ToolInjectionPipelineStage implements PipelineStage {
 
     private static boolean supportsTools(ChatCompletionRequest request) {
         return request.auxiliaryFields() == null
-                || !"false".equals(request.auxiliaryFields().get(MODEL_SUPPORTS_TOOLS));
+                || !"false".equals(request.auxiliaryFields().get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
     }
 
     private KnowledgeRetrievalMode resolveKnowledgeMode(ProviderRoute route, ChatCompletionRequest request) {
         String resolvedModelId = request.auxiliaryFields() == null ? null
-                : request.auxiliaryFields().get("nyravio.resolved_model_id");
+                : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID);
         try {
             return modeResolver.resolve(route.tenantId(), request.modelIdentifier(), resolvedModelId);
         } catch (RuntimeException e) {

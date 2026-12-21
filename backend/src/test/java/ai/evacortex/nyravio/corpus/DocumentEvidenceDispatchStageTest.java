@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.corpus;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import java.util.List;
@@ -47,7 +48,7 @@ class DocumentEvidenceDispatchStageTest {
                 DocumentEvidence.tool("tenant", List.of(TOOL)));
         var request = new ChatCompletionRequest("model", List.of(auto, tool), true, null, null,
                 List.of(), null, null, null, new RequestMetadata("user", "project", "request"),
-                Map.of("nyravio.resolved_model_id", "selected"));
+                Map.of(PipelineRequestKeys.RESOLVED_MODEL_ID, "selected"));
         var route = new ProviderRoute(null, "tenant", "request");
 
         var initial = stage.beforeModelDispatch(request, route);
