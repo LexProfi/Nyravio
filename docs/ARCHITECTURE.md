@@ -11,6 +11,27 @@ Nyravio separates the user-facing workspace from provider-specific model, retrie
 - **Tool gateway:** per-user and per-tenant policy enforcement, approval, rate limits, audit, and sandboxing of untrusted operations.
 - **Optional services:** additional retrieval, audio processing, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
 
+## HTTP and application services
+
+Spring MVC controllers validate transport inputs, extract authenticated claims and
+map application results to HTTP or SSE. Application services coordinate persistence,
+access checks and transaction boundaries within the owning feature package.
+`ArchitectureTest` resolves Java symbols for controller stereotypes, including
+composed annotations. It rejects direct dependencies on Spring Data and custom
+repositories, declarative and programmatic transaction management in controllers,
+and references from application services to controllers or their nested types.
+
+Private message pages and public shares authorize access separately. Both supply
+the authorized page IDs to `MessageAttachmentReader`. It reads up to 5,000 links
+in display order and fetches ready files for the tenant in one batch. Empty pages
+skip both queries. Each endpoint retains its own reaction and message projection.
+
+`GeneratedImageService` checks tenant and owner before accessing stored content.
+Thread listings also require access to the conversation. File removal follows
+the database commit, including when a caller supplies an enclosing transaction.
+Storage cleanup is best effort. A storage failure after commit can leave an
+unreferenced file and is logged for operators.
+
 ## Prompt pipeline and tool dispatch
 
 The `llm` package owns the request and the `PipelineRequestKeys` used to pass

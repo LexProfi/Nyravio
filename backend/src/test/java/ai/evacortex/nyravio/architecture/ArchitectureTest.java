@@ -24,11 +24,14 @@ import com.sun.source.util.Trees;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import javax.lang.model.element.Element;
+import javax.lang.model.element.ElementKind;
 import javax.lang.model.element.TypeElement;
 import javax.lang.model.type.TypeMirror;
 import javax.lang.model.util.Types;
@@ -41,18 +44,12 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.stereotype.Controller;
-import org.springframework.web.bind.annotation.RestController;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
-    private static final Set<String> TRANSPORT_CONTROLLERS = Set.of(
-            "identity.AuthController", "identity.MfaController", "identity.PasswordResetController",
-            "identity.ApiKeyController", "identity.TrustedDeviceController",
-            "account.SetupController", "account.ProfileController", "account.UserAdminController",
-            "federation.OidcController", "federation.SamlController", "federation.SsoProvidersController");
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event", "account", "permission", "preferences", "startup", "upload"),
@@ -180,28 +177,42 @@ class ArchitectureTest {
 
     @Test
     void detectsRepositoryTypesAndTransactionsInTransportControllers(@TempDir Path sources) throws IOException {
-        Files.writeString(sources.resolve("AuthController.java"), """
+        Files.writeString(sources.resolve("Endpoints.java"), """
                 package ai.evacortex.nyravio.identity;
                 import org.springframework.transaction.annotation.Transactional;
                 interface Accounts extends org.springframework.data.repository.Repository<String, String> {}
+                @org.springframework.stereotype.Repository class Ledger {}
+                class SessionRepository {}
                 @org.springframework.web.bind.annotation.RestController
-                class AuthController {
+                class Login {
+                    Operations service;
                     private Accounts accounts;
                     @Transactional void login() {}
                 }
-                @org.springframework.web.bind.annotation.RestController
+                @Transactional class Operations {}
+                @org.springframework.stereotype.Controller
                 @Transactional
-                class MfaController {
-                    Accounts accounts;
+                class Pages {
+                    Ledger ledger;
                     org.springframework.transaction.support.TransactionTemplate transactions;
                 }
+                @org.springframework.stereotype.Controller @interface Endpoint {}
+                @Transactional @interface Atomic {}
+                @Endpoint class Reports {
+                    SessionRepository sessions;
+                    @Atomic void generate() {}
+                }
+                @org.springframework.stereotype.Service class Client { Reports reports; }
                 """);
         assertEquals(Set.of(
-                "identity.MfaController -> identity.Accounts",
-                "identity.MfaController -> org.springframework.transaction.annotation.Transactional",
-                "identity.MfaController -> org.springframework.transaction.support.TransactionTemplate",
-                "identity.AuthController -> identity.Accounts",
-                "identity.AuthController -> org.springframework.transaction.annotation.Transactional"
+                "identity.Pages -> identity.Ledger",
+                "identity.Pages -> org.springframework.transaction.annotation.Transactional",
+                "identity.Pages -> org.springframework.transaction.support.TransactionTemplate",
+                "identity.Login -> identity.Accounts",
+                "identity.Login -> org.springframework.transaction.annotation.Transactional",
+                "identity.Reports -> identity.SessionRepository",
+                "identity.Reports -> identity.Atomic",
+                "identity.Client -> identity.Reports"
         ), violations(sources));
     }
 
@@ -233,6 +244,7 @@ class ArchitectureTest {
 
         private final Types types;
         private final TypeMirror repository;
+        private final Map<TypeElement, Set<String>> annotations = new HashMap<>();
 
         DependencyScanner(JavacTask task) {
             trees = Trees.instance(task);
@@ -258,7 +270,8 @@ class ArchitectureTest {
 
         @Override
         public Void visitClass(ClassTree node, TypeElement source) {
-            if (source == null) source = (TypeElement) trees.getElement(getCurrentPath());
+            var current = (TypeElement) trees.getElement(getCurrentPath());
+            if (source == null || isController(current)) source = current;
             return super.visitClass(node, source);
         }
 
@@ -283,11 +296,11 @@ class ArchitectureTest {
             String from = source.getQualifiedName().toString();
             if (!from.startsWith(ROOT)) return;
             from = from.substring(ROOT.length());
-            if (TRANSPORT_CONTROLLERS.contains(from) && ownsPersistence(target)) {
+            if (isController(source) && ownsPersistence(target)) {
                 String name = target.getQualifiedName().toString();
                 violations.add(from + " -> " + (name.startsWith(ROOT) ? name.substring(ROOT.length()) : name));
             }
-            while (target.getEnclosingElement() instanceof TypeElement outer) target = outer;
+            while (!isController(target) && target.getEnclosingElement() instanceof TypeElement outer) target = outer;
             if (source.equals(target) || !target.getQualifiedName().toString().startsWith(ROOT)) return;
             String to = target.getQualifiedName().toString().substring(ROOT.length());
             if (forbidden(from, to)
@@ -301,16 +314,45 @@ class ArchitectureTest {
             return name.startsWith("org.springframework.transaction.")
                     || name.startsWith("jakarta.transaction.")
                     || name.endsWith("Repository")
-                    || target.getAnnotation(org.springframework.stereotype.Repository.class) != null
+                    || name.equals("jakarta.persistence.EntityTransaction")
+                    || name.equals("org.hibernate.Transaction")
+                    || annotationsOf(target).contains("org.springframework.stereotype.Repository")
+                    || annotationsOf(target).contains("org.springframework.data.repository.RepositoryDefinition")
+                    || isTransactionAnnotation(target)
                     || types.isSubtype(types.erasure(target.asType()), repository);
+        }
+
+        private boolean isTransactionAnnotation(TypeElement type) {
+            return type.getKind() == ElementKind.ANNOTATION_TYPE
+                    && (annotationsOf(type).contains("org.springframework.transaction.annotation.Transactional")
+                    || annotationsOf(type).contains("jakarta.transaction.Transactional"));
         }
 
         private static boolean forbidden(String from, String to) {
             return FORBIDDEN.getOrDefault(from.split("\\.", 2)[0], Set.of()).contains(to.split("\\.", 2)[0]);
         }
 
-        private static boolean isController(TypeElement type) {
-            return type.getAnnotation(RestController.class) != null || type.getAnnotation(Controller.class) != null;
+        private boolean isController(TypeElement type) {
+            return type.getKind() != ElementKind.ANNOTATION_TYPE && annotationsOf(type).contains(Controller.class.getName());
+        }
+
+        // Spring stereotypes can be composed, including @RestController itself.
+        private Set<String> annotationsOf(TypeElement type) {
+            return annotations.computeIfAbsent(type, key -> {
+                Set<String> names = new HashSet<>();
+                collectAnnotations(key, names);
+                return names;
+            });
+        }
+
+        private void collectAnnotations(TypeElement type, Set<String> names) {
+            for (var mirror : type.getAnnotationMirrors()) {
+                var annotation = (TypeElement) mirror.getAnnotationType().asElement();
+                String name = annotation.getQualifiedName().toString();
+                if (!name.startsWith("java.lang.annotation.") && names.add(name)) {
+                    collectAnnotations(annotation, names);
+                }
+            }
         }
     }
 }
