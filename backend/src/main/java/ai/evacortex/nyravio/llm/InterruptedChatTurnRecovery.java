@@ -12,9 +12,10 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.chat;
+package ai.evacortex.nyravio.llm;
 
-import ai.evacortex.nyravio.llm.ManagedConversationHistoryService;
+import ai.evacortex.nyravio.chat.ChatTurnRequest;
+import ai.evacortex.nyravio.chat.ChatTurnRequestRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;

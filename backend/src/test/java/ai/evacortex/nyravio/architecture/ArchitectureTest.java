@@ -47,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
+            "chat", Set.of("llm"),
             "identity", Set.of("admin", "event"),
             "llm", Set.of("context", "task", "tool", "toolserver"));
 
@@ -74,6 +75,12 @@ class ArchitectureTest {
                     ai.evacortex.nyravio.event.Event event;
                 }
                 """);
+        Files.writeString(sources.resolve("Recovery.java"), """
+                package ai.evacortex.nyravio.chat;
+                class Recovery { ai.evacortex.nyravio.llm.History history; }
+                """);
+        Files.writeString(sources.resolve("History.java"),
+                "package ai.evacortex.nyravio.llm; public class History {}");
         Files.writeString(sources.resolve("Job.java"),
                 "package ai.evacortex.nyravio.task; public class Job {}");
         Files.writeString(sources.resolve("Port.java"),
@@ -90,6 +97,7 @@ class ArchitectureTest {
                 class Endpoint { record Response() {} }
                 """);
         assertEquals(Set.of(
+                "chat.Recovery -> llm.History",
                 "identity.nested imports static admin.Keys.VALUE",
                 "llm imports task.*",
                 "llm imports toolserver.Port",
