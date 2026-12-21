@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.memory;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.within;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,8 +27,10 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.embedding.EmbeddingException;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -62,6 +65,85 @@ class MemoryVectorServiceTest {
         when(adapter.dimensions()).thenReturn(3);
         service = new MemoryVectorService(vectorRepository, embeddingResolver,
                 factRepository, advisoryLockService, txManager);
+    }
+
+    private List<UserFact> recall() {
+        var a = new UserFact(TENANT, "u", "tea one", "general", null, null, null);
+        var b = new UserFact(TENANT, "u", "tea two", "general", null, null, null);
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        return new MemoryRecallRanker(service).rank(TENANT, List.of(a, b), null, "tea", 2, 0.5);
+    }
+
+    @Test
+    void interruptedQueryStopsBeforeVectorReadOrRepair() {
+        when(adapter.encode("tea")).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            throw new EmbeddingException("Adapter stopped");
+        });
+        try {
+            assertThatThrownBy(this::recall).isInstanceOf(CancellationException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        verify(vectorRepository, never()).findAllByFactIdIn(any());
+        verify(adapter, never()).encode("tea one");
+    }
+
+    @Test
+    void cancellationDuringRepairStopsRemainingEmbeddings() {
+        var cancelled = new CancellationException();
+        when(adapter.encode("tea")).thenReturn(new float[]{1, 0, 0});
+        when(adapter.encode("tea one")).thenThrow(cancelled);
+        assertThatThrownBy(this::recall).isSameAs(cancelled);
+        verify(adapter, never()).encode("tea two");
+    }
+
+    @Test
+    void wrappedInterruptionRestoresFlagAndStopsRecovery() {
+        when(adapter.encode("tea")).thenThrow(new EmbeddingException("Retry", new InterruptedException()));
+        try {
+            assertThatThrownBy(this::recall).isInstanceOf(CancellationException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        verify(adapter, never()).encode("tea one");
+    }
+
+    @Test
+    void localEmbeddingTimeoutStillAllowsLexicalRecall() {
+        var timeout = new java.net.SocketTimeoutException();
+        timeout.initCause(new CancellationException());
+        when(adapter.encode("tea")).thenThrow(new EmbeddingException("Deadline", timeout));
+        assertThat(recall()).hasSize(2);
+        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+    }
+
+    @Test
+    void cancelledPostCommitIndexingRemainsBestEffort() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("tea")).thenThrow(new CancellationException());
+        service.indexFact(new UserFact(TENANT, "u", "tea", "general", null, null, null));
+        verify(adapter).encode("tea");
+        verify(txManager, never()).getTransaction(any());
+    }
+
+    @Test
+    void interruptedRepairDoesNotStartVectorTransaction() {
+        when(adapter.encode("tea")).thenReturn(new float[]{1, 0, 0});
+        when(adapter.encode("tea one")).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return new float[]{1, 0, 0};
+        });
+        try {
+            assertThatThrownBy(this::recall).isInstanceOf(CancellationException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        verify(txManager, never()).getTransaction(any());
+        verify(adapter, never()).encode("tea two");
     }
 
     @Test

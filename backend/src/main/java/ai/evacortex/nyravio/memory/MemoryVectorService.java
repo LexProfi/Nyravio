@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.memory;
 import ai.evacortex.nyravio.common.AdvisoryLockService;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.llm.PromptPipeline;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -91,28 +92,32 @@ public class MemoryVectorService {
             return;
         }
 
-        // Encode outside transaction
-        float[] vector;
         try {
-            vector = adapterOpt.get().encode(fact.getContent());
+            encodeAndStore(fact, adapterOpt.get(), false);
         } catch (Exception e) {
-            log.warn("Failed to encode fact {}: {}", fact.getId(), e.getMessage());
-            return;
+            // Independent post-commit indexing cannot cancel the completed mutation.
+            log.warn("Failed to index fact {}: {}", fact.getId(), e.getMessage());
+        }
+    }
+
+    /** Request-owned repair leaves error and cancellation handling to the recall loop. */
+    void recoverFact(UserFact fact) {
+        embeddingResolver.resolve(fact.getTenantId()).ifPresent(adapter -> encodeAndStore(fact, adapter, true));
+    }
+
+    private void encodeAndStore(UserFact fact, EmbeddingAdapter adapter, boolean duringRecall) {
+        if (duringRecall) {
+            PromptPipeline.checkInterrupted();
+        }
+        float[] vector = adapter.encode(fact.getContent());
+        if (duringRecall) {
+            PromptPipeline.checkInterrupted();
         }
         if (vector == null) {
             log.warn("Embedding returned null for fact {}", fact.getId());
             return;
         }
-
-        byte[] bytes = vectorToBytes(vector);
-        String modelId = adapterOpt.get().modelId();
-
-        // Save in independent REQUIRES_NEW transaction with version recheck
-        try {
-            saveVectorInNewTransaction(fact, bytes, modelId, vector.length);
-        } catch (Exception e) {
-            log.warn("Failed to save vector for fact {}: {}", fact.getId(), e.getMessage());
-        }
+        saveVectorInNewTransaction(fact, vectorToBytes(vector), adapter.modelId(), vector.length);
     }
 
     /**
@@ -233,8 +238,11 @@ public class MemoryVectorService {
         EmbeddingAdapter adapter = adapterOpt.get();
         float[] queryVector;
         try {
+            PromptPipeline.checkInterrupted();
             queryVector = adapter.encode(queryText);
+            PromptPipeline.checkInterrupted();
         } catch (Exception e) {
+            PromptPipeline.preserveContextCancellation(e);
             log.warn("Failed to encode query for similarity search: {}", e.getMessage());
             return List.of();
         }

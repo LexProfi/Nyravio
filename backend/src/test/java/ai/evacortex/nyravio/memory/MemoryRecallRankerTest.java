@@ -72,11 +72,11 @@ class MemoryRecallRankerTest {
         var ids = facts.stream().map(UserFact::getId).toList();
         when(vectors.isAvailable("t")).thenReturn(true);
         when(vectors.findFactIdsNeedingReindex(eq("t"), eq(ids), anyMap())).thenReturn(ids);
-        doThrow(new IllegalStateException()).when(vectors).indexFact(facts.getFirst());
+        doThrow(new IllegalStateException()).when(vectors).recoverFact(facts.getFirst());
 
         assertThat(ranker.rank("t", facts, null, "5", 1, 0.5)).containsExactly(facts.getLast());
-        verify(vectors, times(5)).indexFact(any());
-        verify(vectors, never()).indexFact(facts.getLast());
+        verify(vectors, times(5)).recoverFact(any());
+        verify(vectors, never()).recoverFact(facts.getLast());
     }
 
     private static UserFact fact(String content, String project) {

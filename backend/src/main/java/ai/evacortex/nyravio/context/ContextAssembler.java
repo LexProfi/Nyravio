@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineRequestKeys;
+import ai.evacortex.nyravio.llm.PromptPipeline;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.model.ModelRepository;
@@ -81,6 +82,7 @@ public class ContextAssembler {
 
         long startNanos = System.nanoTime();
 
+        PromptPipeline.checkInterrupted();
         AssemblyContext context = buildContext(request, route);
 
         Map<ContentClass, List<MessageEntry>> classified =
@@ -239,6 +241,7 @@ public class ContextAssembler {
                     }
                 }
             } catch (Exception e) {
+                PromptPipeline.preserveContextCancellation(e);
                 log.debug("Selected model context lookup failed: {}", e.getMessage());
             }
             // Authoritative resolved model ID was provided; do not fall
@@ -261,6 +264,7 @@ public class ContextAssembler {
                     .map(cw -> Math.min(cw, globalBudget))
                     .orElse(globalBudget);
         } catch (Exception e) {
+            PromptPipeline.preserveContextCancellation(e);
             log.debug("Failed to resolve model context window"
                     + " for {}: {}", modelIdentifier, e.getMessage());
             return globalBudget;
@@ -308,10 +312,13 @@ public class ContextAssembler {
                     continue;
                 }
                 try {
+                    PromptPipeline.checkInterrupted();
                     ContentBlock provided =
                             provider.provide(context, budget);
+                    PromptPipeline.checkInterrupted();
                     blocks.add(provided);
                 } catch (Exception e) {
+                    PromptPipeline.preserveContextCancellation(e);
                     blocks.add(new ContentBlock(cc, List.of(), 0,
                             0, 0.0,
                             "error: " + e.getMessage(), false));
@@ -536,6 +543,7 @@ public class ContextAssembler {
     /** Enforce the actual provider prompt budget after all injections and on
      * every model dispatch, including subsequent tool-loop iterations. */
     ChatCompletionRequest assembleRetrievalOnly(ChatCompletionRequest request, ProviderRoute route) {
+        PromptPipeline.checkInterrupted();
         AssemblyContext context = buildContext(request, route);
         int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
                 context.contextWindow() - context.reservedOutputTokens()
@@ -545,7 +553,14 @@ public class ContextAssembler {
         if (provider == null) {
             return request;
         }
-        ContentBlock block = provider.provide(context, budget);
+        ContentBlock block;
+        try {
+            block = provider.provide(context, budget);
+            PromptPipeline.checkInterrupted();
+        } catch (Exception e) {
+            PromptPipeline.preserveContextCancellation(e);
+            throw e;
+        }
         String rejected = block.metadata().get(DocumentEvidence.REJECTED_AUX_KEY);
         if (block.messages().isEmpty() && rejected == null) {
             return request;
@@ -734,10 +749,14 @@ public class ContextAssembler {
             return null;
         }
         try {
-            if (provider.isApplicable(context)) {
+            PromptPipeline.checkInterrupted();
+            boolean applicable = provider.isApplicable(context);
+            PromptPipeline.checkInterrupted();
+            if (applicable) {
                 return provider;
             }
         } catch (Exception e) {
+            PromptPipeline.preserveContextCancellation(e);
             log.warn("Provider applicability check failed for {}: {}",
                     cc, e.getMessage());
         }

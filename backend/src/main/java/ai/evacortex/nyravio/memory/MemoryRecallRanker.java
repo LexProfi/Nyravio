@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import ai.evacortex.nyravio.llm.PromptPipeline;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -22,9 +23,12 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /** Ranks the caller's authorized candidates without expanding the search scope. */
 final class MemoryRecallRanker {
+    private static final Logger log = LoggerFactory.getLogger(MemoryRecallRanker.class);
     private static final int MAX_RECOVERY_PER_REQUEST = 5;
     private static final int RRF_K = 60;
 
@@ -77,6 +81,7 @@ final class MemoryRecallRanker {
                 tenantId, activeFacts, query, topK * 2, minRelevance);
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
+        PromptPipeline.checkInterrupted();
         return rankFusion(activeFacts, lexicalScores, semanticScores, topK);
     }
 
@@ -102,6 +107,7 @@ final class MemoryRecallRanker {
     private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
                                                String query, int maxResults,
                                                double minRelevance) {
+        PromptPipeline.checkInterrupted();
         if (!vectorService.isAvailable(tenantId)) {
             return Map.of();
         }
@@ -118,6 +124,7 @@ final class MemoryRecallRanker {
         }
         // Limited recovery: re-index facts with missing, stale, or incompatible
         // vectors based on actual storage state, not top-K set difference.
+        PromptPipeline.checkInterrupted();
         List<String> needsReindex = vectorService.findFactIdsNeedingReindex(
                 tenantId, factIds, versionMap);
         if (!needsReindex.isEmpty()) {
@@ -128,9 +135,11 @@ final class MemoryRecallRanker {
                 UserFact f = factById.get(needsReindex.get(i));
                 if (f != null) {
                     try {
-                        vectorService.indexFact(f);
+                        PromptPipeline.checkInterrupted();
+                        vectorService.recoverFact(f);
                     } catch (Exception e) {
-                        // Recovery is best-effort; lexical scoring still works
+                        PromptPipeline.preserveContextCancellation(e);
+                        log.warn("Failed to recover vector for fact {}: {}", f.getId(), e.getMessage());
                     }
                 }
             }

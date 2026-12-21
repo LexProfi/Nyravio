@@ -183,6 +183,7 @@ public class PromptPipeline {
             return Flux.just(current);
         });
     }
+
     public static void preserveCancellation(Exception failure) {
         if (failure instanceof java.util.concurrent.CancellationException cancellation) {
             throw cancellation;
@@ -193,7 +194,30 @@ public class PromptPipeline {
         checkInterrupted();
     }
 
-    private static void checkInterrupted() {
+    /**
+     * Synchronous context providers and embedding adapters may wrap the caller's
+     * cancellation. A local deadline can cancel an inner operation independently.
+     * Parallel retrieval branches resolve their own failures before this boundary.
+     */
+    public static void preserveContextCancellation(Exception failure) {
+        if (failure.getCause() == null) {
+            preserveCancellation(failure);
+            return;
+        }
+        checkInterrupted();
+        var seen = new java.util.IdentityHashMap<Throwable, Boolean>();
+        for (Throwable cause = failure; cause instanceof Exception nested
+                && seen.put(cause, Boolean.TRUE) == null; cause = cause.getCause()) {
+            if (cause instanceof java.util.concurrent.TimeoutException
+                    || cause instanceof java.net.SocketTimeoutException
+                    || cause instanceof java.net.http.HttpTimeoutException) {
+                return;
+            }
+            preserveCancellation(nested);
+        }
+    }
+
+    public static void checkInterrupted() {
         if (Thread.currentThread().isInterrupted()) {
             throw new java.util.concurrent.CancellationException("Pipeline execution interrupted");
         }
