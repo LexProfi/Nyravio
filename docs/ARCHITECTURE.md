@@ -41,6 +41,12 @@ before returning the excerpt.
 Chat messages and document chunks use `embedding.EmbeddingJdbcType` for
 Hibernate writes to native PostgreSQL vector columns and text storage.
 
+## Authentication and MFA
+
+Within `identity`, `AuthController` and `MfaController` handle request validation, headers, cookies and response mapping. `LoginService` coordinates password and MFA sign-in, `SessionAuthenticationService` handles refresh and logout, and `MfaEnrollmentService` manages enrollment and recovery code replacement. `MfaService` owns authenticator and recovery code verification.
+
+Each operation runs in a tenant-routed service transaction. Invalid credentials return a rejection so that failed attempts and lockouts can commit. Rejection after refresh rotation throws to roll back the rotation and revocations together. Controllers receive credentials only after the transaction commits. Session and security epoch cache invalidation runs after commit.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.

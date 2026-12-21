@@ -49,7 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Set<String> TRANSPORT_CONTROLLERS = Set.of(
-            "identity.AuthController");
+            "identity.AuthController", "identity.MfaController");
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event"),
@@ -170,8 +170,17 @@ class ArchitectureTest {
                     private Accounts accounts;
                     @Transactional void login() {}
                 }
+                @org.springframework.web.bind.annotation.RestController
+                @Transactional
+                class MfaController {
+                    Accounts accounts;
+                    org.springframework.transaction.support.TransactionTemplate transactions;
+                }
                 """);
         assertEquals(Set.of(
+                "identity.MfaController -> identity.Accounts",
+                "identity.MfaController -> org.springframework.transaction.annotation.Transactional",
+                "identity.MfaController -> org.springframework.transaction.support.TransactionTemplate",
                 "identity.AuthController -> identity.Accounts",
                 "identity.AuthController -> org.springframework.transaction.annotation.Transactional"
         ), violations(sources));
