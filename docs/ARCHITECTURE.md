@@ -11,6 +11,36 @@ Nyravio separates the user-facing workspace from provider-specific model, retrie
 - **Tool gateway:** per-user and per-tenant policy enforcement, approval, rate limits, audit, and sandboxing of untrusted operations.
 - **Optional services:** additional retrieval, audio processing, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
 
+## Prompt pipeline and tool dispatch
+
+The `llm` package owns the request and the `PipelineRequestKeys` used to pass
+server-resolved prompt and model inputs between stages. Context assembly and
+tool injection consume these keys without exposing their implementations to
+the orchestrator.
+
+`ToolLoopOrchestrator` depends on `llm.ToolDispatcher`. Spring wires
+`tool.DefaultToolDispatcher`, which routes approved calls to built-in handlers
+or the external dispatch port and records execution through `ToolExecutionLedger`.
+The `tool` package bounds MCP results before they return to the model loop.
+
+## Managed turns and document citations
+
+At application startup, `llm.InterruptedChatTurnRecovery` visits active tenants
+and delegates interrupted turns to `ManagedConversationHistoryService.finishTurn`.
+The service owns the transaction and checks the current branch before restoring
+history. The listener clears the tenant context even when recovery fails.
+
+The model loop requests citation links from `corpus.DocumentCitationService`
+only for excerpts sent to the model. The service signs the source version,
+Unicode code point range and access scope. When a reader follows a link,
+`DocumentCitationController` supplies the authenticated tenant and user.
+The service verifies the token and passes a `DocumentCitationLocator` to
+`VectorSearchService`, which checks current access and source availability
+before returning the excerpt.
+
+Chat messages and document chunks use `embedding.EmbeddingJdbcType` for
+Hibernate writes to native PostgreSQL vector columns and text storage.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.

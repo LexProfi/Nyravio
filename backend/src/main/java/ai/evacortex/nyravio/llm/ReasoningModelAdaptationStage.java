@@ -39,7 +39,7 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
         String resolvedModelId = request.auxiliaryFields() != null
-                ? request.auxiliaryFields().get("nyravio.resolved_model_id")
+                ? request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID)
                 : null;
         if (!isReasoningModel(request.modelIdentifier())
                 && !isReasoningModel(resolvedModelId)) {

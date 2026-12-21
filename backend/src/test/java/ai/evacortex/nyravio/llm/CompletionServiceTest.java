@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.tool.DefaultToolDispatcher;
 
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
@@ -119,7 +120,7 @@ class CompletionServiceTest {
         var initial = new ChatCompletionRequest("provider-model",
                 List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, null, List.of(),
                 null, null, null, new RequestMetadata("user", "project", "test-request", ai.evacortex.nyravio.identity.Role.ADMIN),
-                java.util.Map.of("chat_id", "thread", "nyravio.resolved_model_id", "model"));
+                java.util.Map.of("chat_id", "thread", PipelineRequestKeys.RESOLVED_MODEL_ID, "model"));
 
         var events = service.dispatch(initial, route, adapter).collectList().block(java.time.Duration.ofSeconds(10));
         assertThat(events).anyMatch(event -> event instanceof StreamEvent.ValidatedAuxEvent state

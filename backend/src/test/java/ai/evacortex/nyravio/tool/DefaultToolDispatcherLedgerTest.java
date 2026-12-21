@@ -2,7 +2,7 @@
  * Nyravio — Open-Source AI Workspace
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.llm;
+package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -15,8 +15,16 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.llm.AccumulatedToolCall;
+import ai.evacortex.nyravio.llm.ExecutionControl;
+import ai.evacortex.nyravio.llm.ExternalToolDispatchPort;
+import ai.evacortex.nyravio.llm.RichToolContent;
+import ai.evacortex.nyravio.llm.RichToolOutput;
+import ai.evacortex.nyravio.llm.ToolCallResult;
+import ai.evacortex.nyravio.llm.ToolDefinition;
+import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolExecutionLedger;
 import ai.evacortex.nyravio.tenant.TenantContext;
-import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;

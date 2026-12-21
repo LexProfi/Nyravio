@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.chat;
+package ai.evacortex.nyravio.llm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,7 +22,8 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
-import ai.evacortex.nyravio.llm.ManagedConversationHistoryService;
+import ai.evacortex.nyravio.chat.ChatTurnRequest;
+import ai.evacortex.nyravio.chat.ChatTurnRequestRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
@@ -56,6 +57,18 @@ class InterruptedChatTurnRecoveryTest {
         new InterruptedChatTurnRecovery(tenants, operations, history).recover();
 
         assertEquals(List.of("a:request-a", "b:request-b"), observed);
+        assertThrows(IllegalStateException.class, TenantContext::require);
+    }
+
+    @Test
+    void clearsTenantWhenRecoveryFails() {
+        TenantRepository tenants = mock(TenantRepository.class);
+        ChatTurnRequestRepository operations = mock(ChatTurnRequestRepository.class);
+        when(tenants.findIdsByStatus(TenantStatus.ACTIVE)).thenReturn(List.of("a"));
+        when(operations.findAllByStatus("IN_PROGRESS")).thenThrow(new IllegalStateException("unavailable"));
+
+        var recovery = new InterruptedChatTurnRecovery(tenants, operations, mock(ManagedConversationHistoryService.class));
+        assertThrows(IllegalStateException.class, recovery::recover);
         assertThrows(IllegalStateException.class, TenantContext::require);
     }
 }

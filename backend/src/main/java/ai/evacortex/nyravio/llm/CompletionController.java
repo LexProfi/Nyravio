@@ -15,7 +15,6 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.prompt.PromptInjectionPipelineStage;
-import ai.evacortex.nyravio.context.SystemPromptProvider;
 import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
 import ai.evacortex.nyravio.error.NyravioException;
@@ -380,7 +379,7 @@ public class CompletionController {
                 || (body.auxiliaryFields() != null && !body.auxiliaryFields().isEmpty())) {
             auxiliaryFields = new HashMap<>();
             if (verifiedThreadPrompt != null) {
-                auxiliaryFields.put(SystemPromptProvider.THREAD_PROMPT, verifiedThreadPrompt);
+                auxiliaryFields.put(PipelineRequestKeys.THREAD_PROMPT, verifiedThreadPrompt);
             }
             if (promptComponent != null && !promptComponent.isBlank()) {
                 auxiliaryFields.put(PromptInjectionPipelineStage.AUX_KEY, promptComponent);

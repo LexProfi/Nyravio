@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.architecture;
 
 import com.sun.source.tree.ClassTree;
 import com.sun.source.tree.IdentifierTree;
+import com.sun.source.tree.ImportTree;
 import com.sun.source.tree.MemberSelectTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePathScanner;
@@ -35,6 +36,8 @@ import javax.tools.JavaFileObject;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -44,17 +47,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
+            "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event"),
-            "llm", Set.of("task", "toolserver"));
+            "llm", Set.of("context", "task", "tool", "toolserver"));
 
     @Test
     void productionDependenciesRespectBoundaries() throws IOException {
-        // Remove each exception as its caller is decoupled from citation HTTP handling.
-        assertEquals(Set.of(
-                "llm.CompletionService -> corpus.DocumentCitationController",
-                "llm.DispatchedDocumentEvidence -> corpus.DocumentCitationController",
-                "corpus.VectorSearchService -> corpus.DocumentCitationController"
-        ), violations(Path.of("src/main/java")));
+        assertEquals(Set.of(), violations(Path.of("src/main/java")));
     }
 
     @Test
@@ -71,6 +70,15 @@ class ArchitectureTest {
                     ai.evacortex.nyravio.event.Event event;
                 }
                 """);
+        Files.writeString(sources.resolve("Chunk.java"),
+                "package ai.evacortex.nyravio.corpus; public class Chunk { public static class Mapping {} }");
+        Files.writeString(sources.resolve("Recovery.java"), """
+                package ai.evacortex.nyravio.chat;
+                class Recovery { ai.evacortex.nyravio.llm.History history; }
+                class Message { ai.evacortex.nyravio.corpus.Chunk.Mapping mapping; }
+                """);
+        Files.writeString(sources.resolve("History.java"),
+                "package ai.evacortex.nyravio.llm; public class History {}");
         Files.writeString(sources.resolve("Job.java"),
                 "package ai.evacortex.nyravio.task; public class Job {}");
         Files.writeString(sources.resolve("Port.java"),
@@ -82,16 +90,68 @@ class ArchitectureTest {
                 class Client implements Port {
                     Job job;
                     Endpoint.Response response;
+                    ai.evacortex.nyravio.corpus.CitationEndpoint citation;
                 }
                 @org.springframework.web.bind.annotation.RestController
                 class Endpoint { record Response() {} }
                 """);
+        Files.writeString(sources.resolve("CitationEndpoint.java"), """
+                package ai.evacortex.nyravio.corpus;
+                @org.springframework.web.bind.annotation.RestController
+                public class CitationEndpoint {
+                    public static final String PATH = "/citation";
+                    public record Locator() {}
+                }
+                class Search { CitationEndpoint.Locator locator; }
+                """);
+        Files.writeString(sources.resolve("Evidence.java"), """
+                package ai.evacortex.nyravio.llm;
+                import static ai.evacortex.nyravio.corpus.CitationEndpoint.PATH;
+                class Evidence {
+                    String path = PATH;
+                }
+                """);
         assertEquals(Set.of(
+                "chat.Message -> corpus.Chunk",
+                "chat.Recovery -> llm.History",
+                "identity.nested imports static admin.Keys.VALUE",
+                "llm imports task.*",
+                "llm imports toolserver.Port",
                 "identity.nested.Subject -> admin.Keys",
                 "identity.nested.Subject -> event.Event",
                 "llm.Client -> task.Job",
                 "llm.Client -> toolserver.Port",
+                "llm.Client -> corpus.CitationEndpoint",
+                "llm.Evidence -> corpus.CitationEndpoint",
+                "corpus.Search -> corpus.CitationEndpoint",
                 "llm.Client -> llm.Endpoint"
+        ), violations(sources));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"context", "tool"})
+    void detectsStageImportsAndQualifiedReferencesInLlm(String component, @TempDir Path sources) throws IOException {
+        Files.writeString(sources.resolve("Assembler.java"), """
+                package ai.evacortex.nyravio.%1$s;
+                public class Assembler {
+                    public static final String KEY = "window";
+                    public record Budget() {}
+                }
+                """.formatted(component));
+        Files.writeString(sources.resolve("Dispatch.java"), """
+                package ai.evacortex.nyravio.llm;
+                import ai.evacortex.nyravio.%1$s.Assembler.Budget;
+                import static ai.evacortex.nyravio.%1$s.Assembler.KEY;
+                class Dispatch { Budget budget; }
+                class Input { String key = KEY; }
+                class Qualified { ai.evacortex.nyravio.%1$s.Assembler.Budget budget; }
+                """.formatted(component));
+        assertEquals(Set.of(
+                "llm imports " + component + ".Assembler.Budget",
+                "llm imports static " + component + ".Assembler.KEY",
+                "llm.Dispatch -> " + component + ".Assembler",
+                "llm.Input -> " + component + ".Assembler",
+                "llm.Qualified -> " + component + ".Assembler"
         ), violations(sources));
     }
 
@@ -125,6 +185,21 @@ class ArchitectureTest {
             this.trees = trees;
         }
 
+        // Imports have no enclosing class and may be unused or wildcard imports.
+        @Override
+        public Void visitImport(ImportTree node, TypeElement source) {
+            String from = getCurrentPath().getCompilationUnit().getPackageName().toString();
+            String to = node.getQualifiedIdentifier().toString();
+            if (from.startsWith(ROOT) && to.startsWith(ROOT)) {
+                from = from.substring(ROOT.length());
+                to = to.substring(ROOT.length());
+                if (forbidden(from, to)) {
+                    violations.add(from + " imports " + (node.isStatic() ? "static " : "") + to);
+                }
+            }
+            return null;
+        }
+
         @Override
         public Void visitClass(ClassTree node, TypeElement source) {
             if (source == null) source = (TypeElement) trees.getElement(getCurrentPath());
@@ -156,10 +231,14 @@ class ArchitectureTest {
             if (!from.startsWith(ROOT)) return;
             from = from.substring(ROOT.length());
             String to = target.getQualifiedName().toString().substring(ROOT.length());
-            if (FORBIDDEN.getOrDefault(from.split("\\.", 2)[0], Set.of()).contains(to.split("\\.", 2)[0])
+            if (forbidden(from, to)
                     || isController(target) && !isController(source)) {
                 violations.add(from + " -> " + to);
             }
+        }
+
+        private static boolean forbidden(String from, String to) {
+            return FORBIDDEN.getOrDefault(from.split("\\.", 2)[0], Set.of()).contains(to.split("\\.", 2)[0]);
         }
 
         private static boolean isController(TypeElement type) {

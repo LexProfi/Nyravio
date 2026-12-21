@@ -17,7 +17,6 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.context.ContextAssembler;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
@@ -67,7 +66,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
         var metadata = request.metadata();
         String user = metadata == null ? null : metadata.userId();
         String project = metadata == null ? null : metadata.projectId();
-        String modelId = aux.get("nyravio.resolved_model_id");
+        String modelId = aux.get(PipelineRequestKeys.RESOLVED_MODEL_ID);
         String chatId = aux.get("chat_id");
         Role role = null;
         if (user != null && !user.isBlank()) {
@@ -105,7 +104,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
             throw new IllegalStateException("Project access is unavailable");
         }
         var validatedAux = new java.util.HashMap<>(aux);
-        validatedAux.put(ContextAssembler.DISPATCH_CONTEXT_WINDOW,
+        validatedAux.put(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW,
                 contextWindow == null ? "" : contextWindow.toString());
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),

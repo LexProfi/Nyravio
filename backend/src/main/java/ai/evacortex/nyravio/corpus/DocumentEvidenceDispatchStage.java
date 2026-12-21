@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.corpus;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
@@ -71,7 +72,7 @@ final class DocumentEvidenceDispatchStage implements PipelineStage {
         Map<String, DocumentChunkRepository.LiveChunk> live = Map.of();
         try {
             String modelId = request.auxiliaryFields() == null ? null
-                    : request.auxiliaryFields().get("nyravio.resolved_model_id");
+                    : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID);
             if (metadata != null && metadata.userId() != null) {
                 mode = modeResolver.resolve(tenantId, request.modelIdentifier(), modelId);
                 Set<String> ids = new HashSet<>();

@@ -17,8 +17,7 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.agent.AgentOrchestrationConfig;
 import ai.evacortex.nyravio.agent.AgentTaskOrchestrator;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
-import ai.evacortex.nyravio.context.SystemPromptProvider;
-import ai.evacortex.nyravio.corpus.DocumentCitationController;
+import ai.evacortex.nyravio.corpus.DocumentCitationService;
 import ai.evacortex.nyravio.corpus.DocumentEvidence;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.model.ModelCapability;
@@ -30,7 +29,6 @@ import ai.evacortex.nyravio.net.BoundedBodyHandler;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.tenant.TenantContext;
-import ai.evacortex.nyravio.tool.ToolInjectionPipelineStage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
@@ -74,7 +72,7 @@ public class CompletionService {
     private final CompletionProperties completionProperties;
 
     @Autowired
-    private DocumentCitationController documentCitations;
+    private DocumentCitationService documentCitations;
 
     @Autowired
     public CompletionService(ProviderCatalogueService catalogueService,
@@ -446,17 +444,17 @@ public class CompletionService {
         java.util.Map<String, String> safeAux = new java.util.HashMap<>(
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
         safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
-        safeAux.put("nyravio.resolved_model_id", model.getId());
+        safeAux.put(PipelineRequestKeys.RESOLVED_MODEL_ID, model.getId());
         String capabilities = model.getCapabilities();
         if (capabilities != null && !capabilities.isBlank()) {
             boolean supportsTools = java.util.Arrays.stream(capabilities.split(","))
                     .map(String::trim)
                     .anyMatch(capability -> capability.equalsIgnoreCase(ModelCapability.FUNCTION_CALLING.name())
                             || capability.equalsIgnoreCase(ModelCapability.PARALLEL_FUNCTION_CALLING.name()));
-            safeAux.put(ToolInjectionPipelineStage.MODEL_SUPPORTS_TOOLS,
+            safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
                     Boolean.toString(supportsTools));
         }
-        safeAux.put(SystemPromptProvider.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
+        safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
         return new ChatCompletionRequest(
                 baseModelId,
                 request.messages(),
@@ -474,12 +472,13 @@ public class CompletionService {
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && (aux.containsKey("nyravio.resolved_model_id") || aux.containsKey(SystemPromptProvider.MODEL_PROMPT)
+        if (aux != null && (aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
+                || aux.containsKey(PipelineRequestKeys.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
-            aux.remove("nyravio.resolved_model_id");
-            aux.remove(SystemPromptProvider.MODEL_PROMPT);
+            aux.remove(PipelineRequestKeys.RESOLVED_MODEL_ID);
+            aux.remove(PipelineRequestKeys.MODEL_PROMPT);
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
             aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         }
@@ -543,7 +542,7 @@ public class CompletionService {
                         : route.correlationId(),
                 preparedMessageId,
                 preparedMessageRevision,
-                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get("nyravio.resolved_model_id"));
+                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID));
     }
 
     /** Headers that custom provider configuration must never override. */
