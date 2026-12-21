@@ -1,0 +1,114 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import type {
+	AdminModelResponse,
+	AdminCreateModelRequest,
+	AdminUpdateModelRequest
+} from '#lib/admin/types.ts';
+
+export function modelDraft(model?: AdminModelResponse) {
+	return {
+		displayName: model?.displayName ?? '',
+		baseModelId: model?.baseModelId ?? '',
+		shortDescription: model?.shortDescription ?? '',
+		iconBadge: model?.iconBadge ?? '',
+		providerConnectionId: model?.providerConnectionId ?? '',
+		customSystemPrompt: model?.customSystemPrompt ?? '',
+		parameterOverrides: model?.parameterOverrides ?? '',
+		contextWindow: model?.contextWindow?.toString() ?? '',
+		maxOutputTokens: model?.maxOutputTokens?.toString() ?? '',
+		visibility: model?.visibility ?? 'TENANT_WIDE',
+		accessGroupIds: model?.accessGroupIds ?? '',
+		pricingInputPerM: model?.pricingInputPerM?.toString() ?? '',
+		pricingOutputPerM: model?.pricingOutputPerM?.toString() ?? '',
+		costTier: model?.costTier ?? '',
+		pinned: model?.pinned ?? false,
+		displayOrder: String(model?.displayOrder ?? 0),
+		locked: model?.locked ?? false,
+		longDescription: model?.longDescription ?? '',
+		tags: model?.tags ?? '',
+		metadata: model?.metadata ?? ''
+	};
+}
+
+type ModelDraft = ReturnType<typeof modelDraft>;
+
+export function parseCapabilities(raw: string | null): string[] {
+	return raw
+		? raw
+				.split(',')
+				.map((value) => value.trim())
+				.filter(Boolean)
+		: [];
+}
+
+function optStr(val: string): string | undefined {
+	const trimmed = val.trim();
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+export function isValidJsonOrEmpty(val: string): boolean {
+	if (!val.trim()) return true;
+	try {
+		JSON.parse(val.trim());
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+function optNum(val: string): number | undefined {
+	const n = parseFloat(val);
+	return !isNaN(n) ? n : undefined;
+}
+
+export function buildCreateRequest(
+	draft: ModelDraft,
+	capabilities: ReadonlySet<string>
+): AdminCreateModelRequest {
+	const req: AdminCreateModelRequest = {
+		displayName: draft.displayName.trim(),
+		baseModelId: draft.baseModelId.trim()
+	};
+	req.shortDescription = optStr(draft.shortDescription);
+	req.iconBadge = optStr(draft.iconBadge);
+	req.providerConnectionId = optStr(draft.providerConnectionId);
+	req.customSystemPrompt = optStr(draft.customSystemPrompt);
+	req.parameterOverrides = optStr(draft.parameterOverrides);
+	if (capabilities.size > 0) req.capabilities = [...capabilities].join(',');
+	req.contextWindow = optNum(draft.contextWindow);
+	req.maxOutputTokens = optNum(draft.maxOutputTokens);
+	req.visibility = draft.visibility;
+	if (draft.visibility === 'GROUP_RESTRICTED') req.accessGroupIds = optStr(draft.accessGroupIds);
+	req.pricingInputPerM = optNum(draft.pricingInputPerM);
+	req.pricingOutputPerM = optNum(draft.pricingOutputPerM);
+	req.costTier = optStr(draft.costTier);
+	req.longDescription = optStr(draft.longDescription);
+	req.tags = optStr(draft.tags);
+	req.metadata = optStr(draft.metadata);
+	return req;
+}
+
+export function buildUpdateRequest(
+	draft: ModelDraft,
+	capabilities: ReadonlySet<string>
+): AdminUpdateModelRequest {
+	const req: AdminUpdateModelRequest = buildCreateRequest(draft, capabilities);
+	req.pinned = draft.pinned;
+	req.displayOrder = parseInt(draft.displayOrder, 10) || 0;
+	req.locked = draft.locked;
+	return req;
+}
