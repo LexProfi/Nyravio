@@ -34,6 +34,12 @@ unreferenced file and is logged for operators.
 
 ## Prompt pipeline and tool dispatch
 
+`PersonalMemoryService` checks recall policy and loads visible facts once.
+`MemoryRecallRanker` gives project facts precedence over global duplicates,
+combines lexical and version-checked semantic matches by reciprocal rank,
+and bounds recovery of stale vectors. Mutations and post-commit indexing
+remain under the service transaction boundary.
+
 `llm.PromptLibraryInput` defines the request key and length limit for library
 instructions. The controller checks the limit before managed history writes.
 The prompt stage uses the same contract when injecting instructions at dispatch.
