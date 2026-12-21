@@ -57,8 +57,14 @@ the orchestrator.
 
 `ToolLoopOrchestrator` depends on `llm.ToolDispatcher`. Spring wires
 `tool.DefaultToolDispatcher`, which routes approved calls to built-in handlers
-or the external dispatch port and records execution through `ToolExecutionLedger`.
-The `tool` package bounds MCP results before they return to the model loop.
+or the external dispatch port. The dispatcher checks route-specific permissions
+and connection identity when resuming approvals. `ToolExecutionLifecycle`
+coordinates reservation, start and completion through `ToolExecutionLedger`
+using the snapshot captured at dispatch. Evidence must fit the result budget
+before success is recorded. A completed side effect can be acknowledged without
+returning the result body. `ToolDispatchAudit` records lifecycle and server
+events on a best-effort basis. The `tool` package bounds MCP results before
+they return to the model loop.
 
 ## Managed turns and document citations
 
