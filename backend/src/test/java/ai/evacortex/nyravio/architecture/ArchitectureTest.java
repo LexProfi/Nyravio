@@ -55,7 +55,7 @@ class ArchitectureTest {
             "project", Set.of("chat", "corpus", "memory", "lifecycle"),
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event", "account", "permission", "preferences", "startup", "upload"),
-            "llm", Set.of("context", "task", "tool", "toolserver"));
+            "llm", Set.of("context", "task", "tool", "toolserver", "prompt"));
 
     @Test
     void productionDependenciesRespectBoundaries() throws IOException {
@@ -135,7 +135,7 @@ class ArchitectureTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"context", "tool"})
+    @ValueSource(strings = {"context", "tool", "prompt"})
     void detectsStageImportsAndQualifiedReferencesInLlm(String component, @TempDir Path sources) throws IOException {
         Files.writeString(sources.resolve("Assembler.java"), """
                 package ai.evacortex.nyravio.%1$s;

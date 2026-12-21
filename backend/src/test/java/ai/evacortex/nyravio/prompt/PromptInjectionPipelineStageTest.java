@@ -15,11 +15,13 @@
 package ai.evacortex.nyravio.prompt;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.llm.AuthStrategy;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PromptLibraryInput;
 import ai.evacortex.nyravio.llm.ProviderConnection;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.ProviderType;
@@ -30,6 +32,15 @@ import org.junit.jupiter.api.Test;
 class PromptInjectionPipelineStageTest {
 
     private final PromptInjectionPipelineStage stage = new PromptInjectionPipelineStage();
+
+    @Test
+    void libraryInputRetainsItsWireKeyAndLengthLimit() {
+        assertThat(PromptLibraryInput.KEY).isEqualTo("prompt_system_component");
+        PromptLibraryInput.validate("x".repeat(50_000));
+        assertThatThrownBy(() -> PromptLibraryInput.validate("x".repeat(50_001)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Prompt Library instructions exceed the maximum length");
+    }
 
     @Test
     void priorityRunsBeforeContextAssembly() {
@@ -43,7 +54,7 @@ class PromptInjectionPipelineStageTest {
                 List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
                 true, null, null, null, null, null,
                 null, null,
-                Map.of(PromptInjectionPipelineStage.AUX_KEY, "You are helpful."));
+                Map.of(PromptLibraryInput.KEY, "You are helpful."));
 
         ChatCompletionRequest result = stage.preDispatch(request, testRoute());
 
@@ -87,7 +98,7 @@ class PromptInjectionPipelineStageTest {
                 List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
                 true, null, null, null, null, null,
                 null, null,
-                Map.of(PromptInjectionPipelineStage.AUX_KEY, "   "));
+                Map.of(PromptLibraryInput.KEY, "   "));
 
         ChatCompletionRequest result = stage.preDispatch(request, testRoute());
 
@@ -103,7 +114,7 @@ class PromptInjectionPipelineStageTest {
                         new MessageEntry(LlmRole.USER, "Hello", null, null)),
                 true, null, null, null, null, null,
                 null, null,
-                Map.of(PromptInjectionPipelineStage.AUX_KEY, "Injected prompt"));
+                Map.of(PromptLibraryInput.KEY, "Injected prompt"));
 
         ChatCompletionRequest result = stage.preDispatch(request, testRoute());
 
@@ -119,7 +130,7 @@ class PromptInjectionPipelineStageTest {
     @Test
     void preservesAllOtherRequestFields() {
         Map<String, String> auxFields = Map.of(
-                PromptInjectionPipelineStage.AUX_KEY, "Injected",
+                PromptLibraryInput.KEY, "Injected",
                 "extra", "preserved");
         ChatCompletionRequest request = new ChatCompletionRequest(
                 "claude-3-opus",
@@ -135,7 +146,7 @@ class PromptInjectionPipelineStageTest {
         assertThat(result.thinkingBudget()).isEqualTo(1000);
         assertThat(result.auxiliaryFields()).containsEntry("extra", "preserved");
         assertThat(result.auxiliaryFields())
-                .doesNotContainKey(PromptInjectionPipelineStage.AUX_KEY);
+                .doesNotContainKey(PromptLibraryInput.KEY);
         assertThat(result.samplingParameters()).isNull();
         assertThat(result.tools()).isNull();
         assertThat(result.responseFormat()).isNull();
@@ -155,7 +166,7 @@ class PromptInjectionPipelineStageTest {
                         new MessageEntry(LlmRole.USER, "User message 2", null, null)),
                 true, null, null, null, null, null,
                 null, null,
-                Map.of(PromptInjectionPipelineStage.AUX_KEY, "Injected after last"));
+                Map.of(PromptLibraryInput.KEY, "Injected after last"));
 
         ChatCompletionRequest result = stage.preDispatch(request, testRoute());
 

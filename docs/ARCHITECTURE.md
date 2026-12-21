@@ -34,6 +34,10 @@ unreferenced file and is logged for operators.
 
 ## Prompt pipeline and tool dispatch
 
+`llm.PromptLibraryInput` defines the request key and length limit for library
+instructions. The controller checks the limit before managed history writes.
+The prompt stage uses the same contract when injecting instructions at dispatch.
+
 The `llm` package owns the request and the `PipelineRequestKeys` used to pass
 server-resolved prompt and model inputs between stages. Context assembly and
 tool injection consume these keys without exposing their implementations to

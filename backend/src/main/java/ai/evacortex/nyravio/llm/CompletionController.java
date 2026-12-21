@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.llm;
 
-import ai.evacortex.nyravio.prompt.PromptInjectionPipelineStage;
 import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
 import ai.evacortex.nyravio.error.NyravioException;
@@ -285,8 +284,8 @@ public class CompletionController {
         String verifiedProjectId = null;
         String verifiedThreadPrompt = null;
         String promptComponent = body.auxiliaryFields() == null ? null : body.auxiliaryFields().get(
-                PromptInjectionPipelineStage.AUX_KEY);
-        PromptInjectionPipelineStage.validateComponent(promptComponent);
+                PromptLibraryInput.KEY);
+        PromptLibraryInput.validate(promptComponent);
         if (body.chatId() != null && !body.chatId().isBlank()) {
             var thread = threadService.getThread(
                     body.chatId(), claims.tenantId(), claims.subject());
@@ -382,7 +381,7 @@ public class CompletionController {
                 auxiliaryFields.put(PipelineRequestKeys.THREAD_PROMPT, verifiedThreadPrompt);
             }
             if (promptComponent != null && !promptComponent.isBlank()) {
-                auxiliaryFields.put(PromptInjectionPipelineStage.AUX_KEY, promptComponent);
+                auxiliaryFields.put(PromptLibraryInput.KEY, promptComponent);
             }
             if (verifiedLegacy) {
                 // Produced only after verification against the stored transcript.
@@ -422,7 +421,7 @@ public class CompletionController {
                         if (key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
-                                || key.equals(PromptInjectionPipelineStage.AUX_KEY)
+                                || key.equals(PromptLibraryInput.KEY)
                                 || key.startsWith("nyravio.")
                                 || key.startsWith("reasoning.")) {
                             continue;
