@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Memory imports reject unsupported file versions and keep identical facts in different projects or global memory. Invalid entries no longer interrupt the batch. The summary distinguishes invalid entries from duplicates, unavailable projects and entries skipped at quota.
 - Reactions in publicly shared conversations now include only the emoji. Private reactions retain their existing fields.
 - Concurrent first SSO sign-ins with the same email in a tenant now use one account without failing on a duplicate email.
 - OIDC sign-in reads discovery, signing keys and token responses within the 512 KiB limit. SAML sign-in initializes OpenSAML at startup so the first signed response can be processed.

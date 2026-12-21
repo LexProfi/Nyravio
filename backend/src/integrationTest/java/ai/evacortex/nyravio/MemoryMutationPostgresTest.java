@@ -43,12 +43,16 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
 
 import static ai.evacortex.nyravio.memory.FactRelation.*;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.*;
 
 class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
@@ -64,6 +68,8 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired MessageRepository messages;
     @Autowired AdminConfigRepository settings;
     @Autowired TransactionTemplate transaction;
+    @Autowired ObjectMapper mapper;
+    @Autowired JdbcTemplate jdbc;
     @Autowired AutowireCapableBeanFactory beans;
     @Autowired AuditService audit;
     @Autowired AdvisoryLockService locks;
@@ -302,5 +308,138 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(result.predecessorId()).isEqualTo(old.getId());
         assertThat(active()).containsExactly(existing);
         assertThat(facts.findById(existing.getId()).orElseThrow().getOperationId()).isEqualTo(existing.getOperationId());
+    }
+
+    @Test
+    void nonIntegerJsonVersionsCannotBeCoercedToTheSupportedFormat() {
+        for (var version : List.of("1.5", "\"1\"", "null", "4294967297")) {
+            String json = "{\"version\":" + version + ",\"facts\":[{\"content\":\"Tea\"}]}";
+            assertThatThrownBy(() -> mapper.readValue(json, MemoryImportRequest.class))
+                    .isInstanceOf(tools.jackson.core.JacksonException.class);
+        }
+    }
+
+    @Test
+    void unsupportedVersionsRejectTheWholeImportBeforeIndexing() {
+        for (int version : List.of(0, 99)) {
+            var result = memory.importFacts(tenant, user,
+                    new MemoryImportRequest(version, tenant, List.of(entry("Tea", null))));
+            assertThat(result.imported()).isZero();
+            assertThat(result.skipped()).isZero();
+            assertThat(result.failed()).isOne();
+            assertThat(result.message()).containsIgnoringCase("unsupported");
+        }
+        assertThat(active()).isEmpty();
+        verifyNoInteractions(encoder);
+    }
+
+    @Test
+    void importDeduplicatesWithinEachAccessibleScopeAcrossBatches() {
+        var a = projects.save(new Project(tenant, user, "First", null)).getId();
+        var b = projects.save(new Project(tenant, user, "Second", null)).getId();
+        var batch = new MemoryExportEntry[]{entry("Tea", null), entry("Tea", a), entry(" Tea ", b),
+                entry("TEA", a), entry("tea", "missing")};
+        var result = load(batch);
+        assertThat(result.imported()).isEqualTo(3);
+        assertThat(result.skipped()).isEqualTo(2);
+        assertThat(result.failed()).isZero();
+        assertThat(load(batch).skipped()).isEqualTo(5);
+        assertThat(active()).extracting(UserFact::getProjectId).containsExactlyInAnyOrder(null, a, b);
+        assertThat(vectors.findAllByTenantId(tenant)).extracting(MemoryFactVector::getFactId)
+                .containsExactlyInAnyOrderElementsOf(active().stream().map(UserFact::getId).toList());
+        verify(encoder).encodeBatch(List.of("Tea", "Tea", "Tea"));
+        verify(encoder, times(1)).encodeBatch(anyList());
+    }
+
+    @Test
+    void malformedEntriesDoNotAbortValidNeighborsOrDisappearAfterQuota() {
+        configure("{\"maxFactsPerUser\":2}");
+        var entries = java.util.Arrays.asList(entry("Tea", null), null, entry("tea", null),
+                entry("Foreign", "missing"), entry("Coffee", null), entry("Water", null),
+                null, entry("  ", null), entry("Juice", null));
+        var result = memory.importFacts(tenant, user, new MemoryImportRequest(1, tenant, entries));
+        assertThat(result.imported()).isEqualTo(2);
+        assertThat(result.skipped()).isEqualTo(4);
+        assertThat(result.failed()).isEqualTo(3);
+        assertThat(result.imported() + result.skipped() + result.failed()).isEqualTo(entries.size());
+        assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Tea", "Coffee");
+        verify(encoder).encodeBatch(List.of("Tea", "Coffee"));
+        assertThat(vectors.findAllByTenantId(tenant)).hasSize(2);
+    }
+
+    @Test
+    void quotaSkipsValidRemainder() {
+        configure("{\"maxFactsPerUser\":1}");
+        var result = load(entry("Tea", null), entry("Water", null));
+        assertThat(result.imported()).isOne();
+        assertThat(result.skipped()).isOne();
+        assertThat(result.failed()).isZero();
+        assertThat(result.message()).containsIgnoringCase("quota");
+        assertThat(active()).extracting(UserFact::getContent).containsExactly("Tea");
+        verify(encoder).encodeBatch(List.of("Tea"));
+    }
+
+    @Test
+    void exportedJsonRestoresForgottenContentWithoutReactivatingTheOriginal() {
+        var original = store("Tea");
+        var exported = memory.exportFacts(tenant, user);
+        assertThat(exported.version()).isOne();
+        var request = mapper.readValue(mapper.writeValueAsString(exported), MemoryImportRequest.class);
+        assertThat(memory.forgetById(tenant, user, original.getId(), original.getVersion()))
+                .isInstanceOf(Forgotten.class);
+        assertThat(memory.importFacts(tenant, user, request).imported()).isOne();
+        assertThat(memory.importFacts(tenant, user, request).skipped()).isOne();
+        assertThat(facts.findById(original.getId()).orElseThrow().isForgotten()).isTrue();
+        assertThat(vectors.existsById(original.getId())).isFalse();
+        assertThat(active()).singleElement().satisfies(restored -> {
+            assertThat(restored.getId()).isNotEqualTo(original.getId());
+            assertThat(restored.getContent()).isEqualTo(original.getContent());
+            assertThat(restored.getExtractionMethod()).isEqualTo(ExtractionMethod.IMPORT);
+            assertThat(vectors.existsById(restored.getId())).isTrue();
+        });
+        verify(encoder).encodeBatch(List.of("Tea"));
+    }
+
+    @Test
+    void configuredQuotaAboveDefaultIncludesAllPersistedKeys() {
+        configure("{\"maxFactsPerUser\":502}");
+        jdbc.update("""
+                insert into user_facts (id, tenant_id, user_id, content, category, source, forgotten,
+                                        created_at, updated_at)
+                select gen_random_uuid()::text, ?, ?, 'Tea ' || n, 'general', 'ai', false, now(), now()
+                from generate_series(1, 501) n
+                """, tenant, user);
+        var entries = java.util.stream.IntStream.rangeClosed(1, 501)
+                .mapToObj(n -> entry(" TEA " + n, null)).toList();
+        var repeated = memory.importFacts(tenant, user, new MemoryImportRequest(1, tenant, entries));
+        assertThat(repeated.skipped()).isEqualTo(501);
+        assertThat(repeated.imported()).isZero();
+        verifyNoInteractions(encoder);
+        assertThat(load(entry("Coffee", null), entry("Water", null)).imported()).isOne();
+        assertThat(memory.countActiveFacts(tenant, user)).isEqualTo(502);
+        verify(encoder).encodeBatch(List.of("Coffee"));
+    }
+
+    @Test
+    void databaseFailureAfterImportRollsBackFlushedFactsWithoutIndexing() {
+        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
+            assertThat(load(entry("Tea", null)).imported()).isOne();
+            facts.flush();
+            jdbc.update("insert into user_facts select * from user_facts where tenant_id = ? and user_id = ?",
+                    tenant, user);
+        })).isInstanceOf(DuplicateKeyException.class);
+        assertThat(active()).isEmpty();
+        assertThat(vectors.findAllByTenantId(tenant)).isEmpty();
+        verifyNoInteractions(encoder);
+    }
+
+    @Test
+    void invalidConversationReferenceDoesNotAbortTheBatch() {
+        var invalid = new MemoryExportEntry("Coffee", "general", "user", null, "x".repeat(256), null, null);
+        var result = load(invalid, entry("Tea", null));
+        assertThat(result.failed()).isOne();
+        assertThat(result.imported()).isOne();
+        assertThat(active()).extracting(UserFact::getContent).containsExactly("Tea");
+        verify(encoder).encodeBatch(List.of("Tea"));
     }
 }

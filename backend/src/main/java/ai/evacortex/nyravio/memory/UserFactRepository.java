@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.memory;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -28,6 +29,15 @@ import org.springframework.data.repository.query.Param;
 public interface UserFactRepository
         extends JpaRepository<UserFact, String>,
                 JpaSpecificationExecutor<UserFact> {
+
+    record ActiveFactKey(String projectId, String content) {
+        public ActiveFactKey {
+            content = content.strip().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    List<ActiveFactKey> findKeysByTenantIdAndUserIdAndForgottenFalse(
+            String tenantId, String userId, Pageable pageable);
 
     long countByTenantIdAndUserIdAndForgottenFalse(String tenantId, String userId);
 
