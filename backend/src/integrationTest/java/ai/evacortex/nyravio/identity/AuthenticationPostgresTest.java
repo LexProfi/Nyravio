@@ -227,6 +227,27 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(response.getCookies()).isEmpty();
     }
 
+    @Test
+    void successfulMfaLoginPersistsTheConsumedTimeStep() throws Exception {
+        var login = (LoginResponse) auth.login(new LoginRequest(user.getEmail(), PASSWORD),
+                null, request(), new MockHttpServletResponse()).getBody();
+        var request = request();
+        request.setAttribute("tokenClaims", tokens.validate(login.accessToken()));
+        var enrollment = mfa.enroll(request).getBody();
+        var code = currentCode(enrollment.secret());
+        assertThat(mfa.verifyEnrollment(new MfaVerifyRequest(code), request).getStatusCode().value()).isEqualTo(200);
+        var challenge = (MfaChallengeResponse) auth.login(new LoginRequest(user.getEmail(), PASSWORD),
+                null, request(), new MockHttpServletResponse()).getBody();
+        var proof = new MfaLoginRequest(challenge.mfaPendingToken(), code, null, false);
+        assertThat(auth.verifyMfa(proof, request(), new MockHttpServletResponse()).getStatusCode().value()).isEqualTo(200);
+        Long consumed = stored().getLastUsedTotpStep();
+        assertThat(consumed).isNotNull();
+        var denied = new MockHttpServletResponse();
+        assertThat(auth.verifyMfa(proof, request(), denied).getStatusCode().value()).isEqualTo(401);
+        assertThat(denied.getCookies()).isEmpty();
+        assertThat(stored().getLastUsedTotpStep()).isEqualTo(consumed);
+    }
+
     private static String currentCode(String secret) throws Exception {
         var mac = Mac.getInstance("HmacSHA1");
         mac.init(new SecretKeySpec(TotpService.base32Decode(secret), "HmacSHA1"));

@@ -70,7 +70,9 @@ public class User {
     private boolean mfaEnabled = false;
 
     @JsonIgnore
-    @Column(name = "last_used_totp_step")
+    // Only compareAndSetTotpStep may advance this value. A managed snapshot
+    // can predate that update when Hibernate flushes the login counters.
+    @Column(name = "last_used_totp_step", updatable = false)
     private Long lastUsedTotpStep;
 
     @JsonIgnore
