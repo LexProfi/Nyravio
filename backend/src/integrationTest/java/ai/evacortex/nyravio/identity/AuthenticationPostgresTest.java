@@ -18,6 +18,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.PostgresIntegrationTestBase;
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -31,19 +34,23 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
     private static final String TENANT = "test-tenant";
+    private static final String CLIENT_ADDRESS = "192.0.2.31";
     private static final String PASSWORD = "local-test-password1";
 
     @Autowired AuthController auth;
+    @Autowired AuditRepository audit;
     @Autowired MfaController mfa;
     @Autowired UserRepository users;
     @Autowired TenantRepository tenants;
@@ -74,7 +81,7 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
 
     private MockHttpServletRequest request() {
         var request = new MockHttpServletRequest();
-        request.setRemoteAddr("192.0.2.31");
+        request.setRemoteAddr(CLIENT_ADDRESS);
         return request;
     }
 
@@ -95,6 +102,15 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         return users.findById(user.getId()).orElseThrow();
     }
 
+    private void assertAudited(AuditAction... actions) {
+        Awaitility.await().untilAsserted(() ->
+                assertThat(audit.findByTenantIdOrderByCreatedAtDesc(TENANT, PageRequest.of(0, 50)))
+                        .filteredOn(entry -> user.getId().equals(entry.getActorId()))
+                        .filteredOn(entry -> CLIENT_ADDRESS.equals(entry.getSourceAddress()))
+                        .extracting(AuditEntry::getAction)
+                        .contains(actions));
+    }
+
     @Test
     void passwordDenialsCommitAndSuccessfulLoginResetsTheCounter() {
         var wrong = new LoginRequest(user.getEmail(), "incorrect");
@@ -109,6 +125,7 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         }
         assertThat(stored().getLockedUntil()).isAfter(Instant.now());
         assertThat(stored().getLockoutLevel()).isOne();
+        assertAudited(AuditAction.LOGIN_FAILED, AuditAction.LOGGED_IN, AuditAction.ACCOUNT_LOCKED);
     }
 
     @Test
@@ -162,6 +179,7 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(sessions.existsById(fresh.sessionId())).isFalse();
         assertThat(revocations.existsByJti(fresh.jti())).isTrue();
         assertThat(revocationCache.isRevoked(fresh.jti())).isTrue();
+        assertAudited(AuditAction.LOGGED_OUT);
     }
 
     @Test
@@ -211,6 +229,8 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         var replacement = mfa.regenerateRecoveryCodes(request).getBody().recoveryCodes();
         assertThat(replacement).hasSameSizeAs(codes).doesNotContainAnyElementsOf(codes);
         assertThat(recoveryCodes.findAllByUserId(user.getId())).hasSize(codes.size());
+        assertAudited(AuditAction.MFA_ENROLLED, AuditAction.DEVICE_TRUSTED, AuditAction.RECOVERY_CODE_USED,
+                AuditAction.MFA_VERIFY_FAILED, AuditAction.RECOVERY_CODES_REGENERATED);
     }
 
     @Test
@@ -246,6 +266,7 @@ class AuthenticationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(auth.verifyMfa(proof, request(), denied).getStatusCode().value()).isEqualTo(401);
         assertThat(denied.getCookies()).isEmpty();
         assertThat(stored().getLastUsedTotpStep()).isEqualTo(consumed);
+        assertAudited(AuditAction.MFA_VERIFY_SUCCESS, AuditAction.MFA_VERIFY_FAILED);
     }
 
     private static String currentCode(String secret) throws Exception {
