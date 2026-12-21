@@ -14,15 +14,10 @@
  */
 package ai.evacortex.nyravio.identity;
 
-import ai.evacortex.nyravio.audit.AuditAction;
-import ai.evacortex.nyravio.audit.AuditEntry;
-import ai.evacortex.nyravio.audit.AuditResourceType;
-import ai.evacortex.nyravio.audit.AuditService;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -34,12 +29,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class TrustedDeviceController {
 
     private final TrustedDeviceService trustedDeviceService;
-    private final AuditService auditService;
 
-    public TrustedDeviceController(TrustedDeviceService trustedDeviceService,
-                                   AuditService auditService) {
+    TrustedDeviceController(TrustedDeviceService trustedDeviceService) {
         this.trustedDeviceService = trustedDeviceService;
-        this.auditService = auditService;
     }
 
     @GetMapping
@@ -54,7 +46,6 @@ public class TrustedDeviceController {
     }
 
     @DeleteMapping("/{deviceId}")
-    @Transactional
     public ResponseEntity<Void> revokeDevice(@PathVariable String deviceId,
                                              HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
@@ -62,35 +53,18 @@ public class TrustedDeviceController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        trustedDeviceService.revokeDevice(deviceId, claims.subject(), claims.tenantId());
-
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_REVOKED,
-                        AuditResourceType.USER)
-                .actorId(claims.subject())
-                .resourceId(deviceId)
-                .sourceAddress(request.getRemoteAddr())
-                .build());
-
+        trustedDeviceService.revokeDevice(deviceId, claims, request.getRemoteAddr());
         return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping
-    @Transactional
     public ResponseEntity<Void> revokeAllDevices(HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        trustedDeviceService.revokeAllDevices(claims.subject(), claims.tenantId());
-
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_REVOKED,
-                        AuditResourceType.USER)
-                .actorId(claims.subject())
-                .sourceAddress(request.getRemoteAddr())
-                .details("{\"scope\":\"all\"}")
-                .build());
-
+        trustedDeviceService.revokeAllDevices(claims, request.getRemoteAddr());
         return ResponseEntity.noContent().build();
     }
 

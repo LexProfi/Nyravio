@@ -14,6 +14,10 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import ai.evacortex.nyravio.audit.AuditAction;
+import ai.evacortex.nyravio.audit.AuditEntry;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
@@ -33,11 +37,13 @@ public class TrustedDeviceService {
     private static final int TOKEN_BYTES = 32;
 
     private final TrustedDeviceRepository trustedDeviceRepository;
+    private final AuditService audit;
     private final IdentityProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
 
     public TrustedDeviceService(TrustedDeviceRepository trustedDeviceRepository,
-                                IdentityProperties properties) {
+                                IdentityProperties properties, AuditService audit) {
+        this.audit = audit;
         this.trustedDeviceRepository = trustedDeviceRepository;
         this.properties = properties;
     }
@@ -94,15 +100,19 @@ public class TrustedDeviceService {
     }
 
     @Transactional
-    public void revokeDevice(String deviceId, String userId, String tenantId) {
-        trustedDeviceRepository.deleteByIdAndUserIdAndTenantId(deviceId, userId, tenantId);
-        log.info("Trusted device revoked (deviceId={}, userId={})", deviceId, userId);
+    public void revokeDevice(String deviceId, TokenClaims claims, String address) {
+        trustedDeviceRepository.deleteByIdAndUserIdAndTenantId(deviceId, claims.subject(), claims.tenantId());
+        audit.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_REVOKED, AuditResourceType.USER)
+                .actorId(claims.subject()).resourceId(deviceId).sourceAddress(address).build());
+        log.info("Trusted device revoked (deviceId={}, userId={})", deviceId, claims.subject());
     }
 
     @Transactional
-    public void revokeAllDevices(String userId, String tenantId) {
-        trustedDeviceRepository.deleteAllByUserIdAndTenantId(userId, tenantId);
-        log.info("All trusted devices revoked (userId={})", userId);
+    public void revokeAllDevices(TokenClaims claims, String address) {
+        trustedDeviceRepository.deleteAllByUserIdAndTenantId(claims.subject(), claims.tenantId());
+        audit.record(AuditEntry.builder(claims.tenantId(), AuditAction.DEVICE_REVOKED, AuditResourceType.USER)
+                .actorId(claims.subject()).sourceAddress(address).details("{\"scope\":\"all\"}").build());
+        log.info("All trusted devices revoked (userId={})", claims.subject());
     }
 
     @Transactional

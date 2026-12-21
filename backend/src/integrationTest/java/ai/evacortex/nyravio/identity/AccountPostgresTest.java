@@ -29,6 +29,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class AccountPostgresTest extends PostgresIntegrationTestBase {
@@ -36,6 +37,9 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
     private static final String PASSWORD = "initial-password1";
     private static final String REPLACEMENT = "replacement-password2";
 
+    @Autowired ApiKeyController apiKeys;
+    @Autowired TrustedDeviceController devices;
+    @Autowired TrustedDeviceService trusted;
     @Autowired TenantRepository tenants;
     @Autowired UserRepository users;
     @Autowired PasswordService passwords;
@@ -124,5 +128,52 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
         } finally {
             TenantContext.clear();
         }
+    }
+
+    private MockHttpServletRequest request(String tenant, String subject) {
+        var request = new MockHttpServletRequest();
+        request.setAttribute("tokenClaims", new TokenClaims(subject, tenant, Role.USER, TokenType.ACCESS,
+                UUID.randomUUID().toString(), Instant.now().plusSeconds(300)));
+        return request;
+    }
+
+    @Test
+    void keyRevocationRespectsTenantAndRollsBackWithTheAccount() {
+        var owner = request(TENANT, user.getId());
+        var other = request("other", user.getId());
+        var generate = new ApiKeyGenerateRequest(null, null, null);
+        assertThat(apiKeys.generateApiKey(generate, other).getStatusCode().value()).isEqualTo(401);
+        var key = apiKeys.generateApiKey(generate, owner).getBody().apiKey();
+        assertThat(stored().getApiKeyHash()).isEqualTo(MfaService.sha256(key));
+        assertThat(apiKeys.revokeApiKey(other).getStatusCode().value()).isEqualTo(401);
+        transactions.executeWithoutResult(status -> {
+            apiKeys.revokeApiKey(owner);
+            users.flush();
+            assertThat(stored().getApiKeyHash()).isNull();
+            status.setRollbackOnly();
+        });
+        assertThat(stored().getApiKeyHash()).isEqualTo(MfaService.sha256(key));
+        apiKeys.revokeApiKey(owner);
+        assertThat(stored().getApiKeyHash()).isNull();
+    }
+
+    @Test
+    void deviceRevocationsRequireBothOwnerAndTenantAndRespectRollback() {
+        trusted.createTrustedDevice(user.getId(), TENANT, "browser", "agent", "192.0.2.1");
+        var owner = request(TENANT, user.getId());
+        String id = devices.listDevices(owner).getBody().getFirst().id();
+        for (var other : java.util.List.of(request("other", user.getId()), request(TENANT, "other"))) {
+            devices.revokeDevice(id, other);
+            devices.revokeAllDevices(other);
+        }
+        assertThat(devices.listDevices(owner).getBody()).hasSize(1);
+        transactions.executeWithoutResult(status -> {
+            devices.revokeDevice(id, owner);
+            assertThat(devices.listDevices(owner).getBody()).isEmpty();
+            status.setRollbackOnly();
+        });
+        assertThat(devices.listDevices(owner).getBody()).hasSize(1);
+        devices.revokeAllDevices(owner);
+        assertThat(devices.listDevices(owner).getBody()).isEmpty();
     }
 }

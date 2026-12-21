@@ -38,7 +38,6 @@ class ApiKeyStatusEndpointTest {
     private static final String USER_ID = "user-1";
     private static final String TENANT_ID = "tenant-1";
 
-    @Mock private ApiKeyService apiKeyService;
     @Mock private ReauthService reauthService;
     @Mock private UserRepository userRepository;
     @Mock private AuditService auditService;
@@ -47,7 +46,7 @@ class ApiKeyStatusEndpointTest {
 
     @BeforeEach
     void setUp() {
-        controller = new ApiKeyController(apiKeyService, reauthService, userRepository, auditService);
+        controller = new ApiKeyController(new ApiKeyService(userRepository, reauthService, auditService));
     }
 
     @Test
