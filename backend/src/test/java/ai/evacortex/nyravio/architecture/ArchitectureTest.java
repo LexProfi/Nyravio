@@ -30,6 +30,8 @@ import java.util.Set;
 import java.util.TreeSet;
 import javax.lang.model.element.Element;
 import javax.lang.model.element.TypeElement;
+import javax.lang.model.type.TypeMirror;
+import javax.lang.model.util.Types;
 import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
@@ -46,6 +48,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
+    private static final Set<String> TRANSPORT_CONTROLLERS = Set.of(
+            "identity.AuthController");
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event"),
@@ -155,6 +159,24 @@ class ArchitectureTest {
         ), violations(sources));
     }
 
+    @Test
+    void detectsRepositoryTypesAndTransactionsInTransportControllers(@TempDir Path sources) throws IOException {
+        Files.writeString(sources.resolve("AuthController.java"), """
+                package ai.evacortex.nyravio.identity;
+                import org.springframework.transaction.annotation.Transactional;
+                interface Accounts extends org.springframework.data.repository.Repository<String, String> {}
+                @org.springframework.web.bind.annotation.RestController
+                class AuthController {
+                    private Accounts accounts;
+                    @Transactional void login() {}
+                }
+                """);
+        assertEquals(Set.of(
+                "identity.AuthController -> identity.Accounts",
+                "identity.AuthController -> org.springframework.transaction.annotation.Transactional"
+        ), violations(sources));
+    }
+
     // Resolve symbols before bytecode generation, including statically imported constants.
     private static Set<String> violations(Path sources) throws IOException {
         var compiler = ToolProvider.getSystemJavaCompiler();
@@ -171,7 +193,7 @@ class ArchitectureTest {
             task.analyze();
             assertEquals(List.of(), diagnostics.getDiagnostics().stream()
                     .filter(d -> d.getKind() == Diagnostic.Kind.ERROR).toList());
-            var scanner = new DependencyScanner(Trees.instance(task));
+            var scanner = new DependencyScanner(task);
             for (var unit : units) scanner.scan(unit, null);
             return scanner.violations;
         }
@@ -181,8 +203,14 @@ class ArchitectureTest {
         private final Set<String> violations = new TreeSet<>();
         private final Trees trees;
 
-        DependencyScanner(Trees trees) {
-            this.trees = trees;
+        private final Types types;
+        private final TypeMirror repository;
+
+        DependencyScanner(JavacTask task) {
+            trees = Trees.instance(task);
+            types = task.getTypes();
+            repository = types.erasure(task.getElements()
+                    .getTypeElement("org.springframework.data.repository.Repository").asType());
         }
 
         // Imports have no enclosing class and may be unused or wildcard imports.
@@ -224,17 +252,29 @@ class ArchitectureTest {
             if (element == null) return;
             if (!(element instanceof TypeElement)) element = element.getEnclosingElement();
             if (!(element instanceof TypeElement target)) return;
-            while (target.getEnclosingElement() instanceof TypeElement outer) target = outer;
-            if (source.equals(target) || !target.getQualifiedName().toString().startsWith(ROOT)) return;
-
             String from = source.getQualifiedName().toString();
             if (!from.startsWith(ROOT)) return;
             from = from.substring(ROOT.length());
+            if (TRANSPORT_CONTROLLERS.contains(from) && ownsPersistence(target)) {
+                String name = target.getQualifiedName().toString();
+                violations.add(from + " -> " + (name.startsWith(ROOT) ? name.substring(ROOT.length()) : name));
+            }
+            while (target.getEnclosingElement() instanceof TypeElement outer) target = outer;
+            if (source.equals(target) || !target.getQualifiedName().toString().startsWith(ROOT)) return;
             String to = target.getQualifiedName().toString().substring(ROOT.length());
             if (forbidden(from, to)
                     || isController(target) && !isController(source)) {
                 violations.add(from + " -> " + to);
             }
+        }
+
+        private boolean ownsPersistence(TypeElement target) {
+            String name = target.getQualifiedName().toString();
+            return name.startsWith("org.springframework.transaction.")
+                    || name.startsWith("jakarta.transaction.")
+                    || name.endsWith("Repository")
+                    || target.getAnnotation(org.springframework.stereotype.Repository.class) != null
+                    || types.isSubtype(types.erasure(target.asType()), repository);
         }
 
         private static boolean forbidden(String from, String to) {
