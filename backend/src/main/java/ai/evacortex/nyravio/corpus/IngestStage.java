@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.embedding.EmbeddingProperties;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
+import ai.evacortex.nyravio.upload.FileIngestionStatus;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;

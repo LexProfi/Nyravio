@@ -112,6 +112,13 @@ Documents and their indexes remain with the retained collections. Membership rem
 the project delete follow in the same transaction. Any failure rolls back the
 entire sequence. Owner-driven archiving remains a separate operation.
 
+The upload module owns the file ingestion status and the `UploadDeletion` contract.
+Both upload and collection deletion paths authorize independently and lock the
+file row. The corpus implementation joins that transaction, removes chunks and
+parse and ingestion jobs, detaches the file and marks it deleted. PostgreSQL
+vectors disappear with their chunks. Embedded index removal follows commit.
+Soft deletion retains the stored bytes for the existing storage cleanup policy.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.

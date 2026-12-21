@@ -14,8 +14,6 @@
  */
 package ai.evacortex.nyravio.upload;
 
-import ai.evacortex.nyravio.corpus.DocumentDeletionService;
-
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.storage.ContentTypeDetector;
@@ -49,18 +47,18 @@ public class FileUploadService {
     private final FileUploadRepository repository;
     private final FileStorageProperties storageProperties;
     private final EventPublisher eventPublisher;
-    private final DocumentDeletionService documentDeletion;
+    private final UploadDeletion deletion;
 
     public FileUploadService(FileStorageService storageService,
                              FileUploadRepository repository,
                              FileStorageProperties storageProperties,
                              EventPublisher eventPublisher,
-                             DocumentDeletionService documentDeletion) {
+                             UploadDeletion deletion) {
         this.storageService = storageService;
         this.repository = repository;
         this.storageProperties = storageProperties;
         this.eventPublisher = eventPublisher;
-        this.documentDeletion = documentDeletion;
+        this.deletion = deletion;
     }
 
     public FileUploadResponse upload(MultipartFile file, String tenantId, String userId) {
@@ -160,7 +158,7 @@ public class FileUploadService {
                 .filter(file -> file.getStatus() == FileUploadStatus.READY
                         && file.getOwnerId().equals(userId))
                 .orElseThrow(() -> new FileNotFoundException(fileId));
-        documentDeletion.deleteLockedFile(entity);
+        deletion.deleteLockedFile(entity);
     }
 
     @Transactional(readOnly = true)

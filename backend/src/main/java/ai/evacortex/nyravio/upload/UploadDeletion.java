@@ -12,14 +12,9 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.corpus;
+package ai.evacortex.nyravio.upload;
 
-public enum FileIngestionStatus {
-    UPLOADED,
-    PROCESSING,
-    /** All chunks stored with embeddings — full semantic + keyword search. */
-    INDEXED,
-    /** Chunks stored but some or all embeddings missing — keyword search only. */
-    PARTIALLY_INDEXED,
-    FAILED
+/** Synchronously retire an authorized upload and its derived data under the caller's row lock. */
+public interface UploadDeletion {
+    void deleteLockedFile(FileUpload file);
 }

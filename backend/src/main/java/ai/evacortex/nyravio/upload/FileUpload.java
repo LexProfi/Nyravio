@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.upload;
 
-import ai.evacortex.nyravio.corpus.FileIngestionStatus;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;

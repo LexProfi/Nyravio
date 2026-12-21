@@ -54,6 +54,8 @@ import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import ai.evacortex.nyravio.project.ProjectNotFoundException;
 import ai.evacortex.nyravio.project.ProjectService;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.upload.FileIngestionStatus;
+import ai.evacortex.nyravio.upload.FileNotFoundException;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadService;
@@ -77,6 +79,7 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @TestPropertySource(properties = {
         "nyravio.ingestion.extract-initial-delay-ms=3600000",
@@ -317,6 +320,48 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         } finally {
             embedded.shutdown();
         }
+    }
+
+    @Test
+    void rollingBackUploadDeletionRestoresTheDocumentJobsAndVector() {
+        Corpus corpus = privateCorpus();
+        DocumentChunk chunk = indexedDocument(corpus);
+        String id = chunk.getFileId();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            uploads.softDelete(id, tenant, user);
+            assertThat(chunks.countByFileId(id)).isZero();
+            assertThat(parseJobs.findByFileId(id)).isEmpty();
+            assertThat(ingestJobs.findByFileId(id)).isEmpty();
+            status.setRollbackOnly();
+        });
+        var restored = files.findById(id).orElseThrow();
+        assertThat(restored.getStatus()).isEqualTo(FileUploadStatus.READY);
+        assertThat(restored.getCorpusId()).isEqualTo(corpus.getId());
+        assertThat(parseJobs.findByFileId(id)).isPresent();
+        assertThat(ingestJobs.findByFileId(id)).isPresent();
+        assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).hasSize(1);
+    }
+
+    @Test
+    void deletingAnUploadCancelsPendingJobsAndRetainsEndpointRetrySemantics() {
+        Corpus corpus = privateCorpus();
+        var file = file(corpus, FileIngestionStatus.UPLOADED);
+        String id = file.getId();
+        parseJobs.save(new ParseJob(tenant, id));
+        ingestJobs.save(new IngestJob(tenant, id, corpus.getId()));
+        assertThatThrownBy(() -> uploads.softDelete(id, tenant, "other"))
+                .isInstanceOf(FileNotFoundException.class);
+        assertThatThrownBy(() -> uploads.softDelete(id, "other", user))
+                .isInstanceOf(FileNotFoundException.class);
+        assertThat(parseJobs.findByFileId(id)).isPresent();
+        assertThat(ingestJobs.findByFileId(id)).isPresent();
+        uploads.softDelete(id, tenant, user);
+        assertThat(parseJobs.findByFileId(id)).isEmpty();
+        assertThat(ingestJobs.findByFileId(id)).isEmpty();
+        assertThatThrownBy(() -> uploads.softDelete(id, tenant, user))
+                .isInstanceOf(FileNotFoundException.class);
+        corpusService.deleteFileFromCorpus(tenant, user, Role.USER, corpus.getId(), id);
+        assertThat(files.findById(id).orElseThrow().getStatus()).isEqualTo(FileUploadStatus.DELETED);
     }
 
     @Test

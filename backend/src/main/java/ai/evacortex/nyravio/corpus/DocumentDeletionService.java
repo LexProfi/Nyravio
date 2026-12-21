@@ -16,12 +16,13 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
+import ai.evacortex.nyravio.upload.UploadDeletion;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-public class DocumentDeletionService {
+public class DocumentDeletionService implements UploadDeletion {
     private final FileUploadRepository files;
     private final DocumentChunkRepository chunks;
     private final IngestJobRepository ingestJobs;
@@ -39,6 +40,7 @@ public class DocumentDeletionService {
     }
 
     /** Caller holds the file row lock from authorization through commit. */
+    @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void deleteLockedFile(FileUpload file) {
         String fileId = file.getId();

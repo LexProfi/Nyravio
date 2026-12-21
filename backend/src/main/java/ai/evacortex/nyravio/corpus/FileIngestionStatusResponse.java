@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.corpus;
 
+import ai.evacortex.nyravio.upload.FileIngestionStatus;
 import ai.evacortex.nyravio.upload.FileUpload;
 
 public record FileIngestionStatusResponse(

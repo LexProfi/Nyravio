@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.upload;
 
-import ai.evacortex.nyravio.corpus.FileIngestionStatus;
 import jakarta.persistence.LockModeType;
 import java.util.Collection;
 import java.util.List;

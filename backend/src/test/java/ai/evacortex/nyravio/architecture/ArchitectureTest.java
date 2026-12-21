@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
+            "upload", Set.of("corpus"),
             "project", Set.of("chat", "corpus", "memory", "lifecycle"),
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event", "account", "permission", "preferences", "startup", "upload"),
@@ -168,6 +169,11 @@ class ArchitectureTest {
     @Test
     void projectCannotDependOnCleanupImplementations(@TempDir Path sources) throws IOException {
         assertForbiddenDependencies(sources, "project", List.of("chat", "corpus", "memory", "lifecycle"));
+    }
+
+    @Test
+    void uploadCannotDependOnCorpus(@TempDir Path sources) throws IOException {
+        assertForbiddenDependencies(sources, "upload", List.of("corpus"));
     }
 
     private void assertForbiddenDependencies(Path sources, String source, List<String> dependencies) throws IOException {
