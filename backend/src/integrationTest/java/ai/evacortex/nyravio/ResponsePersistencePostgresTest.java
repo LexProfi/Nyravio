@@ -293,4 +293,104 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(user.getId());
     }
 
+    @Test
+    void wrongPrincipalAndMissingOperationsCannotFinalizeOrCancelAnActiveRequest() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String owner = thread.getOwnerId();
+        String id = UUID.randomUUID().toString();
+        prepare(thread, id);
+        String head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        history.finishTurn(null, tenant, owner, false);
+        assertThatIllegalStateException().isThrownBy(() -> history.completeTurnOrThrow(null, tenant, owner));
+        String missing = UUID.randomUUID().toString();
+        history.finishTurn(missing, tenant, owner, true);
+        assertThatIllegalStateException().isThrownBy(() -> history.completeTurnOrThrow(missing, tenant, owner));
+        for (boolean wrongTenant : new boolean[]{true, false}) {
+            String scope = wrongTenant ? "other" : tenant;
+            String actor = wrongTenant ? owner : "other";
+            assertThat(history.cancelTurn(id, scope, actor)).isFalse();
+            history.finishTurn(id, scope, actor, false);
+            assertThatIllegalStateException().isThrownBy(() -> history.completeTurnOrThrow(id, scope, actor))
+                    .withMessageContaining("not owned");
+        }
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("IN_PROGRESS");
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(head);
+        history.finishTurn(id, tenant, owner, true);
+        history.finishTurn(id, tenant, owner, false);
+        assertThat(history.cancelTurn(id, tenant, owner)).isFalse();
+        assertThatIllegalStateException().isThrownBy(() -> history.completeTurnOrThrow(id, tenant, owner));
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+        assertThat(messages.findById(head).orElseThrow().isTruncated()).isFalse();
+    }
+
+    @Test
+    void rolledBackCompletionAllowsCancellationAndRejectsLateFlushedAnswer() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String owner = thread.getOwnerId();
+        String id = UUID.randomUUID().toString();
+        String user = prepare(thread, id).auxiliaryFields().get("nyravio.prepared_user_message_id");
+        String answer = transaction.execute(status -> {
+            var reply = messageService.createMessage(thread.getId(), tenant, owner, MessageRole.ASSISTANT,
+                    "Response", null, null, null, user, null, null, null, null);
+            history.completeTurnOrThrow(id, tenant, owner);
+            turns.flush();
+            assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
+            status.setRollbackOnly();
+            return reply.getId();
+        });
+        assertThat(messages.existsById(answer)).isFalse();
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("IN_PROGRESS");
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(user);
+        assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        assertThatIllegalStateException().isThrownBy(() -> transaction.executeWithoutResult(status -> {
+            messageService.createMessage(thread.getId(), tenant, owner, MessageRole.ASSISTANT, "Late",
+                    null, null, null, user, null, null, null, null);
+            messages.flush();
+            history.completeTurnOrThrow(id, tenant, owner);
+        })).withMessageContaining("cancelled");
+        history.finishTurn(id, tenant, owner, true);
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(user);
+        assertThat(jdbc.queryForList("select id from chat_messages where thread_id = ?", String.class, thread.getId()))
+                .containsExactly(user);
+    }
+
+    @Test
+    void repeatedRecoveryRestoresEditedBranchWithoutOverwritingNewerTurn() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String owner = thread.getOwnerId();
+        var question = messageService.createMessage(thread.getId(), tenant, owner, MessageRole.USER,
+                "Original", null, null, null, null, null, null, null, null);
+        var reply = messageService.createMessage(thread.getId(), tenant, owner, MessageRole.ASSISTANT,
+                "Answer", null, null, null, question.getId(), null, null, null, null);
+        String id = UUID.randomUUID().toString();
+        var edit = history.prepareTurn(thread.getId(), tenant, owner, "Replacement", id,
+                "edit", question.getId(), reply.getId());
+        assertThat(messages.findById(question.getId()).orElseThrow().isTruncated()).isTrue();
+        assertThat(messages.findById(reply.getId()).orElseThrow().isTruncated()).isTrue();
+        var partial = messageService.createMessage(thread.getId(), tenant, owner, MessageRole.ASSISTANT,
+                "Partial", null, null, null, edit.userMessageId(), null, null, null, null);
+        TenantContext.clear();
+        recovery.recover();
+        recovery.recover();
+        assertThat(TenantContext.get()).isNull();
+        TenantContext.set(tenant);
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("FAILED");
+        assertThat(messages.findById(question.getId()).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(reply.getId()).orElseThrow().isTruncated()).isFalse();
+        assertThat(messages.findById(edit.userMessageId()).orElseThrow().isTruncated()).isTrue();
+        assertThat(messages.findById(partial.getId()).orElseThrow().isTruncated()).isTrue();
+        var restored = threads.findById(thread.getId()).orElseThrow();
+        assertThat(restored.getActiveHeadMessageId()).isEqualTo(reply.getId());
+        String next = UUID.randomUUID().toString();
+        String head = prepare(restored, next).auxiliaryFields().get("nyravio.prepared_user_message_id");
+        history.finishTurn(id, tenant, owner, false);
+        assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(head);
+        assertThat(messages.findById(head).orElseThrow().getParentMessageId()).isEqualTo(reply.getId());
+        history.finishTurn(next, tenant, owner, false);
+    }
 }

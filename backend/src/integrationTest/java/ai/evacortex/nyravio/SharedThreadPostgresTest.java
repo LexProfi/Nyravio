@@ -1,0 +1,175 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio;
+
+import ai.evacortex.nyravio.chat.*;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.tenant.*;
+import ai.evacortex.nyravio.upload.FileUpload;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
+import java.time.Duration;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.mock.web.MockHttpServletRequest;
+import tools.jackson.databind.ObjectMapper;
+
+import static org.assertj.core.api.Assertions.*;
+
+class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
+    @Autowired SharedThreadController shared;
+    @Autowired ThreadService service;
+    @Autowired MessageService messages;
+    @Autowired ReactionService reactions;
+    @Autowired MessageRepository records;
+    @Autowired MessageAttachmentRepository attachments;
+    @Autowired FileUploadRepository files;
+    @Autowired ThreadRepository threads;
+    @Autowired TenantRepository tenants;
+    @Autowired UserRepository users;
+    @Autowired ObjectMapper mapper;
+
+    private final String tenant = "share-" + UUID.randomUUID();
+    private final MockHttpServletRequest request = new MockHttpServletRequest();
+    private String owner;
+    private String thread;
+
+    private String createOwner(String id) {
+        tenants.save(new Tenant(id, "Shared chat"));
+        return users.save(new User(id, "owner@example.test", "Owner", "unused", Role.USER)).getId();
+    }
+
+    @BeforeEach
+    void setUp() {
+        TenantContext.set(tenant);
+        owner = createOwner(tenant);
+        var chat = new ChatThread(tenant, owner, "Public title", null, null, null);
+        chat.setSystemPromptOverride("internal prompt");
+        chat.setModelId("private-model");
+        thread = threads.save(chat).getId();
+    }
+
+    @AfterEach
+    void clear() {
+        TenantContext.clear();
+    }
+
+    private ChatMessage question() {
+        return messages.createMessage(thread, tenant, owner, MessageRole.USER, "Question",
+                null, null, null, null, null, null, null, null);
+    }
+
+    @Test
+    void anonymousPagesUsePublishedTenantAndExcludeExecutionDetailsAndInactiveMessages() {
+        var first = question();
+        var hidden = question();
+        hidden.setTruncated(true);
+        records.save(hidden);
+        records.save(new ChatMessage(thread, tenant, MessageRole.SYSTEM, "internal prompt", "text"));
+        records.save(new ChatMessage(thread, tenant, MessageRole.TOOL, "private output", "text"));
+        var last = messages.createMessage(thread, tenant, owner, MessageRole.ASSISTANT, "Answer",
+                null, "[{\"id\":\"private-call\"}]", "private-call", first.getId(), 4,
+                "private-model", "stop", "{\"private\":true}");
+        var key = service.generateShareId(tenant, owner, thread);
+        TenantContext.clear();
+        var published = shared.getSharedThread(key, request).getBody();
+        assertThat(published.id()).isEqualTo(thread);
+        assertThat(published.title()).isEqualTo("Public title");
+        assertThat(mapper.writeValueAsString(published)).doesNotContain(owner, tenant, "internal prompt",
+                "private-model", "ownerId", "modelId", "systemPromptOverride", "memoryExtractionEnabled");
+        TenantContext.clear();
+        request.addHeader("X-Tenant-Id", "unrelated");
+        var page = shared.getSharedMessages(key, PageRequest.of(0, 1), request).getBody();
+        assertThat(TenantContext.get()).isEqualTo(tenant);
+        assertThat(page.getTotalElements()).isEqualTo(2);
+        assertThat(page.getContent()).extracting(SharedMessageResponse::id).containsExactly(first.getId());
+        var second = shared.getSharedMessages(key, PageRequest.of(1, 1), request).getBody();
+        assertThat(second.getContent()).singleElement().satisfies(answer -> {
+            assertThat(answer.id()).isEqualTo(last.getId());
+            assertThat(answer.content()).isEqualTo("Answer");
+            assertThat(answer.parentMessageId()).isEqualTo(first.getId());
+            assertThat(answer.feedback()).isNull();
+            assertThat(mapper.writeValueAsString(answer)).doesNotContain("toolCalls", "toolCallId", "metadata",
+                    "modelId", "private", owner, tenant);
+        });
+        var newest = PageRequest.of(0, 500, Sort.Direction.DESC, "createdAt");
+        var reverse = shared.getSharedMessages(key, newest, request).getBody();
+        assertThat(reverse.getSize()).isEqualTo(50);
+        assertThat(reverse.getContent()).extracting(SharedMessageResponse::id)
+                .containsExactly(last.getId(), first.getId());
+        assertThat(shared.getSharedMessages(key, PageRequest.of(2, 1), request).getBody().getContent()).isEmpty();
+        assertThatThrownBy(() -> messages.listSharedMessagesByThreadId(thread, "unrelated", newest))
+                .isInstanceOf(ThreadNotFoundException.class);
+    }
+
+    private FileUpload file(String scope, String user, String name) {
+        String id = UUID.randomUUID().toString();
+        return new FileUpload(id, scope, user, name, "private/" + id, 42, "text/plain");
+    }
+
+    @Test
+    void onlyReadyLocalAttachmentsAppearInDisplayOrderOnTheirOwnPage() {
+        var first = question();
+        question();
+        var one = files.save(file(tenant, owner, "first.txt"));
+        var two = files.save(file(tenant, owner, "second.txt"));
+        var deleted = file(tenant, owner, "deleted.txt");
+        deleted.markDeleted();
+        files.save(deleted);
+        String other = "other-" + UUID.randomUUID();
+        var foreign = files.save(file(other, createOwner(other), "foreign.txt"));
+        attachments.save(new MessageAttachment(first.getId(), two.getId(), 3));
+        attachments.save(new MessageAttachment(first.getId(), foreign.getId(), 1));
+        attachments.save(new MessageAttachment(first.getId(), one.getId(), 0));
+        attachments.save(new MessageAttachment(first.getId(), deleted.getId(), 2));
+        reactions.addReaction(tenant, owner, first.getId(), "👍");
+        var key = service.generateShareId(tenant, owner, thread);
+        var result = shared.getSharedMessages(key, PageRequest.of(0, 1), request).getBody().getContent().getFirst();
+        assertThat(result.attachments()).containsExactly(
+                new AttachmentInfo(one.getId(), "first.txt", 42, "text/plain"),
+                new AttachmentInfo(two.getId(), "second.txt", 42, "text/plain"));
+        assertThat(mapper.writeValueAsString(result.attachments())).doesNotContain("private/", "storagePath", owner);
+        assertThat(result.reactions()).extracting(ReactionResponse::emoji).containsExactly("👍");
+        var next = shared.getSharedMessages(key, PageRequest.of(1, 1), request).getBody().getContent().getFirst();
+        assertThat(next.attachments()).isEmpty();
+        assertThat(next.reactions()).isEmpty();
+    }
+
+    private void inaccessible(String key) {
+        assertThatThrownBy(() -> shared.getSharedThread(key, request)).isInstanceOf(ThreadNotFoundException.class);
+        assertThatThrownBy(() -> shared.getSharedMessages(key, PageRequest.of(0, 10), request))
+                .isInstanceOf(ThreadNotFoundException.class);
+    }
+
+    @Test
+    void unavailableLinksDenyBothMetadataAndMessages() {
+        inaccessible(UUID.randomUUID().toString());
+        assertThatThrownBy(() -> service.generateShareId(tenant, "stranger", thread))
+                .isInstanceOf(ThreadNotFoundException.class);
+        inaccessible(service.generateShareId(tenant, owner, thread, Duration.ofDays(-1)));
+        var revoked = service.generateShareId(tenant, owner, thread);
+        service.revokeShareId(tenant, owner, thread);
+        inaccessible(revoked);
+        var deleted = service.generateShareId(tenant, owner, thread);
+        service.permanentDeleteThread(tenant, owner, thread);
+        inaccessible(deleted);
+    }
+}

@@ -1,0 +1,306 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio;
+
+import ai.evacortex.nyravio.admin.AdminConfigEntry;
+import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
+import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.memory.*;
+import ai.evacortex.nyravio.memory.MemoryOperationResult.*;
+import ai.evacortex.nyravio.project.Project;
+import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+import ai.evacortex.nyravio.project.ProjectRepository;
+import ai.evacortex.nyravio.tenant.*;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.beans.factory.config.AutowireCapableBeanFactory;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import static ai.evacortex.nyravio.memory.FactRelation.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.*;
+
+class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
+    private PersonalMemoryService memory;
+    @Autowired UserFactRepository facts;
+    @Autowired FactCorrectionRepository corrections;
+    @Autowired MemoryFactVectorRepository vectors;
+    @Autowired MemoryOperationLedger ledger;
+    @Autowired TenantRepository tenants;
+    @Autowired UserRepository users;
+    @Autowired ProjectRepository projects;
+    @Autowired ThreadRepository threads;
+    @Autowired MessageRepository messages;
+    @Autowired AdminConfigRepository settings;
+    @Autowired TransactionTemplate transaction;
+    @Autowired AutowireCapableBeanFactory beans;
+    @Autowired AuditService audit;
+    @Autowired AdvisoryLockService locks;
+    @Autowired MemoryModuleConfigResolver config;
+    @Autowired ProjectAccessPolicy access;
+    @Autowired MemoryOperationPolicy policy;
+    @Autowired MemoryGroundingService grounding;
+
+    private final String tenant = "memory-" + UUID.randomUUID();
+    private final EmbeddingAdapter encoder = mock(EmbeddingAdapter.class);
+    private String user;
+    private ChatMessage source;
+
+    @BeforeEach
+    void setUp() {
+        TenantContext.set(tenant);
+        tenants.save(new Tenant(tenant, "Memory"));
+        user = addUser("owner");
+        var thread = threads.save(new ChatThread(tenant, user, "Preferences", null, null, null));
+        source = messages.save(new ChatMessage(thread.getId(), tenant, MessageRole.USER, "I like tea", "text"));
+        // A separate Spring test context would clean the shared PostgreSQL schema.
+        // Apply the normal transaction advice to a local instance with a deterministic encoder.
+        var adapters = mock(EmbeddingAdapterResolver.class);
+        var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager());
+        var service = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
+                policy, grounding, ledger, index);
+        memory = (PersonalMemoryService) beans.initializeBean(service, "memoryWithLocalEncoder");
+        when(adapters.resolve(tenant)).thenReturn(Optional.of(encoder));
+        when(encoder.modelId()).thenReturn("local");
+        when(encoder.encode(anyString())).thenReturn(new float[]{1, 0});
+        when(encoder.encodeBatch(anyList())).thenAnswer(call ->
+                Collections.nCopies(call.<List<String>>getArgument(0).size(), new float[]{1, 0}));
+    }
+
+    @AfterEach
+    void clearTenant() {
+        TenantContext.clear();
+    }
+
+    private String addUser(String name) {
+        return users.save(new User(tenant, name + "@example.test", name, "unused", Role.USER)).getId();
+    }
+
+    private void configure(String json) {
+        var entry = new AdminConfigEntry(tenant, "personal-memory");
+        entry.setConfigValue(json);
+        entry.setUpdatedAt(Instant.now());
+        settings.save(entry);
+    }
+
+    private MemoryExportEntry entry(String content, String project) {
+        return new MemoryExportEntry(content, "general", "user", project, null, Instant.now(), null);
+    }
+
+    private MemoryImportResponse load(MemoryExportEntry... entries) {
+        return memory.importFacts(tenant, user, new MemoryImportRequest(1, tenant, List.of(entries)));
+    }
+
+    private List<UserFact> active() {
+        return facts.findAllByTenantIdAndUserIdAndForgottenFalse(tenant, user, PageRequest.of(0, 20)).getContent();
+    }
+
+    private StoreFactCommand.ToolRemember tool(String content, FactRelation relation, String target, String project) {
+        return new StoreFactCommand.ToolRemember(tenant, user, content, "general", source.getThreadId(),
+                project, 0.9, OriginAuthor.USER, source.getId(), 0, relation, target, UUID.randomUUID().toString());
+    }
+
+    private UserFact store(String content) {
+        var result = memory.storeFact(tool(content, INDEPENDENT, null, null));
+        assertThat(result).isInstanceOf(Stored.class);
+        return facts.findById(((Stored) result).fact().getId()).orElseThrow();
+    }
+
+    @Test
+    void mixedImportPersistsOnlyAccessibleValidEntriesAndIndexesAfterCommit() {
+        String other = addUser("other");
+        var mine = projects.save(new Project(tenant, user, "Mine", null));
+        var theirs = projects.save(new Project(tenant, other, "Private", null));
+        String limit = "x".repeat(2000);
+        transaction.executeWithoutResult(status -> {
+            var result = load(entry("  Tea ", null), entry("TEA", null), entry("", null),
+                    entry(null, null), entry(limit + "x", null), entry(limit, mine.getId()),
+                    entry("private", theirs.getId()), entry("gone", "missing"));
+            assertThat(result.imported()).isEqualTo(2);
+            assertThat(result.skipped()).isEqualTo(3);
+            assertThat(result.failed()).isEqualTo(3);
+            assertThat(active()).hasSize(2);
+            verify(encoder, never()).encodeBatch(anyList());
+        });
+        verify(encoder).encodeBatch(List.of("Tea", limit));
+        assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Tea", limit);
+        for (var fact : active()) {
+            assertThat(fact.getProjectId()).isEqualTo(fact.getContent().equals(limit) ? mine.getId() : null);
+            assertThat(fact.getOriginAuthor()).isEqualTo(OriginAuthor.UNKNOWN);
+            assertThat(fact.getLastModifiedBy()).isEqualTo(ActorType.IMPORT);
+            assertThat(fact.getExtractionMethod()).isEqualTo(ExtractionMethod.IMPORT);
+            assertThat(vectors.findById(fact.getId()).orElseThrow().getFactVersion()).isEqualTo(fact.getVersion());
+        }
+        assertThat(load(entry("tea", null)).skipped()).isOne();
+        assertThat(memory.exportFacts(tenant, other).facts()).isEmpty();
+        assertThat(memory.importFacts(tenant, other,
+                new MemoryImportRequest(1, tenant, List.of(entry("Tea", null)))).imported()).isOne();
+        assertThat(active()).hasSize(2);
+    }
+
+    @Test
+    void emptyOversizedForeignAndDisabledImportsDoNotWriteOrIndex() {
+        var item = entry("Tea", null);
+        assertThat(load().imported()).isZero();
+        assertThat(memory.importFacts(tenant, user, new MemoryImportRequest(1, tenant, null)).imported()).isZero();
+        assertThat(memory.importFacts(tenant, user,
+                new MemoryImportRequest(1, tenant, Collections.nCopies(1001, item))).failed()).isEqualTo(1001);
+        assertThat(memory.importFacts(tenant, user, new MemoryImportRequest(1, "other", List.of(item))).failed()).isOne();
+        configure("{\"memoryModuleEnabled\":false}");
+        assertThat(load(item).message()).startsWith("Import denied");
+        assertThat(memory.storeFact(tool("Tea", INDEPENDENT, null, null))).isInstanceOf(PolicyDenied.class);
+        assertThat(active()).isEmpty();
+        verifyNoInteractions(encoder);
+    }
+
+    @Test
+    void quotaAllowsOnlyRemainingCapacityButExistingMatchesRemainIdempotent() {
+        configure("{\"maxFactsPerUser\":2}");
+        var first = store("Tea");
+        var result = load(entry("tea", null), entry("Coffee", null), entry("Water", null));
+        assertThat(result.imported()).isOne();
+        assertThat(result.imported() + result.skipped() + result.failed()).isEqualTo(3);
+        assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Tea", "Coffee");
+        assertThat(memory.storeFact(tool("Water", INDEPENDENT, null, null))).isEqualTo(new QuotaExceeded(2, 2));
+        for (var relation : List.of(INDEPENDENT, EQUIVALENT)) {
+            var match = (NoChange) memory.storeFact(tool("Tea", relation, null, null));
+            assertThat(match.existingFact().getId()).isEqualTo(first.getId());
+        }
+        assertThat(memory.storeFact(tool("Different", EQUIVALENT, null, null))).isInstanceOf(ConservativeSkip.class);
+        verify(encoder).encode("Tea");
+    }
+
+    @Test
+    void supersessionCommitsOneCorrectionAndReplaysWithoutReindexing() {
+        var old = store("Tea");
+        assertThat(old.getExtractionMethod()).isEqualTo(ExtractionMethod.TOOL_EXTRACTION);
+        assertThat(old.getLastModifiedBy()).isEqualTo(ActorType.ASSISTANT);
+        assertThat(old.getOperationId()).isNotBlank();
+        assertThat(vectors.existsById(old.getId())).isTrue();
+        var change = tool("Coffee", SUPERSEDES, "Tea", null);
+        var result = (Superseded) memory.storeFact(change);
+        var next = facts.findById(result.successor().getId()).orElseThrow();
+        assertThat(result.predecessorId()).isEqualTo(old.getId());
+        assertThat(next.getContent()).isEqualTo("Coffee");
+        assertThat(next.getOperationId()).isEqualTo(change.operationId());
+        assertThat(next.getExtractionMethod()).isEqualTo(ExtractionMethod.CORRECTION);
+        assertThat(next.getOriginAuthor()).isEqualTo(old.getOriginAuthor());
+        assertThat(next.getSourceMessageId()).isEqualTo(source.getId());
+        assertThat(next.getSourceConversationId()).isEqualTo(source.getThreadId());
+        assertThat(next.getSourceMessageRevision()).isZero();
+        var retired = facts.findById(old.getId()).orElseThrow();
+        assertThat(retired.isForgotten()).isTrue();
+        assertThat(retired.getForgottenBy()).isEqualTo(ActorType.ASSISTANT);
+        assertThat(retired.getVersion()).isEqualTo(old.getVersion() + 1);
+        assertThat(vectors.existsById(old.getId())).isFalse();
+        assertThat(vectors.existsById(next.getId())).isTrue();
+        assertThat(memory.storeFact(change)).isEqualTo(result);
+        var collision = new StoreFactCommand.ToolRemember(tenant, user, "Water", "general",
+                source.getThreadId(), null, 0.9, OriginAuthor.USER, source.getId(), 0,
+                SUPERSEDES, "Tea", change.operationId());
+        assertThat(memory.storeFact(collision)).isEqualTo(new InvalidInput("operation_payload_mismatch"));
+        verify(encoder).encode("Coffee");
+        assertThat(active()).containsExactly(next);
+        assertThat(corrections.findAllByOriginalFactIdAndTenantIdAndUserId(old.getId(), tenant, user,
+                PageRequest.of(0, 10))).singleElement().satisfies(link -> {
+            assertThat(link.getNewFactId()).isEqualTo(next.getId());
+            assertThat(link.getOriginalContent()).isEqualTo("Tea");
+            assertThat(link.getNewContent()).isEqualTo("Coffee");
+        });
+    }
+
+    @Test
+    void rollbackKeepsOriginalVectorAndDiscardsImportCorrectionAndOperation() {
+        var old = store("Tea");
+        var change = tool("Coffee", SUPERSEDES, "Tea", null);
+        transaction.executeWithoutResult(status -> {
+            assertThat(load(entry("Water", null)).imported()).isOne();
+            assertThat(memory.storeFact(change)).isInstanceOf(Superseded.class);
+            assertThat(vectors.existsById(old.getId())).isFalse();
+            assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Water", "Coffee");
+            status.setRollbackOnly();
+        });
+        assertThat(active()).containsExactly(old);
+        assertThat(vectors.existsById(old.getId())).isTrue();
+        assertThat(ledger.findOutcome(change.operationId(), tenant, user)).isEmpty();
+        assertThat(corrections.findAllByOriginalFactIdAndTenantIdAndUserId(old.getId(), tenant, user,
+                PageRequest.of(0, 10))).isEmpty();
+        verify(encoder, never()).encodeBatch(anyList());
+        verify(encoder, never()).encode("Coffee");
+    }
+
+    @Test
+    void userCorrectionAndInaccessibleTargetsCannotBeSuperseded() {
+        var fact = store("Tea");
+        assertThat(memory.updateFact(tenant, user, fact.getId(), "Green tea", "general", fact.getVersion()))
+                .isInstanceOf(Edited.class);
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Green tea", null)))
+                .isInstanceOf(UserCorrectionProtected.class);
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, " ", null))).isInstanceOf(InvalidInput.class);
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, null, null))).isInstanceOf(InvalidInput.class);
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "missing", null))).isInstanceOf(NotFound.class);
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Green tea", "missing")))
+                .isInstanceOf(PolicyDenied.class);
+        assertThat(active()).singleElement().satisfies(saved -> {
+            assertThat(saved.getContent()).isEqualTo("Green tea");
+            assertThat(saved.getLastModifiedBy()).isEqualTo(ActorType.USER);
+            assertThat(vectors.findById(saved.getId()).orElseThrow().getFactVersion()).isEqualTo(saved.getVersion());
+        });
+    }
+
+    @Test
+    void supersessionOnlyMatchesFactsInTheRequestedProject() {
+        var mine = projects.save(new Project(tenant, user, "Mine", null));
+        var scoped = (Stored) memory.storeFact(tool("Tea", INDEPENDENT, null, mine.getId()));
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null))).isInstanceOf(NotFound.class);
+        var global = store("Tea");
+        var change = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", mine.getId()));
+        assertThat(change.predecessorId()).isEqualTo(scoped.fact().getId());
+        var replacement = facts.findById(change.successor().getId()).orElseThrow();
+        assertThat(replacement.getProjectId()).isEqualTo(mine.getId());
+        assertThat(active()).containsExactlyInAnyOrder(global, replacement);
+        assertThat(vectors.existsById(global.getId())).isTrue();
+    }
+
+    @Test
+    void replacementReusesExistingSuccessorAndKeepsItsIdentity() {
+        var old = store("Tea");
+        var existing = store("Coffee");
+        var result = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null));
+        assertThat(result.successor().getId()).isEqualTo(existing.getId());
+        assertThat(result.predecessorId()).isEqualTo(old.getId());
+        assertThat(active()).containsExactly(existing);
+        assertThat(facts.findById(existing.getId()).orElseThrow().getOperationId()).isEqualTo(existing.getOperationId());
+    }
+}
