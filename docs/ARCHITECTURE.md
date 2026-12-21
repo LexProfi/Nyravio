@@ -99,6 +99,19 @@ the control plane. It can reuse an exact match verified by the request filter.
 Federation parameters and authentication headers retain separate validation errors.
 A tenant context set by a background job does not establish active status.
 
+## Deletion and retention
+
+For permanent deletion, `ProjectService` checks the administrator role and locks
+the tenant-scoped project. A concurrent delete then sees a missing project.
+The project module requires synchronous cleanup through `ProjectReferenceCleanup`.
+Its implementation in `lifecycle` detaches threads, returns project collections
+to private scope, marks project facts forgotten and removes their vectors in bulk.
+Before writing a vector, the publisher rechecks project facts under a shared row
+lock. This orders the write with deletion without holding a lock during encoding.
+Documents and their indexes remain with the retained collections. Membership removal and
+the project delete follow in the same transaction. Any failure rolls back the
+entire sequence. Owner-driven archiving remains a separate operation.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.

@@ -16,6 +16,8 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.doAnswer;
@@ -30,6 +32,12 @@ import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.context.ContextEnginePipelineStage;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.memory.MemoryFactVectorRepository;
+import ai.evacortex.nyravio.memory.MemoryVectorService;
+import ai.evacortex.nyravio.memory.UserFact;
+import ai.evacortex.nyravio.memory.UserFactRepository;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.OpenAiAdapter;
@@ -41,6 +49,10 @@ import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.project.Project;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.project.ProjectRepository;
+import ai.evacortex.nyravio.project.ProjectMember;
+import ai.evacortex.nyravio.project.ProjectMemberRepository;
+import ai.evacortex.nyravio.project.ProjectNotFoundException;
+import ai.evacortex.nyravio.project.ProjectService;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
@@ -51,6 +63,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
@@ -75,6 +88,12 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     @Autowired private CorpusRepository corpora;
     @Autowired private CorpusBindingRepository bindings;
     @Autowired private ProjectRepository projects;
+    @Autowired private ProjectService projectService;
+    @Autowired private ThreadRepository threads;
+    @Autowired private UserFactRepository facts;
+    @Autowired private MemoryFactVectorRepository factVectors;
+    @Autowired private MemoryVectorService memoryVectors;
+    @MockitoSpyBean private ProjectMemberRepository members;
     @Autowired private FileUploadRepository files;
     @Autowired private ParseJobRepository parseJobs;
     @Autowired private IngestJobRepository ingestJobs;
@@ -126,6 +145,93 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     @AfterEach
     void clearTenantContext() {
         TenantContext.clear();
+    }
+
+    private UserFact indexedFact(String content, String projectId) {
+        var fact = facts.save(new UserFact(tenant, user, content, "uncategorized", null, projectId, null));
+        when(adapter.encode(content)).thenReturn(vector);
+        when(adapter.modelId()).thenReturn("test");
+        memoryVectors.indexFact(fact);
+        assertThat(factVectors.existsById(fact.getId())).isTrue();
+        return fact;
+    }
+
+    @Test
+    void hardDeleteRetainsPrivateDocumentsAndThreadsAndForgetsOnlyProjectFacts() {
+        String id = projects.save(new Project(tenant, user, "Project", null)).getId();
+        var member = members.save(new ProjectMember(id, user));
+        var thread = threads.save(new ChatThread(tenant, user, "Chat", id, null, null));
+        var fact = indexedFact("Scoped", id);
+        var global = indexedFact("Global", null);
+        var corpus = corpora.save(new Corpus(tenant, user, id, "Docs", null, CorpusScope.PROJECT_PRIVATE));
+        var chunk = indexedDocument(corpus);
+        var binding = bindings.save(new CorpusBinding(tenant, id, privateCorpus().getId(), user));
+
+        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, user, Role.USER))
+                .isInstanceOf(ProjectNotFoundException.class);
+        assertThatThrownBy(() -> projectService.deleteProject(id, "foreign", user, Role.ADMIN))
+                .isInstanceOf(ProjectNotFoundException.class);
+        assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isEqualTo(id);
+        projectService.deleteProject(id, tenant, "admin", Role.ADMIN);
+        assertThat(projects.existsById(id)).isFalse();
+        assertThat(members.existsById(member.getId())).isFalse();
+        assertThat(bindings.existsById(binding.getId())).isFalse();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isNull();
+        var retained = corpora.findById(corpus.getId()).orElseThrow();
+        assertThat(retained.getScope()).isEqualTo(CorpusScope.USER_PRIVATE);
+        assertThat(retained.getOwnerId()).isEqualTo(user);
+        assertThat(retained.getProjectId()).isNull();
+        assertThat(chunks.existsById(chunk.getId())).isTrue();
+        assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).hasSize(1);
+        assertThat(facts.findById(fact.getId()).orElseThrow().isForgotten()).isTrue();
+        assertThat(facts.findById(global.getId()).orElseThrow().isForgotten()).isFalse();
+        assertThat(factVectors.existsById(global.getId())).isTrue();
+        assertThat(factVectors.existsById(fact.getId())).isFalse();
+        // A delayed embedding result for the former project must not republish a forgotten fact.
+        memoryVectors.indexFact(fact);
+        assertThat(factVectors.existsById(fact.getId())).isFalse();
+        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, "admin", Role.ADMIN))
+                .isInstanceOf(ProjectNotFoundException.class);
+    }
+
+    @Test
+    void membershipFailureRollsBackAllPriorProjectCleanup() {
+        String id = projects.save(new Project(tenant, user, "Project", null)).getId();
+        var thread = threads.save(new ChatThread(tenant, user, "Chat", id, null, null));
+        var fact = indexedFact("Scoped", id);
+        var corpus = corpora.save(new Corpus(tenant, user, id, "Docs", null, CorpusScope.PROJECT_PRIVATE));
+        doThrow(new IllegalStateException("membership failure")).when(members).deleteAllByProjectId(id);
+
+        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, "admin", Role.SYSTEM_ADMIN))
+                .isInstanceOf(IllegalStateException.class).hasMessage("membership failure");
+        assertThat(projects.existsById(id)).isTrue();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isEqualTo(id);
+        assertThat(facts.findById(fact.getId()).orElseThrow().isForgotten()).isFalse();
+        assertThat(factVectors.existsById(fact.getId())).isTrue();
+        var restored = corpora.findById(corpus.getId()).orElseThrow();
+        assertThat(restored.getProjectId()).isEqualTo(id);
+        assertThat(restored.getScope()).isEqualTo(CorpusScope.PROJECT_PRIVATE);
+    }
+
+    @Test
+    void simultaneousProjectDeletionsHaveOneWinner() throws Exception {
+        String id = projects.save(new Project(tenant, user, "Project", null)).getId();
+        var barrier = new CyclicBarrier(2);
+        Callable<Boolean> delete = inTenant(() -> {
+            barrier.await(10, TimeUnit.SECONDS);
+            try {
+                projectService.deleteProject(id, tenant, "admin", Role.ADMIN);
+                return true;
+            } catch (ProjectNotFoundException missing) {
+                return false;
+            }
+        });
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(delete);
+            var second = pool.submit(delete);
+            assertThat(first.get(15, TimeUnit.SECONDS)).isNotEqualTo(second.get(15, TimeUnit.SECONDS));
+        }
+        assertThat(projects.existsById(id)).isFalse();
     }
 
     @Test

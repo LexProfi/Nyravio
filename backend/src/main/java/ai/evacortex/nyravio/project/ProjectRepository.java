@@ -14,16 +14,21 @@
  */
 package ai.evacortex.nyravio.project;
 
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 public interface ProjectRepository extends JpaRepository<Project, String> {
 
     Optional<Project> findByIdAndTenantId(String id, String tenantId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<Project> findForDeletionByIdAndTenantId(String id, String tenantId);
 
     @Query(value = "SELECT DISTINCT p FROM Project p LEFT JOIN ProjectMember pm ON pm.projectId = p.id "
             + "WHERE p.tenantId = :tenantId AND p.archived = false "

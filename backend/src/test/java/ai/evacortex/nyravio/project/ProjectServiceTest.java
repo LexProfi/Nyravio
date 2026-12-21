@@ -27,11 +27,9 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
-import ai.evacortex.nyravio.corpus.CorpusRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.memory.UserFactRepository;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,9 +51,7 @@ class ProjectServiceTest {
     @Mock private ProjectRepository projectRepository;
     @Mock private ProjectMemberRepository memberRepository;
     @Mock private UserRepository userRepository;
-    @Mock private ai.evacortex.nyravio.chat.ThreadRepository threadRepository;
-    @Mock private CorpusRepository corpusRepository;
-    @Mock private UserFactRepository userFactRepository;
+    @Mock private ProjectReferenceCleanup references;
     @Mock private AuditService auditService;
 
     private ProjectService service;
@@ -68,8 +64,7 @@ class ProjectServiceTest {
     @BeforeEach
     void setUp() {
         service = new ProjectService(projectRepository, memberRepository,
-                userRepository, threadRepository, corpusRepository,
-                userFactRepository, auditService);
+                userRepository, references, auditService);
     }
 
     private Project makeProject(String name) {
@@ -466,16 +461,13 @@ class ProjectServiceTest {
         @Test
         void adminDeletesProjectAndMembersInOrder() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             service.deleteProject(project.getId(), TENANT, "admin-1", Role.SYSTEM_ADMIN);
 
-            InOrder order = inOrder(threadRepository, corpusRepository,
-                    userFactRepository, memberRepository, projectRepository);
-            order.verify(threadRepository).clearProjectId(project.getId(), TENANT);
-            order.verify(corpusRepository).reclaimProjectCorpora(project.getId());
-            order.verify(userFactRepository).forgetByProjectId(project.getId());
+            InOrder order = inOrder(references, memberRepository, projectRepository);
+            order.verify(references).release(project);
             order.verify(memberRepository).deleteAllByProjectId(project.getId());
             order.verify(projectRepository).delete(project);
         }
@@ -483,7 +475,7 @@ class ProjectServiceTest {
         @Test
         void recordsAuditEvent() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             service.deleteProject(project.getId(), TENANT, "admin-1", Role.SYSTEM_ADMIN);
@@ -501,18 +493,16 @@ class ProjectServiceTest {
         @Test
         void nonAdminThrows404() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
-                    .thenReturn(Optional.of(project));
-
             assertThatThrownBy(() ->
                     service.deleteProject(project.getId(), TENANT, OWNER, Role.USER))
                     .isInstanceOf(ProjectNotFoundException.class);
+            verify(references, never()).release(any());
         }
 
         @Test
         void adminRoleCanDelete() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             service.deleteProject(project.getId(), TENANT, "admin-1", Role.ADMIN);

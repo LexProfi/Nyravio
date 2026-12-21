@@ -109,9 +109,7 @@ public class MemoryVectorService {
 
         // Save in independent REQUIRES_NEW transaction with version recheck
         try {
-            saveVectorInNewTransaction(fact.getId(), fact.getTenantId(),
-                    fact.getUserId(), fact.getVersion(),
-                    bytes, modelId, vector.length);
+            saveVectorInNewTransaction(fact, bytes, modelId, vector.length);
         } catch (Exception e) {
             log.warn("Failed to save vector for fact {}: {}", fact.getId(), e.getMessage());
         }
@@ -123,14 +121,19 @@ public class MemoryVectorService {
      * Acquires the mutation advisory lock, rechecks fact version and active
      * state, and saves only if the fact is still current.
      */
-    private void saveVectorInNewTransaction(String factId, String tenantId,
-                                             String userId, int factVersion,
-                                             byte[] embedding, String modelId,
-                                             int dimensions) {
+    private void saveVectorInNewTransaction(UserFact fact, byte[] embedding, String modelId, int dimensions) {
+        String factId = fact.getId();
+        String tenantId = fact.getTenantId();
+        String userId = fact.getUserId();
+        int factVersion = fact.getVersion();
         requiresNewTx.executeWithoutResult(status -> {
             advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
 
-            Optional<UserFact> current = factRepository.findById(factId);
+            // Project deletion spans users and cannot rely on the per-user advisory lock.
+            // Hold the project fact stable from this recheck until its vector commits.
+            Optional<UserFact> current = fact.getProjectId() == null
+                    ? factRepository.findById(factId)
+                    : factRepository.findForPublicationByIdAndTenantIdAndUserId(factId, tenantId, userId);
             if (current.isEmpty() || current.get().isForgotten()
                     || current.get().getVersion() != factVersion) {
                 return;
@@ -190,9 +193,7 @@ public class MemoryVectorService {
             UserFact fact = facts.get(i);
             byte[] bytes = vectorToBytes(vector);
             try {
-                saveVectorInNewTransaction(fact.getId(), fact.getTenantId(),
-                        fact.getUserId(), fact.getVersion(),
-                        bytes, adapter.modelId(), vector.length);
+                saveVectorInNewTransaction(fact, bytes, adapter.modelId(), vector.length);
             } catch (Exception e) {
                 log.warn("Batch vector save failed for fact {}: {}",
                         fact.getId(), e.getMessage());

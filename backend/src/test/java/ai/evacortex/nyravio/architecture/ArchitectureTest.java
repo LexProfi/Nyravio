@@ -51,6 +51,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
+            "project", Set.of("chat", "corpus", "memory", "lifecycle"),
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event", "account", "permission", "preferences", "startup", "upload"),
             "llm", Set.of("context", "task", "tool", "toolserver"));
@@ -161,17 +162,26 @@ class ArchitectureTest {
 
     @Test
     void identityCannotCoordinateAccountDependencies(@TempDir Path sources) throws IOException {
+        assertForbiddenDependencies(sources, "identity", List.of("account", "permission", "preferences", "startup", "upload"));
+    }
+
+    @Test
+    void projectCannotDependOnCleanupImplementations(@TempDir Path sources) throws IOException {
+        assertForbiddenDependencies(sources, "project", List.of("chat", "corpus", "memory", "lifecycle"));
+    }
+
+    private void assertForbiddenDependencies(Path sources, String source, List<String> dependencies) throws IOException {
         Set<String> expected = new TreeSet<>();
         StringBuilder fields = new StringBuilder();
-        for (String owner : List.of("account", "permission", "preferences", "startup", "upload")) {
+        for (String owner : dependencies) {
             Path directory = Files.createDirectory(sources.resolve(owner));
             Files.writeString(directory.resolve("Dependency.java"),
                     "package " + ROOT + owner + "; public class Dependency {}");
             fields.append(ROOT).append(owner).append(".Dependency ").append(owner).append(";\n");
-            expected.add("identity.Operation -> " + owner + ".Dependency");
+            expected.add(source + ".Operation -> " + owner + ".Dependency");
         }
         Files.writeString(sources.resolve("Operation.java"),
-                "package " + ROOT + "identity; class Operation { " + fields + " }");
+                "package " + ROOT + source + "; class Operation { " + fields + " }");
         assertEquals(expected, violations(sources));
     }
 
