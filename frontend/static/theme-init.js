@@ -16,7 +16,12 @@
 // Synchronous theme detection to prevent flash of unstyled content (FOUC).
 // Runs before SvelteKit hydration. Must stay external to avoid CSP unsafe-inline.
 (function () {
-	var t = localStorage.getItem('theme');
+	var t;
+	try {
+		t = localStorage.getItem('theme');
+	} catch {
+		// Use the system theme when storage is blocked before hydration.
+	}
 	var d = t === 'dark' || (t !== 'light' && matchMedia('(prefers-color-scheme: dark)').matches);
 	document.documentElement.classList.add(d ? 'dark' : 'light');
 })();

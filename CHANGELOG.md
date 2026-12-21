@@ -10,6 +10,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Sign-in remains available when the browser blocks access to local storage. Display preferences fall back to in-memory defaults.
+- Late avatar responses no longer replace newer profile images or leave unused object URLs allocated.
 - Password reset emails are sent only after the new link commits. Delivery skips links already superseded at the time of the check. Mail failures leave the response unchanged.
 - Concurrent permanent project deletions return a not-found response to the second request after the first commits.
 - Reactivating a user now preserves the security epoch increase, so credentials issued before the transition stay invalid.

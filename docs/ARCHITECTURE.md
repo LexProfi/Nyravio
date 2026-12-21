@@ -90,6 +90,17 @@ Within `identity`, `AuthController` and `MfaController` handle request validatio
 
 Each operation runs in a tenant-routed service transaction. Invalid credentials return a rejection so that failed attempts and lockouts can commit. Rejection after refresh rotation throws to roll back the rotation and revocations together. Controllers receive credentials only after the transaction commits. Session and security epoch cache invalidation runs after commit.
 
+The browser keeps reactive session state, request cancellation and refresh timers
+in `auth/service.svelte.ts`. A storage event advances the observed revision.
+The matching broadcast can still supply credentials until that revision has
+been applied. `auth/shared-session.ts` handles the shared counter and logout
+markers. Logout retries check ownership again after the server responds.
+Web Locks coordinate cooperating tabs when available. The fallback mutex
+serializes work only within its own tab.
+
+Display preferences are optional. A browser that denies storage access can
+still render sign-in and clear in-memory preferences on logout.
+
 ## Account management
 
 The `account` package coordinates initial setup, profile operations and user administration.

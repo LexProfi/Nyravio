@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import { registerSessionStore } from '#lib/session/registry.ts';
 
@@ -51,7 +52,7 @@ function initialize(): void {
 		osPrefers = e.matches;
 	});
 
-	const stored = localStorage.getItem(STORAGE_KEY);
+	const stored = browserPreferences.getItem(STORAGE_KEY);
 	if (stored !== null && VALID_PREFS.has(stored)) {
 		userPreference = stored as MotionPreference;
 	}
@@ -62,9 +63,9 @@ function setPreference(pref: MotionPreference): void {
 	userPreference = pref;
 	if (typeof window !== 'undefined') {
 		if (pref === 'auto') {
-			localStorage.removeItem(STORAGE_KEY);
+			browserPreferences.removeItem(STORAGE_KEY);
 		} else {
-			localStorage.setItem(STORAGE_KEY, pref);
+			browserPreferences.setItem(STORAGE_KEY, pref);
 		}
 	}
 	applyDataAttribute();
@@ -74,7 +75,7 @@ function clearOnLogout(): void {
 	userPreference = 'auto';
 	initialized = false;
 	if (typeof window !== 'undefined') {
-		localStorage.removeItem(STORAGE_KEY);
+		browserPreferences.removeItem(STORAGE_KEY);
 	}
 	applyDataAttribute();
 }

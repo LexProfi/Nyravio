@@ -76,7 +76,7 @@ test.describe('Login page', () => {
 		await expect(page.locator('[role="alert"]')).toContainText(/too many|wait/i);
 	});
 
-	test('successful login redirects to home', async ({ page }) => {
+	async function loginAndExpectHome(page: import('@playwright/test').Page) {
 		await page.route('**/api/auth/login', (route) =>
 			route.fulfill({
 				status: 200,
@@ -116,6 +116,29 @@ test.describe('Login page', () => {
 		await page.locator('button[type="submit"]').click({ force: true });
 
 		await expect(page).not.toHaveURL(/\/(login|setup)/);
+	}
+
+	test('successful login redirects to home', async ({ page }) => {
+		await loginAndExpectHome(page);
+	});
+
+	test('login works with blocked storage and no cross-tab APIs', async ({ page }) => {
+		const errors: string[] = [];
+		page.on('pageerror', (error) => errors.push(error.message));
+		await page.addInitScript(() => {
+			for (const key of ['localStorage', 'sessionStorage']) {
+				Object.defineProperty(window, key, {
+					get() {
+						throw new DOMException('Unavailable', 'SecurityError');
+					}
+				});
+			}
+			Object.defineProperty(window, 'BroadcastChannel', { value: undefined });
+			Object.defineProperty(navigator, 'locks', { value: undefined });
+		});
+		await loginAndExpectHome(page);
+		await expect(page.locator('body')).not.toHaveText('');
+		expect(errors).toEqual([]);
 	});
 
 	test('redirects to /setup when setup is required', async ({ page }) => {

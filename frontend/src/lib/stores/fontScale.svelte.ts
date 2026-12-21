@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import { registerSessionStore } from '#lib/session/registry.ts';
 
@@ -53,7 +54,7 @@ function initialize(): void {
 	if (initialized || typeof window === 'undefined') return;
 	initialized = true;
 
-	const stored = localStorage.getItem(STORAGE_KEY);
+	const stored = browserPreferences.getItem(STORAGE_KEY);
 	if (stored !== null && VALID_SCALES.has(stored)) {
 		scale = stored as FontScale;
 	}
@@ -63,7 +64,7 @@ function initialize(): void {
 function setScale(value: FontScale): void {
 	scale = value;
 	if (typeof window !== 'undefined') {
-		localStorage.setItem(STORAGE_KEY, value);
+		browserPreferences.setItem(STORAGE_KEY, value);
 	}
 	applyToDocument();
 }
@@ -72,7 +73,7 @@ function clearOnLogout(): void {
 	scale = DEFAULT_SCALE;
 	initialized = false;
 	if (typeof window !== 'undefined') {
-		localStorage.removeItem(STORAGE_KEY);
+		browserPreferences.removeItem(STORAGE_KEY);
 	}
 	applyToDocument();
 }

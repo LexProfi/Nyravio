@@ -187,6 +187,25 @@ describe('modelStore', () => {
 	});
 
 	describe('clearOnLogout', () => {
+		it('clears in-memory preferences even when browser storage rejects every write', () => {
+			const denied = () => {
+				throw new DOMException('Unavailable', 'SecurityError');
+			};
+			vi.stubGlobal('localStorage', { setItem: denied, removeItem: denied });
+			try {
+				modelStore.setGroupingMode('alphabetical');
+				modelStore.setPersonalDefault('model-a');
+				modelStore.setAutoRouting(false);
+				expect(modelStore.personalDefaultModelId).toBe('model-a');
+				modelStore.clearOnLogout();
+				expect(modelStore.personalDefaultModelId).toBeNull();
+				expect(modelStore.groupingMode).toBe('flat');
+				expect(modelStore.autoRoutingEnabled).toBe(true);
+			} finally {
+				vi.unstubAllGlobals();
+			}
+		});
+
 		it('resets all state', async () => {
 			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
