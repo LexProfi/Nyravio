@@ -258,6 +258,58 @@ test.describe('Admin settings — Model Management', () => {
 		}
 	});
 
+	test('model editor preserves edit fields and resets them for creation', async ({ page }) => {
+		await page.route('**/api/models/model-1', (route) =>
+			route.fulfill({ json: { id: 'model-1', ...route.request().postDataJSON() } })
+		);
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /admin/i }).click();
+		await ensureExpanded(
+			page.locator('button[aria-expanded]').filter({ hasText: /^Model Management/i })
+		);
+		await page
+			.locator('.model-card')
+			.filter({ hasText: 'GPT-4o' })
+			.getByRole('button', { name: 'Edit', exact: true })
+			.click();
+		const edit = page.getByRole('dialog', { name: 'Edit model' });
+		await expect(edit.locator('#m-ctx')).toHaveValue('128000');
+		await edit.locator('#m-name').fill('  Updated model  ');
+		const patch = page.waitForRequest(
+			(r) => r.method() === 'PATCH' && r.url().endsWith('/api/models/model-1')
+		);
+		await edit.getByRole('button', { name: 'Save changes' }).click();
+		expect((await patch).postDataJSON()).toMatchObject({
+			displayName: 'Updated model',
+			baseModelId: 'gpt-4o',
+			contextWindow: 128000,
+			capabilities: 'chat',
+			locked: false,
+			pinned: false,
+			displayOrder: 0
+		});
+		await expect(edit).toBeHidden();
+
+		await page.route('**/api/models', (route) =>
+			route.fulfill({ json: { id: 'model-2', ...route.request().postDataJSON() } })
+		);
+		await page.getByRole('button', { name: 'Add model' }).click();
+		const add = page.getByRole('dialog', { name: 'Add model' });
+		await expect(add.locator('#m-ctx')).toHaveValue('');
+		await add.locator('#m-name').fill('New');
+		await add.locator('#m-base').fill('base');
+		const post = page.waitForRequest(
+			(r) => r.method() === 'POST' && r.url().endsWith('/api/models')
+		);
+		await add.getByRole('button', { name: 'Create', exact: true }).click();
+		expect((await post).postDataJSON()).toEqual({
+			displayName: 'New',
+			baseModelId: 'base',
+			visibility: 'TENANT_WIDE'
+		});
+		await expect(add).toBeHidden();
+	});
+
 	test('delete model shows confirmation dialog', async ({ page }) => {
 		await page.route('**/api/models/model-1/delete', (route) =>
 			route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })

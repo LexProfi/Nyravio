@@ -34,6 +34,22 @@ unreferenced file and is logged for operators.
 
 ## Prompt pipeline and tool dispatch
 
+`PersonalMemoryService` checks recall policy and loads visible facts once.
+`MemoryRecallRanker` gives project facts precedence over global duplicates,
+combines lexical and version-checked semantic matches by reciprocal rank,
+and bounds recovery of stale vectors. Mutations and post-commit indexing
+remain under the service transaction boundary.
+
+`llm.PromptLibraryInput` defines the request key and length limit for library
+instructions. The controller checks the limit before managed history writes.
+The prompt stage uses the same contract when injecting instructions at dispatch.
+
+`ContextAssembler` owns provider ordering, budget planning, redistribution and
+the final size check. `ConversationHistory` defines turn boundaries shared by
+classification and compression, and renders selected messages in source order.
+`ContextBlockTrimmer` applies the retention policy for each block, keeping
+whole turns together when dropping older history.
+
 The `llm` package owns the request and the `PipelineRequestKeys` used to pass
 server-resolved prompt and model inputs between stages. Context assembly and
 tool injection consume these keys without exposing their implementations to
@@ -41,8 +57,14 @@ the orchestrator.
 
 `ToolLoopOrchestrator` depends on `llm.ToolDispatcher`. Spring wires
 `tool.DefaultToolDispatcher`, which routes approved calls to built-in handlers
-or the external dispatch port and records execution through `ToolExecutionLedger`.
-The `tool` package bounds MCP results before they return to the model loop.
+or the external dispatch port. The dispatcher checks route-specific permissions
+and connection identity when resuming approvals. `ToolExecutionLifecycle`
+coordinates reservation, start and completion through `ToolExecutionLedger`
+using the snapshot captured at dispatch. Evidence must fit the result budget
+before success is recorded. A completed side effect can be acknowledged without
+returning the result body. `ToolDispatchAudit` records lifecycle and server
+events on a best-effort basis. The `tool` package bounds MCP results before
+they return to the model loop.
 
 ## Managed turns and document citations
 
@@ -67,6 +89,17 @@ Hibernate writes to native PostgreSQL vector columns and text storage.
 Within `identity`, `AuthController` and `MfaController` handle request validation, headers, cookies and response mapping. `LoginService` coordinates password and MFA sign-in, `SessionAuthenticationService` handles refresh and logout, and `MfaEnrollmentService` manages enrollment and recovery code replacement. `MfaService` owns authenticator and recovery code verification.
 
 Each operation runs in a tenant-routed service transaction. Invalid credentials return a rejection so that failed attempts and lockouts can commit. Rejection after refresh rotation throws to roll back the rotation and revocations together. Controllers receive credentials only after the transaction commits. Session and security epoch cache invalidation runs after commit.
+
+The browser keeps reactive session state, request cancellation and refresh timers
+in `auth/service.svelte.ts`. A storage event advances the observed revision.
+The matching broadcast can still supply credentials until that revision has
+been applied. `auth/shared-session.ts` handles the shared counter and logout
+markers. Logout retries check ownership again after the server responds.
+Web Locks coordinate cooperating tabs when available. The fallback mutex
+serializes work only within its own tab.
+
+Display preferences are optional. A browser that denies storage access can
+still render sign-in and clear in-memory preferences on logout.
 
 ## Account management
 
@@ -94,10 +127,38 @@ the submitted token, retires any remaining links, updates credentials and revoke
 sessions together. A rollback restores the previous token state. Invalid links
 produce the same HTTP response as a successful reset.
 
+Password reset mail is best effort. A synchronous after-commit callback checks
+that the link is still active in the tenant before calling the notification
+transport. A rollback sends nothing. A later reset can still supersede the link
+during delivery. The request may wait for the mail provider, but the issuing
+transaction has released its account lock. A failed check or delivery produces
+a generic warning and leaves the committed token and rate limit in effect.
+There is no automatic retry. Users can request another link within the limit.
+
 In multi-tenant mode, `ActiveTenantResolver` verifies the requested tenant against
 the control plane. It can reuse an exact match verified by the request filter.
 Federation parameters and authentication headers retain separate validation errors.
 A tenant context set by a background job does not establish active status.
+
+## Deletion and retention
+
+For permanent deletion, `ProjectService` checks the administrator role and locks
+the tenant-scoped project. A concurrent delete then sees a missing project.
+The project module requires synchronous cleanup through `ProjectReferenceCleanup`.
+Its implementation in `lifecycle` detaches threads, returns project collections
+to private scope, marks project facts forgotten and removes their vectors in bulk.
+Before writing a vector, the publisher rechecks project facts under a shared row
+lock. This orders the write with deletion without holding a lock during encoding.
+Documents and their indexes remain with the retained collections. Membership removal and
+the project delete follow in the same transaction. Any failure rolls back the
+entire sequence. Owner-driven archiving remains a separate operation.
+
+The upload module owns the file ingestion status and the `UploadDeletion` contract.
+Both upload and collection deletion paths authorize independently and lock the
+file row. The corpus implementation joins that transaction, removes chunks and
+parse and ingestion jobs, detaches the file and marks it deleted. PostgreSQL
+vectors disappear with their chunks. Embedded index removal follows commit.
+Soft deletion retains the stored bytes for the existing storage cleanup policy.
 
 ## Cross-cutting invariants
 

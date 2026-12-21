@@ -22,6 +22,20 @@ import {
 	type AuthMessage
 } from './broadcast';
 import { extractSessionId } from './jwt';
+import {
+	AUTH_REVISION_KEY,
+	LOGOUT_INTENT_KEY,
+	clearLogoutIntent,
+	intentOwner,
+	isActiveIntent,
+	isStaleRevision,
+	logoutSessionId,
+	publishRevision,
+	readLogoutIntent,
+	readSharedRevision,
+	retireLogoutIntent,
+	setLogoutIntent
+} from './shared-session';
 import { createMutex } from './mutex';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { clearAllStores } from '#lib/session/registry.ts';
@@ -63,6 +77,7 @@ type RefreshOutcome = 'success' | 'stale' | 'error';
 
 let accessToken: string | null = $state(null);
 let user: AuthUser | null = $state(null);
+let avatarGeneration = 0;
 let avatarBlobUrl: string | null = $state(null);
 let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
@@ -118,36 +133,8 @@ let currentSessionId: string | null = null;
 //   BroadcastChannel delivers the corresponding credentials.
 let appliedRevision = 0;
 let observedRevision = 0;
-const AUTH_REVISION_KEY = 'nyravio_auth_rev';
-
-function readSharedRevision(): number {
-	try {
-		if (typeof localStorage !== 'undefined') {
-			const val = parseInt(localStorage.getItem(AUTH_REVISION_KEY) ?? '0', 10);
-			return val > 0 ? val : 0;
-		}
-	} catch {
-		// Storage unavailable (private browsing, security restrictions)
-	}
-	return 0;
-}
-
-/**
- * Increment the shared revision. Must only be called under
- * {@link withAuthLock} to ensure cross-tab atomicity. Uses
- * max(shared, local) as base to guarantee monotonicity even
- * when localStorage is unavailable.
- */
 function advanceSharedRevision(): number {
-	const shared = readSharedRevision();
-	const next = Math.max(shared, appliedRevision, observedRevision) + 1;
-	try {
-		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem(AUTH_REVISION_KEY, String(next));
-		}
-	} catch {
-		// Storage unavailable — revision tracked in-memory only
-	}
+	const next = publishRevision(appliedRevision, observedRevision);
 	appliedRevision = next;
 	observedRevision = next;
 	return next;
@@ -275,15 +262,19 @@ function scheduleRecoveryRefresh(): void {
 	}, 150);
 }
 
+function resetRecovery(): void {
+	cancelRecoveryTimer();
+	recoveryGeneration++;
+	recoveryAttempts = 0;
+}
+
 function setSession(response: LoginResponse): void {
 	const newSessionId = extractSessionId(response.accessToken);
 
 	// Cancel any pending recovery timer AND invalidate in-flight recovery
 	// (already waiting for Web Lock). Reset the attempt counter so future
 	// 409 recoveries start fresh.
-	cancelRecoveryTimer();
-	recoveryGeneration++;
-	recoveryAttempts = 0;
+	resetRecovery();
 
 	// A new session supersedes a stale logout intent only when the
 	// session identity has actually changed (login, MFA, setup — not
@@ -292,7 +283,7 @@ function setSession(response: LoginResponse): void {
 	// logout is irrelevant. During refresh, the sessionId stays the
 	// same so the intent survives — preventing silent refresh from
 	// cancelling an in-progress logout.
-	const intentSessionId = getLogoutIntentSessionId();
+	const intentSessionId = logoutSessionId(readLogoutIntent());
 	if (intentSessionId && newSessionId && intentSessionId !== newSessionId) {
 		clearLogoutIntent();
 	}
@@ -313,12 +304,7 @@ function setSession(response: LoginResponse): void {
 	// Refresh token and trusted device token are now HttpOnly cookies
 	// managed by the backend — no client-side storage needed.
 	tokenExpiresAt = Date.now() + response.expiresIn * 1000;
-	user = {
-		id: response.userId,
-		displayName: response.displayName,
-		role: response.role,
-		avatarUrl: response.avatarUrl ?? null
-	};
+	user = sessionUser(response);
 	loadAvatarBlob(user.avatarUrl);
 	if (response.csrfToken) {
 		setCsrfToken(response.csrfToken);
@@ -342,10 +328,7 @@ function clearSessionState(): void {
 	accessToken = null;
 	currentSessionId = null;
 	user = null;
-	if (avatarBlobUrl) {
-		URL.revokeObjectURL(avatarBlobUrl);
-		avatarBlobUrl = null;
-	}
+	loadAvatarBlob(null);
 	tokenExpiresAt = 0;
 	setCsrfToken(null);
 	if (refreshTimer) {
@@ -370,16 +353,20 @@ function clearSession(): void {
 	advanceSharedRevision();
 }
 
+function sessionUser(response: LoginResponse): AuthUser {
+	return {
+		id: response.userId,
+		displayName: response.displayName,
+		role: response.role,
+		avatarUrl: response.avatarUrl ?? null
+	};
+}
+
 function buildCredentialsPayload(response: LoginResponse) {
 	return {
 		accessToken: response.accessToken,
 		csrfToken: response.csrfToken ?? null,
-		user: {
-			id: response.userId,
-			displayName: response.displayName,
-			role: response.role,
-			avatarUrl: response.avatarUrl ?? null
-		},
+		user: sessionUser(response),
 		expiresIn: response.expiresIn,
 		tokenExpiresAt,
 		sessionId: currentSessionId,
@@ -387,15 +374,19 @@ function buildCredentialsPayload(response: LoginResponse) {
 	};
 }
 
+// Only explicit authentication can resume a locally cancelled recovery.
+function establishSession(response: LoginResponse): void {
+	clearRecoveryCancelled();
+	setSession(response);
+	broadcastSessionCredentials(buildCredentialsPayload(response));
+}
+
 async function login(email: string, password: string): Promise<LoginResult> {
 	return withAuthLock(async () => {
 		// Trusted device token is now an HttpOnly cookie sent automatically.
 		const result = await api.post<LoginResult>('/api/auth/login', { email, password }, true);
 		if (!isMfaChallenge(result)) {
-			// Explicit login clears recovery-cancelled marker.
-			clearRecoveryCancelled();
-			setSession(result);
-			broadcastSessionCredentials(buildCredentialsPayload(result));
+			establishSession(result);
 		}
 		return result;
 	});
@@ -413,10 +404,7 @@ async function verifyMfa(
 			{ mfaPendingToken, totpCode, recoveryCode, trustDevice },
 			true
 		);
-		// Explicit MFA verification clears recovery-cancelled marker.
-		clearRecoveryCancelled();
-		setSession(result);
-		broadcastSessionCredentials(buildCredentialsPayload(result));
+		establishSession(result);
 		return result;
 	});
 }
@@ -446,7 +434,7 @@ async function silentRefresh(): Promise<boolean> {
 		// Post-lock validity: another tab may have logged out while we
 		// were queued. Proceeding with refresh would re-establish a
 		// session the user intended to end.
-		if (hasLogoutIntent()) return false;
+		if (readLogoutIntent() !== null) return false;
 		// Recovery cancelled in this tab — user explicitly
 		// logged out during 409 recovery. Do not auto-recover.
 		if (isRecoveryCancelled()) return false;
@@ -713,57 +701,6 @@ async function logout(): Promise<LogoutResult> {
 }
 
 /**
- * Store logout intent with revision-based ownership.
- * Format: "sessionId@revision" or "1@revision" (blanket).
- * Only the owner (matching revision) can clear/retire the intent.
- */
-function setLogoutIntent(sessionId: string | null, revision: number): void {
-	try {
-		if (typeof localStorage !== 'undefined') {
-			// No secrets in localStorage — only sessionId (non-secret UUID) + revision.
-			localStorage.setItem('nyravio_logout_intent', `${sessionId || '1'}@${revision}`);
-		}
-	} catch {
-		// Storage unavailable in some contexts (private browsing, etc.)
-	}
-}
-
-/**
- * Clear logout intent. When ownerRevision is provided,
- * only clear if the stored intent was set by the same revision —
- * prevents one tab's confirmed logout from clearing another tab's
- * newer intent.
- */
-function clearLogoutIntent(ownerRevision?: number): void {
-	try {
-		if (typeof localStorage !== 'undefined') {
-			if (ownerRevision !== undefined) {
-				const raw = localStorage.getItem('nyravio_logout_intent');
-				if (!raw || !raw.endsWith(`@${ownerRevision}`)) return;
-			}
-			localStorage.removeItem('nyravio_logout_intent');
-		}
-	} catch {
-		// Storage unavailable
-	}
-}
-
-function getLogoutIntent(): string | null {
-	try {
-		if (typeof localStorage !== 'undefined') {
-			return localStorage.getItem('nyravio_logout_intent');
-		}
-	} catch {
-		// Storage unavailable
-	}
-	return null;
-}
-
-function hasLogoutIntent(): boolean {
-	return getLogoutIntent() !== null;
-}
-
-/**
  * Check if recovery was cancelled in this tab via logout
  * during the 409 recovery window. In-memory flag is primary (avoids
  * storage access on the hot path); sessionStorage is secondary for
@@ -798,65 +735,6 @@ function clearRecoveryCancelled(): void {
 		}
 	} catch {
 		// sessionStorage unavailable — in-memory flag already cleared
-	}
-}
-
-/**
- * Returns true when the intent is active (needs server retry).
- * A retired intent (prefix "retired:") still blocks silentRefresh
- * but does not trigger server retry — the server already rejected
- * the logout and retrying is pointless.
- */
-function isLogoutIntentActive(): boolean {
-	const raw = getLogoutIntent();
-	return raw !== null && !raw.startsWith('retired:');
-}
-
-/**
- * Extract the session ID from the logout intent, stripping the
- * "retired:" prefix and "@revision" suffix if present.
- * Returns null when no intent exists.
- */
-function getLogoutIntentSessionId(): string | null {
-	const raw = getLogoutIntent();
-	if (!raw) return null;
-	let value = raw.startsWith('retired:') ? raw.slice(8) : raw;
-	const atIdx = value.lastIndexOf('@');
-	if (atIdx > 0) value = value.substring(0, atIdx);
-	return value;
-}
-
-/**
- * Extract the revision from the logout intent for
- * ownership verification. Returns null when no intent or no revision.
- */
-function getLogoutIntentRevision(): number | null {
-	const raw = getLogoutIntent();
-	if (!raw) return null;
-	const atIdx = raw.lastIndexOf('@');
-	if (atIdx < 0) return null;
-	const rev = parseInt(raw.substring(atIdx + 1), 10);
-	return isNaN(rev) ? null : rev;
-}
-
-/**
- * Transition an active intent to retired state. The intent still
- * blocks silentRefresh (user intended to log out) but will not
- * trigger server retry on next initialize().
- * When ownerRevision is provided, only retire if
- * the stored intent was set by the same revision.
- */
-function retireLogoutIntent(ownerRevision?: number): void {
-	try {
-		if (typeof localStorage !== 'undefined') {
-			const current = localStorage.getItem('nyravio_logout_intent');
-			if (current && !current.startsWith('retired:')) {
-				if (ownerRevision !== undefined && !current.endsWith(`@${ownerRevision}`)) return;
-				localStorage.setItem('nyravio_logout_intent', 'retired:' + current);
-			}
-		}
-	} catch {
-		// Storage unavailable
 	}
 }
 
@@ -903,7 +781,7 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	// AND must not be older than the highest OBSERVED revision.
 	// Equal to observedRevision is accepted: the storage event may deliver
 	// the revision number before the BroadcastChannel delivers credentials.
-	if (msg.revision <= appliedRevision || msg.revision < observedRevision) return;
+	if (isStaleRevision(msg.revision, appliedRevision, observedRevision)) return;
 
 	// Recovery was cancelled in this tab — user explicitly
 	// logged out during 409 recovery. Block credential application from
@@ -916,7 +794,7 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	// session (or is a blanket '1'), block credential application —
 	// the user intended to end this session and a refresh from another
 	// tab must not silently restore it.
-	const intentSessionId = getLogoutIntentSessionId();
+	const intentSessionId = logoutSessionId(readLogoutIntent());
 	if (intentSessionId) {
 		if (msg.sessionId && intentSessionId !== '1' && intentSessionId !== msg.sessionId) {
 			// Different session supersedes the stale intent — clear and proceed.
@@ -945,9 +823,7 @@ function applyBroadcastCredentials(msg: AuthMessage & { type: 'session-credentia
 	// null→new session: identityChanged
 	// is false (user/sessionId were null), so sessionGeneration does not
 	// advance — only recoveryGeneration prevents the stale recovery.
-	cancelRecoveryTimer();
-	recoveryGeneration++;
-	recoveryAttempts = 0;
+	resetRecovery();
 
 	accessToken = msg.accessToken;
 	currentSessionId = msg.sessionId;
@@ -974,10 +850,7 @@ async function createSessionFromSetup(factory: () => Promise<LoginResponse>): Pr
 	// response and the lock acquisition.
 	await withAuthLock(async () => {
 		const response = await factory();
-		// Explicit session establishment clears recovery-cancelled marker.
-		clearRecoveryCancelled();
-		setSession(response);
-		broadcastSessionCredentials(buildCredentialsPayload(response));
+		establishSession(response);
 	});
 }
 
@@ -1023,7 +896,7 @@ async function initialize(): Promise<void> {
 		if (msg.type === 'logout') {
 			// Stale logout — revision must exceed last APPLIED revision
 			// and must not be older than observed revision.
-			if (msg.revision <= appliedRevision || msg.revision < observedRevision) return;
+			if (isStaleRevision(msg.revision, appliedRevision, observedRevision)) return;
 			// Session-bound: only clear this tab's session if the logout
 			// targets our session or is a blanket logout (no sessionId).
 			if (msg.sessionId && currentSessionId && msg.sessionId !== currentSessionId) {
@@ -1046,14 +919,12 @@ async function initialize(): Promise<void> {
 	// Cross-tab coordination via storage events.
 	if (typeof window !== 'undefined') {
 		window.addEventListener('storage', (e) => {
-			if (e.key === 'nyravio_logout_intent' && e.newValue) {
+			if (e.key === LOGOUT_INTENT_KEY && e.newValue) {
 				// Session-bound: only clear if the intent targets this session
 				// or is a legacy blanket intent ('1'). A logout for a different
 				// session must not destroy the current one. Strip the 'retired:'
 				// prefix and '@revision' suffix to compare the actual session ID.
-				let intentSid = e.newValue.startsWith('retired:') ? e.newValue.slice(8) : e.newValue;
-				const atIdx = intentSid.lastIndexOf('@');
-				if (atIdx > 0) intentSid = intentSid.substring(0, atIdx);
+				const intentSid = logoutSessionId(e.newValue);
 				if (intentSid !== '1' && currentSessionId && intentSid !== currentSessionId) {
 					return;
 				}
@@ -1075,40 +946,27 @@ async function initialize(): Promise<void> {
 		});
 	}
 
-	if (hasLogoutIntent()) {
-		// Logout intent exists — either active (needs server retry) or
-		// retired (server rejected, no retry but still blocking).
-		if (isLogoutIntentActive()) {
-			// Active intent: retry server-side revocation under the auth lock.
+	const pending = readLogoutIntent();
+	if (pending !== null) {
+		if (isActiveIntent(pending)) {
 			await withAuthLock(async () => {
-				if (!isLogoutIntentActive()) return; // Another tab handled it
-				const intentSessionId = getLogoutIntentSessionId();
-				// Capture intent revision for ownership verification.
-				const intentRevision = getLogoutIntentRevision() ?? undefined;
-				// For legacy intents without @revision suffix,
-				// intentRevision is undefined and clearLogoutIntent(undefined)
-				// would skip the ownership check — unconditionally clearing any
-				// intent, including one set by another tab during the async call.
-				// Capture the raw value as a snapshot; after the server call,
-				// verify the intent hasn't been replaced before clearing/retiring.
-				const rawSnapshot = intentRevision === undefined ? getLogoutIntent() : null;
-				const result = await attemptServerLogout(null, null, intentSessionId);
-				if (rawSnapshot !== null && getLogoutIntent() !== rawSnapshot) {
-					// Intent changed during the async call — another tab set a
-					// newer intent. Do not clear or retire it.
-					return;
-				}
+				// Read one consistent snapshot after queueing. Another tab may have
+				// replaced, cleared or retired the intent while we waited for the lock.
+				const intent = readLogoutIntent();
+				if (!isActiveIntent(intent)) return;
+				const owner = intentOwner(intent);
+				const result = await attemptServerLogout(null, null, logoutSessionId(intent));
 				if (result === 'confirmed') {
 					// Server revoked the session — fully clear the intent.
 					// Ownership check: only clear if revision matches (another
 					// tab may have set a newer intent while we were calling the server).
-					clearLogoutIntent(intentRevision);
+					clearLogoutIntent(owner);
 				} else if (result === 'rejected') {
 					// 401/403: no credentials can authorize this logout.
 					// Retire the intent — stop retrying but keep blocking
 					// silentRefresh. The user intended to log out; a stale
 					// cookie must not silently restore the session.
-					retireLogoutIntent(intentRevision);
+					retireLogoutIntent(owner);
 				}
 				// 'transient': network/server error, intent stays active for
 				// next retry.
@@ -1129,6 +987,8 @@ async function initialize(): Promise<void> {
 }
 
 function loadAvatarBlob(url: string | null): void {
+	// Refresh and profile edits can request different avatars within one session.
+	const generation = ++avatarGeneration;
 	if (avatarBlobUrl) {
 		URL.revokeObjectURL(avatarBlobUrl);
 		avatarBlobUrl = null;
@@ -1137,14 +997,14 @@ function loadAvatarBlob(url: string | null): void {
 	const guard = createSessionGuard();
 	fetchBlobUrl(url, 'avatar')
 		.then((blobUrl) => {
-			if (guard.isValid()) {
+			if (generation === avatarGeneration && guard.isValid()) {
 				avatarBlobUrl = blobUrl;
 			} else {
 				URL.revokeObjectURL(blobUrl);
 			}
 		})
 		.catch(() => {
-			if (guard.isValid()) {
+			if (generation === avatarGeneration && guard.isValid()) {
 				avatarBlobUrl = null;
 			}
 		});

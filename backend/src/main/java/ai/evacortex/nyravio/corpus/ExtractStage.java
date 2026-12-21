@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.storage.FileStorageService;
+import ai.evacortex.nyravio.upload.FileIngestionStatus;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;

@@ -51,9 +51,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
+            "upload", Set.of("corpus"),
+            "project", Set.of("chat", "corpus", "memory", "lifecycle"),
             "chat", Set.of("corpus", "llm"),
             "identity", Set.of("admin", "event", "account", "permission", "preferences", "startup", "upload"),
-            "llm", Set.of("context", "task", "tool", "toolserver"));
+            "llm", Set.of("context", "task", "tool", "toolserver", "prompt"));
 
     @Test
     void productionDependenciesRespectBoundaries() throws IOException {
@@ -133,7 +135,7 @@ class ArchitectureTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"context", "tool"})
+    @ValueSource(strings = {"context", "tool", "prompt"})
     void detectsStageImportsAndQualifiedReferencesInLlm(String component, @TempDir Path sources) throws IOException {
         Files.writeString(sources.resolve("Assembler.java"), """
                 package ai.evacortex.nyravio.%1$s;
@@ -161,17 +163,31 @@ class ArchitectureTest {
 
     @Test
     void identityCannotCoordinateAccountDependencies(@TempDir Path sources) throws IOException {
+        assertForbiddenDependencies(sources, "identity", List.of("account", "permission", "preferences", "startup", "upload"));
+    }
+
+    @Test
+    void projectCannotDependOnCleanupImplementations(@TempDir Path sources) throws IOException {
+        assertForbiddenDependencies(sources, "project", List.of("chat", "corpus", "memory", "lifecycle"));
+    }
+
+    @Test
+    void uploadCannotDependOnCorpus(@TempDir Path sources) throws IOException {
+        assertForbiddenDependencies(sources, "upload", List.of("corpus"));
+    }
+
+    private void assertForbiddenDependencies(Path sources, String source, List<String> dependencies) throws IOException {
         Set<String> expected = new TreeSet<>();
         StringBuilder fields = new StringBuilder();
-        for (String owner : List.of("account", "permission", "preferences", "startup", "upload")) {
+        for (String owner : dependencies) {
             Path directory = Files.createDirectory(sources.resolve(owner));
             Files.writeString(directory.resolve("Dependency.java"),
                     "package " + ROOT + owner + "; public class Dependency {}");
             fields.append(ROOT).append(owner).append(".Dependency ").append(owner).append(";\n");
-            expected.add("identity.Operation -> " + owner + ".Dependency");
+            expected.add(source + ".Operation -> " + owner + ".Dependency");
         }
         Files.writeString(sources.resolve("Operation.java"),
-                "package " + ROOT + "identity; class Operation { " + fields + " }");
+                "package " + ROOT + source + "; class Operation { " + fields + " }");
         assertEquals(expected, violations(sources));
     }
 

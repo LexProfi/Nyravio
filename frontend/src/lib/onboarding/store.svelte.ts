@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import { chatStore } from '#lib/chat/store.svelte.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
@@ -75,7 +76,7 @@ function progress(): { current: number; total: number } {
 }
 
 function detectFirstRun(): void {
-	const alreadyCompleted = localStorage.getItem(completedKey()) === 'true';
+	const alreadyCompleted = browserPreferences.getItem(completedKey()) === 'true';
 	if (alreadyCompleted) return;
 
 	loadProgress();

@@ -27,6 +27,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class PasswordResetService {
@@ -92,10 +94,28 @@ public class PasswordResetService {
         Instant now = Instant.now();
         resetTokenRepository.invalidateActive(tenantId, user.getId(), now);
         Instant expiresAt = now.plus(TOKEN_TTL);
-        resetTokenRepository.save(new PasswordResetToken(user.getId(), tenantId, tokenHash, expiresAt));
+        String tokenId = resetTokenRepository.save(
+                new PasswordResetToken(user.getId(), tenantId, tokenHash, expiresAt)).getId();
 
-        notificationService.sendPasswordResetNotification(normalizedEmail, rawToken, tenantId);
-        log.info("Password reset token issued (userId={}, tenant={})", user.getId(), tenantId);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                deliverIfActive(tokenId, tenantId, normalizedEmail, rawToken);
+            }
+        });
+    }
+
+    private void deliverIfActive(String tokenId, String tenantId, String email, String rawToken) {
+        try {
+            // A later request can commit between lock release and this callback.
+            // Read a scalar from the database to bypass the managed token snapshot.
+            if (resetTokenRepository.isActive(tokenId, tenantId, Instant.now())) {
+                notificationService.sendPasswordResetNotification(email, rawToken, tenantId);
+            }
+        } catch (RuntimeException failure) {
+            // Transport exceptions can contain the recipient or the reset URL.
+            log.warn("Password reset notification could not be delivered");
+        }
     }
 
     @Transactional

@@ -25,9 +25,11 @@ import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.project.ProjectMemberRepository;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
+import ai.evacortex.nyravio.upload.FileIngestionStatus;
 import ai.evacortex.nyravio.upload.FileUpload;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.upload.FileUploadStatus;
+import ai.evacortex.nyravio.upload.UploadDeletion;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -60,7 +62,7 @@ public class CorpusService {
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
     private final CorpusProperties corpusProperties;
-    private final DocumentDeletionService documentDeletion;
+    private final UploadDeletion documentDeletion;
 
     public CorpusService(CorpusRepository corpusRepository,
                          CorpusBindingRepository corpusBindingRepository,
@@ -75,7 +77,7 @@ public class CorpusService {
                          AuditService auditService,
                          AdvisoryLockService advisoryLockService,
                          CorpusProperties corpusProperties,
-                         DocumentDeletionService documentDeletion) {
+                         UploadDeletion documentDeletion) {
         this.corpusRepository = corpusRepository;
         this.corpusBindingRepository = corpusBindingRepository;
         this.fileUploadRepository = fileUploadRepository;

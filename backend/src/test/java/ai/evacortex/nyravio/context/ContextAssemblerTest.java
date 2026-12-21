@@ -16,13 +16,18 @@ package ai.evacortex.nyravio.context;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PromptPipeline;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.RichToolContent;
@@ -34,6 +39,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 
 class ContextAssemblerTest {
@@ -968,6 +975,64 @@ class ContextAssemblerTest {
     }
 
     // ── Provider error handling tests ──────────────────
+
+    private PromptPipeline pipeline(ContentProvider first, ContentProvider next) {
+        var p = props(128_000);
+        when(first.targetClass()).thenReturn(ContentClass.DURABLE_USER_FACTS);
+        when(next.targetClass()).thenReturn(ContentClass.RETRIEVED_KNOWLEDGE);
+        var assembler = new ContextAssembler(p, new BudgetPlanner(p),
+                new TelemetryRingBuffer(200, 3_600_000L), List.of(first, next), null);
+        return new PromptPipeline(List.of(new ContextEnginePipelineStage(p, assembler)));
+    }
+
+    @Test
+    void cancelledApplicabilityStopsDemandPlanning() {
+        var first = mock(ContentProvider.class);
+        var next = mock(ContentProvider.class);
+        var pipeline = pipeline(first, next);
+        var cancelled = new CancellationException();
+        when(first.isApplicable(any())).thenThrow(cancelled);
+
+        assertThatThrownBy(() -> pipeline.applyPreDispatch(request(List.of(user("Q"))), route()))
+                .isSameAs(cancelled);
+        verify(next, never()).isApplicable(any());
+    }
+
+    @Test
+    void wrappedProviderCancellationStopsBeforeRetrieval() {
+        var first = mock(ContentProvider.class);
+        var next = mock(ContentProvider.class);
+        var pipeline = pipeline(first, next);
+        var cancelled = new CancellationException();
+        when(first.isApplicable(any())).thenReturn(true);
+        when(next.isApplicable(any())).thenReturn(true);
+        when(first.provide(any(), anyInt())).thenThrow(new CompletionException(cancelled));
+        when(next.provide(any(), anyInt())).thenReturn(new ContentBlock(
+                ContentClass.RETRIEVED_KNOWLEDGE, List.of(), 0, 0, 0, null, false));
+
+        assertThatThrownBy(() -> pipeline.applyPreDispatch(request(List.of(user("Q"))), route()))
+                .isSameAs(cancelled);
+        verify(next, never()).provide(any(), anyInt());
+    }
+
+    @Test
+    void providerReturningWithInterruptSetStopsBeforeNextLookup() {
+        var first = mock(ContentProvider.class);
+        var next = mock(ContentProvider.class);
+        var pipeline = pipeline(first, next);
+        when(first.isApplicable(any())).thenAnswer(call -> {
+            Thread.currentThread().interrupt();
+            return false;
+        });
+        try {
+            assertThatThrownBy(() -> pipeline.applyPreDispatch(request(List.of(user("Q"))), route()))
+                    .isInstanceOf(CancellationException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+        verify(next, never()).isApplicable(any());
+    }
 
     @Test
     void providerErrorRecordedAsEmptyBlock() {
@@ -2192,7 +2257,7 @@ class ContextAssemblerTest {
         List<List<MessageEntry>> fromAssembler =
                 asm.groupIntoTurns(msgs);
         List<List<MessageEntry>> fromCompressor =
-                ConversationHistoryCompressor.groupTurns(msgs);
+                ConversationHistory.groupTurns(msgs);
 
         assertThat(fromAssembler).isEqualTo(fromCompressor);
     }

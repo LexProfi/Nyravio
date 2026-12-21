@@ -57,7 +57,7 @@ class FileUploadServiceTest {
     @Mock private EventPublisher eventPublisher;
     @Mock private MultipartFile multipartFile;
 
-    @Mock private ai.evacortex.nyravio.corpus.DocumentDeletionService documentDeletion;
+    @Mock private UploadDeletion documentDeletion;
 
     private FileUploadService service;
 

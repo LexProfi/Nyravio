@@ -18,12 +18,17 @@
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
 		AdminModelResponse,
-		AdminCreateModelRequest,
-		AdminUpdateModelRequest,
 		ModelVisibility,
 		ModelOrigin,
 		ProviderConnectionResponse
 	} from '#lib/admin/types.ts';
+	import {
+		modelDraft,
+		parseCapabilities,
+		isValidJsonOrEmpty,
+		buildCreateRequest,
+		buildUpdateRequest
+	} from './model-draft';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
@@ -75,27 +80,8 @@
 	let search = $state('');
 	let showDeleted = $state(false);
 
-	let formDisplayName = $state('');
-	let formBaseModelId = $state('');
-	let formShortDescription = $state('');
-	let formIconBadge = $state('');
-	let formProviderConnectionId = $state('');
-	let formCustomSystemPrompt = $state('');
-	let formParameterOverrides = $state('');
-	let formCapabilities = new SvelteSet<string>();
-	let formContextWindow = $state('');
-	let formMaxOutputTokens = $state('');
-	let formVisibility = $state<ModelVisibility>('TENANT_WIDE');
-	let formAccessGroupIds = $state('');
-	let formPricingInputPerM = $state('');
-	let formPricingOutputPerM = $state('');
-	let formCostTier = $state('');
-	let formPinned = $state(false);
-	let formDisplayOrder = $state('0');
-	let formLocked = $state(false);
-	let formLongDescription = $state('');
-	let formTags = $state('');
-	let formMetadata = $state('');
+	let draft = $state(modelDraft());
+	const formCapabilities = new SvelteSet<string>();
 
 	let expandedGroups = new SvelteSet<string>(['capabilities']);
 
@@ -144,32 +130,9 @@
 		}
 	}
 
-	function resetForm() {
-		formDisplayName = '';
-		formBaseModelId = '';
-		formShortDescription = '';
-		formIconBadge = '';
-		formProviderConnectionId = '';
-		formCustomSystemPrompt = '';
-		formParameterOverrides = '';
-		formCapabilities.clear();
-		formContextWindow = '';
-		formMaxOutputTokens = '';
-		formVisibility = 'TENANT_WIDE';
-		formAccessGroupIds = '';
-		formPricingInputPerM = '';
-		formPricingOutputPerM = '';
-		formCostTier = '';
-		formPinned = false;
-		formDisplayOrder = '0';
-		formLocked = false;
-		formLongDescription = '';
-		formTags = '';
-		formMetadata = '';
-	}
-
 	function openAdd() {
-		resetForm();
+		draft = modelDraft();
+		formCapabilities.clear();
 		editingId = null;
 		expandedGroups.clear();
 		expandedGroups.add('capabilities');
@@ -178,34 +141,9 @@
 
 	function openEdit(model: AdminModelResponse) {
 		editingId = model.id;
-		formDisplayName = model.displayName;
-		formBaseModelId = model.baseModelId;
-		formShortDescription = model.shortDescription ?? '';
-		formIconBadge = model.iconBadge ?? '';
-		formProviderConnectionId = model.providerConnectionId ?? '';
-		formCustomSystemPrompt = model.customSystemPrompt ?? '';
-		formParameterOverrides = model.parameterOverrides ?? '';
+		draft = modelDraft(model);
 		formCapabilities.clear();
-		if (model.capabilities) {
-			model.capabilities
-				.split(',')
-				.map((s) => s.trim())
-				.filter(Boolean)
-				.forEach((c) => formCapabilities.add(c));
-		}
-		formContextWindow = model.contextWindow != null ? String(model.contextWindow) : '';
-		formMaxOutputTokens = model.maxOutputTokens != null ? String(model.maxOutputTokens) : '';
-		formVisibility = model.visibility;
-		formAccessGroupIds = model.accessGroupIds ?? '';
-		formPricingInputPerM = model.pricingInputPerM != null ? String(model.pricingInputPerM) : '';
-		formPricingOutputPerM = model.pricingOutputPerM != null ? String(model.pricingOutputPerM) : '';
-		formCostTier = model.costTier ?? '';
-		formPinned = model.pinned;
-		formDisplayOrder = String(model.displayOrder);
-		formLocked = model.locked;
-		formLongDescription = model.longDescription ?? '';
-		formTags = model.tags ?? '';
-		formMetadata = model.metadata ?? '';
+		for (const cap of parseCapabilities(model.capabilities)) formCapabilities.add(cap);
 
 		expandedGroups.clear();
 		expandedGroups.add('capabilities');
@@ -231,103 +169,35 @@
 		editingId = null;
 	}
 
-	function optStr(val: string): string | undefined {
-		const trimmed = val.trim();
-		return trimmed.length > 0 ? trimmed : undefined;
-	}
-
-	function isValidJsonOrEmpty(val: string): boolean {
-		if (!val.trim()) return true;
-		try {
-			JSON.parse(val.trim());
-			return true;
-		} catch {
-			return false;
-		}
-	}
-
 	const paramsJsonError = $derived(
-		formParameterOverrides.trim() && !isValidJsonOrEmpty(formParameterOverrides)
+		draft.parameterOverrides.trim() && !isValidJsonOrEmpty(draft.parameterOverrides)
 			? 'Invalid JSON'
 			: ''
 	);
 	const metadataJsonError = $derived(
-		formMetadata.trim() && !isValidJsonOrEmpty(formMetadata) ? 'Invalid JSON' : ''
+		draft.metadata.trim() && !isValidJsonOrEmpty(draft.metadata) ? 'Invalid JSON' : ''
 	);
 
 	const canSave = $derived(
-		formDisplayName.trim().length > 0 &&
-			formBaseModelId.trim().length > 0 &&
+		draft.displayName.trim().length > 0 &&
+			draft.baseModelId.trim().length > 0 &&
 			!paramsJsonError &&
 			!metadataJsonError
 	);
-
-	function optNum(val: string): number | undefined {
-		const n = parseFloat(val);
-		return !isNaN(n) ? n : undefined;
-	}
-
-	function buildCreateRequest(): AdminCreateModelRequest {
-		const req: AdminCreateModelRequest = {
-			displayName: formDisplayName.trim(),
-			baseModelId: formBaseModelId.trim()
-		};
-		req.shortDescription = optStr(formShortDescription);
-		req.iconBadge = optStr(formIconBadge);
-		req.providerConnectionId = optStr(formProviderConnectionId);
-		req.customSystemPrompt = optStr(formCustomSystemPrompt);
-		req.parameterOverrides = optStr(formParameterOverrides);
-		if (formCapabilities.size > 0) req.capabilities = [...formCapabilities].join(',');
-		req.contextWindow = optNum(formContextWindow);
-		req.maxOutputTokens = optNum(formMaxOutputTokens);
-		req.visibility = formVisibility;
-		if (formVisibility === 'GROUP_RESTRICTED') req.accessGroupIds = optStr(formAccessGroupIds);
-		req.pricingInputPerM = optNum(formPricingInputPerM);
-		req.pricingOutputPerM = optNum(formPricingOutputPerM);
-		req.costTier = optStr(formCostTier);
-		req.longDescription = optStr(formLongDescription);
-		req.tags = optStr(formTags);
-		req.metadata = optStr(formMetadata);
-		return req;
-	}
-
-	function buildUpdateRequest(): AdminUpdateModelRequest {
-		const req: AdminUpdateModelRequest = {
-			displayName: formDisplayName.trim(),
-			baseModelId: formBaseModelId.trim(),
-			visibility: formVisibility,
-			pinned: formPinned,
-			displayOrder: parseInt(formDisplayOrder, 10) || 0,
-			locked: formLocked
-		};
-		req.shortDescription = optStr(formShortDescription);
-		req.iconBadge = optStr(formIconBadge);
-		req.providerConnectionId = optStr(formProviderConnectionId);
-		req.customSystemPrompt = optStr(formCustomSystemPrompt);
-		req.parameterOverrides = optStr(formParameterOverrides);
-		req.capabilities = formCapabilities.size > 0 ? [...formCapabilities].join(',') : undefined;
-		req.contextWindow = optNum(formContextWindow);
-		req.maxOutputTokens = optNum(formMaxOutputTokens);
-		if (formVisibility === 'GROUP_RESTRICTED') req.accessGroupIds = optStr(formAccessGroupIds);
-		req.pricingInputPerM = optNum(formPricingInputPerM);
-		req.pricingOutputPerM = optNum(formPricingOutputPerM);
-		req.costTier = optStr(formCostTier);
-		req.longDescription = optStr(formLongDescription);
-		req.tags = optStr(formTags);
-		req.metadata = optStr(formMetadata);
-		return req;
-	}
 
 	async function handleSave() {
 		if (!canSave || saving) return;
 		saving = true;
 		try {
 			if (editingId) {
-				const updated = await adminApi.updateModel(editingId, buildUpdateRequest());
+				const updated = await adminApi.updateModel(
+					editingId,
+					buildUpdateRequest(draft, formCapabilities)
+				);
 				models = models.map((m) => (m.id === editingId ? updated : m));
 				toast.success('Model updated');
 			} else {
-				const created = await adminApi.createModel(buildCreateRequest());
+				const created = await adminApi.createModel(buildCreateRequest(draft, formCapabilities));
 				models = [...models, created];
 				toast.success('Model created');
 			}
@@ -419,12 +289,7 @@
 	}
 
 	function getCapabilityLabels(raw: string | null): string[] {
-		if (!raw) return [];
-		return raw
-			.split(',')
-			.map((s) => s.trim())
-			.filter(Boolean)
-			.map((s) => CAPABILITY_LABELS[s] ?? s);
+		return parseCapabilities(raw).map((s) => CAPABILITY_LABELS[s] ?? s);
 	}
 
 	function formatTokens(n: number): string {
@@ -626,7 +491,7 @@
 								id="m-name"
 								type="text"
 								class="form-input"
-								bind:value={formDisplayName}
+								bind:value={draft.displayName}
 								required
 							/>
 						</div>
@@ -636,14 +501,19 @@
 								id="m-base"
 								type="text"
 								class="form-input form-input-mono"
-								bind:value={formBaseModelId}
+								bind:value={draft.baseModelId}
 								placeholder="gpt-4o, claude-sonnet-4-6, etc."
 								required
 							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="m-desc">Short description</label>
-							<input id="m-desc" type="text" class="form-input" bind:value={formShortDescription} />
+							<input
+								id="m-desc"
+								type="text"
+								class="form-input"
+								bind:value={draft.shortDescription}
+							/>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="m-icon">Icon badge</label>
@@ -651,7 +521,7 @@
 								id="m-icon"
 								type="text"
 								class="form-input"
-								bind:value={formIconBadge}
+								bind:value={draft.iconBadge}
 								placeholder="URL or identifier"
 							/>
 						</div>
@@ -716,7 +586,7 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
-												bind:value={formContextWindow}
+												bind:value={draft.contextWindow}
 												placeholder="128000"
 											/>
 										</div>
@@ -727,7 +597,7 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
-												bind:value={formMaxOutputTokens}
+												bind:value={draft.maxOutputTokens}
 												placeholder="4096"
 											/>
 										</div>
@@ -768,7 +638,7 @@
 										<select
 											id="m-provider"
 											class="form-input"
-											bind:value={formProviderConnectionId}
+											bind:value={draft.providerConnectionId}
 										>
 											<option value="">None (use default routing)</option>
 											{#each providers.filter((p) => p.enabled) as p (p.connectionIndex)}
@@ -813,21 +683,21 @@
 								<div class="form-group-fields">
 									<div class="form-row">
 										<label class="form-label" for="m-vis">Visibility</label>
-										<select id="m-vis" class="form-input" bind:value={formVisibility}>
+										<select id="m-vis" class="form-input" bind:value={draft.visibility}>
 											<option value="TENANT_WIDE">Organization-wide</option>
 											<option value="PRIVATE">Private</option>
 											<option value="GROUP_RESTRICTED">Group restricted</option>
 											<option value="OPERATOR_ONLY">Operators only</option>
 										</select>
 									</div>
-									{#if formVisibility === 'GROUP_RESTRICTED'}
+									{#if draft.visibility === 'GROUP_RESTRICTED'}
 										<div class="form-row">
 											<label class="form-label" for="m-groups">Access group IDs</label>
 											<input
 												id="m-groups"
 												type="text"
 												class="form-input form-input-mono"
-												bind:value={formAccessGroupIds}
+												bind:value={draft.accessGroupIds}
 												placeholder="group-1, group-2"
 											/>
 											<span class="form-hint">JSON array of group identifiers</span>
@@ -872,7 +742,7 @@
 												type="text"
 												inputmode="decimal"
 												class="form-input"
-												bind:value={formPricingInputPerM}
+												bind:value={draft.pricingInputPerM}
 												placeholder="0.15"
 											/>
 										</div>
@@ -883,7 +753,7 @@
 												type="text"
 												inputmode="decimal"
 												class="form-input"
-												bind:value={formPricingOutputPerM}
+												bind:value={draft.pricingOutputPerM}
 												placeholder="0.60"
 											/>
 										</div>
@@ -894,7 +764,7 @@
 											id="m-cost"
 											type="text"
 											class="form-input"
-											bind:value={formCostTier}
+											bind:value={draft.costTier}
 											placeholder="standard, premium, enterprise"
 										/>
 									</div>
@@ -932,13 +802,13 @@
 									<div class="form-group-fields">
 										<div class="form-row form-row-check">
 											<label class="form-label">
-												<input type="checkbox" bind:checked={formPinned} />
+												<input type="checkbox" bind:checked={draft.pinned} />
 												Pinned to top of model list
 											</label>
 										</div>
 										<div class="form-row form-row-check">
 											<label class="form-label">
-												<input type="checkbox" bind:checked={formLocked} />
+												<input type="checkbox" bind:checked={draft.locked} />
 												Locked (prevents modifications)
 											</label>
 										</div>
@@ -949,7 +819,7 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
-												bind:value={formDisplayOrder}
+												bind:value={draft.displayOrder}
 											/>
 										</div>
 									</div>
@@ -989,7 +859,7 @@
 										<textarea
 											id="m-sys"
 											class="form-textarea"
-											bind:value={formCustomSystemPrompt}
+											bind:value={draft.customSystemPrompt}
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
@@ -997,7 +867,7 @@
 										<textarea
 											id="m-params"
 											class="form-textarea form-textarea-mono"
-											bind:value={formParameterOverrides}
+											bind:value={draft.parameterOverrides}
 											rows={2}
 											placeholder={'{"temperature": 0.7}'}></textarea>
 										{#if paramsJsonError}
@@ -1011,7 +881,7 @@
 										<textarea
 											id="m-long"
 											class="form-textarea"
-											bind:value={formLongDescription}
+											bind:value={draft.longDescription}
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
@@ -1020,7 +890,7 @@
 											id="m-tags"
 											type="text"
 											class="form-input form-input-mono"
-											bind:value={formTags}
+											bind:value={draft.tags}
 											placeholder="production, fast"
 										/>
 										<span class="form-hint">JSON array</span>
@@ -1030,7 +900,7 @@
 										<textarea
 											id="m-meta"
 											class="form-textarea form-textarea-mono"
-											bind:value={formMetadata}
+											bind:value={draft.metadata}
 											rows={2}
 											placeholder={'{"key": "value"}'}></textarea>
 										{#if metadataJsonError}

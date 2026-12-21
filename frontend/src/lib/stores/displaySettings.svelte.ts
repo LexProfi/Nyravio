@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import type { TimestampFormat } from '#lib/utils/time.ts';
 import { registerSessionStore } from '#lib/session/registry.ts';
@@ -34,7 +35,7 @@ let initialized = false;
 
 function readLocalStorage(key: string, validSet: ReadonlySet<string>, fallback: string): string {
 	if (typeof window === 'undefined') return fallback;
-	const stored = localStorage.getItem(key);
+	const stored = browserPreferences.getItem(key);
 	if (stored !== null && validSet.has(stored)) return stored;
 	return fallback;
 }
@@ -54,14 +55,14 @@ function initialize(): void {
 function setTimestampFormat(format: TimestampFormat): void {
 	timestampFormat = format;
 	if (typeof window !== 'undefined') {
-		localStorage.setItem(TIMESTAMP_KEY, format);
+		browserPreferences.setItem(TIMESTAMP_KEY, format);
 	}
 }
 
 function setSidebarDefault(value: SidebarDefault): void {
 	sidebarDefault = value;
 	if (typeof window !== 'undefined') {
-		localStorage.setItem(SIDEBAR_KEY, value);
+		browserPreferences.setItem(SIDEBAR_KEY, value);
 	}
 }
 
@@ -70,8 +71,8 @@ function clearOnLogout(): void {
 	sidebarDefault = DEFAULT_SIDEBAR;
 	initialized = false;
 	if (typeof window !== 'undefined') {
-		localStorage.removeItem(TIMESTAMP_KEY);
-		localStorage.removeItem(SIDEBAR_KEY);
+		browserPreferences.removeItem(TIMESTAMP_KEY);
+		browserPreferences.removeItem(SIDEBAR_KEY);
 	}
 }
 

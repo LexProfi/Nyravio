@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import jakarta.persistence.LockModeType;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
@@ -22,6 +23,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -46,6 +48,9 @@ public interface UserFactRepository
 
     List<UserFact> findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
             String tenantId, String userId, String projectId, Pageable pageable);
+
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<UserFact> findForPublicationByIdAndTenantIdAndUserId(String id, String tenantId, String userId);
 
     Optional<UserFact> findByIdAndTenantIdAndUserId(String id, String tenantId, String userId);
 
@@ -103,8 +108,8 @@ public interface UserFactRepository
 
     @Modifying
     @Query(value = "UPDATE user_facts SET forgotten = true, forgotten_at = NOW() "
-            + "WHERE project_id = :projectId AND forgotten = false", nativeQuery = true)
-    int forgetByProjectId(@Param("projectId") String projectId);
+            + "WHERE project_id = :projectId AND tenant_id = :tenantId AND forgotten = false", nativeQuery = true)
+    int forgetByProjectId(@Param("projectId") String projectId, @Param("tenantId") String tenantId);
 
     /**
      * Content-based dedup: finds active facts with identical content

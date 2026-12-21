@@ -25,6 +25,15 @@ import org.springframework.data.repository.query.Param;
 
 public interface ProjectMemberRepository extends JpaRepository<ProjectMember, String> {
 
+    @Modifying
+    @Query("""
+            insert into ProjectMember (id, projectId, userId, roleLabel, joinedAt)
+            values (:#{#member.id}, :#{#member.projectId}, :#{#member.userId},
+                    :#{#member.roleLabel}, :#{#member.joinedAt})
+            on conflict (projectId, userId) do nothing
+            """)
+    int insertIfAbsent(@Param("member") ProjectMember member);
+
     List<ProjectMember> findAllByProjectId(String projectId, Pageable pageable);
 
     Optional<ProjectMember> findByProjectIdAndUserId(String projectId, String userId);

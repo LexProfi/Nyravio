@@ -16,12 +16,21 @@ package ai.evacortex.nyravio.memory;
 
 import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
 
 public interface MemoryFactVectorRepository extends JpaRepository<MemoryFactVector, String> {
 
     List<MemoryFactVector> findAllByTenantId(String tenantId);
 
     List<MemoryFactVector> findAllByFactIdIn(List<String> factIds);
+
+    @Modifying
+    @Query("""
+            delete from MemoryFactVector v where v.tenantId = :tenantId and v.factId in
+                (select f.id from UserFact f where f.tenantId = :tenantId and f.projectId = :projectId)
+            """)
+    int deleteProjectVectors(String projectId, String tenantId);
 
     void deleteByFactId(String factId);
 }

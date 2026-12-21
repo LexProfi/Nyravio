@@ -24,6 +24,10 @@ public interface PasswordResetTokenRepository extends JpaRepository<PasswordRese
 
     Optional<PasswordResetToken> findByTokenHash(String tokenHash);
 
+    @Query("SELECT COUNT(t) > 0 FROM PasswordResetToken t WHERE t.id = :id AND t.tenantId = :tenantId "
+            + "AND t.usedAt IS NULL AND t.expiresAt >= :now")
+    boolean isActive(String id, String tenantId, Instant now);
+
     @Modifying
     @Query("UPDATE PasswordResetToken t SET t.usedAt = :now WHERE t.tenantId = :tenantId "
             + "AND t.userId = :userId AND t.usedAt IS NULL AND t.expiresAt >= :now")

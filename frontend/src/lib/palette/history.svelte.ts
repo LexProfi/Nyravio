@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import type { RecentEntry } from './types.ts';
 import { registerSessionStore } from '#lib/session/registry.ts';
@@ -26,9 +27,8 @@ let searchHistory: string[] = $state([]);
 let initialized = false;
 
 function loadFromStorage<T>(key: string, fallback: T): T {
-	if (typeof localStorage === 'undefined') return fallback;
 	try {
-		const raw = localStorage.getItem(key);
+		const raw = browserPreferences.getItem(key);
 		if (raw === null) return fallback;
 		return JSON.parse(raw) as T;
 	} catch {
@@ -37,9 +37,8 @@ function loadFromStorage<T>(key: string, fallback: T): T {
 }
 
 function saveToStorage(key: string, value: unknown): void {
-	if (typeof localStorage === 'undefined') return;
 	try {
-		localStorage.setItem(key, JSON.stringify(value));
+		browserPreferences.setItem(key, JSON.stringify(value));
 	} catch {
 		// quota exceeded — silent
 	}
@@ -82,10 +81,8 @@ function clearOnLogout(): void {
 	recentItems = [];
 	searchHistory = [];
 	initialized = false;
-	if (typeof localStorage !== 'undefined') {
-		localStorage.removeItem(RECENT_KEY);
-		localStorage.removeItem(HISTORY_KEY);
-	}
+	browserPreferences.removeItem(RECENT_KEY);
+	browserPreferences.removeItem(HISTORY_KEY);
 }
 
 registerSessionStore(clearOnLogout);

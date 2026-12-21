@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.upload;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import ai.evacortex.nyravio.corpus.FileIngestionStatus;
 import org.junit.jupiter.api.Test;
 
 class FileUploadTest {

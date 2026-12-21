@@ -18,20 +18,18 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
-import ai.evacortex.nyravio.chat.ThreadRepository;
-import ai.evacortex.nyravio.corpus.CorpusRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.memory.UserFactRepository;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class ProjectService {
@@ -43,24 +41,18 @@ public class ProjectService {
     private final ProjectRepository projectRepository;
     private final ProjectMemberRepository memberRepository;
     private final UserRepository userRepository;
-    private final ThreadRepository threadRepository;
-    private final CorpusRepository corpusRepository;
-    private final UserFactRepository userFactRepository;
+    private final ProjectReferenceCleanup references;
     private final AuditService auditService;
 
     public ProjectService(ProjectRepository projectRepository,
                           ProjectMemberRepository memberRepository,
                           UserRepository userRepository,
-                          ThreadRepository threadRepository,
-                          CorpusRepository corpusRepository,
-                          UserFactRepository userFactRepository,
+                          ProjectReferenceCleanup references,
                           AuditService auditService) {
         this.projectRepository = projectRepository;
         this.memberRepository = memberRepository;
         this.userRepository = userRepository;
-        this.threadRepository = threadRepository;
-        this.corpusRepository = corpusRepository;
-        this.userFactRepository = userFactRepository;
+        this.references = references;
         this.auditService = auditService;
     }
 
@@ -145,11 +137,10 @@ public class ProjectService {
 
     @Transactional
     public void deleteProject(String id, String tenantId, String actorId, Role role) {
-        Project project = requireProject(id, tenantId);
         requireAdmin(role);
-        threadRepository.clearProjectId(id, tenantId);
-        corpusRepository.reclaimProjectCorpora(id);
-        userFactRepository.forgetByProjectId(id);
+        Project project = projectRepository.findForDeletionByIdAndTenantId(id, tenantId)
+                .orElseThrow(ProjectNotFoundException::new);
+        references.release(project);
         memberRepository.deleteAllByProjectId(id);
         projectRepository.delete(project);
         log.info("Project hard-deleted: id={}, tenant={}, actor={}", id, tenantId, actorId);
@@ -177,24 +168,25 @@ public class ProjectService {
             throw new IllegalArgumentException("User not found");
         }
 
-        if (memberRepository.existsByProjectIdAndUserId(projectId, targetUserId)) {
-            return memberRepository.findByProjectIdAndUserId(projectId, targetUserId).orElseThrow();
-        }
-
         var member = new ProjectMember(projectId, targetUserId);
-        try {
-            memberRepository.save(member);
-        } catch (DataIntegrityViolationException e) {
+        if (memberRepository.insertIfAbsent(member) == 0) {
+            // A new statement sees the concurrent winner under READ COMMITTED.
             return memberRepository.findByProjectIdAndUserId(projectId, targetUserId).orElseThrow();
         }
 
-        log.info("Member added to project: projectId={}, userId={}, tenant={}",
-                projectId, targetUserId, tenantId);
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.ASSIGNED, AuditResourceType.PROJECT)
-                .actorId(actorId)
-                .resourceId(projectId)
-                .details("{\"userId\":\"" + escapeJson(targetUserId) + "\"}")
-                .build());
+        // The audit queue is independent of the caller's transaction.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                log.info("Member added to project: projectId={}, userId={}, tenant={}",
+                        projectId, targetUserId, tenantId);
+                auditService.record(AuditEntry.builder(tenantId, AuditAction.ASSIGNED, AuditResourceType.PROJECT)
+                        .actorId(actorId)
+                        .resourceId(projectId)
+                        .details("{\"userId\":\"" + escapeJson(targetUserId) + "\"}")
+                        .build());
+            }
+        });
         return member;
     }
 

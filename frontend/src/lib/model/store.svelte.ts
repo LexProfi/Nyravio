@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import { SvelteSet } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
@@ -47,7 +48,7 @@ interface ModelResponse {
 
 function loadPinnedIds(): Set<string> {
 	try {
-		const raw = localStorage.getItem(PINNED_KEY);
+		const raw = browserPreferences.getItem(PINNED_KEY);
 		if (!raw) return new Set();
 		const arr = JSON.parse(raw);
 		if (Array.isArray(arr)) return new Set(arr.filter((v) => typeof v === 'string'));
@@ -58,23 +59,23 @@ function loadPinnedIds(): Set<string> {
 }
 
 function savePinnedIds(ids: Set<string>): void {
-	localStorage.setItem(PINNED_KEY, JSON.stringify([...ids]));
+	browserPreferences.setItem(PINNED_KEY, JSON.stringify([...ids]));
 }
 
 function loadGroupingMode(): GroupingMode {
-	const raw = localStorage.getItem(GROUPING_KEY);
+	const raw = browserPreferences.getItem(GROUPING_KEY);
 	if (raw === 'alphabetical' || raw === 'capability') return raw;
 	return 'flat';
 }
 
 function loadAutoRouting(): boolean {
-	const raw = localStorage.getItem(AUTO_ROUTING_KEY);
+	const raw = browserPreferences.getItem(AUTO_ROUTING_KEY);
 	if (raw === 'false') return false;
 	return true; // default: auto-routing on
 }
 
 function loadPersonalDefault(): string | null {
-	return localStorage.getItem(PERSONAL_DEFAULT_KEY) || null;
+	return browserPreferences.getItem(PERSONAL_DEFAULT_KEY) || null;
 }
 
 let models: ModelInfo[] = $state([]);
@@ -151,9 +152,9 @@ async function loadModels(): Promise<void> {
 		}
 		// Stale personal default detection
 		if (personalDefaultModelId && !validIds.has(personalDefaultModelId)) {
-			const alreadyNotified = localStorage.getItem(STALE_DEFAULT_NOTIFIED_KEY);
+			const alreadyNotified = browserPreferences.getItem(STALE_DEFAULT_NOTIFIED_KEY);
 			if (alreadyNotified !== personalDefaultModelId) {
-				localStorage.setItem(STALE_DEFAULT_NOTIFIED_KEY, personalDefaultModelId);
+				browserPreferences.setItem(STALE_DEFAULT_NOTIFIED_KEY, personalDefaultModelId);
 				notificationStore.add({
 					id: `stale-default-${Date.now()}`,
 					severity: 'warning',
@@ -213,7 +214,7 @@ function resolveEffectiveModelInfo(): ModelInfo | null {
 
 function setAutoRouting(enabled: boolean): void {
 	autoRoutingEnabled = enabled;
-	localStorage.setItem(AUTO_ROUTING_KEY, String(enabled));
+	browserPreferences.setItem(AUTO_ROUTING_KEY, String(enabled));
 	if (enabled) {
 		autoResolvedModelId = null;
 	}
@@ -221,14 +222,14 @@ function setAutoRouting(enabled: boolean): void {
 
 function setPersonalDefault(id: string): void {
 	personalDefaultModelId = id;
-	localStorage.setItem(PERSONAL_DEFAULT_KEY, id);
-	localStorage.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
+	browserPreferences.setItem(PERSONAL_DEFAULT_KEY, id);
+	browserPreferences.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
 }
 
 function clearPersonalDefault(): void {
 	personalDefaultModelId = null;
-	localStorage.removeItem(PERSONAL_DEFAULT_KEY);
-	localStorage.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
+	browserPreferences.removeItem(PERSONAL_DEFAULT_KEY);
+	browserPreferences.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
 }
 
 function enableAutoMode(): void {
@@ -243,14 +244,14 @@ function setAutoResolvedModel(id: string): void {
 function syncFromPreferences(prefs: UserPreferences): void {
 	if (prefs.autoRoutingEnabled !== null) {
 		autoRoutingEnabled = prefs.autoRoutingEnabled;
-		localStorage.setItem(AUTO_ROUTING_KEY, String(prefs.autoRoutingEnabled));
+		browserPreferences.setItem(AUTO_ROUTING_KEY, String(prefs.autoRoutingEnabled));
 	}
 	if (prefs.personalDefaultModelId !== undefined) {
 		personalDefaultModelId = prefs.personalDefaultModelId;
 		if (prefs.personalDefaultModelId) {
-			localStorage.setItem(PERSONAL_DEFAULT_KEY, prefs.personalDefaultModelId);
+			browserPreferences.setItem(PERSONAL_DEFAULT_KEY, prefs.personalDefaultModelId);
 		} else {
-			localStorage.removeItem(PERSONAL_DEFAULT_KEY);
+			browserPreferences.removeItem(PERSONAL_DEFAULT_KEY);
 		}
 	}
 }
@@ -283,7 +284,7 @@ function isPinned(id: string): boolean {
 
 function setGroupingMode(mode: GroupingMode): void {
 	groupingMode = mode;
-	localStorage.setItem(GROUPING_KEY, mode);
+	browserPreferences.setItem(GROUPING_KEY, mode);
 }
 
 function clearOnLogout(): void {
@@ -292,14 +293,14 @@ function clearOnLogout(): void {
 	selectedModelId = null;
 	isLoading = false;
 	pinnedModelIds = new SvelteSet();
-	localStorage.removeItem(PINNED_KEY);
+	browserPreferences.removeItem(PINNED_KEY);
 	groupingMode = 'flat';
-	localStorage.removeItem(GROUPING_KEY);
+	browserPreferences.removeItem(GROUPING_KEY);
 	autoRoutingEnabled = true;
-	localStorage.removeItem(AUTO_ROUTING_KEY);
+	browserPreferences.removeItem(AUTO_ROUTING_KEY);
 	personalDefaultModelId = null;
-	localStorage.removeItem(PERSONAL_DEFAULT_KEY);
-	localStorage.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
+	browserPreferences.removeItem(PERSONAL_DEFAULT_KEY);
+	browserPreferences.removeItem(STALE_DEFAULT_NOTIFIED_KEY);
 	autoResolvedModelId = null;
 }
 

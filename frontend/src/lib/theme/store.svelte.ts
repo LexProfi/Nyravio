@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 const STORAGE_KEY = 'theme';
 const TRANSITION_CLASS = 'theme-transitioning';
@@ -45,17 +46,15 @@ function applyToDocument(theme: ResolvedTheme): void {
 }
 
 function persistPreference(pref: ThemePreference): void {
-	if (typeof localStorage === 'undefined') return;
 	if (pref === 'system') {
-		localStorage.removeItem(STORAGE_KEY);
+		browserPreferences.removeItem(STORAGE_KEY);
 	} else {
-		localStorage.setItem(STORAGE_KEY, pref);
+		browserPreferences.setItem(STORAGE_KEY, pref);
 	}
 }
 
 function loadPreference(): ThemePreference {
-	if (typeof localStorage === 'undefined') return 'system';
-	const stored = localStorage.getItem(STORAGE_KEY);
+	const stored = browserPreferences.getItem(STORAGE_KEY);
 	if (stored === 'light' || stored === 'dark') return stored;
 	return 'system';
 }
