@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.tool.DefaultToolDispatcher;
 
 import java.time.Duration;
 import java.util.List;

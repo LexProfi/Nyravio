@@ -36,6 +36,8 @@ import javax.tools.JavaFileObject;
 import javax.tools.ToolProvider;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -46,7 +48,7 @@ class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
             "identity", Set.of("admin", "event"),
-            "llm", Set.of("context", "task", "toolserver"));
+            "llm", Set.of("context", "task", "tool", "toolserver"));
 
     @Test
     void productionDependenciesRespectBoundaries() throws IOException {
@@ -99,29 +101,30 @@ class ArchitectureTest {
         ), violations(sources));
     }
 
-    @Test
-    void detectsContextImportsAndQualifiedReferencesInLlm(@TempDir Path sources) throws IOException {
+    @ParameterizedTest
+    @ValueSource(strings = {"context", "tool"})
+    void detectsStageImportsAndQualifiedReferencesInLlm(String component, @TempDir Path sources) throws IOException {
         Files.writeString(sources.resolve("Assembler.java"), """
-                package ai.evacortex.nyravio.context;
+                package ai.evacortex.nyravio.%1$s;
                 public class Assembler {
                     public static final String KEY = "window";
                     public record Budget() {}
                 }
-                """);
+                """.formatted(component));
         Files.writeString(sources.resolve("Dispatch.java"), """
                 package ai.evacortex.nyravio.llm;
-                import ai.evacortex.nyravio.context.Assembler.Budget;
-                import static ai.evacortex.nyravio.context.Assembler.KEY;
+                import ai.evacortex.nyravio.%1$s.Assembler.Budget;
+                import static ai.evacortex.nyravio.%1$s.Assembler.KEY;
                 class Dispatch { Budget budget; }
                 class Input { String key = KEY; }
-                class Qualified { ai.evacortex.nyravio.context.Assembler.Budget budget; }
-                """);
+                class Qualified { ai.evacortex.nyravio.%1$s.Assembler.Budget budget; }
+                """.formatted(component));
         assertEquals(Set.of(
-                "llm imports context.Assembler.Budget",
-                "llm imports static context.Assembler.KEY",
-                "llm.Dispatch -> context.Assembler",
-                "llm.Input -> context.Assembler",
-                "llm.Qualified -> context.Assembler"
+                "llm imports " + component + ".Assembler.Budget",
+                "llm imports static " + component + ".Assembler.KEY",
+                "llm.Dispatch -> " + component + ".Assembler",
+                "llm.Input -> " + component + ".Assembler",
+                "llm.Qualified -> " + component + ".Assembler"
         ), violations(sources));
     }
 

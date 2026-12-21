@@ -12,16 +12,24 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.llm;
+package ai.evacortex.nyravio.tool;
 
 import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
-import ai.evacortex.nyravio.tool.BuiltInToolHandler;
-import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
-import ai.evacortex.nyravio.tool.ToolExecutionType;
+import ai.evacortex.nyravio.llm.AccumulatedToolCall;
+import ai.evacortex.nyravio.llm.ExecutionControl;
+import ai.evacortex.nyravio.llm.ExternalToolDispatchPort;
+import ai.evacortex.nyravio.llm.RichToolContent;
+import ai.evacortex.nyravio.llm.RichToolOutput;
+import ai.evacortex.nyravio.llm.ToolApprovalInfo;
+import ai.evacortex.nyravio.llm.ToolCallResult;
+import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.llm.ToolDispatcher;
+import ai.evacortex.nyravio.llm.ToolExecutionLedger;
+import ai.evacortex.nyravio.llm.ToolNameRouter;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.Callable;

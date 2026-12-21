@@ -24,6 +24,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import ai.evacortex.nyravio.tool.DefaultToolDispatcher;
 
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;

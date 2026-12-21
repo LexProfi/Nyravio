@@ -1,8 +1,10 @@
 /* Nyravio — Open-Source AI Workspace. SPDX-License-Identifier: Apache-2.0 */
-package ai.evacortex.nyravio.llm;
+package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.*;
 
+import ai.evacortex.nyravio.llm.RichToolContent;
+import ai.evacortex.nyravio.llm.RichToolOutput;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;

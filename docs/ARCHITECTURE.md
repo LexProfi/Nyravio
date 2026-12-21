@@ -11,6 +11,18 @@ Nyravio separates the user-facing workspace from provider-specific model, retrie
 - **Tool gateway:** per-user and per-tenant policy enforcement, approval, rate limits, audit, and sandboxing of untrusted operations.
 - **Optional services:** additional retrieval, audio processing, code execution, extraction, voice, and image generation; failure or absence is observable and cannot corrupt core state.
 
+## Prompt pipeline and tool dispatch
+
+The `llm` package owns the request and the `PipelineRequestKeys` used to pass
+server-resolved prompt and model inputs between stages. Context assembly and
+tool injection consume these keys without exposing their implementations to
+the orchestrator.
+
+`ToolLoopOrchestrator` depends on `llm.ToolDispatcher`. Spring wires
+`tool.DefaultToolDispatcher`, which routes approved calls to built-in handlers
+or the external dispatch port and records execution through `ToolExecutionLedger`.
+The `tool` package bounds MCP results before they return to the model loop.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.

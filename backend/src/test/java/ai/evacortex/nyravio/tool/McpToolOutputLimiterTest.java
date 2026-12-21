@@ -12,10 +12,11 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.llm;
+package ai.evacortex.nyravio.tool;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.llm.RichToolContent;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
