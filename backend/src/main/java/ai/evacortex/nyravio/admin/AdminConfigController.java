@@ -16,18 +16,14 @@ package ai.evacortex.nyravio.admin;
 
 import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
-import ai.evacortex.nyravio.audit.AuditRepository;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.authentication.InsufficientAuthenticationException;
@@ -58,14 +54,11 @@ public class AdminConfigController {
 
     private final AdminConfigService configService;
     private final AuditService auditService;
-    private final AuditRepository auditRepository;
 
     public AdminConfigController(AdminConfigService configService,
-                                 AuditService auditService,
-                                 AuditRepository auditRepository) {
+                                 AuditService auditService) {
         this.configService = configService;
         this.auditService = auditService;
-        this.auditRepository = auditRepository;
     }
 
     /**
@@ -199,10 +192,8 @@ public class AdminConfigController {
         validateKey(key);
         TokenClaims claims = requireClaims(request);
 
-        List<AuditEntry> entries = auditRepository
-                .findByTenantIdAndResourceTypeAndResourceIdOrderByCreatedAtDesc(
-                        claims.tenantId(), AuditResourceType.SETTING, key,
-                        PageRequest.of(0, 200));
+        List<AuditEntry> entries = auditService.recentHistory(
+                claims.tenantId(), AuditResourceType.SETTING, key);
 
         List<ConfigHistoryEntry> history = entries.stream()
                 .map(e -> new ConfigHistoryEntry(
