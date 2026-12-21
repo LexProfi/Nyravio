@@ -31,59 +31,10 @@
 	import SpreadsheetRenderer from './SpreadsheetRenderer.svelte';
 	import MultiFileRenderer from './MultiFileRenderer.svelte';
 	import DiffViewer from './DiffViewer.svelte';
+	import { artifactDownload, getArtifactTypeLabel } from './artifact-format';
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 
 	const MAX_DISPLAY_SIZE = 512_000;
-	const LANGUAGE_EXTENSIONS: Record<string, string> = {
-		javascript: '.js',
-		typescript: '.ts',
-		python: '.py',
-		java: '.java',
-		kotlin: '.kt',
-		go: '.go',
-		rust: '.rs',
-		c: '.c',
-		cpp: '.cpp',
-		csharp: '.cs',
-		swift: '.swift',
-		ruby: '.rb',
-		php: '.php',
-		html: '.html',
-		css: '.css',
-		scss: '.scss',
-		less: '.less',
-		json: '.json',
-		yaml: '.yaml',
-		yml: '.yml',
-		xml: '.xml',
-		sql: '.sql',
-		bash: '.sh',
-		shell: '.sh',
-		sh: '.sh',
-		zsh: '.zsh',
-		powershell: '.ps1',
-		dockerfile: '.dockerfile',
-		markdown: '.md',
-		toml: '.toml',
-		lua: '.lua',
-		perl: '.pl',
-		r: '.r',
-		scala: '.scala',
-		haskell: '.hs',
-		elixir: '.ex',
-		clojure: '.clj',
-		dart: '.dart',
-		vue: '.vue',
-		svelte: '.svelte',
-		jsx: '.jsx',
-		tsx: '.tsx',
-		graphql: '.graphql',
-		proto: '.proto',
-		terraform: '.tf',
-		groovy: '.groovy',
-		makefile: 'Makefile'
-	};
-
 	let { threadId, streamActive }: { threadId: string | null; streamActive: boolean } = $props();
 
 	// All artifacts (persisted + streaming) for this thread
@@ -370,24 +321,6 @@
 
 	const canSendToChat = $derived(activeEntry != null && !isStreaming);
 
-	function getArtifactTypeLabel(type: string | null): string {
-		if (!type) return 'artifact';
-		const labels: Record<string, string> = {
-			code: 'code',
-			document: 'document',
-			formatted_document: 'document',
-			rich_document: 'document',
-			data_table: 'data table',
-			image: 'image',
-			diagram: 'diagram',
-			chart: 'chart',
-			spreadsheet: 'spreadsheet',
-			interactive_component: 'component',
-			vector_graphic: 'graphic'
-		};
-		return labels[type] ?? 'artifact';
-	}
-
 	function handleSendToChat() {
 		if (!activeEntry) return;
 		const title = activeEntry.title ?? 'Untitled artifact';
@@ -419,50 +352,14 @@
 		navigator.clipboard.writeText(rawEffectiveContent);
 	}
 
-	function resolveDownloadExtension(): string {
-		if (activeType === 'code' && activeLanguage) {
-			const langKey = activeLanguage.toLowerCase();
-			return LANGUAGE_EXTENSIONS[langKey] ?? `.${langKey}`;
-		}
-		const extensionMap: Record<string, string> = {
-			code: '.txt',
-			document: '.html',
-			formatted_document: '.md',
-			rich_document: '.md',
-			data_table: '.json',
-			diagram: '.mmd',
-			image: '.png',
-			chart: '.json',
-			spreadsheet: '.csv',
-			interactive_component: '.html',
-			vector_graphic: '.svg'
-		};
-		return activeType ? (extensionMap[activeType] ?? '.txt') : '.txt';
-	}
-
-	function resolveMimeType(): string {
-		const mimeMap: Record<string, string> = {
-			vector_graphic: 'image/svg+xml;charset=utf-8',
-			document: 'text/html;charset=utf-8',
-			interactive_component: 'text/html;charset=utf-8',
-			image: 'image/png'
-		};
-		return activeType
-			? (mimeMap[activeType] ?? 'text/plain;charset=utf-8')
-			: 'text/plain;charset=utf-8';
-	}
-
 	function handleDownloadContent() {
 		if (!rawEffectiveContent || !activeEntry) return;
-		const title = activeEntry.title ?? 'artifact';
-		const safeTitle = title.replace(/[^a-zA-Z0-9_-]/g, '_');
-		const ext = resolveDownloadExtension();
-		const mime = resolveMimeType();
+		const { filename, mime } = artifactDownload(activeTitle, activeType, activeLanguage);
 		const blob = new Blob([rawEffectiveContent], { type: mime });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
-		a.download = `${safeTitle}${ext}`;
+		a.download = filename;
 		document.body.appendChild(a);
 		a.click();
 		document.body.removeChild(a);
