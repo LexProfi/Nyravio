@@ -81,10 +81,13 @@ Setup checks the configured token or network policy before starting a serializab
 transaction. The first administrator, setup marker and session commit together.
 The controller writes the session cookie after the transaction returns.
 
-Password recovery, API keys and trusted devices stay in `identity`. A reset consumes
-the token with a conditional update in the same transaction as the password change
-and session revocation. An invalid or already consumed token produces the same HTTP
-response as a successful reset.
+Password recovery, API keys and trusted devices stay in `identity`. Password reset
+requests reserve a slot in the tenant and email rate window before account lookup.
+Issuance and confirmation lock the same user row. Issuance retires earlier links
+and inserts the replacement in one transaction. Confirmation conditionally consumes
+the submitted token, retires any remaining links, updates credentials and revokes
+sessions together. A rollback restores the previous token state. Invalid links
+produce the same HTTP response as a successful reset.
 
 In multi-tenant mode, `ActiveTenantResolver` verifies the requested tenant against
 the control plane. It can reuse an exact match verified by the request filter.

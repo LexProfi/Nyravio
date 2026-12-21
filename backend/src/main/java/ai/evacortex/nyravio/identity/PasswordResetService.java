@@ -71,14 +71,13 @@ public class PasswordResetService {
         String normalizedEmail = email.toLowerCase(Locale.ROOT);
         String emailHash = MfaService.sha256(normalizedEmail);
 
-        if (isRateLimited(tenantId, emailHash)) {
+        var attempt = new PasswordResetRateLimit(tenantId, emailHash, Instant.now().truncatedTo(ChronoUnit.HOURS));
+        if (rateLimitRepository.recordAttempt(attempt, properties.passwordResetRateLimitPerHour()) == 0) {
             log.debug("Password reset rate limited (tenant={}, emailHash={})", tenantId, emailHash);
             return;
         }
 
-        recordRateLimitAttempt(tenantId, emailHash);
-
-        var userOpt = userRepository.findByTenantIdAndEmail(tenantId, normalizedEmail);
+        var userOpt = userRepository.findForResetByTenantIdAndEmail(tenantId, normalizedEmail);
         if (userOpt.isEmpty() || !userOpt.get().isEnabled()) {
             log.debug("Password reset requested for unknown/disabled user (tenant={})", tenantId);
             return;
@@ -90,7 +89,9 @@ public class PasswordResetService {
         String rawToken = Base64.getUrlEncoder().withoutPadding().encodeToString(tokenBytes);
         String tokenHash = MfaService.sha256(rawToken);
 
-        Instant expiresAt = Instant.now().plus(TOKEN_TTL);
+        Instant now = Instant.now();
+        resetTokenRepository.invalidateActive(tenantId, user.getId(), now);
+        Instant expiresAt = now.plus(TOKEN_TTL);
         resetTokenRepository.save(new PasswordResetToken(user.getId(), tenantId, tokenHash, expiresAt));
 
         notificationService.sendPasswordResetNotification(normalizedEmail, rawToken, tenantId);
@@ -115,8 +116,8 @@ public class PasswordResetService {
             throw new InvalidResetTokenException();
         }
 
-        var userOpt = userRepository.findById(resetToken.getUserId());
-        if (userOpt.isEmpty() || !userOpt.get().isEnabled() || !tenantId.equals(userOpt.get().getTenantId())) {
+        var userOpt = userRepository.findForResetByTenantIdAndId(tenantId, resetToken.getUserId());
+        if (userOpt.isEmpty() || !userOpt.get().isEnabled()) {
             throw new InvalidResetTokenException();
         }
 
@@ -125,9 +126,12 @@ public class PasswordResetService {
 
         String newHash = passwordService.hash(newPassword);
 
-        if (resetTokenRepository.consume(resetToken.getId(), tenantId, Instant.now()) != 1) {
+        // The token may have been superseded while waiting for the account lock.
+        Instant now = Instant.now();
+        if (resetTokenRepository.consume(resetToken.getId(), tenantId, now) != 1) {
             throw new InvalidResetTokenException();
         }
+        resetTokenRepository.invalidateActive(tenantId, user.getId(), now);
         passwordHistoryRepository.save(new PasswordHistory(user.getId(), user.getPasswordHash()));
 
         user.setPasswordHash(newHash);
@@ -151,32 +155,5 @@ public class PasswordResetService {
                         + properties.passwordHistorySize() + " passwords");
             }
         }
-    }
-
-    private boolean isRateLimited(String tenantId, String emailHash) {
-        Instant windowStart = currentWindowStart();
-        var limitOpt = rateLimitRepository
-                .findByTenantIdAndEmailHashAndWindowStart(tenantId, emailHash, windowStart);
-
-        return limitOpt.map(limit -> limit.getAttemptCount() >= properties.passwordResetRateLimitPerHour())
-                .orElse(false);
-    }
-
-    private void recordRateLimitAttempt(String tenantId, String emailHash) {
-        Instant windowStart = currentWindowStart();
-        var limitOpt = rateLimitRepository
-                .findByTenantIdAndEmailHashAndWindowStart(tenantId, emailHash, windowStart);
-
-        if (limitOpt.isPresent()) {
-            PasswordResetRateLimit limit = limitOpt.get();
-            limit.setAttemptCount(limit.getAttemptCount() + 1);
-            rateLimitRepository.save(limit);
-        } else {
-            rateLimitRepository.save(new PasswordResetRateLimit(tenantId, emailHash, windowStart));
-        }
-    }
-
-    private static Instant currentWindowStart() {
-        return Instant.now().truncatedTo(ChronoUnit.HOURS);
     }
 }

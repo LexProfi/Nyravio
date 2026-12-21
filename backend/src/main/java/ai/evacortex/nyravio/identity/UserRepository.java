@@ -14,10 +14,12 @@
  */
 package ai.evacortex.nyravio.identity;
 
+import jakarta.persistence.LockModeType;
 import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -26,6 +28,13 @@ import org.springframework.transaction.annotation.Transactional;
 public interface UserRepository extends JpaRepository<User, String> {
 
     Optional<User> findByTenantIdAndEmail(String tenantId, String email);
+
+    // Issuance and confirmation serialize on the account, even before the first token exists.
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<User> findForResetByTenantIdAndEmail(String tenantId, String email);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    Optional<User> findForResetByTenantIdAndId(String tenantId, String id);
 
     // Hibernate targets only the tenant/email key and renders the dialect-specific insert.
     @Modifying

@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.PostgresIntegrationTestBase;
 import ai.evacortex.nyravio.account.ChangePasswordRequest;
@@ -29,7 +30,9 @@ import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +40,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,6 +50,7 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
     private static final String PASSWORD = "initial-password1";
     private static final String REPLACEMENT = "replacement-password2";
 
+    @Autowired JdbcTemplate jdbc;
     @Autowired ProfileController profile;
     @Autowired EventPublisher events;
     @Autowired EventLogRepository eventLog;
@@ -58,6 +63,7 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
     @Autowired UserRepository users;
     @Autowired PasswordService passwords;
     @Autowired PasswordResetService resets;
+    @Autowired PasswordResetRateLimitRepository limits;
     @Autowired PasswordResetTokenRepository resetTokens;
     @Autowired SessionService sessions;
     @Autowired SessionRepository sessionRows;
@@ -87,10 +93,122 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
         return users.findById(user.getId()).orElseThrow();
     }
 
+    private List<String> activeTokens() {
+        return jdbc.queryForList("""
+                select id from password_reset_tokens
+                where tenant_id = ? and user_id = ? and used_at is null and expires_at >= current_timestamp
+                """, String.class, TENANT, user.getId());
+    }
+
+    private PasswordResetToken seedToken(User owner, String raw) {
+        return resetTokens.save(new PasswordResetToken(owner.getId(), owner.getTenantId(),
+                MfaService.sha256(raw), Instant.now().plusSeconds(300)));
+    }
+
+    @Test
+    void onlyCommittedIssuanceSupersedesThePreviousToken() {
+        var previous = seedToken(user, token);
+        transactions.executeWithoutResult(status -> {
+            resets.requestReset(user.getEmail(), TENANT);
+            resetTokens.flush();
+            status.setRollbackOnly();
+        });
+        assertThat(activeTokens()).containsExactly(previous.getId());
+
+        resets.requestReset(user.getEmail(), TENANT);
+        var first = activeTokens();
+        assertThat(first).hasSize(1).doesNotContain(previous.getId());
+        resets.requestReset(user.getEmail(), TENANT);
+        assertThat(activeTokens()).hasSize(1).doesNotContainAnyElementsOf(first);
+        assertThatThrownBy(() -> resets.confirmReset(token, REPLACEMENT, TENANT))
+                .isInstanceOf(InvalidResetTokenException.class);
+        assertThat(sessionRows.existsById(sessionId)).isTrue();
+    }
+
+    @Test
+    void rateWindowAdmitsOnlyTheConfiguredNumberOfAttempts() {
+        var window = Instant.parse("2026-01-01T00:00:00Z");
+        var hash = MfaService.sha256(user.getEmail());
+        transactions.executeWithoutResult(status -> {
+            for (int attempt = 1; attempt <= 4; attempt++) {
+                var slot = new PasswordResetRateLimit(TENANT, hash, window);
+                assertThat(limits.recordAttempt(slot, 3)).isEqualTo(attempt <= 3 ? 1 : 0);
+            }
+            assertThat(limits.recordAttempt(new PasswordResetRateLimit(TENANT, hash, window.plusSeconds(3600)), 3))
+                    .isOne();
+        });
+    }
+
+    @Test
+    void simultaneousFirstRequestsLeaveOneUsableToken() throws Exception {
+        var barrier = new CyclicBarrier(2);
+        Callable<Void> issue = () -> {
+            barrier.await(10, TimeUnit.SECONDS);
+            issueForAccount();
+            return null;
+        };
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = pool.submit(issue);
+            var second = pool.submit(issue);
+            first.get(20, TimeUnit.SECONDS);
+            second.get(20, TimeUnit.SECONDS);
+        }
+        assertThat(activeTokens()).hasSize(1);
+        assertThat(jdbc.queryForObject("select count(*) from password_reset_tokens where user_id = ?",
+                Long.class, user.getId())).isEqualTo(2L);
+    }
+
+    private void issueForAccount() {
+        TenantContext.set(TENANT);
+        try {
+            resets.requestReset(user.getEmail(), TENANT);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    @Test
+    void replacementInvalidatesAnAlreadyLoadedTokenInAnotherTransaction() {
+        var previous = seedToken(user, token);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            assertThatThrownBy(() -> transactions.executeWithoutResult(status -> {
+                var loaded = resetTokens.findById(previous.getId()).orElseThrow();
+                assertThat(loaded.isUsed()).isFalse();
+                try {
+                    pool.submit(this::issueForAccount).get(20, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                resets.confirmReset(token, REPLACEMENT, TENANT);
+            })).isInstanceOf(InvalidResetTokenException.class);
+        }
+        assertThat(activeTokens()).hasSize(1).doesNotContain(previous.getId());
+        assertThat(stored().getPasswordHash()).isEqualTo(user.getPasswordHash());
+    }
+
+    @Test
+    void confirmationRetiresOnlyTheOwnersRemainingTokens() {
+        String otherTenant = UUID.randomUUID().toString();
+        tenants.save(new Tenant(otherTenant, "Other"));
+        var peer = users.save(new User(TENANT, UUID.randomUUID() + "@test.local", "Peer",
+                user.getPasswordHash(), Role.USER));
+        var foreign = users.save(new User(otherTenant, user.getEmail(), "Other", user.getPasswordHash(), Role.USER));
+        var peerToken = seedToken(peer, UUID.randomUUID().toString());
+        var foreignToken = seedToken(foreign, UUID.randomUUID().toString());
+        resets.requestReset(user.getEmail(), TENANT);
+        seedToken(user, token);
+        assertThat(activeTokens()).hasSize(2);
+        resets.confirmReset(token, REPLACEMENT, TENANT);
+        assertThat(activeTokens()).isEmpty();
+        for (var other : List.of(peerToken, foreignToken)) {
+            assertThat(resetTokens.findById(other.getId()).orElseThrow().isUsed()).isFalse();
+        }
+    }
+
     @Test
     void rollbackRestoresResetTokenPasswordAndSessionWithoutEvictingEpoch() {
-        var reset = resetTokens.save(new PasswordResetToken(user.getId(), TENANT,
-                MfaService.sha256(token), Instant.now().plusSeconds(300)));
+        var sibling = seedToken(user, UUID.randomUUID().toString());
+        var reset = seedToken(user, token);
         long generation = epochs.evictionGeneration();
         transactions.executeWithoutResult(status -> {
             resets.confirmReset(token, REPLACEMENT, TENANT);
@@ -98,6 +216,7 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
             status.setRollbackOnly();
         });
         assertThat(resetTokens.findById(reset.getId()).orElseThrow().isUsed()).isFalse();
+        assertThat(activeTokens()).containsExactlyInAnyOrder(reset.getId(), sibling.getId());
         assertThat(stored().getPasswordHash()).isEqualTo(user.getPasswordHash());
         assertThat(stored().getSecurityEpoch()).isEqualTo(user.getSecurityEpoch());
         assertThat(sessionRows.existsById(sessionId)).isTrue();
@@ -105,25 +224,37 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
         resets.confirmReset(token, REPLACEMENT, TENANT);
         assertThat(epochs.evictionGeneration()).isGreaterThan(generation);
         assertThat(resetTokens.findById(reset.getId()).orElseThrow().isUsed()).isTrue();
+        assertThat(resetTokens.findById(sibling.getId()).orElseThrow().isUsed()).isTrue();
+        assertThat(activeTokens()).isEmpty();
         assertThat(passwords.verify(REPLACEMENT, stored().getPasswordHash())).isTrue();
         assertThat(sessionRows.existsById(sessionId)).isFalse();
     }
 
     @Test
     void concurrentConfirmationsConsumeOneResetTokenOnce() throws Exception {
-        var reset = resetTokens.save(new PasswordResetToken(user.getId(), TENANT,
-                MfaService.sha256(token), Instant.now().plusSeconds(300)));
+        verifyConcurrentConfirmations(token, token);
+    }
+
+    @Test
+    void concurrentConfirmationsOfDifferentOutstandingTokensCannotBothSucceed() throws Exception {
+        verifyConcurrentConfirmations(token, UUID.randomUUID().toString());
+    }
+
+    private void verifyConcurrentConfirmations(String firstRaw, String secondRaw) throws Exception {
+        var firstToken = seedToken(user, firstRaw);
+        var secondToken = firstRaw.equals(secondRaw) ? firstToken : seedToken(user, secondRaw);
         var barrier = new CyclicBarrier(2);
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            var first = pool.submit(() -> confirm(reset.getId(), barrier));
-            var second = pool.submit(() -> confirm(reset.getId(), barrier));
+            var first = pool.submit(() -> confirm(firstToken.getId(), firstRaw, barrier));
+            var second = pool.submit(() -> confirm(secondToken.getId(), secondRaw, barrier));
             assertThat(first.get(20, TimeUnit.SECONDS)).isNotEqualTo(second.get(20, TimeUnit.SECONDS));
         }
+        assertThat(activeTokens()).isEmpty();
         assertThat(stored().getSecurityEpoch()).isEqualTo(user.getSecurityEpoch() + 1);
         assertThat(sessionRows.existsById(sessionId)).isFalse();
     }
 
-    private boolean confirm(String id, CyclicBarrier barrier) {
+    private boolean confirm(String id, String raw, CyclicBarrier barrier) {
         TenantContext.set(TENANT);
         try {
             return transactions.execute(status -> {
@@ -134,7 +265,7 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
                 } catch (Exception e) {
                     throw new IllegalStateException(e);
                 }
-                resets.confirmReset(token, REPLACEMENT, TENANT);
+                resets.confirmReset(raw, REPLACEMENT, TENANT);
                 return true;
             });
         } catch (InvalidResetTokenException rejected) {
