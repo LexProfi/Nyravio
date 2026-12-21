@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Password reset emails are sent only after the new link commits. Delivery skips links already superseded at the time of the check. Mail failures leave the response unchanged.
 - Concurrent permanent project deletions return a not-found response to the second request after the first commits.
 - Reactivating a user now preserves the security epoch increase, so credentials issued before the transition stay invalid.
 - Requesting a new password reset link invalidates previous links for that account. Completing a reset also invalidates all other outstanding links, including links issued concurrently before the reset committed.

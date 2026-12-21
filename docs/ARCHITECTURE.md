@@ -94,6 +94,14 @@ the submitted token, retires any remaining links, updates credentials and revoke
 sessions together. A rollback restores the previous token state. Invalid links
 produce the same HTTP response as a successful reset.
 
+Password reset mail is best effort. A synchronous after-commit callback checks
+that the link is still active in the tenant before calling the notification
+transport. A rollback sends nothing. A later reset can still supersede the link
+during delivery. The request may wait for the mail provider, but the issuing
+transaction has released its account lock. A failed check or delivery produces
+a generic warning and leaves the committed token and rate limit in effect.
+There is no automatic retry. Users can request another link within the limit.
+
 In multi-tenant mode, `ActiveTenantResolver` verifies the requested tenant against
 the control plane. It can reuse an exact match verified by the request filter.
 Federation parameters and authentication headers retain separate validation errors.
