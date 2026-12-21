@@ -23,8 +23,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 class MfaEnrollmentService {
@@ -72,7 +70,7 @@ class MfaEnrollmentService {
         if (codes == null) return new Result<>(Status.UNAUTHORIZED, null);
 
         userRepository.incrementSecurityEpoch(user.getId());
-        evictEpochCacheAfterCommit(user.getId());
+        epochCache.evictAfterCommit(user.getId());
         sessionService.revokeAllForUser(user.getId(), claims.tenantId());
         audit(user, AuditAction.MFA_ENROLLED, sourceAddress);
         log.info("MFA enrollment confirmed (userId={})", user.getId());
@@ -103,18 +101,5 @@ class MfaEnrollmentService {
                 .resourceId(user.getId())
                 .sourceAddress(sourceAddress)
                 .build());
-    }
-
-    private void evictEpochCacheAfterCommit(String userId) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                @Override
-                public void afterCommit() {
-                    epochCache.evict(userId);
-                }
-            });
-        } else {
-            epochCache.evict(userId);
-        }
     }
 }

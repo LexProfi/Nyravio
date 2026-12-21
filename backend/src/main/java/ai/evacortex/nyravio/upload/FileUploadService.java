@@ -25,7 +25,6 @@ import ai.evacortex.nyravio.storage.FileStorageProperties;
 import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.storage.StoragePath;
 import ai.evacortex.nyravio.storage.StorageScope;
-import java.io.IOException;
 import java.io.InputStream;
 import java.util.Locale;
 import java.util.Map;
@@ -34,6 +33,9 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.util.function.ThrowingSupplier;
 import org.springframework.web.multipart.MultipartFile;
 
 @Service
@@ -62,19 +64,22 @@ public class FileUploadService {
     }
 
     public FileUploadResponse upload(MultipartFile file, String tenantId, String userId) {
-        long size = file.getSize();
+        return uploadFile(new Source(file.getOriginalFilename(), file.getSize(), file::getBytes), tenantId, userId);
+    }
+
+    /** Read content only after the caller has checked ownership and size limits. */
+    public record Source(String filename, long size, ThrowingSupplier<byte[]> content) {}
+
+    public FileUploadResponse uploadFile(Source file, String tenantId, String userId) {
+        long size = file.size();
         if (size > storageProperties.maxFileSizeBytes()) {
             throw new FileSizeLimitExceededException(size, storageProperties.maxFileSizeBytes());
         }
 
-        byte[] data;
-        try {
-            data = file.getBytes();
-        } catch (IOException e) {
-            throw new FileStorageException("Failed to read uploaded file", e);
-        }
+        byte[] data = file.content().get((message, cause) ->
+                new FileStorageException("Failed to read uploaded file", cause));
 
-        String originalFilename = sanitizeFilename(file.getOriginalFilename());
+        String originalFilename = sanitizeFilename(file.filename());
         String detectedType = ContentTypeDetector.detect(data, originalFilename);
 
         String fileId = UUID.randomUUID().toString();
@@ -97,6 +102,17 @@ public class FileUploadService {
             throw e;
         }
 
+        if (TransactionSynchronizationManager.isActualTransactionActive()
+                && TransactionSynchronizationManager.isSynchronizationActive()) {
+            // The profile update can still roll back after the upload metadata was flushed.
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCompletion(int status) {
+                    if (status == STATUS_ROLLED_BACK) storageService.delete(storagePath);
+                }
+            });
+        }
+
         try {
             eventPublisher.publish(tenantId, "upload.completed",
                     Map.of("fileId", entity.getId(),
@@ -107,7 +123,6 @@ public class FileUploadService {
         } catch (RuntimeException ignored) {
             // event publishing is fire-and-forget — must not fail upload
         }
-
         return FileUploadResponse.from(entity);
     }
 

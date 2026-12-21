@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
 import jakarta.validation.Valid;

@@ -17,9 +17,17 @@ package ai.evacortex.nyravio.identity;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import ai.evacortex.nyravio.PostgresIntegrationTestBase;
+import ai.evacortex.nyravio.account.ChangePasswordRequest;
+import ai.evacortex.nyravio.account.DeleteAccountRequest;
+import ai.evacortex.nyravio.account.ProfileController;
+import ai.evacortex.nyravio.account.UpdateProfileRequest;
+import ai.evacortex.nyravio.event.EventLogRepository;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.storage.FileStorageService;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
+import ai.evacortex.nyravio.upload.FileUploadRepository;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -30,6 +38,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.transaction.support.TransactionTemplate;
 
 class AccountPostgresTest extends PostgresIntegrationTestBase {
@@ -37,6 +46,11 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
     private static final String PASSWORD = "initial-password1";
     private static final String REPLACEMENT = "replacement-password2";
 
+    @Autowired ProfileController profile;
+    @Autowired EventPublisher events;
+    @Autowired EventLogRepository eventLog;
+    @Autowired FileStorageService storage;
+    @Autowired FileUploadRepository files;
     @Autowired ApiKeyController apiKeys;
     @Autowired TrustedDeviceController devices;
     @Autowired TrustedDeviceService trusted;
@@ -175,5 +189,107 @@ class AccountPostgresTest extends PostgresIntegrationTestBase {
         assertThat(devices.listDevices(owner).getBody()).hasSize(1);
         devices.revokeAllDevices(owner);
         assertThat(devices.listDevices(owner).getBody()).isEmpty();
+    }
+
+    @Test
+    void passwordChangesCommitFailedAttemptsButRevokeSessionsOnlyOnSuccess() {
+        var owner = request(TENANT, user.getId());
+        var change = new ChangePasswordRequest(PASSWORD, REPLACEMENT);
+        assertThat(profile.changePassword(change, request("other", user.getId())).getStatusCode().value())
+                .isEqualTo(401);
+        assertThat(profile.changePassword(new ChangePasswordRequest("wrong", REPLACEMENT), owner)
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(stored().getFailedLoginAttempts()).isOne();
+        assertThat(profile.changePassword(new ChangePasswordRequest(PASSWORD, "short"), owner)
+                .getStatusCode().value()).isEqualTo(400);
+        assertThat(stored().getFailedLoginAttempts()).isZero();
+        long generation = epochs.evictionGeneration();
+        transactions.executeWithoutResult(status -> {
+            assertThat(profile.changePassword(change, owner).getStatusCode().value()).isEqualTo(200);
+            assertThat(sessionRows.existsById(sessionId)).isFalse();
+            status.setRollbackOnly();
+        });
+        assertThat(epochs.evictionGeneration()).isEqualTo(generation);
+        assertThat(stored().getPasswordHash()).isEqualTo(user.getPasswordHash());
+        assertThat(sessionRows.existsById(sessionId)).isTrue();
+        assertThat(profile.changePassword(change, owner).getStatusCode().value()).isEqualTo(200);
+        assertThat(stored().getFailedLoginAttempts()).isZero();
+        assertThat(stored().getSecurityEpoch()).isEqualTo(user.getSecurityEpoch() + 1);
+        assertThat(passwords.verify(REPLACEMENT, stored().getPasswordHash())).isTrue();
+        assertThat(epochs.evictionGeneration()).isGreaterThan(generation);
+        assertThat(sessionRows.existsById(sessionId)).isFalse();
+    }
+
+    @Test
+    void profileUpdatesAndAccountDeactivationStayScopedToTheOwner() {
+        var owner = request(TENANT, user.getId());
+        var other = request("other", user.getId());
+        var update = new UpdateProfileRequest("  New name  ");
+        assertThat(profile.updateProfile(update, other).getStatusCode().value()).isEqualTo(401);
+        assertThat(profile.exportData(other).getStatusCode().value()).isEqualTo(401);
+        assertThat(stored().getDisplayName()).isEqualTo("Account");
+        profile.updateProfile(update, owner);
+        assertThat(stored().getDisplayName()).isEqualTo("New name");
+        var delete = new DeleteAccountRequest(PASSWORD);
+        long generation = epochs.evictionGeneration();
+        transactions.executeWithoutResult(status -> {
+            assertThat(profile.deleteAccount(delete, owner).getStatusCode().value()).isEqualTo(200);
+            assertThat(sessionRows.existsById(sessionId)).isFalse();
+            status.setRollbackOnly();
+        });
+        assertThat(stored().isEnabled()).isTrue();
+        assertThat(epochs.evictionGeneration()).isEqualTo(generation);
+        assertThat(sessionRows.existsById(sessionId)).isTrue();
+        assertThat(profile.deleteAccount(delete, owner).getStatusCode().value()).isEqualTo(200);
+        assertThat(stored().isEnabled()).isFalse();
+        assertThat(stored().getSecurityEpoch()).isEqualTo(user.getSecurityEpoch() + 1);
+        assertThat(epochs.evictionGeneration()).isGreaterThan(generation);
+        assertThat(sessionRows.existsById(sessionId)).isFalse();
+    }
+
+    @Test
+    void committedAvatarRetainsOwnedFileAndCompletionEvent() {
+        var owner = request(TENANT, user.getId());
+        long before = events.latestSequence(TENANT);
+        var file = new MockMultipartFile("file", "image.png", "image/png", new byte[]{1, 2, 3});
+        assertThat(profile.uploadAvatar(file, owner).getStatusCode().value()).isEqualTo(200);
+        var upload = files.findById(stored().getAvatarFileId()).orElseThrow();
+        try {
+            assertThat(upload.getOwnerId()).isEqualTo(user.getId());
+            assertThat(upload.getTenantId()).isEqualTo(TENANT);
+            assertThat(storage.exists(upload.getStoragePath())).isTrue();
+            assertThat(eventLog.findAfterSequence(TENANT, before)).anyMatch(event ->
+                    "upload.completed".equals(event.getEventType()) && user.getId().equals(event.getTargetId())
+                            && event.getPayload().contains(upload.getId()));
+            profile.deleteAvatar(owner);
+            assertThat(stored().getAvatarFileId()).isNull();
+            assertThat(storage.exists(upload.getStoragePath())).isTrue();
+        } finally {
+            storage.delete(upload.getStoragePath());
+            files.delete(upload);
+        }
+    }
+
+    @Test
+    void avatarRollbackRemovesTheStoredFileAndProfileReference() {
+        var file = new MockMultipartFile("file", "image.png", "image/png", new byte[]{1, 2, 3});
+        long before = events.latestSequence(TENANT);
+        String path = transactions.execute(status -> {
+            assertThat(profile.uploadAvatar(file, request(TENANT, user.getId())).getStatusCode().value())
+                    .isEqualTo(200);
+            users.flush();
+            var upload = files.findById(stored().getAvatarFileId()).orElseThrow();
+            assertThat(storage.exists(upload.getStoragePath())).isTrue();
+            status.setRollbackOnly();
+            return upload.getStoragePath();
+        });
+        try {
+            assertThat(stored().getAvatarFileId()).isNull();
+            assertThat(storage.exists(path)).isFalse();
+            assertThat(eventLog.findAfterSequence(TENANT, before))
+                    .noneMatch(event -> user.getId().equals(event.getTargetId()));
+        } finally {
+            if (storage.exists(path)) storage.delete(path);
+        }
     }
 }

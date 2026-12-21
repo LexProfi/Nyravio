@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -22,6 +22,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.identity.AccountLockoutService;
+import ai.evacortex.nyravio.identity.PasswordService;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.SecurityEpochCacheService;
+import ai.evacortex.nyravio.identity.SessionService;
+import ai.evacortex.nyravio.identity.TokenClaims;
+import ai.evacortex.nyravio.identity.TokenType;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.upload.FileUploadResponse;
 import ai.evacortex.nyravio.upload.FileUploadService;
 import java.time.Instant;
@@ -57,8 +66,9 @@ class AvatarEndpointTest {
     @BeforeEach
     void setUp() {
         controller = new ProfileController(
-                userRepository, passwordService, lockoutService,
-                auditService, fileUploadService, preferencesService, sessionService, epochCache);
+                new ProfileService(userRepository, fileUploadService, preferencesService, auditService),
+                new AccountSecurityService(userRepository, passwordService, lockoutService,
+                        auditService, sessionService, epochCache));
     }
 
     @Test
@@ -68,7 +78,7 @@ class AvatarEndpointTest {
         when(userRepository.findById(USER_ID)).thenReturn(Optional.of(user));
 
         String fileId = UUID.randomUUID().toString();
-        when(fileUploadService.upload(any(), eq(TENANT_ID), eq(USER_ID)))
+        when(fileUploadService.uploadFile(any(), eq(TENANT_ID), eq(USER_ID)))
                 .thenReturn(new FileUploadResponse(
                         fileId, "avatar.png", 1024, "image/png", "COMPLETED", Instant.now()));
 
@@ -96,7 +106,7 @@ class AvatarEndpointTest {
         ResponseEntity<?> response = controller.uploadAvatar(file, authenticatedRequest());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        verify(fileUploadService, never()).upload(any(), any(), any());
+        verify(fileUploadService, never()).uploadFile(any(), any(), any());
     }
 
     @Test
@@ -111,7 +121,7 @@ class AvatarEndpointTest {
         ResponseEntity<?> response = controller.uploadAvatar(file, authenticatedRequest());
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        verify(fileUploadService, never()).upload(any(), any(), any());
+        verify(fileUploadService, never()).uploadFile(any(), any(), any());
     }
 
     @Test

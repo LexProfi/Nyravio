@@ -15,8 +15,6 @@
 package ai.evacortex.nyravio.identity;
 
 import ai.evacortex.nyravio.notification.NotificationService;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -138,7 +136,7 @@ public class PasswordResetService {
 
         sessionService.revokeAllForUser(user.getId(), tenantId);
         userRepository.incrementSecurityEpoch(user.getId());
-        evictEpochCacheAfterCommit(user.getId());
+        epochCache.evictAfterCommit(user.getId());
 
         log.info("Password reset confirmed (userId={}, tenant={})", user.getId(), tenantId);
     }
@@ -180,19 +178,5 @@ public class PasswordResetService {
 
     private static Instant currentWindowStart() {
         return Instant.now().truncatedTo(ChronoUnit.HOURS);
-    }
-
-    private void evictEpochCacheAfterCommit(String userId) {
-        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
-            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
-                    new org.springframework.transaction.support.TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            epochCache.evict(userId);
-                        }
-                    });
-        } else {
-            epochCache.evict(userId);
-        }
     }
 }

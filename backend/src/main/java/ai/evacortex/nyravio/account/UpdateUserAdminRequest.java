@@ -12,10 +12,12 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-package ai.evacortex.nyravio.identity;
+package ai.evacortex.nyravio.account;
 
+import ai.evacortex.nyravio.identity.Role;
 import jakarta.validation.constraints.Size;
 
-public record UpdateProfileRequest(
-        @Size(min = 2, max = 100) String displayName
+public record UpdateUserAdminRequest(
+        @Size(max = 100) String displayName,
+        Role role
 ) {}
