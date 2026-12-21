@@ -14,10 +14,6 @@
  */
 package ai.evacortex.nyravio.task;
 
-import ai.evacortex.nyravio.chat.ChatMessage;
-import ai.evacortex.nyravio.chat.ChatThread;
-import ai.evacortex.nyravio.chat.MessageRepository;
-import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -34,15 +30,9 @@ import org.springframework.web.bind.annotation.RestController;
 public class BackgroundTaskController {
 
     private final BackgroundTaskService backgroundTaskService;
-    private final MessageRepository messageRepository;
-    private final ThreadService threadService;
 
-    public BackgroundTaskController(BackgroundTaskService backgroundTaskService,
-                                    MessageRepository messageRepository,
-                                    ThreadService threadService) {
+    public BackgroundTaskController(BackgroundTaskService backgroundTaskService) {
         this.backgroundTaskService = backgroundTaskService;
-        this.messageRepository = messageRepository;
-        this.threadService = threadService;
     }
 
     @PostMapping("/emoji-reaction")
@@ -54,21 +44,9 @@ public class BackgroundTaskController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
 
-        ChatMessage message = messageRepository.findById(body.messageId())
-                .filter(m -> m.getTenantId().equals(claims.tenantId()))
-                .orElse(null);
-        if (message == null) {
-            return ResponseEntity.notFound().build();
-        }
-
-        ChatThread thread = threadService.getThread(
-                message.getThreadId(), claims.tenantId(), claims.subject());
-
-        String emoji = backgroundTaskService.generateEmojiReaction(
-                message.getContent(), claims.tenantId(),
-                thread.getModelId());
-
-        return ResponseEntity.ok(new EmojiReactionResponse(emoji));
+        return backgroundTaskService.suggestEmojiForMessage(body.messageId(), claims.tenantId(), claims.subject())
+                .map(emoji -> ResponseEntity.ok(new EmojiReactionResponse(emoji)))
+                .orElseGet(() -> ResponseEntity.notFound().build());
     }
 
     @PostMapping("/autocomplete")

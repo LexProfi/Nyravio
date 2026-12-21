@@ -29,6 +29,7 @@ import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
+import ai.evacortex.nyravio.chat.ThreadNotFoundException;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
@@ -637,6 +638,35 @@ class BackgroundTaskServiceTest {
                 TENANT_ID, CHAT_MODEL_ID);
 
         assertThat(emoji).isEqualTo("\uD83D\uDE80");
+    }
+
+    @Test
+    void messageReactionUsesTheOwnersThreadModel() {
+        when(messageRepository.findById("message")).thenReturn(Optional.of(assistantMessage("Great job!")));
+        when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(new ChatThread(TENANT_ID, OWNER_ID, "Title", null, CHAT_MODEL_ID, null));
+        setupDefaultConfig();
+        setupLlmResponse("🚀");
+        assertThat(service.suggestEmojiForMessage("message", TENANT_ID, OWNER_ID)).contains("🚀");
+    }
+
+    @Test
+    void missingAndForeignMessagesNeverReachThreadLookupOrGeneration() {
+        when(messageRepository.findById("missing")).thenReturn(Optional.empty());
+        when(messageRepository.findById("foreign")).thenReturn(Optional.of(
+                new ChatMessage(THREAD_ID, "other", MessageRole.ASSISTANT, "secret", "text/plain")));
+        assertThat(service.suggestEmojiForMessage("missing", TENANT_ID, OWNER_ID)).isEmpty();
+        assertThat(service.suggestEmojiForMessage("foreign", TENANT_ID, OWNER_ID)).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(threadService, completionService);
+    }
+
+    @Test
+    void inaccessibleThreadStopsReactionBeforeGeneration() {
+        when(messageRepository.findById("message")).thenReturn(Optional.of(assistantMessage("secret")));
+        when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID)).thenThrow(new ThreadNotFoundException());
+        assertThatThrownBy(() -> service.suggestEmojiForMessage("message", TENANT_ID, OWNER_ID))
+                .isInstanceOf(ThreadNotFoundException.class);
+        org.mockito.Mockito.verifyNoInteractions(completionService);
     }
 
     @Test
