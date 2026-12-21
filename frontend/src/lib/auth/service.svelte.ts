@@ -77,6 +77,7 @@ type RefreshOutcome = 'success' | 'stale' | 'error';
 
 let accessToken: string | null = $state(null);
 let user: AuthUser | null = $state(null);
+let avatarGeneration = 0;
 let avatarBlobUrl: string | null = $state(null);
 let tokenExpiresAt: number = $state(0);
 let initialized: boolean = $state(false);
@@ -327,10 +328,7 @@ function clearSessionState(): void {
 	accessToken = null;
 	currentSessionId = null;
 	user = null;
-	if (avatarBlobUrl) {
-		URL.revokeObjectURL(avatarBlobUrl);
-		avatarBlobUrl = null;
-	}
+	loadAvatarBlob(null);
 	tokenExpiresAt = 0;
 	setCsrfToken(null);
 	if (refreshTimer) {
@@ -989,6 +987,8 @@ async function initialize(): Promise<void> {
 }
 
 function loadAvatarBlob(url: string | null): void {
+	// Refresh and profile edits can request different avatars within one session.
+	const generation = ++avatarGeneration;
 	if (avatarBlobUrl) {
 		URL.revokeObjectURL(avatarBlobUrl);
 		avatarBlobUrl = null;
@@ -997,14 +997,14 @@ function loadAvatarBlob(url: string | null): void {
 	const guard = createSessionGuard();
 	fetchBlobUrl(url, 'avatar')
 		.then((blobUrl) => {
-			if (guard.isValid()) {
+			if (generation === avatarGeneration && guard.isValid()) {
 				avatarBlobUrl = blobUrl;
 			} else {
 				URL.revokeObjectURL(blobUrl);
 			}
 		})
 		.catch(() => {
-			if (guard.isValid()) {
+			if (generation === avatarGeneration && guard.isValid()) {
 				avatarBlobUrl = null;
 			}
 		});
