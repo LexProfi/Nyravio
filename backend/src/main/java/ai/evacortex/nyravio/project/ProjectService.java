@@ -23,12 +23,13 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class ProjectService {
@@ -167,24 +168,25 @@ public class ProjectService {
             throw new IllegalArgumentException("User not found");
         }
 
-        if (memberRepository.existsByProjectIdAndUserId(projectId, targetUserId)) {
-            return memberRepository.findByProjectIdAndUserId(projectId, targetUserId).orElseThrow();
-        }
-
         var member = new ProjectMember(projectId, targetUserId);
-        try {
-            memberRepository.save(member);
-        } catch (DataIntegrityViolationException e) {
+        if (memberRepository.insertIfAbsent(member) == 0) {
+            // A new statement sees the concurrent winner under READ COMMITTED.
             return memberRepository.findByProjectIdAndUserId(projectId, targetUserId).orElseThrow();
         }
 
-        log.info("Member added to project: projectId={}, userId={}, tenant={}",
-                projectId, targetUserId, tenantId);
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.ASSIGNED, AuditResourceType.PROJECT)
-                .actorId(actorId)
-                .resourceId(projectId)
-                .details("{\"userId\":\"" + escapeJson(targetUserId) + "\"}")
-                .build());
+        // The audit queue is independent of the caller's transaction.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                log.info("Member added to project: projectId={}, userId={}, tenant={}",
+                        projectId, targetUserId, tenantId);
+                auditService.record(AuditEntry.builder(tenantId, AuditAction.ASSIGNED, AuditResourceType.PROJECT)
+                        .actorId(actorId)
+                        .resourceId(projectId)
+                        .details("{\"userId\":\"" + escapeJson(targetUserId) + "\"}")
+                        .build());
+            }
+        });
         return member;
     }
 

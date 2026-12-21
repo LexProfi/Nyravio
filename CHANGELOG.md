@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Concurrent requests to add the same project member now return the same membership and record the assignment only after commit.
 - Sign-in remains available when the browser blocks access to local storage. Display preferences fall back to in-memory defaults.
 - Late avatar responses no longer replace newer profile images or leave unused object URLs allocated.
 - Password reset emails are sent only after the new link commits. Delivery skips links already superseded at the time of the check. Mail failures leave the response unchanged.

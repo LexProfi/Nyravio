@@ -32,6 +32,7 @@ import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageImpl;
@@ -44,6 +45,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @ExtendWith(MockitoExtension.class)
 class ProjectServiceTest {
@@ -513,6 +516,16 @@ class ProjectServiceTest {
 
     @Nested
     class AddMember {
+        @BeforeEach
+        void begin() {
+            TransactionSynchronizationManager.initSynchronization();
+        }
+
+        @AfterEach
+        void cleanup() {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+
 
         @Test
         void ownerCanAddMember() {
@@ -521,10 +534,7 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
             when(userRepository.findById(MEMBER))
                     .thenReturn(Optional.of(makeUser(MEMBER, TENANT)));
-            when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
-                    .thenReturn(false);
-            when(memberRepository.save(any(ProjectMember.class)))
-                    .thenAnswer(inv -> inv.getArgument(0));
+            when(memberRepository.insertIfAbsent(any(ProjectMember.class))).thenReturn(1);
 
             ProjectMember result = service.addMember(project.getId(), TENANT, OWNER, MEMBER);
 
@@ -576,13 +586,12 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
             when(userRepository.findById(MEMBER))
                     .thenReturn(Optional.of(makeUser(MEMBER, TENANT)));
-            when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
-                    .thenReturn(false);
-            when(memberRepository.save(any(ProjectMember.class)))
-                    .thenAnswer(inv -> inv.getArgument(0));
+            when(memberRepository.insertIfAbsent(any(ProjectMember.class))).thenReturn(1);
 
             service.addMember(project.getId(), TENANT, OWNER, MEMBER);
 
+            verify(auditService, never()).record(any());
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
             ArgumentCaptor<AuditEntry> captor = ArgumentCaptor.forClass(AuditEntry.class);
             verify(auditService).record(captor.capture());
             AuditEntry entry = captor.getValue();
@@ -600,8 +609,7 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
             when(userRepository.findById(MEMBER))
                     .thenReturn(Optional.of(makeUser(MEMBER, TENANT)));
-            when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
-                    .thenReturn(true);
+            when(memberRepository.insertIfAbsent(any(ProjectMember.class))).thenReturn(0);
             var existing = new ProjectMember(project.getId(), MEMBER);
             when(memberRepository.findByProjectIdAndUserId(project.getId(), MEMBER))
                     .thenReturn(Optional.of(existing));
@@ -619,14 +627,14 @@ class ProjectServiceTest {
                     .thenReturn(Optional.of(project));
             when(userRepository.findById(MEMBER))
                     .thenReturn(Optional.of(makeUser(MEMBER, TENANT)));
-            when(memberRepository.existsByProjectIdAndUserId(project.getId(), MEMBER))
-                    .thenReturn(true);
+            when(memberRepository.insertIfAbsent(any(ProjectMember.class))).thenReturn(0);
             var existing = new ProjectMember(project.getId(), MEMBER);
             when(memberRepository.findByProjectIdAndUserId(project.getId(), MEMBER))
                     .thenReturn(Optional.of(existing));
 
             service.addMember(project.getId(), TENANT, OWNER, MEMBER);
 
+            assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
             verify(auditService, never()).record(any());
         }
     }
