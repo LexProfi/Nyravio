@@ -39,13 +39,13 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class TenantFilter extends OncePerRequestFilter {
 
     private final TenantProperties properties;
-    private final TenantRepository tenantRepository;
+    private final ActiveTenantResolver resolver;
     private final ObjectMapper objectMapper;
 
-    public TenantFilter(TenantProperties properties, TenantRepository tenantRepository,
+    public TenantFilter(TenantProperties properties, ActiveTenantResolver resolver,
                         ObjectMapper objectMapper) {
         this.properties = properties;
-        this.tenantRepository = tenantRepository;
+        this.resolver = resolver;
         this.objectMapper = objectMapper;
     }
 
@@ -78,8 +78,8 @@ public class TenantFilter extends OncePerRequestFilter {
                                     FilterChain chain) throws ServletException, IOException {
         try {
             if (TenantContext.get() == null) {
-                String tenantId = resolveTenant(request);
-                TenantContext.set(tenantId);
+                String tenantId = resolver.fromHeader(request.getHeader("X-Tenant-Id"));
+                TenantContext.setVerified(tenantId);
                 MDC.put("tenantId", tenantId);
             }
             chain.doFilter(request, response);
@@ -89,22 +89,6 @@ public class TenantFilter extends OncePerRequestFilter {
             MDC.remove("tenantId");
             TenantContext.clear();
         }
-    }
-
-    private String resolveTenant(HttpServletRequest request) {
-        if (properties.singleTenant()) {
-            return properties.defaultId();
-        }
-        String header = request.getHeader("X-Tenant-Id");
-        if (header == null || header.isBlank()) {
-            throw new TenantResolutionException("Missing X-Tenant-Id header");
-        }
-        if (!TenantProperties.TENANT_ID_PATTERN.matcher(header).matches()) {
-            throw new TenantResolutionException("Invalid X-Tenant-Id format");
-        }
-        tenantRepository.findByIdAndStatus(header, TenantStatus.ACTIVE)
-                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
-        return header;
     }
 
     private void writeErrorResponse(HttpServletRequest request, HttpServletResponse response,

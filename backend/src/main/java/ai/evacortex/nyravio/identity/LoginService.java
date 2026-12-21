@@ -18,10 +18,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
-import ai.evacortex.nyravio.error.TenantResolutionException;
-import ai.evacortex.nyravio.tenant.TenantProperties;
-import ai.evacortex.nyravio.tenant.TenantRepository;
-import ai.evacortex.nyravio.tenant.TenantStatus;
+import ai.evacortex.nyravio.tenant.ActiveTenantResolver;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
@@ -43,8 +40,7 @@ class LoginService {
     private final TrustedDeviceService trustedDeviceService;
     private final MfaPolicyService mfaPolicyService;
     private final AuditService auditService;
-    private final TenantProperties tenantProperties;
-    private final TenantRepository tenantRepository;
+    private final ActiveTenantResolver tenants;
     private final IdentityProperties identityProperties;
     private final TenantPolicyProvider tenantPolicyProvider;
 
@@ -58,8 +54,7 @@ class LoginService {
             TrustedDeviceService trustedDeviceService,
             MfaPolicyService mfaPolicyService,
             AuditService auditService,
-            TenantProperties tenantProperties,
-            TenantRepository tenantRepository,
+            ActiveTenantResolver tenants,
             IdentityProperties identityProperties,
             TenantPolicyProvider tenantPolicyProvider) {
         this.userRepository = userRepository;
@@ -71,8 +66,7 @@ class LoginService {
         this.trustedDeviceService = trustedDeviceService;
         this.mfaPolicyService = mfaPolicyService;
         this.auditService = auditService;
-        this.tenantProperties = tenantProperties;
-        this.tenantRepository = tenantRepository;
+        this.tenants = tenants;
         this.identityProperties = identityProperties;
         this.tenantPolicyProvider = tenantPolicyProvider;
     }
@@ -80,7 +74,7 @@ class LoginService {
     @Transactional
     public SignInResult login(LoginRequest request, String tenantHeader, String trustedToken,
                               String userAgent, String sourceAddress) {
-        String tenantId = resolveTenant(tenantHeader);
+        String tenantId = tenants.fromHeader(tenantHeader);
         if (tenantPolicyProvider.isSsoOnly(tenantId)) {
             return SignInResult.Rejection.SSO_REQUIRED;
         }
@@ -225,21 +219,6 @@ class LoginService {
                 .sourceAddress(sourceAddress)
                 .details("{\"reason\":\"" + escapeJson(reason) + "\"}")
                 .build());
-    }
-
-    private String resolveTenant(String tenantHeader) {
-        if (tenantProperties.singleTenant()) {
-            return tenantProperties.defaultId();
-        }
-        if (tenantHeader == null || tenantHeader.isBlank()) {
-            throw new TenantResolutionException("Missing X-Tenant-Id header");
-        }
-        if (!TenantProperties.TENANT_ID_PATTERN.matcher(tenantHeader).matches()) {
-            throw new TenantResolutionException("Invalid X-Tenant-Id format");
-        }
-        tenantRepository.findByIdAndStatus(tenantHeader, TenantStatus.ACTIVE)
-                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
-        return tenantHeader;
     }
 
     private static String escapeJson(String value) {

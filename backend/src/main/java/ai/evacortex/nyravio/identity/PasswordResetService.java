@@ -118,7 +118,7 @@ public class PasswordResetService {
         }
 
         var userOpt = userRepository.findById(resetToken.getUserId());
-        if (userOpt.isEmpty() || !userOpt.get().isEnabled()) {
+        if (userOpt.isEmpty() || !userOpt.get().isEnabled() || !tenantId.equals(userOpt.get().getTenantId())) {
             throw new InvalidResetTokenException();
         }
 
@@ -127,14 +127,14 @@ public class PasswordResetService {
 
         String newHash = passwordService.hash(newPassword);
 
+        if (resetTokenRepository.consume(resetToken.getId(), tenantId, Instant.now()) != 1) {
+            throw new InvalidResetTokenException();
+        }
         passwordHistoryRepository.save(new PasswordHistory(user.getId(), user.getPasswordHash()));
 
         user.setPasswordHash(newHash);
         user.setUpdatedAt(Instant.now());
         userRepository.save(user);
-
-        resetToken.setUsedAt(Instant.now());
-        resetTokenRepository.save(resetToken);
 
         sessionService.revokeAllForUser(user.getId(), tenantId);
         userRepository.incrementSecurityEpoch(user.getId());

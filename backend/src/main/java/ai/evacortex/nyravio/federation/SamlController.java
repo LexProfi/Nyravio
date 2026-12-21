@@ -14,12 +14,9 @@
  */
 package ai.evacortex.nyravio.federation;
 
-import ai.evacortex.nyravio.error.TenantResolutionException;
 import ai.evacortex.nyravio.identity.AuthCookieService;
 import ai.evacortex.nyravio.identity.LoginResponse;
-import ai.evacortex.nyravio.tenant.TenantProperties;
-import ai.evacortex.nyravio.tenant.TenantRepository;
-import ai.evacortex.nyravio.tenant.TenantStatus;
+import ai.evacortex.nyravio.tenant.ActiveTenantResolver;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -39,24 +36,21 @@ public class SamlController {
 
     private final SamlService samlService;
     private final AuthCookieService authCookieService;
-    private final TenantProperties tenantProperties;
-    private final TenantRepository tenantRepository;
+    private final ActiveTenantResolver tenants;
 
     public SamlController(SamlService samlService,
                           AuthCookieService authCookieService,
-                          TenantProperties tenantProperties,
-                          TenantRepository tenantRepository) {
+                          ActiveTenantResolver tenants) {
         this.samlService = samlService;
         this.authCookieService = authCookieService;
-        this.tenantProperties = tenantProperties;
-        this.tenantRepository = tenantRepository;
+        this.tenants = tenants;
     }
 
     @GetMapping("/{providerId}/login")
     public void login(@PathVariable String providerId,
                       @RequestParam(required = false) String tenantId,
                       HttpServletResponse response) throws IOException {
-        String resolvedTenantId = resolveTenant(tenantId);
+        String resolvedTenantId = tenants.fromParameter(tenantId);
         SamlService.SamlLoginRedirect redirect = samlService.initiateLogin(providerId, resolvedTenantId);
         response.sendRedirect(redirect.redirectUrl());
     }
@@ -80,20 +74,5 @@ public class SamlController {
                 request.exchangeId(), httpRequest.getRemoteAddr());
         authCookieService.setRefreshTokenCookie(httpResponse, loginResponse.refreshToken());
         return ResponseEntity.ok(loginResponse.withoutSecrets());
-    }
-
-    private String resolveTenant(String tenantParam) {
-        if (tenantProperties.singleTenant()) {
-            return tenantProperties.defaultId();
-        }
-        if (tenantParam == null || tenantParam.isBlank()) {
-            throw new TenantResolutionException("Missing tenantId parameter");
-        }
-        if (!TenantProperties.TENANT_ID_PATTERN.matcher(tenantParam).matches()) {
-            throw new TenantResolutionException("Invalid tenantId format");
-        }
-        tenantRepository.findByIdAndStatus(tenantParam, TenantStatus.ACTIVE)
-                .orElseThrow(() -> new TenantResolutionException("Tenant not found or not active"));
-        return tenantParam;
     }
 }
