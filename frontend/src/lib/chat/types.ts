@@ -94,6 +94,24 @@ export interface ChatMessage {
 	modelId?: string;
 }
 
+export interface SharedChatMessage {
+	id: string;
+	threadId: string;
+	role: 'user' | 'assistant';
+	content: string;
+	contentType: string;
+	parentMessageId: string | null;
+	tokenCount: number | null;
+	finishReason: string | null;
+	truncated: boolean;
+	edited: boolean;
+	editCount: number;
+	createdAt: string;
+	attachments: AttachmentInfo[];
+	reactions: { emoji: string }[];
+	feedback?: null;
+}
+
 export interface WebSource {
 	index: number;
 	title: string;

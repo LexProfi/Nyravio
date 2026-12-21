@@ -65,7 +65,20 @@
 		memoryRecalledCount = 0,
 		showModelBadge = true
 	}: {
-		message?: ChatMessageType;
+		message?: Pick<
+			ChatMessageType,
+			| 'id'
+			| 'threadId'
+			| 'role'
+			| 'content'
+			| 'createdAt'
+			| 'edited'
+			| 'modelId'
+			| 'attachments'
+			| 'thinkingContent'
+			| 'toolCalls'
+			| 'feedback'
+		>;
 		isStreaming?: boolean;
 		streamingContent?: string;
 		streamingThinking?: string;

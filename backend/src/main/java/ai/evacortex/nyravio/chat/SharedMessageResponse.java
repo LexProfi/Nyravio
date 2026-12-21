@@ -36,13 +36,12 @@ public record SharedMessageResponse(
         int editCount,
         Instant createdAt,
         List<AttachmentInfo> attachments,
-        List<ReactionResponse> reactions,
-        FeedbackResponse feedback
+        List<SharedReactionResponse> reactions,
+        Void feedback
 ) {
     public static SharedMessageResponse from(ChatMessage message,
                                               List<AttachmentInfo> attachmentList,
-                                              List<ReactionResponse> reactions,
-                                              FeedbackResponse feedback) {
+                                              List<ReactionResponse> reactions) {
         return new SharedMessageResponse(
                 message.getId(),
                 message.getThreadId(),
@@ -57,7 +56,7 @@ public record SharedMessageResponse(
                 message.getEditCount(),
                 message.getCreatedAt(),
                 attachmentList != null ? attachmentList : List.of(),
-                reactions,
-                feedback);
+                reactions.stream().map(r -> new SharedReactionResponse(r.emoji())).toList(),
+                null);
     }
 }

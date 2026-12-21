@@ -96,8 +96,7 @@ public class SharedThreadController {
         Page<SharedMessageResponse> page = messagePage.map(m ->
                 SharedMessageResponse.from(m,
                         attachmentsByMessage.getOrDefault(m.getId(), List.of()),
-                        reactionsByMessage.getOrDefault(m.getId(), List.of()),
-                        null));
+                        reactionsByMessage.getOrDefault(m.getId(), List.of())));
         return ResponseEntity.ok(page);
     }
 

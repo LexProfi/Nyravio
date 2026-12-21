@@ -147,7 +147,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
                 new AttachmentInfo(one.getId(), "first.txt", 42, "text/plain"),
                 new AttachmentInfo(two.getId(), "second.txt", 42, "text/plain"));
         assertThat(mapper.writeValueAsString(result.attachments())).doesNotContain("private/", "storagePath", owner);
-        assertThat(result.reactions()).extracting(ReactionResponse::emoji).containsExactly("👍");
+        assertThat(result.reactions()).extracting(SharedReactionResponse::emoji).containsExactly("👍");
         var next = shared.getSharedMessages(key, PageRequest.of(1, 1), request).getBody().getContent().getFirst();
         assertThat(next.attachments()).isEmpty();
         assertThat(next.reactions()).isEmpty();
@@ -171,5 +171,20 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         var deleted = service.generateShareId(tenant, owner, thread);
         service.permanentDeleteThread(tenant, owner, thread);
         inaccessible(deleted);
+    }
+
+    @Test
+    void serializedSharedReactionsExposeOnlyEmoji() {
+        var first = question();
+        var reaction = reactions.addReaction(tenant, owner, first.getId(), "👍");
+        assertThat(reaction.userId()).isEqualTo(owner);
+        var key = service.generateShareId(tenant, owner, thread);
+        TenantContext.clear();
+        var page = shared.getSharedMessages(key, PageRequest.of(0, 10), request).getBody();
+        var json = mapper.writeValueAsString(page);
+        assertThat(json).doesNotContain(owner, reaction.id(), "userId", "ownerId");
+        var item = mapper.readTree(json).path("content").get(0);
+        assertThat((Object) item.path("reactions")).isEqualTo(mapper.readTree("[{\"emoji\":\"👍\"}]"));
+        assertThat(item.path("feedback").isNull() || item.path("feedback").isMissingNode()).isTrue();
     }
 }

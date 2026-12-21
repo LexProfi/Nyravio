@@ -17,7 +17,7 @@
 	import { resolve } from '$app/paths';
 	import { api } from '#lib/api/client.ts';
 	import { HttpError } from '#lib/api/types.ts';
-	import type { ThreadSummary, ChatMessage, PageResponse } from '#lib/chat/types.ts';
+	import type { ThreadSummary, SharedChatMessage, PageResponse } from '#lib/chat/types.ts';
 	import ChatMessageComponent from '#lib/components/ChatMessage.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import type { PageProps } from './$types';
@@ -25,7 +25,7 @@
 	let { data }: PageProps = $props();
 
 	let thread: ThreadSummary | null = $state(null);
-	let messages: ChatMessage[] = $state([]);
+	let messages: SharedChatMessage[] = $state([]);
 	let isLoading = $state(true);
 	let error: string | null = $state(null);
 
@@ -33,7 +33,7 @@
 		try {
 			const [threadData, messagesData] = await Promise.all([
 				api.get<ThreadSummary>(`/api/shared/${data.shareId}`, true),
-				api.get<PageResponse<ChatMessage>>(
+				api.get<PageResponse<SharedChatMessage>>(
 					`/api/shared/${data.shareId}/messages?page=0&size=200&sort=createdAt,asc`,
 					true
 				)
