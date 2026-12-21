@@ -49,10 +49,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ArchitectureTest {
     private static final String ROOT = "ai.evacortex.nyravio.";
     private static final Set<String> TRANSPORT_CONTROLLERS = Set.of(
-            "identity.AuthController", "identity.MfaController");
+            "identity.AuthController", "identity.MfaController", "identity.PasswordResetController",
+            "identity.ApiKeyController", "identity.TrustedDeviceController",
+            "account.SetupController", "account.ProfileController", "account.UserAdminController",
+            "federation.OidcController", "federation.SamlController", "federation.SsoProvidersController");
     private static final Map<String, Set<String>> FORBIDDEN = Map.of(
             "chat", Set.of("corpus", "llm"),
-            "identity", Set.of("admin", "event"),
+            "identity", Set.of("admin", "event", "account", "permission", "preferences", "startup", "upload"),
             "llm", Set.of("context", "task", "tool", "toolserver"));
 
     @Test
@@ -157,6 +160,22 @@ class ArchitectureTest {
                 "llm.Input -> " + component + ".Assembler",
                 "llm.Qualified -> " + component + ".Assembler"
         ), violations(sources));
+    }
+
+    @Test
+    void identityCannotCoordinateAccountDependencies(@TempDir Path sources) throws IOException {
+        Set<String> expected = new TreeSet<>();
+        StringBuilder fields = new StringBuilder();
+        for (String owner : List.of("account", "permission", "preferences", "startup", "upload")) {
+            Path directory = Files.createDirectory(sources.resolve(owner));
+            Files.writeString(directory.resolve("Dependency.java"),
+                    "package " + ROOT + owner + "; public class Dependency {}");
+            fields.append(ROOT).append(owner).append(".Dependency ").append(owner).append(";\n");
+            expected.add("identity.Operation -> " + owner + ".Dependency");
+        }
+        Files.writeString(sources.resolve("Operation.java"),
+                "package " + ROOT + "identity; class Operation { " + fields + " }");
+        assertEquals(expected, violations(sources));
     }
 
     @Test

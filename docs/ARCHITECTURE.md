@@ -47,6 +47,29 @@ Within `identity`, `AuthController` and `MfaController` handle request validatio
 
 Each operation runs in a tenant-routed service transaction. Invalid credentials return a rejection so that failed attempts and lockouts can commit. Rejection after refresh rotation throws to roll back the rotation and revocations together. Controllers receive credentials only after the transaction commits. Session and security epoch cache invalidation runs after commit.
 
+## Account management
+
+The `account` package coordinates initial setup, profile operations and user administration.
+It depends on `identity` for users, credentials and sessions. User administration also
+coordinates permission cache invalidation. Profile export reads preferences in a
+read-only transaction. Avatar uploads keep file metadata, profile updates and the
+event log in one transaction. A rollback removes the newly written file. Removing an
+avatar from a profile only clears the reference.
+
+Setup checks the configured token or network policy before starting a serializable
+transaction. The first administrator, setup marker and session commit together.
+The controller writes the session cookie after the transaction returns.
+
+Password recovery, API keys and trusted devices stay in `identity`. A reset consumes
+the token with a conditional update in the same transaction as the password change
+and session revocation. An invalid or already consumed token produces the same HTTP
+response as a successful reset.
+
+In multi-tenant mode, `ActiveTenantResolver` verifies the requested tenant against
+the control plane. It can reuse an exact match verified by the request filter.
+Federation parameters and authentication headers retain separate validation errors.
+A tenant context set by a background job does not establish active status.
+
 ## Cross-cutting invariants
 
 - Tenant identity comes from trusted authenticated context, never a client-controlled tenant header alone.
