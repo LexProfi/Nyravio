@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Reactivating a user now preserves the security epoch increase, so credentials issued before the transition stay invalid.
 - Requesting a new password reset link invalidates previous links for that account. Completing a reset also invalidates all other outstanding links, including links issued concurrently before the reset committed.
 - Generated image downloads and thread listings are restricted to the image owner within the tenant. Rolling back a deletion preserves the image file.
 - Concurrent setup requests return a conflict for the losing request and only the committed administrator receives a session cookie.

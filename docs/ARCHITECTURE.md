@@ -77,6 +77,11 @@ read-only transaction. Avatar uploads keep file metadata, profile updates and th
 event log in one transaction. A rollback removes the newly written file. Removing an
 avatar from a profile only clears the reference.
 
+Only an atomic database increment changes the security epoch after account creation.
+Hibernate excludes the column from ordinary user updates so flushing a previously
+loaded user cannot restore an older epoch. Epoch and permission cache invalidation
+for administrative reactivation runs after commit.
+
 Setup checks the configured token or network policy before starting a serializable
 transaction. The first administrator, setup marker and session commit together.
 The controller writes the session cookie after the transaction returns.
