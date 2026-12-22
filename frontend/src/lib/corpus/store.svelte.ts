@@ -24,6 +24,7 @@ import type {
 	DocumentChunk,
 	KnowledgeSource
 } from './types.ts';
+import { HttpError } from '#lib/api/types.ts';
 import * as corpusApi from './api.ts';
 import { fetchFileUrl, fetchFileText } from '#lib/api/client.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
@@ -46,7 +47,7 @@ let corpusListSearchQuery = $state('');
 let scopeFilter = $state('');
 let fileSearchQuery = $state('');
 let uploads: CorpusUploadEntry[] = $state([]);
-let pollingTimer: ReturnType<typeof setInterval> | null = null;
+let pollingTimer: ReturnType<typeof setTimeout> | null = null;
 
 // Two-group layout state
 let personalCorpora: Corpus[] = $state([]);
@@ -191,7 +192,12 @@ async function updateCorpus(id: string, req: UpdateCorpusRequest): Promise<Corpu
 		if (!guard.isValid()) return null;
 		await loadCorpora(currentPage);
 		if (currentCorpus?.id === id) {
-			currentCorpus = corpus;
+			currentCorpus = {
+				...currentCorpus,
+				name: corpus.name,
+				description: corpus.description,
+				enabled: corpus.enabled
+			};
 		}
 		return corpus;
 	} catch {
@@ -245,45 +251,116 @@ async function toggleEnabled(id: string, enabled: boolean): Promise<boolean> {
 	}
 }
 
-async function loadCorpusDetail(id: string) {
-	const guard = authService.createSessionGuard();
-	const gen = generation;
-	isLoading = true;
-	error = null;
-	try {
-		const corpus = await corpusApi.getCorpus(id);
-		if (!guard.isValid() || gen !== generation) return;
-		currentCorpus = corpus;
-	} catch {
-		if (!guard.isValid()) return;
-		error = 'Failed to load collection details.';
-		currentCorpus = null;
-	} finally {
-		if (guard.isValid()) isLoading = false;
-	}
+// One refresh chain per open collection. A newer page or mutation supersedes
+// a pending read without starting a second request for the same collection.
+const MAX_POLLS = 120;
+interface CollectionView {
+	id: string;
+	page: number;
+	revision: number;
+	remaining: number;
+	running?: Promise<void>;
+}
+let view: CollectionView | undefined;
+
+function stopPolling() {
+	if (pollingTimer) clearTimeout(pollingTimer);
+	pollingTimer = null;
 }
 
-async function loadCorpusFiles(corpusId: string, page = 0) {
+function closeCollection() {
+	stopPolling();
+	view = undefined;
+	for (const upload of uploads) upload.abortController.abort();
+	uploads = [];
+	currentCorpus = null;
+	corpusFiles = [];
+	fileCurrentPage = fileTotalElements = fileTotalPages = 0;
+	fileSearchQuery = '';
+	isLoading = isLoadingFiles = false;
+	closePreview();
+}
+
+function scheduleRefresh(current: CollectionView) {
+	if (view !== current || pollingTimer || current.remaining <= 0) return;
+	pollingTimer = setTimeout(() => {
+		pollingTimer = null;
+		if (view !== current) return;
+		current.remaining--;
+		void refreshCollection(current, true);
+	}, 5000);
+}
+
+function refreshCollection(current: CollectionView, background = false): Promise<void> {
+	stopPolling();
+	current.revision++;
+	if (!background) current.remaining = MAX_POLLS;
+	if (current.running) return current.running;
 	const guard = authService.createSessionGuard();
-	const gen = generation;
-	isLoadingFiles = true;
-	error = null;
-	try {
-		const result = await corpusApi.listCorpusFiles(corpusId, {
-			page,
-			size: pageSize
-		});
-		if (!guard.isValid() || gen !== generation) return;
-		corpusFiles = result.content;
-		fileTotalElements = result.totalElements;
-		fileTotalPages = result.totalPages;
-		fileCurrentPage = result.number;
-	} catch {
-		if (!guard.isValid()) return;
-		error = 'Failed to load collection files.';
-	} finally {
-		if (guard.isValid()) isLoadingFiles = false;
+	const valid = () => guard.isValid() && current === view;
+	current.running = (async () => {
+		if (!background) {
+			isLoading = currentCorpus === null;
+			isLoadingFiles = true;
+		}
+		while (valid()) {
+			const revision = current.revision;
+			try {
+				const result = await corpusApi.listCorpusFiles(current.id, {
+					page: current.page,
+					size: pageSize
+				});
+				if (!valid()) return;
+				if (revision !== current.revision) continue;
+				const last = Math.max(0, result.totalPages - 1);
+				if (current.page > last) {
+					current.page = last;
+					continue;
+				}
+				const detail = await corpusApi.getCorpus(current.id);
+				if (!valid()) return;
+				if (revision !== current.revision) continue;
+				corpusFiles = result.content;
+				fileTotalElements = result.totalElements;
+				fileTotalPages = result.totalPages;
+				fileCurrentPage = result.number;
+				currentCorpus = detail;
+				error = null;
+				if (
+					detail.hasPendingFiles ||
+					result.content.some(
+						(f) => f.ingestionStatus === 'UPLOADED' || f.ingestionStatus === 'PROCESSING'
+					)
+				)
+					scheduleRefresh(current);
+			} catch (cause) {
+				if (!valid()) return;
+				if (revision !== current.revision) continue;
+				error = 'Failed to load collection files.';
+				if (
+					!(cause instanceof HttpError) ||
+					cause.status >= 500 ||
+					cause.status === 429 ||
+					cause.status === 408
+				)
+					scheduleRefresh(current);
+			}
+			break;
+		}
+	})().finally(() => {
+		current.running = undefined;
+		if (valid()) isLoading = isLoadingFiles = false;
+	});
+	return current.running;
+}
+
+function loadCorpusFiles(id: string, page = 0) {
+	if (view?.id !== id) {
+		closeCollection();
+		view = { id, page, revision: 0, remaining: MAX_POLLS };
 	}
+	view.page = page;
+	return refreshCollection(view);
 }
 
 async function getFileStatus(
@@ -310,34 +387,37 @@ function setSearch(query: string) {
 }
 
 async function reingestFile(corpusId: string, fileId: string): Promise<boolean> {
+	const currentView = view;
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
 		await corpusApi.reingestFile(corpusId, fileId);
-		if (!guard.isValid()) return false;
-		await loadCorpusFiles(corpusId, fileCurrentPage);
+		if (!guard.isValid() || currentView !== view) return false;
+		await loadCorpusFiles(corpusId, currentView?.page ?? 0);
 		return true;
 	} catch {
-		if (!guard.isValid()) return false;
+		if (!guard.isValid() || currentView !== view) return false;
 		return false;
 	}
 }
 
 async function deleteFile(corpusId: string, fileId: string): Promise<boolean> {
+	const currentView = view;
 	const guard = authService.createSessionGuard();
 	generation++;
 	try {
 		await corpusApi.deleteCorpusFile(corpusId, fileId);
-		if (!guard.isValid()) return false;
-		await loadCorpusFiles(corpusId, fileCurrentPage);
+		if (!guard.isValid() || currentView !== view) return false;
+		await loadCorpusFiles(corpusId, currentView?.page ?? 0);
 		return true;
 	} catch {
-		if (!guard.isValid()) return false;
+		if (!guard.isValid() || currentView !== view) return false;
 		return false;
 	}
 }
 
 async function uploadFiles(corpusId: string, files: File[]) {
+	const currentView = view;
 	const guard = authService.createSessionGuard();
 	const entries: CorpusUploadEntry[] = files.map((file) => ({
 		localId: crypto.randomUUID(),
@@ -351,6 +431,7 @@ async function uploadFiles(corpusId: string, files: File[]) {
 	}));
 	uploads = [...uploads, ...entries];
 
+	let changed = false;
 	for (const entry of entries) {
 		const current = uploads.find((u) => u.localId === entry.localId);
 		if (!current || current.state === 'done') continue;
@@ -369,12 +450,11 @@ async function uploadFiles(corpusId: string, files: File[]) {
 				},
 				entry.abortController.signal
 			);
-			if (!guard.isValid()) return;
+			if (!guard.isValid() || currentView !== view) return;
 			uploads = uploads.filter((u) => u.localId !== entry.localId);
-			await loadCorpusFiles(corpusId, fileCurrentPage);
-			startPolling(corpusId);
+			changed = true;
 		} catch (err) {
-			if (!guard.isValid()) return;
+			if (!guard.isValid() || currentView !== view) return;
 			if (err instanceof DOMException && err.name === 'AbortError') {
 				uploads = uploads.filter((u) => u.localId !== entry.localId);
 			} else {
@@ -385,6 +465,8 @@ async function uploadFiles(corpusId: string, files: File[]) {
 			}
 		}
 	}
+	if (changed && guard.isValid() && view === currentView)
+		await loadCorpusFiles(corpusId, currentView?.page ?? 0);
 }
 
 function cancelUpload(localId: string) {
@@ -396,6 +478,7 @@ function cancelUpload(localId: string) {
 }
 
 async function retryUpload(corpusId: string, localId: string) {
+	const currentView = view;
 	const guard = authService.createSessionGuard();
 	const entry = uploads.find((u) => u.localId === localId);
 	if (!entry || entry.state !== 'failed') return;
@@ -423,12 +506,11 @@ async function retryUpload(corpusId: string, localId: string) {
 			},
 			newController.signal
 		);
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || currentView !== view) return;
 		uploads = uploads.filter((u) => u.localId !== localId);
-		await loadCorpusFiles(corpusId, fileCurrentPage);
-		startPolling(corpusId);
+		await loadCorpusFiles(corpusId, currentView?.page ?? 0);
 	} catch (err) {
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || currentView !== view) return;
 		if (err instanceof DOMException && err.name === 'AbortError') {
 			uploads = uploads.filter((u) => u.localId !== localId);
 		} else {
@@ -448,37 +530,6 @@ function getFilteredCorpusFiles(): CorpusFile[] {
 	if (!fileSearchQuery) return corpusFiles;
 	const q = fileSearchQuery.toLowerCase();
 	return corpusFiles.filter((f) => f.originalFilename.toLowerCase().includes(q));
-}
-
-let isPollingInFlight = false;
-
-function startPolling(corpusId: string) {
-	if (pollingTimer) return;
-	const hasProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
-	if (!hasProcessing) return;
-
-	pollingTimer = setInterval(async () => {
-		if (isPollingInFlight) return;
-		isPollingInFlight = true;
-		try {
-			await loadCorpusFiles(corpusId, fileCurrentPage);
-			const stillProcessing = corpusFiles.some((f) => f.ingestionStatus === 'PROCESSING');
-			if (!stillProcessing) {
-				stopPolling();
-			}
-		} catch {
-			stopPolling();
-		} finally {
-			isPollingInFlight = false;
-		}
-	}, 5000);
-}
-
-function stopPolling() {
-	if (pollingTimer) {
-		clearInterval(pollingTimer);
-		pollingTimer = null;
-	}
 }
 
 // --- Semantic search ---
@@ -685,8 +736,7 @@ function clearOnLogout() {
 	orgCurrentPage = 0;
 	isLoadingPersonal = false;
 	isLoadingOrg = false;
-	uploads = [];
-	stopPolling();
+	closeCollection();
 	clearSearch();
 	closePreview();
 	clearChunks();
@@ -849,7 +899,7 @@ export const corpusStore = {
 	updateCorpus,
 	deleteCorpus,
 	toggleEnabled,
-	loadCorpusDetail,
+	closeCollection,
 	loadCorpusFiles,
 	getFileStatus,
 	reingestFile,
@@ -858,7 +908,6 @@ export const corpusStore = {
 	cancelUpload,
 	retryUpload,
 	setFileSearch,
-	startPolling,
 	stopPolling,
 	setScopeFilter,
 	setSearch,

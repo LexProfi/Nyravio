@@ -28,7 +28,8 @@ public record CorpusResponse(
         Instant updatedAt,
         long fileCount,
         long totalSizeBytes,
-        long chunkCount
+        long chunkCount,
+        Boolean hasPendingFiles
 ) {
 
     public static CorpusResponse from(Corpus corpus) {
@@ -37,6 +38,11 @@ public record CorpusResponse(
 
     public static CorpusResponse from(Corpus corpus, long fileCount,
                                        long totalSizeBytes, long chunkCount) {
+        return from(corpus, fileCount, totalSizeBytes, chunkCount, null);
+    }
+
+    public static CorpusResponse from(Corpus corpus, long fileCount, long totalSizeBytes,
+                                      long chunkCount, Boolean hasPendingFiles) {
         return new CorpusResponse(
                 corpus.getId(),
                 corpus.getOwnerId(),
@@ -49,7 +55,8 @@ public record CorpusResponse(
                 corpus.getUpdatedAt(),
                 fileCount,
                 totalSizeBytes,
-                chunkCount
+                chunkCount,
+                hasPendingFiles
         );
     }
 }
