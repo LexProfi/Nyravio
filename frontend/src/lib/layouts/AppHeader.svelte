@@ -136,19 +136,20 @@
 		</span>
 	{/if}
 
-	{#if page.url.pathname !== '/'}
-		<ModelPicker />
-	{/if}
+	<div class="header-details">
+		{#if page.url.pathname !== '/'}
+			<ModelPicker />
+		{/if}
 
-	<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
+		<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
 
-	{#if chatStore.activeTaskId && chatStore.activeTaskState}
-		<ActiveTaskIndicator
-			taskState={chatStore.activeTaskState}
-			stepCount={chatStore.taskSteps.length}
-		/>
-	{/if}
-
+		{#if chatStore.activeTaskId && chatStore.activeTaskState}
+			<ActiveTaskIndicator
+				taskState={chatStore.activeTaskState}
+				stepCount={chatStore.taskSteps.length}
+			/>
+		{/if}
+	</div>
 	<div class="header-spacer"></div>
 
 	<ConnectionIndicator />
@@ -157,9 +158,10 @@
 
 <style>
 	.app-header {
+		position: relative;
 		display: flex;
 		align-items: center;
-		height: calc(var(--space-12) + env(safe-area-inset-top, 0px));
+		min-height: calc(var(--space-12) + env(safe-area-inset-top, 0px));
 		padding: env(safe-area-inset-top, 0px) max(var(--space-3), env(safe-area-inset-right, 0px)) 0
 			max(var(--space-3), env(safe-area-inset-left, 0px));
 		border-bottom: 1px solid var(--color-border-subtle);
@@ -168,6 +170,26 @@
 		gap: var(--space-2);
 	}
 
+	.header-details {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: 0;
+	}
+	@media (max-width: 767px) {
+		.app-header {
+			flex-wrap: wrap;
+			row-gap: 0;
+		}
+		.header-details {
+			order: 1;
+			flex-wrap: wrap;
+			max-width: 100%;
+		}
+		.project-pill {
+			flex: 1 1 8rem;
+		}
+	}
 	.header-toggle {
 		display: flex;
 		align-items: center;
@@ -215,6 +237,7 @@
 		background: var(--color-accent-subtle-bg);
 		border-radius: var(--radius-full);
 		max-width: 200px;
+		min-width: 0;
 	}
 
 	.pill-link {

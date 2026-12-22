@@ -781,6 +781,8 @@
 
 <style>
 	.model-picker {
+		min-width: 0;
+		max-width: 100%;
 		position: relative;
 	}
 
@@ -798,7 +800,7 @@
 		font-weight: var(--font-weight-medium);
 		cursor: pointer;
 		min-height: var(--space-10);
-		max-width: 220px;
+		max-width: min(220px, 100%);
 		transition: background-color var(--duration-fast) var(--ease-out);
 	}
 

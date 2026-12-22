@@ -595,6 +595,8 @@
 
 <style>
 	.project-page {
+		width: 100%;
+		min-width: 0;
 		max-width: 720px;
 		margin: 0 auto;
 		padding: var(--space-6) var(--space-6) var(--space-12);
@@ -627,6 +629,8 @@
 	}
 
 	.conversations-header {
+		flex-wrap: wrap;
+		gap: var(--space-2);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;

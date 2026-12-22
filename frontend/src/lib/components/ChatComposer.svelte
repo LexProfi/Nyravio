@@ -1275,6 +1275,13 @@
 	@media (max-width: 767px) {
 		.composer-row {
 			padding: var(--space-1_5);
+			flex-wrap: wrap;
+		}
+		.composer-input {
+			flex-basis: 10rem;
+		}
+		.composer-actions {
+			margin-inline-start: auto;
 		}
 		.attach-btn,
 		.web-search-btn,

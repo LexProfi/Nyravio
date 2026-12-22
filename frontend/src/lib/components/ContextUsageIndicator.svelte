@@ -387,6 +387,14 @@
 	}
 
 	@media (max-width: 767px) {
+		.context-usage {
+			position: static;
+		}
+		.usage-panel {
+			inset-inline: var(--space-3);
+			min-width: 0;
+		}
+
 		.meter-icon {
 			display: block;
 		}
