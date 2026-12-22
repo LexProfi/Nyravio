@@ -38,24 +38,46 @@ public class ArtifactService {
     public Artifact saveArtifact(String threadId, String tenantId, String createdBy,
                                  String messageId, String artifactId, String type,
                                  String title, String language, String content) {
+        return saveGenerated(threadId, tenantId, createdBy, messageId, artifactId, artifactId,
+                type, title, language, content);
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Map<String, String> identities(String threadId, String tenantId) {
+        return artifactRepository.findByThreadIdAndTenantIdAndVersion(threadId, tenantId, 1).stream()
+                .collect(java.util.stream.Collectors.toMap(ArtifactRepository.Identity::getModelIdentifier,
+                        ArtifactRepository.Identity::getArtifactId));
+    }
+
+    @Transactional
+    public Artifact saveGenerated(String threadId, String tenantId, String createdBy,
+                                  String messageId, String artifactId, String identifier, String type,
+                                  String title, String language, String content) {
+        if (content == null || content.isBlank()) {
+            throw new IllegalArgumentException("Empty generated artifact");
+        }
         Artifact previous = getLatestArtifact(artifactId, tenantId);
         if (previous != null && !previous.getThreadId().equals(threadId)) {
             throw new IllegalArgumentException("Artifact identifier already assigned to another thread");
         }
-        return append(threadId, tenantId, createdBy, messageId, artifactId, type, title, language, content,
+        if (previous != null && !previous.getModelIdentifier().equals(identifier)) {
+            throw new IllegalArgumentException("Artifact identifier mismatch");
+        }
+        return append(threadId, tenantId, createdBy, messageId, artifactId, identifier, type, title, language, content,
                 previous == null ? 1 : previous.getVersion() + 1);
     }
 
     @Transactional
     public Artifact saveEdit(Artifact base, String userId, String content) {
         return append(base.getThreadId(), base.getTenantId(), userId, base.getMessageId(), base.getArtifactId(),
-                base.getType(), base.getTitle(), base.getLanguage(), content, base.getVersion() + 1);
+                base.getModelIdentifier(), base.getType(), base.getTitle(), base.getLanguage(), content, base.getVersion() + 1);
     }
 
     private Artifact append(String threadId, String tenantId, String createdBy, String messageId,
-                            String artifactId, String type, String title, String language, String content,
+                            String artifactId, String identifier, String type, String title, String language, String content,
                             int version) {
         Artifact artifact = new Artifact(threadId, tenantId, artifactId, type, createdBy);
+        artifact.setModelIdentifier(identifier);
         artifact.setVersion(version);
         artifact.setMessageId(messageId);
         artifact.setTitle(title);

@@ -25,6 +25,13 @@ import org.springframework.data.repository.query.Param;
 
 public interface ArtifactRepository extends JpaRepository<Artifact, String> {
 
+    interface Identity {
+        String getModelIdentifier();
+        String getArtifactId();
+    }
+
+    List<Identity> findByThreadIdAndTenantIdAndVersion(String threadId, String tenantId, int version);
+
     Optional<Artifact> findTopByArtifactIdAndTenantIdOrderByVersionDesc(String artifactId, String tenantId);
 
     @Query("SELECT a FROM Artifact a WHERE a.threadId = :threadId AND a.tenantId = :tenantId "

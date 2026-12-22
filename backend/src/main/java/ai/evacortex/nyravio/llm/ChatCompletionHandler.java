@@ -157,6 +157,7 @@ public class ChatCompletionHandler {
                 : request.auxiliaryFields().get("nyravio.prepared_user_message_id");
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
+        ArtifactHandles handles = new ArtifactHandles(artifactService.identities(chatId, tenantId));
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
                 toolExecutionProperties.maxCallsPerResponse());
         AtomicBoolean subscribed = new AtomicBoolean(false);
@@ -175,7 +176,7 @@ public class ChatCompletionHandler {
                     }
                     // Managed turn attachment links were committed atomically
                     // with the reserved user message before streaming starts.
-                    return artifactDetector.apply(events);
+                    return artifactDetector.apply(events).map(handles::resolve);
                 })
                 .doOnNext(event -> {
                     accumulator.observe(event);
@@ -239,7 +240,7 @@ public class ChatCompletionHandler {
                             String messageId = persistAssistantMessage(
                                     accumulator, chatId, tenantId,
                                     ownerId, persistedModelId, lastParentId);
-                            persistArtifacts(accumulator, chatId, tenantId,
+                            persistArtifacts(accumulator, handles, chatId, tenantId,
                                     ownerId, messageId);
                         };
                         String agentTaskId = accumulator.getAgentTaskId();
@@ -409,14 +410,14 @@ public class ChatCompletionHandler {
         return message.getId();
     }
 
-    private void persistArtifacts(ResponseAccumulator accumulator,
+    private void persistArtifacts(ResponseAccumulator accumulator, ArtifactHandles handles,
                                   String chatId, String tenantId,
                                   String ownerId, String messageId) {
         if (!accumulator.hasArtifacts()) return;
         for (var art : accumulator.getArtifacts()) {
             try {
-                artifactService.saveArtifact(chatId, tenantId, ownerId,
-                        messageId, art.artifactId(), art.type(),
+                artifactService.saveGenerated(chatId, tenantId, ownerId,
+                        messageId, art.artifactId(), handles.identifier(art.artifactId()), art.type(),
                         art.title(), art.language(), art.content());
             } catch (Exception e) {
                 log.error("Failed to persist artifact (artifactId={})", art.artifactId(), e);

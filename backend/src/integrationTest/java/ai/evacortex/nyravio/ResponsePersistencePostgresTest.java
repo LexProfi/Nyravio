@@ -449,4 +449,58 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(messages.findById(head).orElseThrow().getParentMessageId()).isEqualTo(reply.getId());
         history.finishTurn(next, tenant, owner, false);
     }
+    private String block(String identifier, String text) {
+        return "<antArtifact identifier=\"" + identifier + "\" type=\"code\">" + text + "</antArtifact>";
+    }
+
+    private Flux<StreamEvent> generate(ChatThread thread, String text) {
+        var request = prepare(threads.findById(thread.getId()).orElseThrow(), UUID.randomUUID().toString());
+        return handler.wrapWithPersistence(Flux.just(new StreamEvent.ContentDelta(text),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)), request,
+                thread.getTenantId(), thread.getOwnerId());
+    }
+
+    @Test void modelIdentifiersAreLocalButStreamAndVersionHandlesAreStable() {
+        var first = fixture();
+        String tenant = first.getTenantId();
+        var other = users.save(new User(tenant, tenant + "-2@test.local", "Other", "$2a$04$dummy", Role.USER));
+        var sameOwner = threads.save(new ChatThread(tenant, first.getOwnerId(), "Second", null, null, null));
+        var differentOwner = threads.save(new ChatThread(tenant, other.getId(), "Third", null, null, null));
+        var legacy = artifacts.saveArtifact(first.getId(), tenant, first.getOwnerId(), null,
+                "plot", "code", "Legacy", null, "original");
+        var handles = new java.util.HashSet<String>();
+        for (var thread : java.util.List.of(first, sameOwner, differentOwner, fixture())) {
+            TenantContext.set(thread.getTenantId());
+            var events = generate(thread, block("plot", thread.getId())).ofType(StreamEvent.ArtifactEvent.class)
+                    .collectList().block();
+            var saved = artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst();
+            assertThat(handles.add(saved.getArtifactId())).isTrue();
+            assertThat(saved.getContent()).isEqualTo(thread.getId());
+            assertThat(saved.getModelIdentifier()).isEqualTo("plot");
+            assertThat(events).hasSize(3).allMatch(e -> e.artifactId().equals(saved.getArtifactId()));
+            generate(thread, block("plot", "revision")).blockLast();
+            assertThat(artifacts.getLatestArtifact(saved.getArtifactId(), thread.getTenantId()).getVersion())
+                    .isEqualTo(saved.getVersion() + 1);
+        }
+        TenantContext.set(tenant);
+        assertThat(artifacts.getArtifactVersion("plot", tenant, 1).getId()).isEqualTo(legacy.getId());
+        assertThat(artifacts.getLatestArtifact("plot", tenant).getVersion()).isEqualTo(3);
+    }
+
+    @Test void malformedOrRepeatedNamesDoNotMergeBlocks() {
+        var thread = fixture();
+        generate(thread, block("plot", "a") + block("plot", "b") + block("", "c") + block("a/b", "d")).blockLast();
+        var rows = artifacts.listByThread(thread.getId(), thread.getTenantId());
+        assertThat(rows).extracting(a -> a.getContent()).containsExactlyInAnyOrder("a", "b", "c", "d");
+        assertThat(rows).extracting(a -> a.getModelIdentifier()).doesNotHaveDuplicates().doesNotContain("", "a/b");
+    }
+
+    @Test void failedArtifactInsertRollsBackAnswerAndEarlierBlock() {
+        var thread = fixture();
+        var response = generate(thread, block("plot", "a") + block("broken", "b").replace("code", "x".repeat(65)));
+        StepVerifier.create(response).thenConsumeWhile(e -> true).expectError().verify();
+        assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId())).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages WHERE thread_id=? AND role='ASSISTANT'",
+                Integer.class, thread.getId())).isZero();
+    }
 }

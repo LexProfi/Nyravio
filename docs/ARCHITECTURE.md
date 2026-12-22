@@ -173,3 +173,13 @@ Soft deletion retains the stored bytes for the existing storage cleanup policy.
 ## Pending empirical decisions
 
 An embedded relational database, PostgreSQL engine compatibility, exact SSE/reactivity boundaries, network backpressure behavior, dynamic tenant database lifecycle, and all default performance budgets require proof-of-concept testing before becoming hard architectural invariants.
+### Artifact identity
+
+The model supplies a conversation-local name. Before streaming a managed response,
+the server reads the tenant and thread's first-version handles. Each new name gets
+an opaque server ID shared by stream events, REST, Canvas and subsequent versions.
+Missing, invalid and duplicate names within a response receive independent names.
+Existing public IDs remain usable. Both the public handle and the thread-local
+name have unique version constraints. Neither is a credential. Access still
+requires authorization on the owning thread. The final message and its generated
+versions commit in one transaction.
