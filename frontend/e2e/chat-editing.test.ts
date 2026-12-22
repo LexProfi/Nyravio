@@ -321,6 +321,18 @@ test('leaving an edited canvas requires confirmation and clears it on navigation
 	page
 }) => {
 	await setupChatThread(page);
+	await page.setViewportSize({ width: 1920, height: 1080 });
+	await page.route(/\/api\/projects(\?|$)/, (r) =>
+		r.fulfill({
+			json: {
+				content: [{ id: 'delta', name: 'Delta' }],
+				number: 0,
+				totalPages: 1,
+				totalElements: 1
+			}
+		})
+	);
+
 	const entry = {
 		id: 'revision',
 		artifactId: 'snippet',
@@ -337,6 +349,8 @@ test('leaving an edited canvas requires confirmation and clears it on navigation
 		route.fulfill({ json: { ...entry, content: 'const count = 1;' } })
 	);
 	await navigateToThread(page, 't-edit');
+	const composer = page.getByLabel('Message input');
+	await composer.fill('Local draft');
 	await page.getByText('Local snippet', { exact: true }).click();
 	await page.getByRole('button', { name: 'Edit code' }).click();
 	const editor = page.locator('.cm-content');
@@ -351,6 +365,25 @@ test('leaving an edited canvas requires confirmation and clears it on navigation
 	await start.click();
 	await expect.poll(() => prompted).toBe(true);
 	await expect(editor).toContainText('changed');
+	await page.getByRole('button', { name: 'Nyravio', exact: true }).click();
+	page.once('dialog', (dialog) => dialog.dismiss());
+	await page.getByText('Delta', { exact: true }).click();
+	await expect(page).toHaveURL(/chat\/t-edit$/);
+	await expect(page.getByRole('button', { name: 'Nyravio', exact: true })).toBeVisible();
+	await expect(editor).toContainText('changed');
+	await page.setViewportSize({ width: 390, height: 844 });
+	const back = page.getByLabel('Back to chat');
+	await expect(back).toBeVisible();
+	page.once('dialog', (dialog) => dialog.dismiss());
+	await back.click();
+	await page.getByRole('navigation', { name: 'Main navigation' }).getByText('Projects').click();
+	page.once('dialog', (dialog) => dialog.dismiss());
+	await page.getByRole('option', { name: 'Delta' }).click();
+	await expect(page).toHaveURL(/chat\/t-edit$/);
+	await expect(editor).toContainText('changed');
+	await page.setViewportSize({ width: 1920, height: 1080 });
+	await expect(editor).toContainText('changed');
+	await expect(composer).toHaveValue('Local draft');
 	page.once('dialog', (dialog) => dialog.accept());
 	await start.click();
 	await expect(page.getByPlaceholder('Ask anything...')).toBeVisible();
@@ -448,3 +481,119 @@ test('source markers and document links stay attached to the matching answer aft
 		await expect(page.getByText('Depth 5 m')).toBeVisible();
 	}
 });
+
+test('wide Markdown scrolls locally and Escape returns focus to the image trigger', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const entry = {
+		id: 'rev',
+		artifactId: 'photo',
+		messageId: 'm-asst',
+		threadId: 't-edit',
+		title: 'Small image',
+		type: 'image',
+		version: 1,
+		createdAt: new Date().toISOString()
+	};
+	await page.route('**/api/threads/t-edit/artifacts', (r) => r.fulfill({ json: [entry] }));
+	await page.route('**/api/artifacts/photo', (r) =>
+		r.fulfill({
+			json: {
+				...entry,
+				content: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=='
+			}
+		})
+	);
+	const content =
+		'| Inspection supervisor | Loading terminal | Transport coordinator | Project lead | Technical support | Emergency contact |\n|---|---|---|---|---|---|\n| Anna | 1234567890123456789 | file-name-2026.txt | Bob | https://example.org/files/12345 | last |';
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({
+			json: { ...THREAD_MESSAGES, content: [{ ...THREAD_MESSAGES.content[1], content }] }
+		})
+	);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await navigateToThread(page, 't-edit');
+	const table = page.locator('.markdown-table');
+	await expect(table).toBeVisible();
+	expect(await table.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+	expect(
+		await table.locator('th').evaluateAll((cells) => cells.every((c) => c.clientWidth >= 80))
+	).toBe(true);
+	await table.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+	await expect(table.getByText('last', { exact: true })).toBeInViewport();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+	const composer = page.getByLabel('Message input');
+	await composer.fill('draft');
+	await page.getByText('Small image', { exact: true }).click();
+	const trigger = page.getByLabel('Open in lightbox');
+	for (const method of ['Escape', 'button']) {
+		await trigger.click();
+		const close = page.getByLabel('Close lightbox');
+		await expect(close).toBeFocused();
+		if (method === 'Escape') await page.keyboard.press('Escape');
+		else await close.click();
+		await expect(trigger).toBeFocused();
+	}
+	await page.getByLabel('Back to chat').click();
+	await expect(composer).toHaveValue('draft');
+	await composer.focus();
+	await page.setViewportSize({ width: 360, height: 460 });
+	await expect
+		.poll(() =>
+			composer.evaluate(
+				(el) =>
+					el.getBoundingClientRect().bottom <=
+					Math.min(
+						window.visualViewport?.height ?? innerHeight,
+						document.querySelector('.bottom-tab-bar')!.getBoundingClientRect().top
+					)
+			)
+		)
+		.toBe(true);
+	await expect(composer).toBeInViewport({ ratio: 1 });
+});
+for (const [type, selector] of [
+	['data_table', '.table-content'],
+	['spreadsheet', '.table-scroll']
+]) {
+	test(`wide ${type} keeps long values readable inside the mobile canvas`, async ({ page }) => {
+		await setupChatThread(page);
+		const entry = {
+			id: 'revision',
+			artifactId: 'wide',
+			messageId: 'm-asst',
+			threadId: 't-edit',
+			title: 'Wide report',
+			type,
+			version: 1,
+			createdAt: new Date().toISOString()
+		};
+		const content = JSON.stringify([
+			{
+				'Inspection supervisor': 'Alex\nGreen',
+				'Loading terminal': '12345678901234567890',
+				'File name': 'inspection-report.txt',
+				'Emergency contact': 'https://example.org/' + 'identifier'.repeat(10),
+				Coordinator: 'Alice',
+				'Technical support': 'Last column'
+			}
+		]);
+		await page.route('**/api/threads/t-edit/artifacts', (r) => r.fulfill({ json: [entry] }));
+		await page.route('**/api/artifacts/wide', (r) => r.fulfill({ json: { ...entry, content } }));
+		await page.setViewportSize({ width: 360, height: 800 });
+		await navigateToThread(page, 't-edit');
+		await page.getByText('Wide report', { exact: true }).click();
+		const table = page.locator(selector);
+		await expect(table).toBeVisible();
+		expect(await table.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+		expect(
+			await table
+				.locator('td')
+				.evaluateAll((cells) => cells.every((cell) => cell.clientWidth + 1 >= cell.scrollWidth))
+		).toBe(true);
+		await table.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+		await expect(table.getByText('Last column')).toBeInViewport();
+		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+	});
+}

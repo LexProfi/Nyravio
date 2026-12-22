@@ -13,24 +13,27 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 
 	let {
+		initiallyOpen = false,
 		onnewproject,
 		onpersonal,
 		onprojectselect
 	}: {
+		initiallyOpen?: boolean;
 		onnewproject: () => void;
 		onpersonal?: () => void;
 		onprojectselect?: (projectId: string) => void;
 	} = $props();
 
-	let isOpen = $state(false);
+	let isOpen = $state(untrack(() => initiallyOpen));
 	let dropdownRef: HTMLDivElement | undefined = $state(undefined);
 	let triggerRef: HTMLButtonElement | undefined = $state(undefined);
-	let focusedIndex = $state(-1);
+	let focusedIndex = $state(untrack(() => (initiallyOpen ? 0 : -1)));
 
 	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 150);
 	const currentLabel = $derived(
@@ -57,17 +60,11 @@
 	}
 
 	function selectPersonal() {
-		projectStore.setContext({ type: 'personal' });
 		onpersonal?.();
 		close();
 	}
 
 	function selectProject(project: { id: string; name: string }) {
-		projectStore.setContext({
-			type: 'project',
-			projectId: project.id,
-			projectName: project.name
-		});
 		onprojectselect?.(project.id);
 		close();
 	}
@@ -107,6 +104,7 @@
 	function handleDropdownKeydown(e: KeyboardEvent) {
 		switch (e.key) {
 			case 'Escape':
+				e.stopPropagation();
 				e.preventDefault();
 				close();
 				break;

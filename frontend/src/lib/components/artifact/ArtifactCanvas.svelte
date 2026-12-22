@@ -237,6 +237,8 @@
 	}
 
 	function handleMinimize() {
+		if (!confirmDiscardIfDirty()) return;
+		if (isEditingActive) artifactStore.cancelEditing();
 		artifactStore.minimizeCanvas();
 	}
 

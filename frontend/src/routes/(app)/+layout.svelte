@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import Sidebar from '#lib/layouts/Sidebar.svelte';
@@ -48,7 +49,8 @@
 	import type { LayoutProps } from './$types';
 
 	let { children }: LayoutProps = $props();
-	let sidebarOpen = $state(false);
+	let drawer = $state<'menu' | 'projects' | null>(null);
+	const sidebarOpen = $derived(drawer !== null);
 	let sidebarCollapsed = $state(false);
 	let showShortcutsPanel = $state(false);
 	let showPalette = $state(false);
@@ -65,12 +67,7 @@
 	};
 
 	onMount(() => {
-		if (
-			displaySettingsStore.sidebarDefault === 'expanded' &&
-			breakpointStore.hasPersistentSidebar
-		) {
-			sidebarOpen = true;
-		}
+		sidebarCollapsed = displaySettingsStore.sidebarDefault === 'collapsed';
 
 		paletteHistoryStore.initialize();
 
@@ -162,10 +159,7 @@
 				label: 'Switch to personal workspace',
 				category: 'navigation',
 				keywords: ['home', 'global'],
-				execute: () => {
-					projectStore.setContext({ type: 'personal' });
-					goto('/');
-				}
+				execute: switchToPersonal
 			}
 		]);
 
@@ -186,10 +180,10 @@
 		const destroySwipe = breakpointStore.isCompact
 			? createSwipeListener(window, {
 					onSwipeRight: () => {
-						if (!sidebarOpen) sidebarOpen = true;
+						if (!sidebarOpen) drawer = 'menu';
 					},
 					onSwipeLeft: () => {
-						if (sidebarOpen) sidebarOpen = false;
+						if (sidebarOpen) drawer = null;
 					}
 				})
 			: undefined;
@@ -229,11 +223,23 @@
 		};
 	});
 
+	// A persistent sidebar is not an open mobile drawer after resize.
+	$effect(() => {
+		if (breakpointStore.hasPersistentSidebar) drawer = null;
+	});
+
+	async function switchToPersonal() {
+		closeSidebar();
+		await goto('/');
+		// A dirty Canvas can cancel navigation.
+		if (page.url.pathname === '/') projectStore.setContext({ type: 'personal' });
+	}
+
 	function toggleSidebar() {
 		if (breakpointStore.hasPersistentSidebar && sidebarCollapsed) {
 			sidebarCollapsed = false;
 		} else {
-			sidebarOpen = !sidebarOpen;
+			drawer = sidebarOpen ? null : 'menu';
 		}
 	}
 
@@ -242,7 +248,7 @@
 	}
 
 	function closeSidebar() {
-		sidebarOpen = false;
+		drawer = null;
 	}
 
 	function handleNewChat() {
@@ -290,14 +296,22 @@
 <div class="app-shell">
 	<Sidebar
 		open={sidebarOpen}
+		projectsOpen={drawer === 'projects'}
 		collapsed={sidebarCollapsed}
 		onclose={closeSidebar}
 		oncollapse={collapseSidebar}
 		onnewchat={handleNewChat}
 		onsearch={() => (showSearch = true)}
 		onthreadselect={handleThreadSelect}
-		onnewproject={() => (showCreateProject = true)}
-		onprojectselect={(id) => goto(`/projects/${id}`)}
+		onnewproject={() => {
+			closeSidebar();
+			showCreateProject = true;
+		}}
+		onpersonal={switchToPersonal}
+		onprojectselect={(id) => {
+			closeSidebar();
+			goto(`/projects/${id}`);
+		}}
 	/>
 
 	<div class="app-main">
@@ -317,7 +331,7 @@
 	<BottomTabBar
 		onchat={handleNewChat}
 		onsearch={() => (showSearch = true)}
-		onprojects={() => goto('/projects')}
+		onprojects={() => (drawer = 'projects')}
 		onsettings={() => goto('/settings')}
 	/>
 {/if}

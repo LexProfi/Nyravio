@@ -151,6 +151,7 @@
 	}
 
 	function handleCanvasBack() {
+		if (artifactStore.isDirty && !window.confirm('Discard unsaved changes?')) return;
 		artifactStore.closeCanvas();
 	}
 
@@ -257,7 +258,10 @@
 
 	onMount(() => {
 		shortcutStore.setActiveContext('chat');
-		shortcutStore.registerAction('toggle-canvas', () => artifactStore.toggleCanvas());
+		shortcutStore.registerAction('toggle-canvas', () => {
+			if (artifactStore.isDirty) handleCanvasBack();
+			else artifactStore.toggleCanvas();
+		});
 		shortcutStore.registerAction('stop-generation', handleStop);
 		shortcutStore.registerAction('regenerate-response', () => {
 			const messages = chatStore.messages;
@@ -540,211 +544,208 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="chat-page-wrapper" class:split={useDockedLayout}>
-	{#if !useModalCanvas}
-		<div
-			class="chat-column"
-			class:hidden-by-maximized={canvasMaximized}
-			style={chatColumnStyle}
-			ondragenter={handleDragEnter}
-			ondragover={handleDragOver}
-			ondragleave={handleDragLeave}
-			ondrop={handleDrop}
-		>
-			{#if isDragging}
-				<div class="drop-overlay" aria-hidden="true">
-					<div class="drop-label">
-						<svg
-							width="24"
-							height="24"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							aria-hidden="true"
-						>
-							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-							<polyline points="17 8 12 3 7 8" />
-							<line x1="12" y1="3" x2="12" y2="15" />
-						</svg>
-						<span>Drop files here</span>
-					</div>
-				</div>
-			{/if}
-
-			{#if chatStore.isLoadingMessages}
-				<div class="loading-state">
-					<ChatMessageSkeleton />
-				</div>
-			{:else}
-				<ChatSearchBar
-					open={chatSearchStore.isOpen}
-					query={chatSearchStore.query}
-					currentIndex={chatSearchStore.currentIndex}
-					totalMatches={chatSearchStore.totalMatches}
-					onquery={handleSearchQueryDebounced}
-					onclose={handleSearchClose}
-					onnext={() => chatSearchStore.next()}
-					onprev={() => chatSearchStore.prev()}
-				/>
-				<KnowledgeSourcesBar
-					sources={corpusStore.knowledgeSources}
-					loading={corpusStore.isLoadingKnowledgeSources}
-				/>
-				<div class="message-area">
-					<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
-						<div class="content-column">
-							{#if chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
-								<div class="load-older-messages">
-									<button
-										type="button"
-										class="load-older-btn"
-										disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
-										onclick={() =>
-											chatStore.activeThreadId &&
-											chatStore.loadOlderMessages(chatStore.activeThreadId)}
-									>
-										{#if chatStore.isLoadingMessages}
-											<Spinner size="sm" />
-										{:else}
-											Load earlier messages
-										{/if}
-									</button>
-								</div>
-							{/if}
-							{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
-								<div class="empty-state">Send a message to start the conversation</div>
-							{/if}
-							{#each chatStore.messages as message, msgIdx (message.id)}
-								{@const prevMsg = msgIdx > 0 ? chatStore.messages[msgIdx - 1] : null}
-								{@const showModelDivider =
-									message.role === 'assistant' &&
-									message.modelId &&
-									prevMsg?.role === 'assistant' &&
-									prevMsg.modelId &&
-									message.modelId !== prevMsg.modelId}
-								{@const siblings = message.optimistic ? undefined : getSiblingInfo(message.id)}
-								{#if showModelDivider}
-									<ModelSwitchDivider
-										modelName={modelStore.models.find((m) => m.id === message.modelId)
-											?.displayName ??
-											message.modelId ??
-											''}
-									/>
-								{/if}
-								<div class="message-row message-row--chat" in:messageTransition>
-									<ChatMessage
-										{message}
-										artifacts={artifactStore.getArtifactsForMessage(message.id)}
-										showModelBadge={hasMultipleModels}
-										onregenerate={handleRegenerate}
-										onedit={handleEdit}
-										onartifactclick={(artifactId) => {
-											if (!artifactStore.isDirty || window.confirm('Discard unsaved changes?'))
-												artifactStore.setActiveArtifact(artifactId);
-										}}
-										searchQuery={chatSearchStore.query}
-										matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
-										activeMatchIndex={chatSearchStore.currentIndex}
-										onregenerateprompt={(prompt) => handleSend(prompt)}
-										onsuggestprompt={(prompt) => {
-											editContent = prompt;
-											editMessageId = '';
-										}}
-										siblingIndex={siblings?.currentIndex ?? -1}
-										siblingCount={siblings?.ids.length ?? 0}
-										onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
-									/>
-								</div>
-							{/each}
-							{#if chatStore.isStreaming}
-								<div class="message-row message-row--chat" in:messageTransition>
-									<ChatMessage
-										isStreaming={true}
-										streamingContent={chatStore.streamingContent}
-										streamingThinking={chatStore.streamingThinking}
-										streamingToolCalls={chatStore.streamingToolCalls}
-										memoryRecalledCount={chatStore.memoryRecalledCount}
-										pendingApprovals={chatStore.pendingApprovals}
-										onapprove={chatStore.approveToolCall}
-										onreject={chatStore.rejectToolCall}
-										oncancelall={chatStore.cancelAllApprovals}
-										onregenerateprompt={(prompt) => handleSend(prompt)}
-										onsuggestprompt={(prompt) => {
-											editContent = prompt;
-											editMessageId = '';
-										}}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.isStreaming && !chatStore.streamingContent && !chatStore.streamingThinking && chatStore.streamWaitPhase !== 'none'}
-								<div class="message-row message-row--chat" in:messageTransition>
-									<StreamingWaitIndicator
-										phase={chatStore.streamWaitPhase}
-										oncancel={chatStore.stopStreaming}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.activeTaskId && chatStore.activeTaskState}
-								<div class="message-row" in:messageTransition>
-									<AgentTaskProgress
-										taskId={chatStore.activeTaskId}
-										taskState={chatStore.activeTaskState}
-										steps={chatStore.taskSteps}
-										oncancel={chatStore.cancelAgentTask}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.streamingError}
-								<div class="streaming-error-container" in:messageTransition>
-									<StreamingError
-										error={chatStore.streamingError}
-										onretry={handleStreamingRetry}
-										onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
-											? handleKeepPartial
-											: undefined}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.pendingApprovals.length > 0}
-								<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-									{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
-										? 's'
-										: ''} awaiting approval
-								</div>
-							{/if}
-							<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
-						</div>
-					</div>
-					<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
-				</div>
-			{/if}
-
-			<AriaAnnouncer />
-
-			<div class="chat-footer">
-				<div class="footer-inner">
-					{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
-						<SuggestionChips
-							suggestions={chatStore.followUpSuggestions}
-							onselect={(text) => handleSend(text)}
-							ondismiss={() => chatStore.dismissSuggestions()}
-						/>
-					{/if}
-
-					{#key data.threadId}
-						<ChatComposer
-							onsend={handleSend}
-							onstop={handleStop}
-							ondraftchange={handleDraftChange}
-							isStreaming={chatStore.isStreaming}
-							disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
-							prefill={editContent}
-						/>
-					{/key}
+	<div
+		class="chat-column"
+		class:chat-hidden={canvasMaximized || useModalCanvas}
+		style={chatColumnStyle}
+		ondragenter={handleDragEnter}
+		ondragover={handleDragOver}
+		ondragleave={handleDragLeave}
+		ondrop={handleDrop}
+	>
+		{#if isDragging}
+			<div class="drop-overlay" aria-hidden="true">
+				<div class="drop-label">
+					<svg
+						width="24"
+						height="24"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						aria-hidden="true"
+					>
+						<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+						<polyline points="17 8 12 3 7 8" />
+						<line x1="12" y1="3" x2="12" y2="15" />
+					</svg>
+					<span>Drop files here</span>
 				</div>
 			</div>
+		{/if}
+
+		{#if chatStore.isLoadingMessages}
+			<div class="loading-state">
+				<ChatMessageSkeleton />
+			</div>
+		{:else}
+			<ChatSearchBar
+				open={chatSearchStore.isOpen}
+				query={chatSearchStore.query}
+				currentIndex={chatSearchStore.currentIndex}
+				totalMatches={chatSearchStore.totalMatches}
+				onquery={handleSearchQueryDebounced}
+				onclose={handleSearchClose}
+				onnext={() => chatSearchStore.next()}
+				onprev={() => chatSearchStore.prev()}
+			/>
+			<KnowledgeSourcesBar
+				sources={corpusStore.knowledgeSources}
+				loading={corpusStore.isLoadingKnowledgeSources}
+			/>
+			<div class="message-area">
+				<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
+					<div class="content-column">
+						{#if chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
+							<div class="load-older-messages">
+								<button
+									type="button"
+									class="load-older-btn"
+									disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
+									onclick={() =>
+										chatStore.activeThreadId &&
+										chatStore.loadOlderMessages(chatStore.activeThreadId)}
+								>
+									{#if chatStore.isLoadingMessages}
+										<Spinner size="sm" />
+									{:else}
+										Load earlier messages
+									{/if}
+								</button>
+							</div>
+						{/if}
+						{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
+							<div class="empty-state">Send a message to start the conversation</div>
+						{/if}
+						{#each chatStore.messages as message, msgIdx (message.id)}
+							{@const prevMsg = msgIdx > 0 ? chatStore.messages[msgIdx - 1] : null}
+							{@const showModelDivider =
+								message.role === 'assistant' &&
+								message.modelId &&
+								prevMsg?.role === 'assistant' &&
+								prevMsg.modelId &&
+								message.modelId !== prevMsg.modelId}
+							{@const siblings = message.optimistic ? undefined : getSiblingInfo(message.id)}
+							{#if showModelDivider}
+								<ModelSwitchDivider
+									modelName={modelStore.models.find((m) => m.id === message.modelId)?.displayName ??
+										message.modelId ??
+										''}
+								/>
+							{/if}
+							<div class="message-row message-row--chat" in:messageTransition>
+								<ChatMessage
+									{message}
+									artifacts={artifactStore.getArtifactsForMessage(message.id)}
+									showModelBadge={hasMultipleModels}
+									onregenerate={handleRegenerate}
+									onedit={handleEdit}
+									onartifactclick={(artifactId) => {
+										if (!artifactStore.isDirty || window.confirm('Discard unsaved changes?'))
+											artifactStore.setActiveArtifact(artifactId);
+									}}
+									searchQuery={chatSearchStore.query}
+									matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
+									activeMatchIndex={chatSearchStore.currentIndex}
+									onregenerateprompt={(prompt) => handleSend(prompt)}
+									onsuggestprompt={(prompt) => {
+										editContent = prompt;
+										editMessageId = '';
+									}}
+									siblingIndex={siblings?.currentIndex ?? -1}
+									siblingCount={siblings?.ids.length ?? 0}
+									onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
+								/>
+							</div>
+						{/each}
+						{#if chatStore.isStreaming}
+							<div class="message-row message-row--chat" in:messageTransition>
+								<ChatMessage
+									isStreaming={true}
+									streamingContent={chatStore.streamingContent}
+									streamingThinking={chatStore.streamingThinking}
+									streamingToolCalls={chatStore.streamingToolCalls}
+									memoryRecalledCount={chatStore.memoryRecalledCount}
+									pendingApprovals={chatStore.pendingApprovals}
+									onapprove={chatStore.approveToolCall}
+									onreject={chatStore.rejectToolCall}
+									oncancelall={chatStore.cancelAllApprovals}
+									onregenerateprompt={(prompt) => handleSend(prompt)}
+									onsuggestprompt={(prompt) => {
+										editContent = prompt;
+										editMessageId = '';
+									}}
+								/>
+							</div>
+						{/if}
+						{#if chatStore.isStreaming && !chatStore.streamingContent && !chatStore.streamingThinking && chatStore.streamWaitPhase !== 'none'}
+							<div class="message-row message-row--chat" in:messageTransition>
+								<StreamingWaitIndicator
+									phase={chatStore.streamWaitPhase}
+									oncancel={chatStore.stopStreaming}
+								/>
+							</div>
+						{/if}
+						{#if chatStore.activeTaskId && chatStore.activeTaskState}
+							<div class="message-row" in:messageTransition>
+								<AgentTaskProgress
+									taskId={chatStore.activeTaskId}
+									taskState={chatStore.activeTaskState}
+									steps={chatStore.taskSteps}
+									oncancel={chatStore.cancelAgentTask}
+								/>
+							</div>
+						{/if}
+						{#if chatStore.streamingError}
+							<div class="streaming-error-container" in:messageTransition>
+								<StreamingError
+									error={chatStore.streamingError}
+									onretry={handleStreamingRetry}
+									onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
+										? handleKeepPartial
+										: undefined}
+								/>
+							</div>
+						{/if}
+						{#if chatStore.pendingApprovals.length > 0}
+							<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+								{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
+									? 's'
+									: ''} awaiting approval
+							</div>
+						{/if}
+						<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
+					</div>
+				</div>
+				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
+			</div>
+		{/if}
+
+		<AriaAnnouncer />
+
+		<div class="chat-footer">
+			<div class="footer-inner">
+				{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
+					<SuggestionChips
+						suggestions={chatStore.followUpSuggestions}
+						onselect={(text) => handleSend(text)}
+						ondismiss={() => chatStore.dismissSuggestions()}
+					/>
+				{/if}
+
+				{#key data.threadId}
+					<ChatComposer
+						onsend={handleSend}
+						onstop={handleStop}
+						ondraftchange={handleDraftChange}
+						isStreaming={chatStore.isStreaming}
+						disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
+						prefill={editContent}
+					/>
+				{/key}
+			</div>
 		</div>
-	{/if}
+	</div>
 
 	{#if useDockedLayout && canvasMode !== 'minimized'}
 		<ArtifactDivider
@@ -754,8 +755,12 @@
 	{/if}
 
 	{#if canvasVisible}
-		{#if useModalCanvas}
-			<div class="canvas-modal">
+		<div
+			class:canvas-modal={useModalCanvas}
+			class:canvas-column={!useModalCanvas}
+			style={canvasColumnStyle}
+		>
+			{#if useModalCanvas}
 				<div class="canvas-modal-header">
 					<button
 						type="button"
@@ -779,13 +784,9 @@
 						Back
 					</button>
 				</div>
-				<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
-			</div>
-		{:else}
-			<div class="canvas-column" style={canvasColumnStyle}>
-				<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
-			</div>
-		{/if}
+			{/if}
+			<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
+		</div>
 	{/if}
 </div>
 
@@ -815,7 +816,7 @@
 		min-width: min(22rem, 50%);
 	}
 
-	.chat-column.hidden-by-maximized {
+	.chat-column.chat-hidden {
 		display: none;
 	}
 
