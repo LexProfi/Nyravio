@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.artifact.ArtifactService;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageAttachment;
@@ -55,6 +56,7 @@ public class ManagedConversationHistoryService {
                 && operations.existsByIdAndTenantIdAndOwnerIdAndStatusIn(id, tenant, owner, java.util.List.of("IN_PROGRESS", "COMPLETED")), checkInterval);
     }
 
+    private final ArtifactService artifacts;
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ThreadRepository threadRepository;
@@ -89,7 +91,9 @@ public class ManagedConversationHistoryService {
                                              MessageService messageService,
                                              FileUploadRepository fileUploads,
                                              MessageAttachmentRepository messageAttachments,
-                                             CompletionProperties completionProperties) {
+                                             CompletionProperties completionProperties,
+                                             ArtifactService artifacts) {
+        this.artifacts = artifacts;
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.threadRepository = threadRepository;
@@ -115,6 +119,7 @@ public class ManagedConversationHistoryService {
         this.messageService = messageService;
         this.fileUploads = fileUploads;
         this.messageAttachments = messageAttachments;
+        this.artifacts = null;
         this.maxHistoryMessages = 1000;
         this.maxBranchLoad = 5000;
     }
@@ -380,6 +385,7 @@ public class ManagedConversationHistoryService {
                 start++;
             }
         }
+        var context = restoreArtifacts(threadId, tenantId, live.subList(start, live.size()));
         for (int i = start; i < live.size(); i++) {
             ChatMessage msg = live.get(i);
             if (msg.getRole() == MessageRole.SYSTEM) {
@@ -387,8 +393,7 @@ public class ManagedConversationHistoryService {
                 // They remain in the database but cannot become trusted prompts.
                 continue;
             }
-            result.add(new MessageEntry(LlmRole.valueOf(msg.getRole().name()),
-                    msg.getContent(), msg.getToolCallId(), msg.getToolCalls()));
+            result.add(entry(msg, context));
         }
         String userMsgId = persistedUser != null ? persistedUser.getId() : null;
         // assistantParentId: the message the assistant response should be a
@@ -594,6 +599,7 @@ public class ManagedConversationHistoryService {
         }
 
         List<MessageEntry> history = new ArrayList<>(persisted.size() + 1);
+        var context = restoreArtifacts(threadId, tenantId, persisted);
         for (ChatMessage message : persisted) {
             if (message.isTruncated()
                     || message.getRole() == MessageRole.SYSTEM) {
@@ -607,11 +613,7 @@ public class ManagedConversationHistoryService {
                 }
                 completeFromTurnStart = true;
             }
-            history.add(new MessageEntry(
-                    LlmRole.valueOf(message.getRole().name()),
-                    message.getContent(),
-                    message.getToolCallId(),
-                    message.getToolCalls()));
+            history.add(entry(message, context));
         }
         List<MessageEntry> safeHistory = sanitizeToolHistory(history);
         safeHistory.add(new MessageEntry(LlmRole.USER, newContent, null, null));
@@ -708,6 +710,7 @@ public class ManagedConversationHistoryService {
 
         List<MessageEntry> prefix = new ArrayList<>();
         boolean started = fullHistory;
+        var context = restoreArtifacts(threadId, tenantId, stored.subList(0, end));
         for (ChatMessage message : stored.subList(0, end)) {
             if (message.isTruncated() || message.getRole() == MessageRole.SYSTEM) {
                 continue;
@@ -718,10 +721,33 @@ public class ManagedConversationHistoryService {
                 }
                 started = true;
             }
-            prefix.add(new MessageEntry(LlmRole.valueOf(message.getRole().name()),
-                    message.getContent(), message.getToolCallId(), message.getToolCalls()));
+            prefix.add(entry(message, context));
         }
         return List.copyOf(sanitizeToolHistory(prefix));
+    }
+
+    private java.util.Map<String, String> restoreArtifacts(String thread, String tenant,
+                                                            List<ChatMessage> branch) {
+        if (artifacts == null) return java.util.Map.of();
+        var ids = branch.stream().filter(m -> m.getRole() == MessageRole.ASSISTANT && !m.isTruncated()
+                && (m.getToolCalls() == null || m.getToolCalls().isBlank()))
+                .map(ChatMessage::getId).toList();
+        return artifacts.recentContext(thread, tenant, ids);
+    }
+
+    private static MessageEntry entry(ChatMessage message, java.util.Map<String, String> context) {
+        String text = message.getContent();
+        if (message.getRole() == MessageRole.ASSISTANT
+                && (message.getToolCalls() == null || message.getToolCalls().isBlank())) {
+            String excerpt = message.getId() == null ? null : context.get(message.getId());
+            if (excerpt != null) {
+                text = text == null || text.isBlank() ? excerpt : text + "\n" + excerpt;
+            } else if (text == null || text.isBlank()) {
+                text = "[Previous assistant output unavailable]";
+            }
+        }
+        return new MessageEntry(LlmRole.valueOf(message.getRole().name()),
+                text, message.getToolCallId(), message.getToolCalls());
     }
 
     static List<MessageEntry> sanitizeToolHistory(List<MessageEntry> history) {

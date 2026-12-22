@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import java.util.List;
+import java.util.Map;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +44,7 @@ public class ArtifactService {
     }
 
     @Transactional(readOnly = true)
-    public java.util.Map<String, String> identities(String threadId, String tenantId) {
+    public Map<String, String> identities(String threadId, String tenantId) {
         return artifactRepository.findByThreadIdAndTenantIdAndVersion(threadId, tenantId, 1).stream()
                 .collect(java.util.stream.Collectors.toMap(ArtifactRepository.Identity::getModelIdentifier,
                         ArtifactRepository.Identity::getArtifactId));
@@ -141,5 +142,37 @@ public class ArtifactService {
             }
         }
         return sb.toString();
+    }
+
+    /** Restore only the most recent artifact turn, before normal history token budgeting. */
+    @Transactional(readOnly = true)
+    public Map<String, String> recentContext(String thread, String tenant, List<String> messageIds) {
+        if (messageIds.isEmpty()) return Map.of();
+        var anchors = new java.util.HashSet<>(artifactRepository.anchors(thread, tenant, messageIds));
+        for (String id : messageIds.reversed()) {
+            if (!anchors.contains(id)) continue;
+            var rows = artifactRepository.excerpts(thread, tenant, id, PageRequest.of(0, 4));
+            StringBuilder result = new StringBuilder();
+            for (var row : rows) {
+                String text = row.getBody();
+                if (text == null || text.isBlank() || text.toLowerCase(java.util.Locale.ROOT).contains(";base64,")) {
+                    text = "[Content omitted]";
+                }
+                int limit = 8192 / rows.size();
+                if (text.length() > limit) {
+                    int end = Character.isHighSurrogate(text.charAt(limit - 1)) ? limit - 1 : limit;
+                    text = text.substring(0, end) + "… [truncated]";
+                }
+                result.append("<antArtifact identifier=\"").append(attribute(row.getIdentifier()))
+                        .append("\" type=\"").append(attribute(row.getType())).append("\">")
+                        .append(text).append("</antArtifact>\n");
+            }
+            if (!result.isEmpty()) return Map.of(id, result.toString());
+        }
+        return Map.of();
+    }
+
+    private static String attribute(String value) {
+        return value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;");
     }
 }

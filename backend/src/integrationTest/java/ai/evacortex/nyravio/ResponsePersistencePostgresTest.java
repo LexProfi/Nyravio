@@ -503,4 +503,36 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages WHERE thread_id=? AND role='ASSISTANT'",
                 Integer.class, thread.getId())).isZero();
     }
+
+    @Test void providerPayloadUsesEditedArtifactFromSelectedBranchAndSkipsBinaryContent() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        generate(thread, block("calc", "original")).blockLast();
+        var first = artifacts.listByThread(thread.getId(), tenant).getFirst();
+        artifacts.saveEdit(first, thread.getOwnerId(), "<button>Edited</button>");
+        generate(thread, block("calc", "alternate") + block("photo", "secretBytes").replace("code", "image")).blockLast();
+        var current = history.forNewUserMessage(thread.getId(), tenant, thread.getOwnerId(), "continue");
+        assertThat(current.get(current.size() - 2).content()).contains("alternate", "photo")
+                .doesNotContain("secretBytes", "Edited");
+        assertThat(current).allMatch(e -> e.content() != null && !e.content().isBlank());
+        var selected = threads.findById(thread.getId()).orElseThrow();
+        selected.setActiveHeadMessageId(first.getMessageId());
+        threads.save(selected);
+        var request = prepare(selected, UUID.randomUUID().toString());
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        for (LlmAdapter adapter : java.util.List.of(new OpenAiAdapter(mapper), new LocalAdapter(mapper),
+                new AnthropicAdapter(mapper), new GoogleAdapter(mapper))) {
+            var json = mapper.readTree(adapter.translateRequest(request, null));
+            var assistant = json.has("messages") ? json.get("messages").get(1) : json.get("contents").get(1);
+            assertThat(assistant.get("role").asString()).isIn("assistant", "model");
+            assertThat(assistant.toString()).contains("calc", "Edited").doesNotContain("alternate", "original");
+        }
+    }
+
+    @Test void textAndMultipleArtifactsShareOneBoundedAssistantEntry() {
+        var thread = fixture();
+        generate(thread, "Here" + block("a", "a".repeat(12000)) + block("b", "second")).blockLast();
+        var entries = history.forNewUserMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(), "more");
+        assertThat(entries.get(1).content()).startsWith("Here").contains("truncated", "second").hasSizeLessThan(9000);
+    }
 }

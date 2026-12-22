@@ -53,4 +53,28 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
     @Query("DELETE FROM Artifact a WHERE a.threadId IN :threadIds AND a.tenantId = :tenantId")
     int deleteAllByThreadIdInAndTenantId(@Param("threadIds") Collection<String> threadIds,
                                          @Param("tenantId") String tenantId);
+
+    // Only anchors on the selected branch are eligible, including edits that keep
+    // the original message ID. Never resolve the latest version across branches.
+    @Query("select distinct a.messageId from Artifact a where a.threadId = :threadId "
+            + "and a.tenantId = :tenantId and a.messageId in :ids")
+    List<String> anchors(@Param("threadId") String threadId, @Param("tenantId") String tenantId,
+                         @Param("ids") Collection<String> ids);
+
+    interface Excerpt {
+        String getIdentifier();
+        String getType();
+        String getBody();
+    }
+
+    @Query("""
+            select a.modelIdentifier as identifier, a.type as type,
+                case when lower(a.type) = 'image' then null else substring(a.content, 1, 8193) end as body
+            from Artifact a where a.threadId = :threadId and a.tenantId = :tenantId and a.messageId = :anchor
+              and a.version = (select max(b.version) from Artifact b where b.tenantId = a.tenantId
+                  and b.threadId = a.threadId and b.messageId = a.messageId and b.artifactId = a.artifactId)
+            order by a.createdAt desc, a.id
+            """)
+    List<Excerpt> excerpts(@Param("threadId") String threadId, @Param("tenantId") String tenantId,
+                           @Param("anchor") String anchor, Pageable page);
 }

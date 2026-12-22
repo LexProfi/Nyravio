@@ -183,3 +183,9 @@ Existing public IDs remain usable. Both the public handle and the thread-local
 name have unique version constraints. Neither is a credential. Access still
 requires authorization on the owning thread. The final message and its generated
 versions commit in one transaction.
+
+Provider history is reconstructed after selecting the authorized branch and
+before token budgeting. The latest turn with artifacts contributes up to four
+assistant excerpts sharing 8192 characters of body text, including edits tied
+to those messages. Images are represented by metadata. Older empty assistant
+messages use a short marker. Tool calls and results keep their native structure.
