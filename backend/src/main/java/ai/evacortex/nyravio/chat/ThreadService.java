@@ -81,7 +81,7 @@ public class ThreadService {
 
     private void checkProject(String tenantId, String ownerId, String projectId) {
         if (projectId != null && !projectId.isBlank()
-                && !projectAccessPolicy.canAccess(tenantId, ownerId, projectId)) {
+                && !projectAccessPolicy.canCreateThread(tenantId, ownerId, projectId)) {
             throw new ForbiddenOperationException("Not authorized for this project");
         }
     }

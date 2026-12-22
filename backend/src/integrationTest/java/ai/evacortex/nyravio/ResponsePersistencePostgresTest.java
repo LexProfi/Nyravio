@@ -21,6 +21,9 @@ import ai.evacortex.nyravio.chat.*;
 import ai.evacortex.nyravio.identity.*;
 import ai.evacortex.nyravio.llm.*;
 import ai.evacortex.nyravio.tenant.*;
+import ai.evacortex.nyravio.project.ProjectService;
+import ai.evacortex.nyravio.project.ProjectRepository;
+import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.artifact.ArtifactService;
 import java.time.Duration;
 import java.time.Instant;
@@ -114,6 +117,48 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
                 .containsExactlyInAnyOrder(committed, marker);
         assertThat(jdbc.queryForList(sql + "and resource_id in (?,?,?,?)", String.class,
                 committed, marker, denied, rolledBack)).containsExactlyInAnyOrder(committed, marker);
+    }
+
+    @Autowired ProjectService projects;
+    @Autowired ProjectRepository projectRepository;
+
+    @Test
+    void archivalRejectsCreationAndOutstandingFirstTurnsWithoutPublishingAuditEvents() {
+        var existing = fixture();
+        String tenant = existing.getTenantId();
+        String user = existing.getOwnerId();
+        String project = projects.createProject(tenant, user, "Bay", null, null).getId();
+        String draft = threadService.draftThread(tenant, user, project).getId();
+        var archived = projects.archiveProject(project, tenant, user);
+        assertThat(projects.getProject(project, tenant, user, Role.USER).isArchived()).isTrue();
+        assertThatThrownBy(() -> threadService.createThread(tenant, user, "New", project, null, null))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> threadService.draftThread(tenant, user, project))
+                .isInstanceOf(ForbiddenOperationException.class);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> history.prepareFirstTurn(draft, tenant, user, project,
+                    "first", UUID.randomUUID().toString(), java.util.List.of()))
+                    .isInstanceOf(ForbiddenOperationException.class);
+        }
+        assertThat(threads.findById(draft)).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from chat_messages where thread_id=?",
+                Long.class, draft)).isZero();
+
+        archived.setArchived(false);
+        projectRepository.save(archived);
+        assertThatThrownBy(() -> threadService.draftThread("other", user, project))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> threadService.draftThread(tenant, "stranger", project))
+                .isInstanceOf(ForbiddenOperationException.class);
+        history.prepareFirstTurn(draft, tenant, user, project, "first",
+                UUID.randomUUID().toString(), java.util.List.of());
+        assertThat(threads.findById(draft).orElseThrow().getProjectId()).isEqualTo(project);
+        String marker = threadService.createThread(tenant, user, "Marker", project, null, null).getId();
+        String sql = "select resource_id from audit_log where resource_type='THREAD' and action='CREATED' "
+                + "and tenant_id=? and actor_id=?";
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForList(sql, String.class, tenant, user))
+                        .containsExactlyInAnyOrder(draft, marker));
     }
 
     @Test void abandonedDraftIsTransientAndFirstTurnIsInsertOnly() {

@@ -58,6 +58,12 @@ public class ProjectAccessPolicy {
         return role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
     }
 
+    @Transactional
+    public boolean canCreateThread(String tenantId, String userId, String projectId) {
+        return canAccess(tenantId, userId, projectId)
+                && projects.findByIdAndTenantIdAndArchivedFalse(projectId, tenantId).isPresent();
+    }
+
     @Transactional(readOnly = true)
     public boolean canAccess(String tenantId, String userId, String projectId) {
         if (tenantId == null || tenantId.isBlank()
