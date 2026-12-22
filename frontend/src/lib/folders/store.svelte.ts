@@ -67,32 +67,14 @@ async function loadFolders(): Promise<void> {
 async function createFolder(name: string, parentFolderId?: string | null): Promise<Folder | null> {
 	const guard = authService.createSessionGuard();
 	generation++;
-	const snapshot = folders;
-	// Optimistic: add temporary folder
-	const tempId = `_tmp_${Date.now()}`;
-	const tempFolder: Folder = {
-		id: tempId,
-		name,
-		parentFolderId: parentFolderId ?? null,
-		expanded: true,
-		position: folders.length,
-		items: [],
-		createdAt: new Date().toISOString(),
-		updatedAt: new Date().toISOString()
-	};
-	folders = [...folders, tempFolder];
 	try {
 		const raw = await folderApi.create({ name, parentFolderId });
 		if (!guard.isValid()) return null;
 		const folder = parseFolderResponse(raw);
-		// Replace temp folder with server response
-		folders = folders.map((f) => (f.id === tempId ? folder : f));
+		// Folder commands require a persisted parent ID.
+		folders = [...folders.filter((f) => f.id !== folder.id), folder];
 		return folder;
 	} catch {
-		if (guard.isValid()) {
-			folders = snapshot;
-			toast.error('Failed to create folder');
-		}
 		return null;
 	}
 }

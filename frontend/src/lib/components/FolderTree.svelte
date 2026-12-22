@@ -45,9 +45,6 @@
 		folderName: string;
 	} | null = $state(null);
 
-	const hasFolders = $derived(folderStore.folders.length > 0);
-	const showSection = $derived(hasFolders || creatingFolder);
-
 	$effect(() => {
 		if (creatingFolder) {
 			createValue = '';
@@ -63,6 +60,7 @@
 	}
 
 	async function handleCreateSubmit() {
+		if (createSubmitted) return;
 		createSubmitted = true;
 		const trimmed = createValue.trim();
 		if (!trimmed) {
@@ -166,103 +164,101 @@
 	}
 </script>
 
-{#if showSection}
-	<div class="folder-section">
-		<div class="folder-section-header">
-			<span class="folder-section-label">Folders</span>
-			<button
-				type="button"
-				class="folder-add-button"
-				onclick={handleCreateStart}
-				aria-label="Create new folder"
+<div class="folder-section">
+	<div class="folder-section-header">
+		<span class="folder-section-label">Folders</span>
+		<button
+			type="button"
+			class="folder-add-button"
+			onclick={handleCreateStart}
+			aria-label="Create new folder"
+		>
+			<svg
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
 			>
-				<svg
-					width="14"
-					height="14"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path d="M12 5v14" /><path d="M5 12h14" />
-				</svg>
-			</button>
-		</div>
-
-		{#if creatingFolder}
-			<div class="create-folder-row">
-				<svg
-					class="create-folder-icon"
-					width="14"
-					height="14"
-					viewBox="0 0 24 24"
-					fill="none"
-					stroke="currentColor"
-					stroke-width="2"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					aria-hidden="true"
-				>
-					<path
-						d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
-					/>
-				</svg>
-				<input
-					bind:this={createInput}
-					bind:value={createValue}
-					type="text"
-					class="create-folder-input"
-					placeholder="Folder name"
-					maxlength={200}
-					onkeydown={handleCreateKeydown}
-					onblur={handleCreateBlur}
-					aria-label="New folder name"
-				/>
-			</div>
-		{/if}
-
-		<div class="folder-tree" role="tree">
-			{#each folderStore.tree as node (node.folder.id)}
-				<FolderNode
-					{node}
-					{activeThreadId}
-					{editingFolderId}
-					{onthreadselect}
-					oncontextmenu={handleContextMenu}
-					oneditstart={handleEditStart}
-					oneditend={handleEditEnd}
-				/>
-			{/each}
-		</div>
-
-		<div class="folder-divider"></div>
+				<path d="M12 5v14" /><path d="M5 12h14" />
+			</svg>
+		</button>
 	</div>
 
-	{#if contextMenu}
-		<FolderContextMenu
-			folderId={contextMenu.folderId}
-			folderDepth={contextMenu.depth}
-			position={contextMenu.position}
-			onclose={handleContextMenuClose}
-			onrename={handleContextRename}
-			onnewsubfolder={handleContextNewSubfolder}
-			ondelete={handleContextDelete}
-		/>
+	{#if creatingFolder}
+		<div class="create-folder-row">
+			<svg
+				class="create-folder-icon"
+				width="14"
+				height="14"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+			>
+				<path
+					d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+				/>
+			</svg>
+			<input
+				bind:this={createInput}
+				bind:value={createValue}
+				type="text"
+				class="create-folder-input"
+				placeholder="Folder name"
+				maxlength={200}
+				onkeydown={handleCreateKeydown}
+				onblur={handleCreateBlur}
+				aria-label="New folder name"
+			/>
+		</div>
 	{/if}
 
-	<ConfirmDialog
-		open={deleteConfirm !== null}
-		title="Delete folder '{deleteConfirm?.folderName ?? ''}'?"
-		message="All subfolders and their contents will be removed. Conversations will be unlinked but not deleted."
-		confirmLabel="Delete"
-		variant="destructive"
-		onconfirm={handleDeleteConfirm}
-		oncancel={handleDeleteCancel}
+	<div class="folder-tree" role="tree">
+		{#each folderStore.tree as node (node.folder.id)}
+			<FolderNode
+				{node}
+				{activeThreadId}
+				{editingFolderId}
+				{onthreadselect}
+				oncontextmenu={handleContextMenu}
+				oneditstart={handleEditStart}
+				oneditend={handleEditEnd}
+			/>
+		{/each}
+	</div>
+
+	<div class="folder-divider"></div>
+</div>
+
+{#if contextMenu}
+	<FolderContextMenu
+		folderId={contextMenu.folderId}
+		folderDepth={contextMenu.depth}
+		position={contextMenu.position}
+		onclose={handleContextMenuClose}
+		onrename={handleContextRename}
+		onnewsubfolder={handleContextNewSubfolder}
+		ondelete={handleContextDelete}
 	/>
 {/if}
+
+<ConfirmDialog
+	open={deleteConfirm !== null}
+	title="Delete folder '{deleteConfirm?.folderName ?? ''}'?"
+	message="All subfolders and their contents will be removed. Conversations will be unlinked but not deleted."
+	confirmLabel="Delete"
+	variant="destructive"
+	onconfirm={handleDeleteConfirm}
+	oncancel={handleDeleteCancel}
+/>
 
 <style>
 	.folder-section {

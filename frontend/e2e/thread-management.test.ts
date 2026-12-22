@@ -205,3 +205,97 @@ test.describe('Thread context menu actions', () => {
 		expect(pinned).toBe(true);
 	});
 });
+
+test('the first folder can be cancelled, created, deleted and replaced', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	const submitted = Promise.withResolvers<void>();
+	const created = Promise.withResolvers<void>();
+	let folders: { id: string; name: string; expanded: boolean }[] = [];
+	await page.route('**/api/folders**', async (route) => {
+		const request = route.request();
+		if (request.method() === 'DELETE') {
+			folders = [];
+			return route.fulfill({ status: 204 });
+		}
+		if (request.method() === 'POST') {
+			submitted.resolve();
+			await created.promise;
+			const folder = { id: 'folder', name: request.postDataJSON().name, expanded: true };
+			folders.push(folder);
+			return route.fulfill({ json: folder });
+		}
+		return route.fulfill({ json: folders });
+	});
+	await page.goto('/');
+	const add = page.getByRole('button', { name: 'Create new folder' });
+	const input = page.getByLabel('New folder name');
+	for (const key of ['Escape', 'Enter']) {
+		await add.click();
+		await input.fill(key === 'Enter' ? '  ' : 'Cancelled');
+		await input.press(key);
+		await expect(input).toBeHidden();
+		expect(folders).toHaveLength(0);
+	}
+	for (const name of ['Trips', 'Reports']) {
+		await add.click();
+		await input.fill(name);
+		await input.press('Enter');
+		await submitted.promise;
+		if (name === 'Trips') {
+			await expect(page.getByRole('tree').getByText(name)).toHaveCount(0);
+			created.resolve();
+		}
+		await expect(page.getByRole('tree').getByText(name)).toBeVisible();
+		await expect.poll(() => folders.map((f) => f.name)).toEqual([name]);
+		await page.reload();
+		await page.getByText(name, { exact: true }).click({ button: 'right' });
+		await page.getByText('Delete', { exact: true }).click();
+		await page.getByRole('button', { name: 'Delete', exact: true }).click();
+		await expect.poll(() => folders).toHaveLength(0);
+		await expect(add).toBeVisible();
+	}
+});
+
+test('a thread can move into a renamed subfolder and survives reload', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await mockThreadList(page);
+	const root = { id: 'root', name: 'Regions', expanded: true };
+	const child = {
+		id: 'child',
+		name: 'New folder',
+		expanded: true,
+		parentFolderId: 'root',
+		items: ''
+	};
+	let created = false;
+	await page.route('**/api/folders', (route) => {
+		if (route.request().method() === 'GET')
+			return route.fulfill({ json: created ? [root, child] : [root] });
+		if (route.request().postDataJSON().parentFolderId !== root.id)
+			return route.fulfill({ status: 404 });
+		created = true;
+		return route.fulfill({ status: 201, json: child });
+	});
+	await page.route('**/api/folders/child', (route) => {
+		child.name = route.request().postDataJSON().name;
+		return route.fulfill({ json: child });
+	});
+	await page.route('**/api/folders/child/items', (route) => {
+		child.items = JSON.stringify([route.request().postDataJSON()]);
+		return route.fulfill({ json: child });
+	});
+	await page.goto('/');
+	await page.getByText('Regions', { exact: true }).click({ button: 'right' });
+	await page.getByText('New subfolder', { exact: true }).click();
+	const name = page.getByLabel('Rename folder');
+	await name.fill('Europe');
+	await name.press('Enter');
+	await expect.poll(() => child.name).toBe('Europe');
+	await page.getByText('First conversation').hover();
+	await page.getByLabel('Thread actions for First conversation').click();
+	await page.getByText('Move to folder', { exact: true }).click();
+	await page.getByRole('listbox').getByText('Europe').click();
+	await expect.poll(() => child.items).not.toBe('');
+	await page.reload();
+	await expect(page.getByRole('tree').getByText('First conversation')).toBeVisible();
+});
