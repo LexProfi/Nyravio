@@ -89,9 +89,16 @@ public class SsrfSafeTransport implements AutoCloseable {
     public HttpResponse<InputStream> send(HttpRequest request, Duration timeout,
                                            boolean allowPrivateNetworks)
             throws IOException {
-        CloseableHttpClient client = allowPrivateNetworks
-                ? permissiveClient : strictClient;
-        return execute(client, request, timeout);
+        return send(request, timeout, allowPrivateNetworks, ignored -> {});
+    }
+
+    /** Register the exchange abort before waiting for headers or reading a streaming entity. */
+    public HttpResponse<InputStream> send(HttpRequest request, Duration timeout,
+                                           boolean allowPrivateNetworks, Consumer<Runnable> onCancel)
+            throws IOException {
+        HttpUriRequestBase outbound = convertToHc5(request);
+        onCancel.accept(outbound::cancel);
+        return execute(allowPrivateNetworks ? permissiveClient : strictClient, request, outbound, timeout);
     }
 
     /**
@@ -185,13 +192,6 @@ public class SsrfSafeTransport implements AutoCloseable {
         } finally {
             permissiveClient.close();
         }
-    }
-
-    private HttpResponse<InputStream> execute(CloseableHttpClient client,
-                                               HttpRequest request,
-                                               Duration timeout)
-            throws IOException {
-        return execute(client, request, convertToHc5(request), timeout);
     }
 
     private HttpResponse<InputStream> execute(CloseableHttpClient client, HttpRequest request,

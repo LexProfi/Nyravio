@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Stopping a reply aborts the upstream HTTP exchange even when the provider stops sending tokens. The next message can proceed without waiting for the old response to finish.
 - Reloading or restoring a page releases its previous realtime connection. Other tabs keep receiving notifications, and interrupted streams retry with bounded backoff.
 - Single-tenant installations keep their existing workspace after a change to the configured default ID. Setup no longer offers to create a second administrator for a missing tenant.
 - Global search clears obsolete results as soon as the query or project changes. Message matches open and highlight the matching active reply or question, including earlier pages.

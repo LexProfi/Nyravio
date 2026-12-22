@@ -265,6 +265,56 @@ class CompletionServiceTest {
     }
 
     @Test
+    void cancellationAbortsAChunkedExchangeWithoutWaitingForAnotherToken() throws Exception {
+        try (var listener = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+             var transport = new ai.evacortex.nyravio.net.SsrfSafeTransport()) {
+            listener.setSoTimeout(5000);
+            var adapter = new LocalAdapter(new tools.jackson.databind.ObjectMapper());
+            var service = new CompletionService(catalogueService, router, List.of(adapter), authenticator,
+                    new PromptPipeline(List.of()), defaultOrchestrator(), null, null, null,
+                    null, null, transport, null, null);
+            var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
+                    "http://127.0.0.1:" + listener.getLocalPort(), null, AuthStrategy.NONE, true,
+                    null, null, null, null), "test-tenant", "cancel-stream");
+            var received = new java.util.concurrent.CountDownLatch(1);
+            var subscription = service.dispatch(minimalRequest(), route, adapter)
+                    .ofType(StreamEvent.ContentDelta.class)
+                    .subscribe(event -> received.countDown());
+            try (var peer = listener.accept()) {
+                peer.setSoTimeout(5000);
+                var input = new java.io.BufferedReader(new java.io.InputStreamReader(
+                        peer.getInputStream(), java.nio.charset.StandardCharsets.ISO_8859_1));
+                int length = -1;
+                for (String line; !(line = input.readLine()).isEmpty();) {
+                    if (line.regionMatches(true, 0, "Content-Length:", 0, 15)) {
+                        length = Integer.parseInt(line.substring(15).trim());
+                    }
+                }
+                assertThat(length).isPositive();
+                for (int i = 0; i < length; i++) assertThat(input.read()).isNotNegative();
+                String token = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n";
+                String response = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        + Integer.toHexString(token.length()) + "\r\n" + token + "\r\n";
+                peer.getOutputStream().write(response.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                assertThat(received.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                // Leave the body open. Even if dispose blocks on a graceful
+                // drain, the peer must be able to time out and release it.
+                var cancellation = Thread.startVirtualThread(subscription::dispose);
+                try {
+                    assertThat(input.read()).isEqualTo(-1);
+                } catch (java.net.SocketException reset) {
+                    // An abortive close signals RST instead of EOF. A read timeout
+                    // is a SocketTimeoutException and still fails this test.
+                    assertThat(reset.getMessage()).containsIgnoringCase("reset");
+                }
+                assertThat(cancellation.join(java.time.Duration.ofSeconds(5))).isTrue();
+            } finally {
+                subscription.dispose();
+            }
+        }
+    }
+
+    @Test
     void cancellationClosesResponseAcquiredAfterSubscriberHasGone() throws Exception {
         var entered = new java.util.concurrent.CountDownLatch(1);
         var release = new java.util.concurrent.CountDownLatch(1);

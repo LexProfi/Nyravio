@@ -235,6 +235,7 @@ public class CompletionService {
         AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
         return Flux.defer(() -> {
             var responseOwner = reactor.core.Disposables.swap();
+            var exchange = reactor.core.Disposables.swap();
             var completed = new java.util.concurrent.atomic.AtomicBoolean();
             return Mono.fromCallable(snapshot.wrap(() -> {
             try {
@@ -305,7 +306,8 @@ public class CompletionService {
                 HttpResponse<InputStream> response;
                 if (transport != null) {
                     response = transport.send(
-                            requestBuilder.build(), readTimeout, allowPrivate);
+                            requestBuilder.build(), readTimeout, allowPrivate,
+                            abort -> exchange.update(abort::run));
                 } else {
                     response = httpClient.send(
                             requestBuilder.build(),
@@ -371,6 +373,9 @@ public class CompletionService {
             }
         })).<StreamEvent>flatMapMany(flux -> flux)
                 .subscribeOn(Schedulers.boundedElastic())
+                // Abort before the adapter closes its stream. A graceful HC5
+                // entity close can drain a chunked body awaiting the next token.
+                .doOnCancel(exchange::dispose)
                 .doOnComplete(() -> completed.set(true))
                 .take(resolveReadTimeout(route.connection()))
                 .concatWith(Flux.defer(() -> completed.get() ? Flux.empty() : Flux.just(
