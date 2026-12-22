@@ -288,18 +288,23 @@ test('retry after a failed first turn stays in the new conversation', async ({ p
 	let created = 0;
 	await page.route('**/api/threads', (route) => {
 		if (route.request().method() !== 'POST') return route.fallback();
+		expect(route.request().postDataJSON().deferUntilFirstTurn).toBe(true);
 		created++;
 		return route.fulfill({ json: { id: 'fresh', title: 'New thread' } });
 	});
 	const targets: string[] = [];
 	await page.route('**/api/v1/chat/completions', (route) => {
-		targets.push(route.request().postDataJSON().chat_id);
+		const body = route.request().postDataJSON();
+		expect(body.auxiliary_fields.create_thread).toBe('true');
+		targets.push(body.chat_id);
 		if (targets.length === 1)
 			return route.fulfill({ status: 503, json: { message: 'Unavailable' } });
 		return route.fulfill({ contentType: 'text/event-stream', body: 'data: [DONE]\n\n' });
 	});
 	await page.route('**/api/threads/fresh/messages*', (route) =>
-		route.fulfill({ json: { ...THREAD_MESSAGES, content: [] } })
+		targets.length === 1
+			? route.fulfill({ status: 404, json: { message: 'Not created' } })
+			: route.fulfill({ json: { ...THREAD_MESSAGES, content: [] } })
 	);
 	await navigateToThread(page, 't-edit');
 	await page.getByRole('button', { name: 'New chat', exact: true }).click();
