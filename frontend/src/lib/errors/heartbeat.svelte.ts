@@ -26,60 +26,44 @@ let timerId: ReturnType<typeof setTimeout> | null = null;
 let consecutiveFailures = 0;
 let currentInterval = ONLINE_INTERVAL;
 let running = false;
-let tickInProgress = false;
-
-async function checkHealth(): Promise<boolean> {
-	try {
-		const controller = new AbortController();
-		const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
-		const response = await fetch(HEALTH_ENDPOINT, {
-			method: 'GET',
-			signal: controller.signal
-		});
-		clearTimeout(timeout);
-		return response.ok || response.status === 404;
-	} catch {
-		return false;
-	}
-}
+let pending: AbortController | null = null;
 
 async function tick(): Promise<void> {
-	if (!running || tickInProgress) return;
-	tickInProgress = true;
-
-	try {
-		const browserOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
-
-		if (!browserOnline) {
-			consecutiveFailures = FAILURE_THRESHOLD;
-			errorStore.setOffline(false);
-			scheduleNext();
-			return;
-		}
-
-		const healthy = await checkHealth();
-
-		if (healthy) {
-			if (consecutiveFailures >= FAILURE_THRESHOLD) {
-				errorStore.clearOffline();
-			}
-			consecutiveFailures = 0;
-			currentInterval = ONLINE_INTERVAL;
-		} else {
-			consecutiveFailures++;
-			if (consecutiveFailures >= FAILURE_THRESHOLD) {
-				errorStore.setOffline(true);
-			}
-			currentInterval = Math.min(
-				RECOVERING_MAX,
-				RECOVERING_INITIAL * Math.pow(2, Math.max(0, consecutiveFailures - FAILURE_THRESHOLD))
-			);
-		}
-
-		scheduleNext();
-	} finally {
-		tickInProgress = false;
+	if (!running || pending) return;
+	timerId = null;
+	if (typeof navigator !== 'undefined' && !navigator.onLine) {
+		handleOffline();
+		return;
 	}
+	const controller = new AbortController();
+	pending = controller;
+	const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
+	let healthy = false;
+	try {
+		const response = await fetch(HEALTH_ENDPOINT, { method: 'GET', signal: controller.signal });
+		healthy = response.ok || response.status === 404;
+	} catch {
+		// Timeouts and network errors count as missed heartbeats.
+	} finally {
+		clearTimeout(timeout);
+	}
+	// Offline, a new connection or a new session supersedes this request.
+	if (pending !== controller) return;
+	pending = null;
+	if (healthy) {
+		errorStore.clearOffline();
+		consecutiveFailures = 0;
+		currentInterval = ONLINE_INTERVAL;
+	} else {
+		consecutiveFailures++;
+		if (consecutiveFailures >= FAILURE_THRESHOLD || errorStore.isOffline)
+			errorStore.setOffline(true);
+		currentInterval = Math.min(
+			RECOVERING_MAX,
+			RECOVERING_INITIAL * Math.pow(2, Math.max(0, consecutiveFailures - FAILURE_THRESHOLD))
+		);
+	}
+	scheduleNext();
 }
 
 function scheduleNext(): void {
@@ -91,20 +75,22 @@ function handleOnline(): void {
 	if (!running) return;
 	consecutiveFailures = 0;
 	currentInterval = RECOVERING_INITIAL;
-	cancelTimer();
-	tick();
+	cancelCheck();
+	void tick();
 }
 
 function handleOffline(): void {
 	if (!running) return;
-	consecutiveFailures = FAILURE_THRESHOLD;
+	consecutiveFailures = 0;
 	errorStore.setOffline(false);
 	currentInterval = RECOVERING_INITIAL;
-	cancelTimer();
+	cancelCheck();
 	scheduleNext();
 }
 
-function cancelTimer(): void {
+function cancelCheck(): void {
+	pending?.abort();
+	pending = null;
 	if (timerId !== null) {
 		clearTimeout(timerId);
 		timerId = null;
@@ -120,6 +106,10 @@ function start(): void {
 	if (typeof window !== 'undefined') {
 		window.addEventListener('online', handleOnline);
 		window.addEventListener('offline', handleOffline);
+		if (!navigator.onLine) {
+			handleOffline();
+			return;
+		}
 	}
 
 	timerId = setTimeout(tick, currentInterval);
@@ -127,10 +117,9 @@ function start(): void {
 
 function stop(): void {
 	running = false;
-	cancelTimer();
+	cancelCheck();
 	consecutiveFailures = 0;
 	currentInterval = ONLINE_INTERVAL;
-	tickInProgress = false;
 
 	if (typeof window !== 'undefined') {
 		window.removeEventListener('online', handleOnline);

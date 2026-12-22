@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Successful health checks clear stale offline banners. Assistive technology distinguishes completed responses, interruptions and failed requests.
 - Thread creation appears in the audit log only when the transaction commits, including the first message.
 - After a connection loss, interrupted streams release their turn on reconnect and the next message uses the saved conversation history.
 - Leaving a new conversation before its first send no longer creates an empty thread. Explicitly created threads remain available.
