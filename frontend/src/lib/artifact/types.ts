@@ -27,6 +27,10 @@ export type ArtifactType =
 	| 'rich_document';
 
 export interface ArtifactSummary {
+	earlierMessages?: Pick<
+		ArtifactSummary,
+		'artifactId' | 'messageId' | 'type' | 'title' | 'language' | 'version'
+	>[];
 	id: string;
 	artifactId: string;
 	threadId: string;

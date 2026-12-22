@@ -189,3 +189,7 @@ before token budgeting. The latest turn with artifacts contributes up to four
 assistant excerpts sharing 8192 characters of body text, including edits tied
 to those messages. Images are represented by metadata. Older empty assistant
 messages use a short marker. Tool calls and results keep their native structure.
+
+Thread summaries include earlier message references for versioned artifacts.
+Each card opens the last edit anchored to its own message. A historical card
+uses the existing read-only version endpoint, including on sibling branches.

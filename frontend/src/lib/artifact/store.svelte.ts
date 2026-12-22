@@ -59,6 +59,7 @@ const versionLists: SvelteMap<string, ArtifactVersionSummary[]> = new SvelteMap(
 const versionContents: SvelteMap<string, string> = new SvelteMap();
 let activeArtifactId: string | null = $state(null);
 let selectedVersion: number | null = $state(null);
+let versionLoadFailed = $state(false);
 let versionPanelOpen: boolean = $state(false);
 let canvasMode: CanvasMode = $state('hidden');
 let canvasWidthRatio: number = $state(loadRatio());
@@ -259,13 +260,20 @@ function getActiveArtifactFiles(): ArtifactFile[] | null {
 	return artifactFiles.get(activeArtifactId) ?? null;
 }
 
-function getArtifactsForMessage(messageId: string): ArtifactSummary[] {
-	// Search across all thread artifacts for matching messageId
-	for (const [, list] of artifacts) {
-		const matching = list.filter((a) => a.messageId === messageId);
-		if (matching.length > 0) return matching;
-	}
-	return [];
+function getArtifactsForMessage(threadId: string, messageId: string): ArtifactSummary[] {
+	return (artifacts.get(threadId) ?? []).flatMap((item) => {
+		if (item.messageId === messageId) return [item];
+		const reference = item.earlierMessages?.find((ref) => ref.messageId === messageId);
+		return reference ? [{ ...item, ...reference }] : [];
+	});
+}
+
+function openMessageArtifact(threadId: string, messageId: string, id: string) {
+	const item = artifacts.get(threadId)?.find((item) => item.artifactId === id);
+	if (!item) return;
+	const reference = item.earlierMessages?.find((ref) => ref.messageId === messageId);
+	setActiveArtifact(id);
+	if (reference) void selectVersion(id, reference.version);
 }
 
 function getCurrentThreadArtifacts(
@@ -303,6 +311,7 @@ async function loadVersions(artifactId: string): Promise<void> {
 async function selectVersion(artifactId: string, version: number): Promise<void> {
 	const guard = authService.createSessionGuard();
 	selectedVersion = version;
+	versionLoadFailed = false;
 	const key = `${artifactId}@${version}`;
 	if (versionContents.has(key)) return;
 	try {
@@ -310,8 +319,8 @@ async function selectVersion(artifactId: string, version: number): Promise<void>
 		if (!guard.isValid()) return;
 		versionContents.set(key, full.content ?? '');
 	} catch {
-		if (!guard.isValid()) return;
-		selectedVersion = null;
+		if (!guard.isValid() || activeArtifactId !== artifactId || selectedVersion !== version) return;
+		versionLoadFailed = !versionContents.has(key);
 	}
 }
 
@@ -487,6 +496,9 @@ export const artifactStore = {
 	get canvasWidthRatio() {
 		return canvasWidthRatio;
 	},
+	get versionLoadFailed() {
+		return selectedVersion !== null && versionLoadFailed;
+	},
 	get selectedVersion() {
 		return selectedVersion;
 	},
@@ -532,6 +544,7 @@ export const artifactStore = {
 	loadArtifactContent,
 	getActiveArtifactFiles,
 	getArtifactsForMessage,
+	openMessageArtifact,
 	getCurrentThreadArtifacts,
 	getActiveArtifactContent,
 	loadVersions,

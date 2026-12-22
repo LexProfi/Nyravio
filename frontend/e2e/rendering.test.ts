@@ -478,3 +478,45 @@ test('an artifact-only assistant reply supports regeneration without empty text 
 		await expect(reply.getByRole('button', { name })).toHaveCount(0);
 	}
 });
+
+test('a sibling reply opens its own artifact version after reload', async ({ page }) => {
+	await setupArtifactThread(page, 'code', 'const latest = 2;', undefined, '');
+	await page.route('**/api/threads/t-render/artifacts', (route) =>
+		route.fulfill({
+			json: [
+				{
+					id: 'new',
+					artifactId: 'art-diagram-1',
+					threadId: 't-render',
+					messageId: 'newer',
+					version: 2,
+					type: 'code',
+					title: 'Latest',
+					language: null,
+					createdAt: new Date().toISOString(),
+					earlierMessages: [
+						{
+							messageId: 'm-asst-diagram',
+							artifactId: 'art-diagram-1',
+							version: 1,
+							type: 'code',
+							title: 'Original',
+							language: null
+						}
+					]
+				}
+			]
+		})
+	);
+	await page.route('**/api/artifacts/art-diagram-1/versions/1', (route) =>
+		route.fulfill({ json: { content: 'const original = 1;' } })
+	);
+	await navigateToThread(page, 't-render');
+	await page.reload();
+	const card = page.locator('.artifact-ref-card');
+	await expect(card).toContainText('Original');
+	await card.click();
+	await expect(page.locator('.version-viewing-badge')).toHaveText('v1');
+	await expect(page.locator('.canvas-content')).toContainText('original');
+	await expect(page.locator('.canvas-content')).not.toContainText('latest');
+});

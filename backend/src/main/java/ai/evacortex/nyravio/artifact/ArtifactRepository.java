@@ -77,4 +77,17 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
             """)
     List<Excerpt> excerpts(@Param("threadId") String threadId, @Param("tenantId") String tenantId,
                            @Param("anchor") String anchor, Pageable page);
+
+    // Project metadata only. Edits keep their original anchor, so only the
+    // newest version at each message should produce a card.
+    @Query("""
+            select a.artifactId, a.messageId, a.version, a.type, a.title, a.language
+            from Artifact a where a.threadId = :threadId and a.tenantId = :tenantId
+              and a.artifactId in :handles and a.messageId is not null
+              and a.version = (select max(b.version) from Artifact b where b.tenantId = a.tenantId
+                  and b.threadId = a.threadId and b.messageId = a.messageId and b.artifactId = a.artifactId)
+            """)
+    List<ArtifactSummaryResponse.Reference> messageVersions(
+            @Param("threadId") String threadId, @Param("tenantId") String tenantId,
+            @Param("handles") Collection<String> handles);
 }

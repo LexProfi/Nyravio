@@ -103,6 +103,15 @@ public class ArtifactService {
     }
 
     @Transactional(readOnly = true)
+    public Map<String, List<ArtifactSummaryResponse.Reference>> messageVersions(
+            String threadId, String tenantId, List<Artifact> latest) {
+        var handles = latest.stream().filter(a -> a.getVersion() > 1).map(Artifact::getArtifactId).toList();
+        if (handles.isEmpty()) return Map.of();
+        return artifactRepository.messageVersions(threadId, tenantId, handles).stream()
+                .collect(java.util.stream.Collectors.groupingBy(ArtifactSummaryResponse.Reference::artifactId));
+    }
+
+    @Transactional(readOnly = true)
     public Artifact getLatestArtifact(String artifactId, String tenantId) {
         return artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(artifactId, tenantId)
                 .orElse(null);

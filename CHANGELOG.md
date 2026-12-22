@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Earlier responses keep their artifact cards and open the matching saved version after regeneration or reload.
 - Artifact-only replies expose regeneration without offering actions that require message text.
 - The source close button stays separate from long filenames and rich documents load without duplicate link and underline extensions.
 - A failed stream write no longer triggers a second authorization error while the container renders its error page.

@@ -44,7 +44,15 @@
 	const activeEntry = $derived.by((): (ArtifactSummary | StreamingArtifact) | null => {
 		const id = artifactStore.activeArtifactId;
 		if (!id) return allArtifacts.length > 0 ? allArtifacts[allArtifacts.length - 1] : null;
-		return allArtifacts.find((a) => a.artifactId === id) ?? null;
+		const item = allArtifacts.find((a) => a.artifactId === id);
+		if (!item) return null;
+		if ('version' in item) {
+			const reference = item.earlierMessages?.find(
+				(ref) => ref.version === artifactStore.selectedVersion
+			);
+			if (reference) return { ...item, ...reference, version: item.version };
+		}
+		return item;
 	});
 
 	// Whether the active entry is currently streaming
@@ -62,6 +70,7 @@
 
 	$effect(() => {
 		const entry = activeEntry;
+		if (artifactStore.selectedVersion !== null) return;
 		if (!entry) {
 			loadedContent = null;
 			loadError = false;
@@ -233,7 +242,15 @@
 
 	function handleTabSelect(artifactId: string) {
 		if (!confirmDiscardIfDirty()) return;
-		artifactStore.setActiveArtifact(artifactId);
+		if (
+			threadId &&
+			activeEntry &&
+			'messageId' in activeEntry &&
+			activeEntry.messageId &&
+			isViewingHistory
+		) {
+			artifactStore.openMessageArtifact(threadId, activeEntry.messageId, artifactId);
+		} else artifactStore.setActiveArtifact(artifactId);
 	}
 
 	function handleMinimize() {
@@ -837,7 +854,7 @@
 						onclose={handleDiffClose}
 					/>
 				{:else if activeEntry}
-					{#if loadError && !isViewingHistory}
+					{#if (loadError && !isViewingHistory) || artifactStore.versionLoadFailed}
 						<div class="empty-canvas">
 							<span>Failed to load artifact content.</span>
 						</div>

@@ -46,7 +46,9 @@ public class ArtifactController {
         // Verify thread ownership (anti-enumeration)
         threadService.getThread(threadId, claims.tenantId(), claims.subject());
         List<Artifact> artifacts = artifactService.listByThread(threadId, claims.tenantId());
-        return ResponseEntity.ok(artifacts.stream().map(ArtifactSummaryResponse::from).toList());
+        var references = artifactService.messageVersions(threadId, claims.tenantId(), artifacts);
+        return ResponseEntity.ok(artifacts.stream().map(a -> ArtifactSummaryResponse.from(a,
+                references.getOrDefault(a.getArtifactId(), List.of()))).toList());
     }
 
     @GetMapping("/artifacts/{artifactId}")

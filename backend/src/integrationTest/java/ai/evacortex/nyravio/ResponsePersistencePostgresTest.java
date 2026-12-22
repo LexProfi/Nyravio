@@ -511,6 +511,12 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         var first = artifacts.listByThread(thread.getId(), tenant).getFirst();
         artifacts.saveEdit(first, thread.getOwnerId(), "<button>Edited</button>");
         generate(thread, block("calc", "alternate") + block("photo", "secretBytes").replace("code", "image")).blockLast();
+        var latest = artifacts.listByThread(thread.getId(), tenant);
+        var references = artifacts.messageVersions(thread.getId(), tenant, latest);
+        assertThat(references.get(first.getArtifactId())).extracting(r -> r.version())
+                .containsExactlyInAnyOrder(2, 3);
+        assertThat(references.get(first.getArtifactId())).anyMatch(r ->
+                r.version() == 2 && r.messageId().equals(first.getMessageId()));
         var current = history.forNewUserMessage(thread.getId(), tenant, thread.getOwnerId(), "continue");
         assertThat(current.get(current.size() - 2).content()).contains("alternate", "photo")
                 .doesNotContain("secretBytes", "Edited");

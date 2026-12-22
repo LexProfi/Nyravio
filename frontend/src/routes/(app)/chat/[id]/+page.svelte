@@ -636,13 +636,13 @@
 							<div class="message-row message-row--chat" in:messageTransition>
 								<ChatMessage
 									{message}
-									artifacts={artifactStore.getArtifactsForMessage(message.id)}
+									artifacts={artifactStore.getArtifactsForMessage(data.threadId, message.id)}
 									showModelBadge={hasMultipleModels}
 									onregenerate={handleRegenerate}
 									onedit={handleEdit}
 									onartifactclick={(artifactId) => {
 										if (!artifactStore.isDirty || window.confirm('Discard unsaved changes?'))
-											artifactStore.setActiveArtifact(artifactId);
+											artifactStore.openMessageArtifact(data.threadId, message.id, artifactId);
 									}}
 									searchQuery={chatSearchStore.query}
 									matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
