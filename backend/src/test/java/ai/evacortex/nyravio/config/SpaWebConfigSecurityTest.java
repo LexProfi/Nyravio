@@ -193,4 +193,35 @@ class SpaWebConfigSecurityTest {
                 .hasMessageContaining("index.html")
                 .hasMessageContaining("not found");
     }
+
+    @Test
+    void committedStreamErrorDispatchCannotRenderASecondResponse() throws Exception {
+        var chain = context.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class);
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/events/stream");
+        request.setServletPath("/api/events/stream");
+        request.setAttribute(jakarta.servlet.RequestDispatcher.INCLUDE_REQUEST_URI, "/error");
+        request.setDispatcherType(jakarta.servlet.DispatcherType.ERROR);
+        request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/events/stream");
+        request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_EXCEPTION, new java.io.IOException("broken pipe"));
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        response.setContentType("text/event-stream;charset=UTF-8");
+        response.getWriter().write("data: event\n\n");
+        response.flushBuffer();
+        chain.doFilter(request, response, (req, res) -> {
+            throw new AssertionError("Committed stream reached error renderer");
+        });
+        assertThat(response.getContentAsString()).isEqualTo("data: event\n\n");
+    }
+
+    @Test
+    void uncommittedStreamErrorsAndDirectRequestsStillRequireAuthentication() throws Exception {
+        for (var dispatch : java.util.List.of(jakarta.servlet.DispatcherType.ERROR, jakarta.servlet.DispatcherType.REQUEST)) {
+            mockMvc.perform(get("/api/events/stream").with(request -> {
+                request.setDispatcherType(dispatch);
+                request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/events/stream");
+                request.setAttribute(jakarta.servlet.RequestDispatcher.INCLUDE_REQUEST_URI, "/error");
+                return request;
+            })).andExpect(status().isUnauthorized());
+        }
+    }
 }
