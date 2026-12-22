@@ -165,7 +165,10 @@ function finalizeStreamingArtifacts(threadId: string): void {
 			...newSummaries
 		]);
 	}
-	// Clear streaming artifacts for this thread
+	discardStreamingArtifacts(threadId);
+}
+
+function discardStreamingArtifacts(threadId: string): void {
 	const toDelete: string[] = [];
 	for (const [id, art] of streamingArtifacts) {
 		if (art.threadId === threadId) {
@@ -509,6 +512,7 @@ export const artifactStore = {
 	},
 	loadArtifacts,
 	handleArtifactEvent,
+	discardStreamingArtifacts,
 	finalizeStreamingArtifacts,
 	setActiveArtifact,
 	openCanvas,

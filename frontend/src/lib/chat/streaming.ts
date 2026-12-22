@@ -246,6 +246,7 @@ export async function streamCompletion(
 		return;
 	}
 
+	if (combinedSignal.aborted) return;
 	if (!response.ok) {
 		if (response.status === 401 && !_isRetry) {
 			if (!combinedSignal.aborted) {
@@ -297,6 +298,7 @@ export async function streamCompletion(
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
+			if (combinedSignal.aborted) return;
 			if (done) break;
 
 			buffer += value;

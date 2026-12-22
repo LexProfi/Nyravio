@@ -627,27 +627,32 @@ function clearChunks() {
 
 // --- Knowledge sources ---
 
+let sourcesRevision = 0;
 async function loadKnowledgeSources(projectId?: string) {
 	const guard = authService.createSessionGuard();
 	const cacheKey = projectId ?? '__global__';
 	if (knowledgeSourcesCacheKey === cacheKey) return;
+	const revision = ++sourcesRevision;
+	knowledgeSourcesCacheKey = '';
+	knowledgeSources = [];
 	isLoadingKnowledgeSources = true;
 	try {
 		const sources = await corpusApi.getKnowledgeSources({
 			projectId: projectId || undefined
 		});
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || revision !== sourcesRevision) return;
 		knowledgeSources = sources;
 		knowledgeSourcesCacheKey = cacheKey;
 	} catch {
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || revision !== sourcesRevision) return;
 		knowledgeSources = [];
 	} finally {
-		if (guard.isValid()) isLoadingKnowledgeSources = false;
+		if (guard.isValid() && revision === sourcesRevision) isLoadingKnowledgeSources = false;
 	}
 }
 
 function clearKnowledgeSources() {
+	sourcesRevision++;
 	knowledgeSources = [];
 	knowledgeSourcesCacheKey = '';
 	isLoadingKnowledgeSources = false;

@@ -336,7 +336,8 @@
 {#if onboardingStore.isActive}
 	<OnboardingWizard
 		onsendmessage={async (content) => {
-			const threadId = await chatStore.sendMessage(content);
+			const threadId = await chatStore.startConversation(content);
+			if (!threadId) return;
 			goto(`/chat/${threadId}`);
 		}}
 	/>

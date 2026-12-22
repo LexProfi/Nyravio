@@ -44,6 +44,10 @@ import type {
 import { registerSessionStore } from '#lib/session/registry.ts';
 
 let threads: ThreadSummary[] = $state([]);
+let navigationRevision = 0;
+let creatingConversation = $state(false);
+let streamRevision = 0;
+const messageLoads = new SvelteMap<string, symbol>();
 let activeThreadId: string | null = $state(null);
 const messagesCache: SvelteMap<string, ChatMessage[]> = new SvelteMap();
 let streamingContent: string = $state('');
@@ -266,14 +270,16 @@ async function loadMoreThreads(): Promise<void> {
 }
 
 async function loadMessages(threadId: string, force = false): Promise<boolean> {
-	if (!force && messagesCache.has(threadId)) return true;
+	if (!force && messagesCache.has(threadId) && !messageLoads.has(threadId)) return true;
 	const guard = authService.createSessionGuard();
-	isLoadingMessages = true;
+	const load = Symbol();
+	messageLoads.set(threadId, load);
+	if (threadId === activeThreadId) isLoadingMessages = true;
 	try {
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,desc`
 		);
-		if (!guard.isValid()) return false;
+		if (!guard.isValid() || messageLoads.get(threadId) !== load) return false;
 		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
@@ -285,7 +291,10 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 	} catch {
 		return false;
 	} finally {
-		if (guard.isValid()) isLoadingMessages = false;
+		if (messageLoads.get(threadId) === load) {
+			messageLoads.delete(threadId);
+			if (guard.isValid() && activeThreadId === threadId) isLoadingMessages = false;
+		}
 	}
 }
 
@@ -294,12 +303,13 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	isLoadingOlderMessages = true;
 	try {
+		const revision = navigationRevision;
 		const currentPage = messagesPageMap.get(threadId) ?? 0;
 		const nextPage = currentPage + 1;
 		const response = await api.get<PageResponse<ChatMessage>>(
 			`/api/threads/${threadId}/messages?page=${nextPage}&size=200&sort=createdAt,desc`
 		);
-		if (!guard.isValid() || threadId !== activeThreadId) return;
+		if (!guard.isValid() || revision !== navigationRevision || threadId !== activeThreadId) return;
 		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
@@ -317,11 +327,61 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 	}
 }
 
-async function setActiveThread(threadId: string): Promise<boolean> {
-	activeThreadId = threadId;
+function releaseStream() {
+	isStreaming = false;
+	clearStreamWaitTimers();
+	abortController = null;
+	activeManagedRequestId = null;
+	activeManagedThreadId = null;
+}
+
+async function reconcileStream(threadId: string, revision: number) {
+	await loadMessages(threadId, true);
+	if (revision === streamRevision) releaseStream();
+}
+
+function changeConversation(threadId: string | null) {
+	navigationRevision++;
+	creatingConversation = false;
+	if (activeThreadId !== threadId) {
+		if (abortController && activeThreadId) messagesCache.delete(activeThreadId);
+		stopStreaming();
+		streamRevision++;
+		releaseStream();
+		streamingError = null;
+		streamStoppedByUser = false;
+		lastRegenerateMessageId = null;
+		lastSentThreadId = null;
+		pendingApprovals = [];
+		streamingModelId = null;
+		lastUsage = null;
+		memoryRecalledCount = 0;
+		artifactStore.closeCanvas();
+		composerBridge.consume();
+		activeThreadId = threadId;
+		isLoadingMessages = false;
+	}
 	followUpSuggestions = [];
+}
+
+function cancelConversationStart() {
+	if (creatingConversation) {
+		navigationRevision++;
+		creatingConversation = false;
+	}
+	uploadStore.clearAll();
+}
+
+function beginNewConversation() {
+	changeConversation(null);
+	uploadStore.clearAll();
+}
+
+async function setActiveThread(threadId: string): Promise<boolean> {
+	changeConversation(threadId);
+	const revision = navigationRevision;
 	const loaded = await loadMessages(threadId);
-	if (loaded) {
+	if (loaded && revision === navigationRevision) {
 		artifactStore.loadArtifacts(threadId);
 	}
 	return loaded;
@@ -331,7 +391,7 @@ async function createThread(projectId?: string): Promise<ThreadSummary> {
 	const guard = authService.createSessionGuard();
 	const body = projectId ? { projectId } : {};
 	const thread = await api.post<ThreadSummary>('/api/threads', body);
-	if (guard.isValid()) threads = [thread, ...threads];
+	if (guard.isValid()) threads = [thread, ...threads.filter((t) => t.id !== thread.id)];
 	return thread;
 }
 
@@ -352,26 +412,46 @@ function appendMessage(threadId: string, message: ChatMessage): void {
 	messagesCache.set(threadId, [...existing, message]);
 }
 
+// Creating a thread and continuing one are distinct intents. A late POST may
+// add its empty thread to the list but must never send into a different workspace.
+async function startConversation(
+	content: string,
+	fileIds?: string[],
+	systemComponent?: string,
+	webSearchEnabled?: boolean
+): Promise<string | null> {
+	if (creatingConversation || isStreaming) throw new Error('A conversation is already starting');
+	const revision = navigationRevision;
+	const ctx = projectStore.activeContext;
+	const guard = authService.createSessionGuard();
+	creatingConversation = true;
+	try {
+		const thread = await createThread(ctx.type === 'project' ? ctx.projectId : undefined);
+		if (!guard.isValid() || revision !== navigationRevision || ctx !== projectStore.activeContext)
+			return null;
+		changeConversation(thread.id);
+		return sendMessage(content, thread.id, fileIds, systemComponent, webSearchEnabled);
+	} catch (error) {
+		if (!guard.isValid() || revision !== navigationRevision || ctx !== projectStore.activeContext)
+			return null;
+		throw error;
+	} finally {
+		if (revision === navigationRevision) creatingConversation = false;
+	}
+}
+
 async function sendMessage(
 	content: string,
-	threadId?: string,
+	targetThreadId: string,
 	fileIds?: string[],
 	systemComponent?: string,
 	webSearchEnabled?: boolean,
 	branch?: { action: 'edit'; targetId: string; expectedHeadId: string | null }
 ): Promise<string> {
+	if (!targetThreadId || targetThreadId !== activeThreadId)
+		throw new Error('Conversation is no longer active');
 	if (isStreaming) throw new Error('A message is already being streamed');
 	followUpSuggestions = [];
-
-	let targetThreadId = threadId ?? activeThreadId;
-
-	if (!targetThreadId) {
-		const ctx = projectStore.activeContext;
-		const ctxProjectId = ctx.type === 'project' ? ctx.projectId : undefined;
-		const thread = await createThread(ctxProjectId);
-		targetThreadId = thread.id;
-		activeThreadId = targetThreadId;
-	}
 
 	const expectedHeadId = branch
 		? branch.expectedHeadId
@@ -436,6 +516,7 @@ async function sendMessage(
 	streamStoppedByUser = false;
 	isStreaming = true;
 	startStreamWaitTimers();
+	const revision = ++streamRevision;
 	abortController = new AbortController();
 	lastSentContent = content;
 	lastSentThreadId = targetThreadId;
@@ -451,7 +532,7 @@ async function sendMessage(
 	let finalized = false;
 
 	function finalizeStream() {
-		if (finalized) return;
+		if (finalized || revision !== streamRevision) return;
 		finalized = true;
 		// The server emitted [DONE] after the durable answer commit. Stop
 		// must no longer cancel this request while UI reconciliation runs.
@@ -487,13 +568,7 @@ async function sendMessage(
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
 		// Replace temporary IDs with server-authored message IDs before accepting
 		// another send, edit or regeneration from this thread.
-		void loadMessages(capturedThreadId, true).finally(() => {
-			isStreaming = false;
-			clearStreamWaitTimers();
-			abortController = null;
-			activeManagedRequestId = null;
-			activeManagedThreadId = null;
-		});
+		void reconcileStream(capturedThreadId, revision);
 		const thread = threads.find((t) => t.id === capturedThreadId);
 		if (!thread?.title) {
 			refreshThreadTitle(capturedThreadId);
@@ -589,7 +664,7 @@ async function sendMessage(
 			// Finalize only after [DONE] confirms backend persistence.
 		},
 		onError(error: Error) {
-			if (finalized) return;
+			if (finalized || revision !== streamRevision) return;
 			finalized = true;
 			for (const tc of streamingToolCalls) {
 				if (tc.status !== 'completed') {
@@ -610,13 +685,7 @@ async function sendMessage(
 				streamingContent = '';
 				streamingThinking = '';
 				streamingToolCalls = [];
-				void loadMessages(capturedThreadId, true).finally(() => {
-					isStreaming = false;
-					clearStreamWaitTimers();
-					abortController = null;
-					activeManagedRequestId = null;
-					activeManagedThreadId = null;
-				});
+				void reconcileStream(capturedThreadId, revision);
 				return;
 			}
 			const correlationId = extractCorrelationId(error);
@@ -650,13 +719,7 @@ async function sendMessage(
 			streamingContent = '';
 			streamingThinking = '';
 			streamingToolCalls = [];
-			void loadMessages(capturedThreadId, true).finally(() => {
-				isStreaming = false;
-				clearStreamWaitTimers();
-				abortController = null;
-				activeManagedRequestId = null;
-				activeManagedThreadId = null;
-			});
+			void reconcileStream(capturedThreadId, revision);
 		}
 	};
 
@@ -675,24 +738,26 @@ async function sendMessage(
 
 function stopStreaming(): void {
 	if (abortController && !abortController.signal.aborted) {
+		const revision = ++streamRevision;
 		streamStoppedByUser = true;
 		abortController.abort();
 		const requestId = activeManagedRequestId;
 		const threadId = activeManagedThreadId;
+		if (threadId) {
+			artifactStore.discardStreamingArtifacts(threadId);
+		}
 		streamingContent = '';
 		streamingThinking = '';
 		streamingToolCalls = [];
 		// Release the UI immediately — the user should not wait for the
 		// server acknowledgment before being able to interact again.
-		isStreaming = false;
-		abortController = null;
-		activeManagedRequestId = null;
-		activeManagedThreadId = null;
+		releaseStream();
 		const acknowledgement = requestId
 			? api.post<void>(`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`, {})
 			: Promise.resolve();
 		void acknowledgement
 			.catch(() => {
+				if (revision !== streamRevision) return;
 				streamingError = {
 					phase: 'mid-stream',
 					message:
@@ -700,7 +765,7 @@ function stopStreaming(): void {
 				};
 			})
 			.then(() => {
-				if (threadId) void loadMessages(threadId, true);
+				if (threadId && revision === streamRevision) void loadMessages(threadId, true);
 			});
 	}
 	followUpSuggestions = [];
@@ -741,7 +806,7 @@ async function archiveThread(threadId: string): Promise<void> {
 	threads = threads.filter((t) => t.id !== threadId);
 	messagesCache.delete(threadId);
 	if (activeThreadId === threadId) {
-		activeThreadId = null;
+		changeConversation(null);
 	}
 }
 
@@ -753,7 +818,7 @@ async function deleteThread(threadId: string): Promise<void> {
 	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
 	messagesCache.delete(threadId);
 	if (activeThreadId === threadId) {
-		activeThreadId = null;
+		changeConversation(null);
 	}
 }
 
@@ -965,6 +1030,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	streamStoppedByUser = false;
 	isStreaming = true;
 	startStreamWaitTimers();
+	const revision = ++streamRevision;
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
 	activeManagedRequestId = request.auxiliary_fields?.request_id ?? null;
@@ -975,7 +1041,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	const capturedThreadId = threadId;
 
 	function finalizeRegeneration() {
-		if (finalized) return;
+		if (finalized || revision !== streamRevision) return;
 		finalized = true;
 		abortController = null;
 		const completedToolCalls = streamingToolCalls.map((tc) => ({
@@ -1007,13 +1073,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			taskSteps = [];
 		}
 		artifactStore.finalizeStreamingArtifacts(capturedThreadId);
-		void loadMessages(capturedThreadId, true).finally(() => {
-			isStreaming = false;
-			clearStreamWaitTimers();
-			abortController = null;
-			activeManagedRequestId = null;
-			activeManagedThreadId = null;
-		});
+		void reconcileStream(capturedThreadId, revision);
 	}
 
 	const callbacks: StreamCallbacks = {
@@ -1100,7 +1160,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			// Provider finish is not the durability boundary.
 		},
 		onError(error: Error) {
-			if (finalized) return;
+			if (finalized || revision !== streamRevision) return;
 			finalized = true;
 			for (const tc of streamingToolCalls) {
 				if (tc.status !== 'completed') {
@@ -1120,13 +1180,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 				streamingContent = '';
 				streamingThinking = '';
 				streamingToolCalls = [];
-				void loadMessages(capturedThreadId, true).finally(() => {
-					isStreaming = false;
-					clearStreamWaitTimers();
-					abortController = null;
-					activeManagedRequestId = null;
-					activeManagedThreadId = null;
-				});
+				void reconcileStream(capturedThreadId, revision);
 				return;
 			}
 			const correlationId = extractCorrelationId(error);
@@ -1160,13 +1214,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			streamingContent = '';
 			streamingThinking = '';
 			streamingToolCalls = [];
-			void loadMessages(capturedThreadId, true).finally(() => {
-				isStreaming = false;
-				clearStreamWaitTimers();
-				abortController = null;
-				activeManagedRequestId = null;
-				activeManagedThreadId = null;
-			});
+			void reconcileStream(capturedThreadId, revision);
 		}
 	};
 
@@ -1210,6 +1258,7 @@ function clearStreamingError(): void {
 }
 
 async function retryLastMessage(): Promise<string | void> {
+	const revision = navigationRevision;
 	// Stream cancellation cannot undo an external MCP action that already ran.
 	// Block one-click replay after observed tool activity; the user must first
 	// inspect the external state and intentionally issue a new instruction.
@@ -1223,6 +1272,7 @@ async function retryLastMessage(): Promise<string | void> {
 		const threadId = activeThreadId;
 		if (!threadId) return;
 		if (!(await loadMessages(threadId, true))) throw new Error('Failed to reload conversation');
+		if (revision !== navigationRevision) return;
 		const current = messagesCache.get(threadId) ?? [];
 		const target = current.find((m) => m.id === lastRegenerateMessageId);
 		if (target) return regenerateFrom(target.id);
@@ -1234,6 +1284,7 @@ async function retryLastMessage(): Promise<string | void> {
 	if (!(await loadMessages(lastSentThreadId, true))) {
 		throw new Error('Cannot safely retry until the server conversation reloads');
 	}
+	if (revision !== navigationRevision) return;
 	const threadMessages = messagesCache.get(lastSentThreadId) ?? [];
 	if (lastSentBranch) {
 		const target = threadMessages.find((m) => m.id === lastSentBranch!.targetId);
@@ -1244,9 +1295,7 @@ async function retryLastMessage(): Promise<string | void> {
 		if (currentHead !== lastSentBranch.expectedHeadId) {
 			throw new Error('Conversation changed after the failed edit; reload before retry');
 		}
-		if (activeThreadId !== lastSentThreadId) {
-			await setActiveThread(lastSentThreadId);
-		}
+		if (activeThreadId !== lastSentThreadId) return;
 		return editAndResend(target.id, lastSentContent);
 	}
 	const expectedIndex = lastSentExpectedHeadId
@@ -1260,9 +1309,7 @@ async function retryLastMessage(): Promise<string | void> {
 		(m) => m.role === 'user' && m.content === lastSentContent
 	);
 	if (savedUserIndex >= 0) {
-		if (activeThreadId !== lastSentThreadId) {
-			await setActiveThread(lastSentThreadId);
-		}
+		if (activeThreadId !== lastSentThreadId) return;
 		const generatedReply = subsequent.slice(savedUserIndex + 1).find((m) => m.role === 'assistant');
 		return regenerateFrom(generatedReply?.id ?? subsequent[savedUserIndex].id);
 	}
@@ -1273,6 +1320,11 @@ async function retryLastMessage(): Promise<string | void> {
 }
 
 function clearOnLogout(): void {
+	navigationRevision++;
+	streamRevision++;
+	creatingConversation = false;
+	isLoadingMessages = false;
+	messageLoads.clear();
 	if (abortController) {
 		abortController.abort();
 		abortController = null;
@@ -1496,6 +1548,12 @@ export const chatStore = {
 	loadOlderMessages,
 	setActiveThread,
 	createThread,
+	cancelConversationStart,
+	beginNewConversation,
+	get isCreatingConversation() {
+		return creatingConversation;
+	},
+	startConversation,
 	sendMessage,
 	regenerateFrom,
 	editAndResend,

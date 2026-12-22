@@ -19,9 +19,11 @@
 
 	let {
 		onnewproject,
+		onpersonal,
 		onprojectselect
 	}: {
 		onnewproject: () => void;
+		onpersonal?: () => void;
 		onprojectselect?: (projectId: string) => void;
 	} = $props();
 
@@ -56,6 +58,7 @@
 
 	function selectPersonal() {
 		projectStore.setContext({ type: 'personal' });
+		onpersonal?.();
 		close();
 	}
 

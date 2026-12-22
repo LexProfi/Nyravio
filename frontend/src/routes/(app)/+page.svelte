@@ -13,8 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { untrack } from 'svelte';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
@@ -41,7 +41,15 @@
 		{ capability: 'Image gen', label: 'Generate images' }
 	];
 
-	let sending = $state(false);
+	let composerKey = $state(0);
+
+	afterNavigate(({ from, to }) => {
+		if (from?.url.pathname === '/' && to?.url.pathname === '/') {
+			chatStore.beginNewConversation();
+			composerPrefill = '';
+			composerKey++;
+		}
+	});
 	let composerPrefill = $state('');
 
 	const activeCapabilities = $derived.by(() => {
@@ -55,11 +63,16 @@
 	$effect(() => {
 		const ctx = projectStore.activeContext;
 		const projectId = ctx.type === 'project' ? ctx.projectId : undefined;
-		untrack(() => corpusStore.loadKnowledgeSources(projectId));
-	});
-
-	onMount(() => {
-		return () => corpusStore.clearKnowledgeSources();
+		untrack(() => {
+			chatStore.beginNewConversation();
+			composerKey++;
+			composerPrefill = '';
+			void corpusStore.loadKnowledgeSources(projectId);
+		});
+		return () => {
+			corpusStore.clearKnowledgeSources();
+			chatStore.cancelConversationStart();
+		};
 	});
 
 	function handlePromptClick(text: string) {
@@ -75,27 +88,24 @@
 		systemComponent?: string,
 		webSearchEnabled?: boolean
 	) {
-		if (sending) return false;
+		if (chatStore.isCreatingConversation) return false;
 		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
 			toast.error('No models configured. Please contact your administrator.');
 			return false;
 		}
-		sending = true;
 		try {
-			const threadId = await chatStore.sendMessage(
+			const threadId = await chatStore.startConversation(
 				content,
-				undefined,
 				fileIds,
 				systemComponent,
 				webSearchEnabled
 			);
+			if (!threadId) return false;
 			goto(`/chat/${threadId}`, { replaceState: true });
 			return true;
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to start conversation');
 			return false;
-		} finally {
-			sending = false;
 		}
 	}
 </script>
@@ -168,13 +178,15 @@
 		</div>
 	{/if}
 	<div class="new-chat-composer">
-		<ChatComposer
-			onsend={handleSend}
-			isStreaming={chatStore.isStreaming}
-			disabled={sending}
-			placeholder="Ask anything..."
-			prefill={composerPrefill}
-		/>
+		{#key composerKey}
+			<ChatComposer
+				onsend={handleSend}
+				isStreaming={chatStore.isStreaming}
+				disabled={chatStore.isCreatingConversation || chatStore.isStreaming}
+				placeholder="Ask anything..."
+				prefill={composerPrefill}
+			/>
+		{/key}
 	</div>
 </div>
 

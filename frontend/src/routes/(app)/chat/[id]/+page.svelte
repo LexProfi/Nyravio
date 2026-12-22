@@ -13,12 +13,14 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { beforeNavigate } from '$app/navigation';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
 	import { MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
@@ -158,10 +160,29 @@
 		artifactStore.closeCanvas();
 	}
 
+	beforeNavigate(({ from, to, willUnload, cancel }) => {
+		if (!artifactStore.isDirty || (!willUnload && from?.url.pathname === to?.url.pathname)) return;
+		if (willUnload || !window.confirm('Discard unsaved changes?')) cancel();
+	});
+
 	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
 
 	$effect(() => {
 		const projectId = currentThread?.projectId;
+		const projectName = projectId && projectStore.getProjectName(projectId);
+		if (currentThread) {
+			untrack(() => {
+				const context = projectStore.activeContext;
+				if (!projectId && context.type !== 'personal')
+					projectStore.setContext({ type: 'personal' });
+				if (
+					projectId &&
+					projectName &&
+					(context.type !== 'project' || context.projectId !== projectId)
+				)
+					projectStore.setContext({ type: 'project', projectId, projectName });
+			});
+		}
 		if (data.threadId) {
 			untrack(() => corpusStore.loadKnowledgeSources(projectId ?? undefined));
 		}
@@ -186,7 +207,7 @@
 			chatStore
 				.setActiveThread(threadId)
 				.then((loaded) => {
-					if (!loaded) {
+					if (!loaded && data.threadId === threadId && chatStore.activeThreadId === threadId) {
 						toast.error('Chat thread not found');
 					}
 				})
@@ -277,12 +298,13 @@
 			cancelAnimationFrame(scrollRafId);
 			cancelAnimationFrame(searchDebounceTimer);
 			clearTimeout(draftSaveTimer);
-			if (lastDraftContent.trim() && chatStore.activeThreadId) {
-				saveDraft(chatStore.activeThreadId, lastDraftContent);
+			if (lastDraftContent.trim() && data.threadId) {
+				saveDraft(data.threadId, lastDraftContent);
 			}
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
+			uploadStore.clearAll();
 			corpusStore.clearKnowledgeSources();
 		};
 	});
@@ -352,6 +374,7 @@
 			toast.error('No models configured. Please contact your administrator.');
 			return false;
 		}
+		const threadId = data.threadId;
 		const pendingEditId = editMessageId;
 		try {
 			if (pendingEditId) {
@@ -365,6 +388,7 @@
 					webSearchEnabled
 				);
 			}
+			if (threadId !== data.threadId || chatStore.activeThreadId !== threadId) return false;
 			editContent = '';
 			editMessageId = '';
 			clearTimeout(draftSaveTimer);
@@ -711,14 +735,16 @@
 						/>
 					{/if}
 
-					<ChatComposer
-						onsend={handleSend}
-						onstop={handleStop}
-						ondraftchange={handleDraftChange}
-						isStreaming={chatStore.isStreaming}
-						disabled={chatStore.isLoadingMessages}
-						prefill={editContent}
-					/>
+					{#key data.threadId}
+						<ChatComposer
+							onsend={handleSend}
+							onstop={handleStop}
+							ondraftchange={handleDraftChange}
+							isStreaming={chatStore.isStreaming}
+							disabled={chatStore.isLoadingMessages}
+							prefill={editContent}
+						/>
+					{/key}
 				</div>
 			</div>
 		</div>

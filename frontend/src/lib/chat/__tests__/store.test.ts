@@ -520,3 +520,78 @@ describe('sharing a conversation', () => {
 		expect(chatStore.shareOperation('t')).toBeUndefined();
 	});
 });
+
+describe('conversation boundaries', () => {
+	it.each([undefined, 'project-b'])(
+		'creates a separate thread with the selected context %s',
+		async (projectId) => {
+			const { chatStore } = await import('../store.svelte');
+			const { projectStore } = await import('../../projects/store.svelte');
+			const streaming = await import('../streaming');
+			const stream = vi
+				.spyOn(streaming, 'streamCompletion')
+				.mockImplementation(() => new Promise(() => {}));
+			fetchMock
+				.mockResolvedValue(mockFetchJson([]))
+				.mockResolvedValueOnce(
+					mockFetchJson(mockPageResponse([{ id: 'old-head', role: 'assistant' }]))
+				);
+			await chatStore.setActiveThread('published');
+			projectStore.setContext(
+				projectId ? { type: 'project', projectId, projectName: 'Beta' } : { type: 'personal' }
+			);
+			fetchMock.mockResolvedValueOnce(mockFetchJson({ id: 'private' }));
+			expect(await chatStore.startConversation('draft', ['file'])).toBe('private');
+			expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual(
+				projectId ? { projectId } : {}
+			);
+			expect(stream.mock.calls[0][0]).toMatchObject({ chat_id: 'private', file_ids: ['file'] });
+			expect(stream.mock.calls[0][0].auxiliary_fields).not.toHaveProperty('expected_head_id');
+			const signal = stream.mock.calls[0][2];
+			await chatStore.setActiveThread('published');
+			expect(signal.aborted).toBe(true);
+			expect(chatStore.messages.map((m) => m.id)).toEqual(['old-head']);
+			await expect(chatStore.sendMessage('stale', 'private')).rejects.toThrow();
+			stream.mockRestore();
+		}
+	);
+	it('rejects duplicate submissions and ignores creation completed after navigation', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const create = Promise.withResolvers<Response>();
+		fetchMock
+			.mockReturnValueOnce(create.promise)
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse([])))
+			.mockResolvedValue(mockFetchJson([]));
+		const pending = chatStore.startConversation('one');
+		await expect(chatStore.startConversation('two')).rejects.toThrow();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await chatStore.setActiveThread('other');
+		create.resolve(mockFetchJson({ id: 'late' }));
+		expect(await pending).toBeNull();
+		expect(chatStore.activeThreadId).toBe('other');
+		expect(chatStore.isStreaming).toBe(false);
+	});
+	it('keeps newer history if a previous load completes last', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const old = Promise.withResolvers<Response>();
+		fetchMock
+			.mockReturnValueOnce(old.promise)
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 'new', role: 'user' }])))
+			.mockResolvedValue(mockFetchJson([]));
+		const first = chatStore.setActiveThread('t');
+		chatStore.beginNewConversation();
+		await chatStore.setActiveThread('t');
+		old.resolve(mockFetchJson(mockPageResponse([])));
+		await first;
+		expect(chatStore.messages[0].id).toBe('new');
+	});
+});
+
+it('unlocks creation after a failure without posting to the previous conversation', async () => {
+	const { chatStore } = await import('../store.svelte');
+	fetchMock.mockResolvedValueOnce(new Response('{}', { status: 409 }));
+	await expect(chatStore.startConversation('Private draft')).rejects.toThrow();
+	expect(chatStore.isCreatingConversation).toBe(false);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(chatStore.isStreaming).toBe(false);
+});

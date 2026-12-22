@@ -163,7 +163,7 @@
 		transition:fly={{ x: -280, duration: isOverlay || isPersistent ? slideDuration : 0 }}
 	>
 		<div class="sidebar-header">
-			<ContextSwitcher {onnewproject} {onprojectselect} />
+			<ContextSwitcher onpersonal={onnewchat} {onnewproject} {onprojectselect} />
 			<div class="header-controls">
 				<button class="header-icon-btn" onclick={onsearch} aria-label="Search conversations">
 					<svg

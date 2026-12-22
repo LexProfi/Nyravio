@@ -13,9 +13,10 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupByDate, formatRelativeShort } from '#lib/chat/dateGroups.ts';
@@ -68,25 +69,24 @@
 		{ id: 'settings', label: 'Settings' }
 	];
 
-	onMount(() => {
+	$effect(() => {
+		const id = data.projectId;
+		untrack(() => {
+			chatStore.beginNewConversation();
+			projectStore.loadMembers(id);
+			projectStore.loadProjectThreads(id);
+			projectStore.loadProjectCorpora(id);
+			projectStore.loadBoundCorpora(id);
+		});
+	});
+
+	$effect(() => {
 		if (project) {
 			projectStore.setContext({
 				type: 'project',
 				projectId: project.id,
 				projectName: project.name
 			});
-			editName = project.name;
-			editDescription = project.description ?? '';
-			editSystemPrompt = project.systemPrompt ?? '';
-		}
-		projectStore.loadMembers(data.projectId);
-		projectStore.loadProjectThreads(data.projectId);
-		projectStore.loadProjectCorpora(data.projectId);
-		projectStore.loadBoundCorpora(data.projectId);
-	});
-
-	$effect(() => {
-		if (project) {
 			editName = project.name;
 			editDescription = project.description ?? '';
 			editSystemPrompt = project.systemPrompt ?? '';
