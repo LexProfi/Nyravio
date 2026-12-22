@@ -63,10 +63,11 @@ class CompletionControllerTest {
         var handler = mock(ChatCompletionHandler.class);
         when(handler.wrapWithPersistence(any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        var providerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
         Flux<StreamEvent> source = switch (signal) {
             case SUCCESS -> Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null));
             case ERROR -> Flux.error(new IllegalStateException("provider disconnected"));
-            case CANCELLATION -> Flux.never();
+            case CANCELLATION -> Flux.<StreamEvent>never().doOnCancel(() -> providerCancelled.set(true));
         };
         var controller = new CompletionController(stubService(source), serializer, sseProperties,
                 handler, threadService, mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
@@ -80,8 +81,12 @@ class CompletionControllerTest {
             var stream = controller.complete(body, requestWithClaims());
             TenantContext.clear();
             if (signal == TerminalSignal.CANCELLATION) {
-                var subscription = stream.subscribe();
+                var received = new java.util.ArrayList<ServerSentEvent<String>>();
+                var subscription = stream.subscribe(received::add);
                 subscription.dispose();
+                subscription.dispose();
+                assertThat(received).isEmpty();
+                assertThat(providerCancelled.get()).isTrue();
             } else {
                 assertThat(stream.collectList().block(Duration.ofSeconds(3)))
                         .extracting(ServerSentEvent::data).contains("[DONE]");
@@ -93,6 +98,23 @@ class CompletionControllerTest {
         } finally {
             TenantContext.clear();
         }
+    }
+
+    @Test
+    void disconnectDoesNotWriteASecondResponseOrInterceptJson() throws Exception {
+        var transport = new ai.evacortex.nyravio.common.SseTransport() {};
+        var closed = new org.springframework.web.context.request.async.AsyncRequestNotUsableException(
+                "closed", new java.io.IOException("Broken pipe"));
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        response.setContentType("text/event-stream;charset=UTF-8");
+        response.getWriter().write("data: hello\n\n");
+        response.flushBuffer();
+        transport.closedStream(closed, response);
+        assertThat(response.getContentAsString()).isEqualTo("data: hello\n\n");
+        var json = new org.springframework.mock.web.MockHttpServletResponse();
+        json.setContentType("application/json");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> transport.closedStream(closed, json))
+                .isSameAs(closed);
     }
 
     private enum TerminalSignal { SUCCESS, ERROR, CANCELLATION }

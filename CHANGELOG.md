@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Disconnected event streams close without a second error response. Cancellation and completion share one terminal decision.
 - Response navigation follows the saved branch through repeated switches, edits, and regenerations.
 - Starting a chat creates a separate conversation in the selected workspace. New messages and attachments no longer continue a previous shared conversation.
 - The sharing dialog shows the current link immediately after creation and keeps it available if revocation fails.

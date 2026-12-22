@@ -34,7 +34,7 @@ import reactor.core.publisher.Sinks;
 import tools.jackson.databind.ObjectMapper;
 
 @RestController
-public class EventStreamController {
+public class EventStreamController implements ai.evacortex.nyravio.common.SseTransport {
 
     private static final Logger log = LoggerFactory.getLogger(EventStreamController.class);
     private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";

@@ -47,7 +47,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 @RestController
-public class CompletionController {
+public class CompletionController implements ai.evacortex.nyravio.common.SseTransport {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionController.class);
 
@@ -173,6 +173,13 @@ public class CompletionController {
             AtomicBoolean providerFailed = new AtomicBoolean(false);
             AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
             var finishContext = ai.evacortex.nyravio.common.AsyncContextSnapshot.captureRequiringTenant();
+            AtomicBoolean finalized = new AtomicBoolean();
+            java.util.function.Consumer<Boolean> finalizeTurn = success -> {
+                if (finalized.compareAndSet(false, true)) {
+                    finishContext.wrap(() -> managedHistory.finishTurn(
+                            managedRequestId, claims.tenantId(), claims.subject(), success)).run();
+                }
+            };
             events = events
                     .doOnNext(e -> {
                         if (e instanceof StreamEvent.FinishEvent finish) {
@@ -196,16 +203,10 @@ public class CompletionController {
                     .transform(source -> ExecutionControl.untilCancelled(source, managedHistory.cancellationSignal(
                             managedRequestId, claims.tenantId(), claims.subject(),
                             Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()))))
-                    .doOnComplete(() -> finishContext.wrap(() -> managedHistory.finishTurn(
-                            managedRequestId, claims.tenantId(), claims.subject(),
-                            terminalFinishReceived.get() && !providerFailed.get())).run())
-                    .doOnError(e -> finishContext.wrap(() -> managedHistory.finishTurn(
-                            managedRequestId, claims.tenantId(), claims.subject(), false)).run())
+                    .doOnComplete(() -> finalizeTurn.accept(terminalFinishReceived.get() && !providerFailed.get()))
+                    .doOnError(e -> finalizeTurn.accept(false))
                     .doFinally(signal -> {
-                        if (signal == SignalType.CANCEL) {
-                            finishContext.wrap(() -> managedHistory.finishTurn(
-                                    managedRequestId, claims.tenantId(), claims.subject(), false)).run();
-                        }
+                        if (signal == SignalType.CANCEL) finalizeTurn.accept(false);
                     });
         }
 
