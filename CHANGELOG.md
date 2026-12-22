@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Archived projects remain readable and reject new conversations, including first messages submitted after archival.
+- A deleted or inaccessible project now shows a way back to conversations.
+- Drafts stay with the signed-in user and the selected conversation or new-chat workspace. Cancelling an edit restores the ordinary draft.
+- Deleting or archiving the open conversation returns to a usable new chat. Restoring a conversation refreshes recent conversations.
 - Earlier responses keep their artifact cards and open the matching saved version after regeneration or reload.
 - Artifact-only replies expose regeneration without offering actions that require message text.
 - The source close button stays separate from long filenames and rich documents load without duplicate link and underline extensions.

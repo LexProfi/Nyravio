@@ -50,6 +50,7 @@
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { toast } from 'svelte-sonner';
 
+	const userId = $derived(authService.user?.id);
 	let { data } = $props();
 
 	let messageContainer: HTMLDivElement | undefined = $state(undefined);
@@ -160,7 +161,7 @@
 
 	let openedThread = $state('');
 	$effect(() => {
-		if (openedThread === data.threadId && chatStore.activeThreadId === null) {
+		if (userId && openedThread === data.threadId && chatStore.activeThreadId === null) {
 			void goto('/', { replaceState: true });
 		}
 	});
@@ -168,6 +169,7 @@
 	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
 
 	$effect(() => {
+		if (!userId) return;
 		const projectId = currentThread?.projectId;
 		const projectName = projectId && projectStore.getProjectName(projectId);
 		if (currentThread) {
@@ -725,22 +727,24 @@
 					/>
 				{/if}
 
-				{#key JSON.stringify([authService.user?.id, data.threadId, editMessageId])}
-					<ChatComposer
-						onsend={handleSend}
-						onstop={handleStop}
-						draftContext={editMessageId ? '' : data.threadId}
-						unsentContent={!editMessageId && chatStore.activeThreadId === data.threadId
-							? chatStore.unsentContent
-							: null}
-						oncanceledit={editMessageId ? cancelEdit : undefined}
-						isStreaming={chatStore.isStreaming}
-						disabled={chatStore.activeThreadId !== data.threadId ||
-							chatStore.isLoadingMessages ||
-							chatStore.isSwitchingBranch}
-						prefill={prefill?.threadId === data.threadId ? prefill.content : ''}
-					/>
-				{/key}
+				{#if userId}
+					{#key JSON.stringify([userId, data.threadId, editMessageId])}
+						<ChatComposer
+							onsend={handleSend}
+							onstop={handleStop}
+							draftContext={editMessageId ? '' : data.threadId}
+							unsentContent={!editMessageId && chatStore.activeThreadId === data.threadId
+								? chatStore.unsentContent
+								: null}
+							oncanceledit={editMessageId ? cancelEdit : undefined}
+							isStreaming={chatStore.isStreaming}
+							disabled={chatStore.activeThreadId !== data.threadId ||
+								chatStore.isLoadingMessages ||
+								chatStore.isSwitchingBranch}
+							prefill={prefill?.threadId === data.threadId ? prefill.content : ''}
+						/>
+					{/key}
+				{/if}
 			</div>
 		</div>
 	</div>

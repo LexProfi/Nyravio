@@ -42,6 +42,7 @@
 		{ capability: 'Image gen', label: 'Generate images' }
 	];
 
+	const userId = $derived(authService.user?.id);
 	const draftContext = $derived(
 		projectStore.activeContext.type === 'project'
 			? 'new:' + projectStore.activeContext.projectId
@@ -67,6 +68,7 @@
 	});
 
 	$effect(() => {
+		if (!userId) return;
 		const ctx = projectStore.activeContext;
 		const projectId = ctx.type === 'project' ? ctx.projectId : undefined;
 		untrack(() => {
@@ -185,16 +187,18 @@
 		</div>
 	{/if}
 	<div class="new-chat-composer">
-		{#key JSON.stringify([authService.user?.id, draftContext, composerKey])}
-			<ChatComposer
-				{draftContext}
-				onsend={handleSend}
-				isStreaming={chatStore.isStreaming}
-				disabled={chatStore.isCreatingConversation || chatStore.isStreaming}
-				placeholder="Ask anything..."
-				prefill={composerPrefill?.context === draftContext ? composerPrefill.text : ''}
-			/>
-		{/key}
+		{#if userId}
+			{#key JSON.stringify([userId, draftContext, composerKey])}
+				<ChatComposer
+					{draftContext}
+					onsend={handleSend}
+					isStreaming={chatStore.isStreaming}
+					disabled={chatStore.isCreatingConversation || chatStore.isStreaming}
+					placeholder="Ask anything..."
+					prefill={composerPrefill?.context === draftContext ? composerPrefill.text : ''}
+				/>
+			{/key}
+		{/if}
 	</div>
 </div>
 

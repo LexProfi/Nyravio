@@ -604,6 +604,37 @@ test('editing a wrapped question fits the text after a viewport change', async (
 	await expect
 		.poll(() => input.evaluate((el) => el.scrollHeight - el.clientHeight))
 		.toBeLessThanOrEqual(1);
+	await expect.poll(() => input.evaluate((el) => el.clientHeight)).toBeLessThan(240);
 	await page.getByRole('button', { name: 'Cancel edit' }).click();
 	await expect(input).toHaveValue('');
+});
+
+test('signing out discards pending input without starting a new composer', async ({ page }) => {
+	await setupChatThread(page);
+	await navigateToThread(page, 't-edit');
+	const input = page.getByLabel('Message input');
+	await input.fill('Private message');
+	await expect
+		.poll(() => page.evaluate(() => Object.values(localStorage).includes('Private message')))
+		.toBe(true);
+	await input.fill('Newer private message');
+	const unauthenticated: string[] = [];
+	page.on('request', (r) => {
+		if (
+			/\/api\/(tasks\/autocomplete\/enabled|corpora\/knowledge-sources)/.test(r.url()) &&
+			!r.headers().authorization
+		)
+			unauthenticated.push(r.url());
+	});
+	await page.route('**/api/auth/refresh', (r) => r.fulfill({ status: 401, json: {} }));
+	await page.route('**/api/auth/logout', (r) => r.fulfill({ status: 204 }));
+	await page.getByLabel('Sign out').click();
+	await expect(page).toHaveURL(/\/login/);
+	await expect(page.getByLabel('Email')).toBeVisible();
+	expect(
+		await page.evaluate(() =>
+			Object.keys(localStorage).filter((k) => k.startsWith('nyravio_draft_'))
+		)
+	).toEqual([]);
+	expect(unauthenticated).toEqual([]);
 });

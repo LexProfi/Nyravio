@@ -148,6 +148,20 @@
 		autocompleteStore.checkEnabled();
 	});
 
+	// The sidebar can finish collapsing after the viewport resize event.
+	$effect(() => {
+		if (!textarea || typeof ResizeObserver === 'undefined') return;
+		let width = textarea.clientWidth;
+		const observer = new ResizeObserver(() => {
+			if (textarea && textarea.clientWidth !== width) {
+				width = textarea.clientWidth;
+				resize();
+			}
+		});
+		observer.observe(textarea);
+		return () => observer.disconnect();
+	});
+
 	function resize() {
 		if (!textarea) return;
 		textarea.style.height = 'auto';
