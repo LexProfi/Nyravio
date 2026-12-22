@@ -24,6 +24,8 @@ import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
+import { draftKey, removeDraft } from './draftStore.svelte.ts';
+import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 import { hydrateToolResults } from './hydration.ts';
 import { mergeToolCallDelta } from './tool-call-deltas.ts';
 import { artifactStore } from '#lib/artifact/store.svelte.ts';
@@ -67,7 +69,8 @@ let threadsPage: number = 0;
 let hasMoreArchivedThreads: boolean = $state(false);
 let archivedThreadsPage: number = 0;
 let isLoadingMoreThreads: boolean = $state(false);
-let threadsGeneration: number = 0;
+let threadsGeneration = 0;
+let archiveGeneration = 0;
 const shareOperations = new SvelteMap<string, 'create' | 'revoke'>();
 let shareRevision = 0;
 let loadMoreAbortController: AbortController | null = null;
@@ -194,7 +197,7 @@ function subscribeToTaskEvents(): void {
 	);
 }
 
-async function loadThreads(): Promise<void> {
+async function loadThreads(refresh = false): Promise<void> {
 	if (!titleUpdateSubscribed) {
 		titleUpdateSubscribed = true;
 		titleUpdateUnsubscribe = eventStore.subscribe('thread.title_updated', (event) => {
@@ -212,10 +215,11 @@ async function loadThreads(): Promise<void> {
 		});
 	}
 	subscribeToTaskEvents();
-	if (isLoadingThreads) return;
+	if (isLoadingThreads && !refresh) return;
 	isLoadingThreads = true;
 	loadMoreAbortController?.abort();
 	loadMoreAbortController = null;
+	isLoadingMoreThreads = false;
 	const guard = authService.createSessionGuard();
 	const gen = ++threadsGeneration;
 	const revision = shareRevision;
@@ -242,7 +246,7 @@ async function loadThreads(): Promise<void> {
 }
 
 async function loadMoreThreads(): Promise<void> {
-	if (isLoadingMoreThreads || !hasMoreThreads) return;
+	if (isLoadingThreads || isLoadingMoreThreads || !hasMoreThreads) return;
 	isLoadingMoreThreads = true;
 	loadMoreAbortController?.abort();
 	const controller = new AbortController();
@@ -266,7 +270,7 @@ async function loadMoreThreads(): Promise<void> {
 		if (loadMoreAbortController === controller) {
 			loadMoreAbortController = null;
 		}
-		if (guard.isValid()) isLoadingMoreThreads = false;
+		if (guard.isValid() && gen === threadsGeneration) isLoadingMoreThreads = false;
 	}
 }
 
@@ -296,12 +300,14 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 		if (
 			guard.isValid() &&
 			messageLoads.get(threadId) === load &&
-			deferredThread?.id === threadId &&
 			cause instanceof HttpError &&
 			cause.status === 404
 		) {
-			messagesCache.set(threadId, []);
-			return true;
+			if (deferredThread?.id === threadId) {
+				messagesCache.set(threadId, []);
+				return true;
+			}
+			forgetThread(threadId, true);
 		}
 		return false;
 	} finally {
@@ -406,8 +412,15 @@ async function setActiveThread(threadId: string): Promise<boolean> {
 	return loaded;
 }
 
+function requireActiveProject(projectId?: string | null) {
+	if (projectId && projectStore.projects.some((p) => p.id === projectId && p.archived)) {
+		throw new Error('Cannot start a conversation in an archived project');
+	}
+}
+
 async function createThread(projectId?: string): Promise<ThreadSummary> {
 	const guard = authService.createSessionGuard();
+	requireActiveProject(projectId);
 	const body = projectId ? { projectId } : {};
 	const thread = await api.post<ThreadSummary>('/api/threads', body);
 	if (guard.isValid()) threads = [thread, ...threads.filter((t) => t.id !== thread.id)];
@@ -442,6 +455,7 @@ async function startConversation(
 	const revision = navigationRevision;
 	const ctx = projectStore.activeContext;
 	const guard = authService.createSessionGuard();
+	requireActiveProject(ctx.type === 'project' ? ctx.projectId : undefined);
 	creatingConversation = true;
 	try {
 		const thread = await api.post<ThreadSummary>('/api/threads', {
@@ -471,6 +485,7 @@ async function sendMessage(
 	webSearchEnabled?: boolean,
 	branch?: { action: 'edit'; targetId: string; expectedHeadId: string | null }
 ): Promise<string> {
+	if (deferredThread?.id === targetThreadId) requireActiveProject(deferredThread.projectId);
 	if (!targetThreadId || targetThreadId !== activeThreadId)
 		throw new Error('Conversation is no longer active');
 	if (isStreaming) throw new Error('A message is already being streamed');
@@ -839,27 +854,46 @@ async function togglePinThread(threadId: string): Promise<void> {
 	}
 }
 
+function removeFromArchive(threadId: string) {
+	archiveGeneration++;
+	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
+	// Removal shifts the next offset. Re-read the boundary page and deduplicate.
+	if (hasMoreArchivedThreads) archivedThreadsPage = Math.max(-1, archivedThreadsPage - 1);
+}
+
+function forgetThread(threadId: string, deleted: boolean) {
+	const reload = isLoadingThreads;
+	// Pending pages and message fetches may still contain the removed row.
+	threadsGeneration++;
+	isLoadingThreads = false;
+	isLoadingMoreThreads = false;
+	loadMoreAbortController?.abort();
+	if (hasMoreThreads && threads.some((t) => t.id === threadId))
+		threadsPage = Math.max(-1, threadsPage - 1);
+	threads = threads.filter((t) => t.id !== threadId);
+	messageLoads.delete(threadId);
+	messagesCache.delete(threadId);
+	messagesPageMap.delete(threadId);
+	hasMoreMessages.delete(threadId);
+	scrollPositionStore.clear(threadId);
+	if (deleted) {
+		removeDraft(draftKey(threadId));
+		removeFromArchive(threadId);
+	}
+	if (activeThreadId === threadId) beginNewConversation();
+	if (reload) void loadThreads();
+}
+
 async function archiveThread(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	await api.post(`/api/threads/${threadId}/archive`);
-	if (!guard.isValid()) return;
-	threads = threads.filter((t) => t.id !== threadId);
-	messagesCache.delete(threadId);
-	if (activeThreadId === threadId) {
-		changeConversation(null);
-	}
+	if (guard.isValid()) forgetThread(threadId, false);
 }
 
 async function deleteThread(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	await api.delete(`/api/threads/${threadId}`);
-	if (!guard.isValid()) return;
-	threads = threads.filter((t) => t.id !== threadId);
-	archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
-	messagesCache.delete(threadId);
-	if (activeThreadId === threadId) {
-		changeConversation(null);
-	}
+	if (guard.isValid()) forgetThread(threadId, true);
 }
 
 async function exportThread(threadId: string): Promise<void> {
@@ -927,18 +961,19 @@ async function updateSharing(threadId: string, operation: 'create' | 'revoke') {
 
 async function loadArchivedThreads(): Promise<void> {
 	if (isLoadingArchivedThreads) return;
+	const gen = archiveGeneration;
 	const guard = authService.createSessionGuard();
 	isLoadingArchivedThreads = true;
 	try {
 		const page = await api.get<PageResponse<ThreadSummary>>(
 			'/api/threads?archived=true&page=0&size=100&sort=updatedAt,desc'
 		);
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== archiveGeneration) return;
 		archivedThreads = page.content;
 		archivedThreadsPage = 0;
 		hasMoreArchivedThreads = page.number + 1 < page.totalPages;
 	} catch {
-		if (guard.isValid()) archivedThreads = [];
+		if (guard.isValid() && gen === archiveGeneration) archivedThreads = [];
 	} finally {
 		if (guard.isValid()) isLoadingArchivedThreads = false;
 	}
@@ -946,6 +981,7 @@ async function loadArchivedThreads(): Promise<void> {
 
 async function loadMoreArchivedThreads(): Promise<void> {
 	if (isLoadingMoreArchivedThreads || !hasMoreArchivedThreads) return;
+	const gen = archiveGeneration;
 	const guard = authService.createSessionGuard();
 	isLoadingMoreArchivedThreads = true;
 	try {
@@ -953,7 +989,7 @@ async function loadMoreArchivedThreads(): Promise<void> {
 		const page = await api.get<PageResponse<ThreadSummary>>(
 			`/api/threads?archived=true&page=${nextPage}&size=100&sort=updatedAt,desc`
 		);
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== archiveGeneration) return;
 		const existingIds = new Set(archivedThreads.map((t) => t.id));
 		const newThreads = page.content.filter((t) => !existingIds.has(t.id));
 		archivedThreads = [...archivedThreads, ...newThreads];
@@ -969,7 +1005,21 @@ async function loadMoreArchivedThreads(): Promise<void> {
 async function unarchiveThread(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	await api.post('/api/threads/batch/unarchive', { threadIds: [threadId] });
-	if (guard.isValid()) archivedThreads = archivedThreads.filter((t) => t.id !== threadId);
+	if (!guard.isValid()) return;
+	removeFromArchive(threadId);
+	const lastPage = threadsPage;
+	const revision = threadsGeneration + 1;
+	await loadThreads(true);
+	while (
+		guard.isValid() &&
+		revision === threadsGeneration &&
+		hasMoreThreads &&
+		threadsPage < lastPage
+	) {
+		const previous = threadsPage;
+		await loadMoreThreads();
+		if (threadsPage === previous) break;
+	}
 }
 
 async function updateThreadSystemPrompt(
@@ -1325,7 +1375,7 @@ async function retryLastMessage(): Promise<string | void> {
 			'The interrupted request may have executed tools. Verify external changes before sending a new instruction.'
 		);
 	}
-	streamingError = null;
+	// Keep the failure visible until reconciliation admits a retry.
 	if (lastRegenerateMessageId) {
 		const threadId = activeThreadId;
 		if (!threadId) return;
@@ -1378,6 +1428,13 @@ async function retryLastMessage(): Promise<string | void> {
 }
 
 function clearOnLogout(): void {
+	threadsGeneration++;
+	archiveGeneration++;
+	isLoadingThreads =
+		isLoadingMoreThreads =
+		isLoadingArchivedThreads =
+		isLoadingMoreArchivedThreads =
+			false;
 	deferredThread = null;
 	navigationRevision++;
 	streamRevision++;
@@ -1538,6 +1595,21 @@ export const chatStore = {
 	},
 	get lastUsage(): UsageInfo | null {
 		return lastUsage;
+	},
+	// Only recover input if reconciliation found no committed user turn.
+	get unsentContent() {
+		if (
+			isStreaming ||
+			streamingError?.phase !== 'pre-stream' ||
+			lastSentThreadId !== activeThreadId ||
+			lastRegenerateMessageId ||
+			lastSentBranch ||
+			lastAttemptHadToolActivity
+		)
+			return null;
+		return (activeMessages().at(-1)?.id ?? null) === lastSentExpectedHeadId
+			? lastSentContent
+			: null;
 	},
 	get streamingError(): StreamingErrorInfo | null {
 		return streamingError;

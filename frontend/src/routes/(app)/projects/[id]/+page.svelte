@@ -52,6 +52,7 @@
 	let unbindingCorpusId: string | null = $state(null);
 	const SYSTEM_PROMPT_MAX_CHARS = 32768;
 
+	let resolvedId = $state('');
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
 	const isOwner = $derived(authService.user?.id === project?.ownerId);
 	const members = $derived(projectStore.getMembers(data.projectId));
@@ -71,22 +72,33 @@
 
 	$effect(() => {
 		const id = data.projectId;
+		let current = true;
 		untrack(() => {
+			resolvedId = '';
 			chatStore.beginNewConversation();
-			projectStore.loadMembers(id);
-			projectStore.loadProjectThreads(id);
-			projectStore.loadProjectCorpora(id);
-			projectStore.loadBoundCorpora(id);
+			void projectStore.loadProject(id).then((result) => {
+				if (!current) return;
+				resolvedId = id;
+				if (!result && !project) return;
+				void projectStore.loadMembers(id);
+				void projectStore.loadProjectThreads(id);
+				void projectStore.loadProjectCorpora(id);
+				void projectStore.loadBoundCorpora(id);
+			});
 		});
+		return () => {
+			current = false;
+		};
 	});
 
 	$effect(() => {
-		if (project) {
-			projectStore.setContext({
-				type: 'project',
-				projectId: project.id,
-				projectName: project.name
-			});
+		if (project && resolvedId === data.projectId) {
+			if (!project.archived)
+				projectStore.setContext({
+					type: 'project',
+					projectId: project.id,
+					projectName: project.name
+				});
 			editName = project.name;
 			editDescription = project.description ?? '';
 			editSystemPrompt = project.systemPrompt ?? '';
@@ -220,9 +232,14 @@
 </script>
 
 <div class="project-page">
-	{#if !project}
+	{#if resolvedId !== data.projectId}
 		<div class="loading-state">
 			<Spinner size="lg" />
+		</div>
+	{:else if !project}
+		<div class="unavailable">
+			<h1>Project unavailable</h1>
+			<Button onclick={handleBack}>Back to conversations</Button>
 		</div>
 	{:else}
 		<ProjectHeader {project} onback={handleBack} />
@@ -237,8 +254,10 @@
 					{:else if projectThreads.length === 0}
 						<EmptyState
 							heading="No conversations yet"
-							description="Start a conversation while this project is selected to see it here."
-							actionLabel="New conversation"
+							description={project.archived
+								? 'This project is archived.'
+								: 'Start a conversation while this project is selected to see it here.'}
+							actionLabel={project.archived ? undefined : 'New conversation'}
 							onaction={startNewConversation}
 						/>
 					{:else}
@@ -247,9 +266,11 @@
 								<span class="conversations-count">
 									{projectThreads.length} conversation{projectThreads.length !== 1 ? 's' : ''}
 								</span>
-								<Button variant="primary" size="sm" onclick={startNewConversation}>
-									New conversation
-								</Button>
+								{#if !project.archived}
+									<Button variant="primary" size="sm" onclick={startNewConversation}>
+										New conversation
+									</Button>
+								{/if}
 							</div>
 
 							{#each dateGroups as group (group.label)}
@@ -506,7 +527,7 @@
 									<div class="danger-info">
 										<span class="danger-label">Archive project</span>
 										<span class="danger-desc">
-											Hide this project from the sidebar. It can be restored later.
+											Keep existing conversations available to read and prevent new ones.
 										</span>
 									</div>
 									<Button variant="secondary" size="sm" onclick={handleArchive}>Archive</Button>
@@ -579,6 +600,14 @@
 		padding: var(--space-6) var(--space-6) var(--space-12);
 		height: 100%;
 		overflow-y: auto;
+	}
+
+	.unavailable {
+		display: grid;
+		justify-items: center;
+		gap: var(--space-4);
+		padding: var(--space-8) var(--space-4);
+		text-align: center;
 	}
 
 	.loading-state {
