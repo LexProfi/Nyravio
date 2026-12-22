@@ -143,7 +143,7 @@ function finalizeStreamingArtifacts(threadId: string): void {
 	const existing = artifacts.get(threadId) ?? [];
 	const newSummaries: ArtifactSummary[] = [];
 	for (const [, art] of streamingArtifacts) {
-		if (art.threadId === threadId) {
+		if (art.threadId === threadId && art.isComplete && art.content.trim()) {
 			newSummaries.push({
 				id: crypto.randomUUID(),
 				artifactId: art.artifactId,
@@ -152,16 +152,17 @@ function finalizeStreamingArtifacts(threadId: string): void {
 				type: art.type,
 				title: art.title,
 				language: art.language,
-				version: 1,
+				version: (existing.find((item) => item.artifactId === art.artifactId)?.version ?? 0) + 1,
 				createdAt: new Date().toISOString()
 			});
 			artifactContents.set(art.artifactId, art.content);
+			versionLists.delete(art.artifactId);
 		}
 	}
 	if (newSummaries.length > 0) {
 		void loadArtifacts(threadId);
 		artifacts.set(threadId, [
-			...existing.filter((a) => !streamingArtifacts.has(a.artifactId)),
+			...existing.filter((a) => !newSummaries.some((item) => item.artifactId === a.artifactId)),
 			...newSummaries
 		]);
 	}
@@ -177,6 +178,13 @@ function discardStreamingArtifacts(threadId: string): void {
 	}
 	for (const id of toDelete) {
 		streamingArtifacts.delete(id);
+	}
+	if (activeArtifactId && toDelete.includes(activeArtifactId)) {
+		const saved = artifacts.get(threadId) ?? [];
+		if (!saved.some((item) => item.artifactId === activeArtifactId)) {
+			activeArtifactId = saved.at(-1)?.artifactId ?? null;
+			if (!activeArtifactId) canvasMode = 'hidden';
+		}
 	}
 }
 
@@ -236,11 +244,11 @@ async function loadArtifactContent(artifactId: string): Promise<string | null> {
 	try {
 		const full = await fetchArtifact(artifactId);
 		if (!guard.isValid()) return null;
-		artifactContents.set(artifactId, full.content);
+		artifactContents.set(artifactId, full.content ?? '');
 		if (full.files && full.files.length > 0) {
 			artifactFiles.set(artifactId, full.files);
 		}
-		return full.content;
+		return full.content ?? '';
 	} catch {
 		return null;
 	}
@@ -300,7 +308,7 @@ async function selectVersion(artifactId: string, version: number): Promise<void>
 	try {
 		const full = await fetchArtifactVersion(artifactId, version);
 		if (!guard.isValid()) return;
-		versionContents.set(key, full.content);
+		versionContents.set(key, full.content ?? '');
 	} catch {
 		if (!guard.isValid()) return;
 		selectedVersion = null;
@@ -346,7 +354,7 @@ async function startDiff(
 		loads.push(
 			fetchArtifactVersion(artifactId, baseVersion).then((full) => {
 				if (!guard.isValid()) return;
-				versionContents.set(baseKey, full.content);
+				versionContents.set(baseKey, full.content ?? '');
 			})
 		);
 	}
@@ -354,7 +362,7 @@ async function startDiff(
 		loads.push(
 			fetchArtifactVersion(artifactId, compareVersion).then((full) => {
 				if (!guard.isValid()) return;
-				versionContents.set(compareKey, full.content);
+				versionContents.set(compareKey, full.content ?? '');
 			})
 		);
 	}

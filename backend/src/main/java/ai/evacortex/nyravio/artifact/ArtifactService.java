@@ -70,6 +70,7 @@ public class ArtifactService {
 
     @Transactional
     public Artifact saveEdit(Artifact base, String userId, String content) {
+        if (content == null || content.isBlank()) throw new IllegalArgumentException("Empty revision");
         return append(base.getThreadId(), base.getTenantId(), userId, base.getMessageId(), base.getArtifactId(),
                 base.getModelIdentifier(), base.getType(), base.getTitle(), base.getLanguage(), content, base.getVersion() + 1);
     }

@@ -857,6 +857,8 @@
 										? 'Building preview'
 										: 'Generating artifact'}
 						/>
+					{:else if !isStreaming && !isEditingActive && !isMultiFile && !effectiveContent.trim()}
+						<div class="empty-canvas"><span>This version has no content.</span></div>
 					{:else if isMultiFile && activeFiles}
 						<MultiFileRenderer
 							files={activeFiles}

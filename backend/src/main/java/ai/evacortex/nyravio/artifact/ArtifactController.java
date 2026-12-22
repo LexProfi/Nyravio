@@ -68,7 +68,7 @@ public class ArtifactController {
             @PathVariable String artifactId, @RequestBody VersionRequest edit, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) return ResponseEntity.status(401).build();
-        if (edit.content() == null || edit.baseVersion() < 1) return ResponseEntity.badRequest().build();
+        if (edit.content() == null || edit.content().isBlank() || edit.baseVersion() < 1) return ResponseEntity.badRequest().build();
         if (edit.content().length() > 2_000_000) return ResponseEntity.status(413).build();
         Artifact latest = artifactService.getLatestArtifact(artifactId, claims.tenantId());
         if (latest == null) return ResponseEntity.notFound().build();

@@ -184,6 +184,7 @@ public class ChatCompletionHandler {
                 })
                 // Do not signal SSE completion before durable assistant persistence.
                 .concatWith(Mono.fromRunnable(persistenceContext.wrap(() -> {
+                    accumulator.finishArtifacts();
                     FinishReason finalReason = accumulator.getFinishReason();
                         if (finalReason == FinishReason.ERROR
                                 || finalReason == FinishReason.LIMIT_REACHED

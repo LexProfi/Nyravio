@@ -535,4 +535,19 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         var entries = history.forNewUserMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(), "more");
         assertThat(entries.get(1).content()).startsWith("Here").contains("truncated", "second").hasSizeLessThan(9000);
     }
+
+    @Test void blankBlocksAndUnclosedUpdatesCannotCreateVersions() {
+        var thread = fixture();
+        generate(thread, "Description" + block("plot", "good") + block("empty", "  ")).blockLast();
+        generate(thread, "Keep text" + block("plot", "") + block("other", "partial").replace("</antArtifact>", "")).blockLast();
+        var rows = artifacts.listByThread(thread.getId(), thread.getTenantId());
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().getContent()).isEqualTo("good");
+        assertThat(rows.getFirst().getVersion()).isOne();
+        var head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
+        StepVerifier.create(generate(thread, "  " + block("plot", " \n "))).thenConsumeWhile(e -> true)
+                .expectError().verify();
+        assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst().getVersion()).isOne();
+    }
 }

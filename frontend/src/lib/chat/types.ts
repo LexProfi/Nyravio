@@ -191,7 +191,7 @@ export interface StreamChunk {
 		title?: string;
 		language?: string;
 		content_delta?: string;
-		version?: number;
+		version?: number | 'complete';
 	};
 	task?: {
 		id: string;

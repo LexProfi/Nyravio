@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Empty and interrupted artifact blocks no longer create unusable versions. Historical empty versions have an explicit empty state.
 - Follow-up requests after artifact-only replies include the latest relevant edits and preserve tool call history.
 - Reusing an artifact name in another conversation now creates an independent, versioned artifact.
 - Setup and sign-in keep the Nyravio logo and heading aligned on narrow screens.

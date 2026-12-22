@@ -48,7 +48,7 @@ export interface StreamCallbacks {
 		title: string | undefined;
 		language: string | undefined;
 		contentDelta: string | undefined;
-		version: number | undefined;
+		version: number | 'complete' | undefined;
 	}): void;
 	onModelResolved?(modelId: string): void;
 	onTaskStarted?(event: { taskId: string; state: string; mode?: string }): void;

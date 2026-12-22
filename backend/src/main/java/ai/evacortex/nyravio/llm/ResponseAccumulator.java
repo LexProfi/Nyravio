@@ -126,6 +126,13 @@ public final class ResponseAccumulator {
         return artifacts;
     }
 
+    /** A streamed opening is provisional until its matching closing tag. */
+    void finishArtifacts() {
+        artifacts.removeIf(a -> !"complete".equals(a.versionId())
+                || a.contentBuilder().chars().allMatch(Character::isWhitespace));
+        if (content.chars().allMatch(Character::isWhitespace)) content.setLength(0);
+    }
+
     public boolean hasArtifacts() {
         return !artifacts.isEmpty();
     }

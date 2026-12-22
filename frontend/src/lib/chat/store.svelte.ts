@@ -705,6 +705,7 @@ async function sendMessage(
 		onError(error: Error) {
 			if (finalized || revision !== streamRevision) return;
 			finalized = true;
+			artifactStore.discardStreamingArtifacts(capturedThreadId);
 			for (const tc of streamingToolCalls) {
 				if (tc.status !== 'completed') {
 					tc.status = 'failed';
@@ -1217,6 +1218,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		onError(error: Error) {
 			if (finalized || revision !== streamRevision) return;
 			finalized = true;
+			artifactStore.discardStreamingArtifacts(capturedThreadId);
 			for (const tc of streamingToolCalls) {
 				if (tc.status !== 'completed') {
 					tc.status = 'failed';

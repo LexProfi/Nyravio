@@ -446,3 +446,10 @@ test('narrow Canvas wraps tabs and actions without horizontal scrolling', async 
 	await expect(tabs.last()).toBeFocused();
 	await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
 });
+
+test('historical empty versions show a clear state without a load failure', async ({ page }) => {
+	await setupArtifactThread(page, 'code', '');
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await expect(page.getByText('This version has no content.')).toBeVisible();
+});
