@@ -194,13 +194,15 @@ class SpaWebConfigSecurityTest {
                 .hasMessageContaining("not found");
     }
 
-    @Test
-    void committedStreamErrorDispatchCannotRenderASecondResponse() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = jakarta.servlet.DispatcherType.class,
+            names = {"ERROR", "INCLUDE"})
+    void committedStreamErrorDispatchCannotRenderASecondResponse(jakarta.servlet.DispatcherType type) throws Exception {
         var chain = context.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class);
         var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/events/stream");
         request.setServletPath("/api/events/stream");
         request.setAttribute(jakarta.servlet.RequestDispatcher.INCLUDE_REQUEST_URI, "/error");
-        request.setDispatcherType(jakarta.servlet.DispatcherType.ERROR);
+        request.setDispatcherType(type);
         request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/events/stream");
         request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_EXCEPTION, new java.io.IOException("broken pipe"));
         var response = new org.springframework.mock.web.MockHttpServletResponse();
@@ -215,7 +217,9 @@ class SpaWebConfigSecurityTest {
 
     @Test
     void uncommittedStreamErrorsAndDirectRequestsStillRequireAuthentication() throws Exception {
-        for (var dispatch : java.util.List.of(jakarta.servlet.DispatcherType.ERROR, jakarta.servlet.DispatcherType.REQUEST)) {
+        for (var dispatch : java.util.List.of(jakarta.servlet.DispatcherType.ERROR,
+                jakarta.servlet.DispatcherType.INCLUDE, jakarta.servlet.DispatcherType.ASYNC,
+                jakarta.servlet.DispatcherType.REQUEST)) {
             mockMvc.perform(get("/api/events/stream").with(request -> {
                 request.setDispatcherType(dispatch);
                 request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/events/stream");

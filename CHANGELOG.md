@@ -21,7 +21,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Earlier responses keep their artifact cards and open the matching saved version after regeneration or reload.
 - Artifact-only replies expose regeneration without offering actions that require message text.
 - The source close button stays separate from long filenames and rich documents load without duplicate link and underline extensions.
-- A failed stream write no longer triggers a second authorization error while the container renders its error page.
+- Streaming requests retain their authentication during asynchronous completion. A failed write no longer triggers a second error page on a committed response.
 - Empty and interrupted artifact blocks no longer create unusable versions. Historical empty versions have an explicit empty state.
 - Follow-up requests after artifact-only replies include the latest relevant edits and preserve tool call history.
 - Reusing an artifact name in another conversation now creates an independent, versioned artifact.
