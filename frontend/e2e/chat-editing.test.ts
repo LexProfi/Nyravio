@@ -353,3 +353,40 @@ test('leaving an edited canvas requires confirmation and clears it on navigation
 	await expect(page.getByText('Original question')).toBeVisible();
 	await expect(page.getByRole('button', { name: 'Close canvas' })).toHaveCount(0);
 });
+
+test('branch position follows the displayed answer through repeated switches', async ({ page }) => {
+	await setupChatThread(page);
+	const variants = ['First variant', 'Second variant'].map((content, i) => ({
+		...THREAD_MESSAGES.content[1],
+		id: 'answer-' + i,
+		content
+	}));
+	let active = 1;
+	await page.route('**/api/threads/t-edit/messages*', (route) =>
+		route.fulfill({
+			json: { ...THREAD_MESSAGES, content: [variants[active], THREAD_MESSAGES.content[0]] }
+		})
+	);
+	await page.route('**/messages/answer-*/siblings', (route) => route.fulfill({ json: variants }));
+	await page.route('**/messages/answer-*/activate', (route) => {
+		active = variants.findIndex((m) =>
+			route
+				.request()
+				.url()
+				.endsWith('/' + m.id + '/activate')
+		);
+		return route.fulfill({ status: 204 });
+	});
+	await navigateToThread(page, 't-edit');
+	for (const index of [1, 0, 1, 0]) {
+		await expect(page.getByText(variants[index].content, { exact: true })).toBeVisible();
+		await expect(page.getByText(new RegExp(index + 1 + '\\s*/\\s*2'))).toBeVisible();
+		await expect(
+			page.getByRole('button', { name: index ? 'Next response' : 'Previous response' })
+		).toBeDisabled();
+		await page.getByRole('button', { name: index ? 'Previous response' : 'Next response' }).click();
+	}
+	await expect(page.getByText('Second variant', { exact: true })).toBeVisible();
+	await page.reload();
+	await expect(page.getByText('Second variant', { exact: true })).toBeVisible();
+});

@@ -595,3 +595,23 @@ it('unlocks creation after a failure without posting to the previous conversatio
 	expect(fetchMock).toHaveBeenCalledTimes(1);
 	expect(chatStore.isStreaming).toBe(false);
 });
+
+describe('branch activation', () => {
+	it('serializes activation and leaves the displayed history intact on rejection', async () => {
+		const { chatStore } = await import('../store.svelte');
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 'a', role: 'assistant' }])))
+			.mockResolvedValue(mockFetchJson([]));
+		await chatStore.setActiveThread('t');
+		const activation = Promise.withResolvers<Response>();
+		fetchMock.mockClear().mockReturnValueOnce(activation.promise);
+		const first = chatStore.switchToBranch('t', 'b');
+		await chatStore.switchToBranch('t', 'c');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(chatStore.isSwitchingBranch).toBe(true);
+		activation.resolve(new Response('{}', { status: 409 }));
+		await expect(first).rejects.toThrow();
+		expect(chatStore.isSwitchingBranch).toBe(false);
+		expect(chatStore.messages[0].id).toBe('a');
+	});
+});

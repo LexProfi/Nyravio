@@ -451,6 +451,7 @@ async function sendMessage(
 	if (!targetThreadId || targetThreadId !== activeThreadId)
 		throw new Error('Conversation is no longer active');
 	if (isStreaming) throw new Error('A message is already being streamed');
+	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	followUpSuggestions = [];
 
 	const expectedHeadId = branch
@@ -969,15 +970,31 @@ async function fetchSiblings(threadId: string, messageId: string): Promise<ChatM
 	}));
 }
 
+const branchChanges = new SvelteMap<string, symbol>();
+
 async function switchToBranch(threadId: string, targetMessageId: string): Promise<void> {
-	await api.post(
-		`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(targetMessageId)}/activate`
-	);
-	await loadMessages(threadId, true);
+	if (threadId !== activeThreadId || isStreaming || branchChanges.has(threadId)) return;
+	const token = Symbol();
+	branchChanges.set(threadId, token);
+	try {
+		await api.post(
+			`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(targetMessageId)}/activate`
+		);
+		if (branchChanges.get(threadId) !== token) return;
+		if (threadId !== activeThreadId) {
+			messagesCache.delete(threadId);
+		} else if (!(await loadMessages(threadId, true)) && threadId === activeThreadId) {
+			messagesCache.delete(threadId);
+			throw new Error('Failed to reload active branch');
+		}
+	} finally {
+		if (branchChanges.get(threadId) === token) branchChanges.delete(threadId);
+	}
 }
 
 async function regenerateFrom(messageId: string): Promise<void> {
 	if (isStreaming) throw new Error('A message is already being streamed');
+	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	const threadId = activeThreadId;
 	if (!threadId) throw new Error('No active thread');
 	followUpSuggestions = [];
@@ -1231,6 +1248,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 
 async function editAndResend(messageId: string, newContent: string): Promise<string> {
 	if (isStreaming) throw new Error('A message is already being streamed');
+	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	const threadId = activeThreadId;
 	if (!threadId) throw new Error('No active thread');
 
@@ -1325,6 +1343,7 @@ function clearOnLogout(): void {
 	creatingConversation = false;
 	isLoadingMessages = false;
 	messageLoads.clear();
+	branchChanges.clear();
 	if (abortController) {
 		abortController.abort();
 		abortController = null;
@@ -1487,6 +1506,9 @@ export const chatStore = {
 	},
 	get isLoadingThreads() {
 		return isLoadingThreads;
+	},
+	get isSwitchingBranch() {
+		return activeThreadId !== null && branchChanges.has(activeThreadId);
 	},
 	get isLoadingMessages() {
 		return isLoadingMessages;

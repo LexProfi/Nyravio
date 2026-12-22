@@ -82,55 +82,49 @@
 		return false;
 	});
 
-	interface SiblingInfo {
-		ids: string[];
-		currentIndex: number;
-	}
-	const siblingCache = new SvelteMap<string, SiblingInfo>();
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- intentionally non-reactive: mutated during render in getSiblingInfo
-	const siblingFetchPending = new Set<string>();
+	// All siblings share an ordered set of IDs. Only the server-loaded
+	// message determines which one is displayed.
+	const siblingCache = new SvelteMap<string, string[]>();
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request tokens must not invalidate rendering
+	const siblingFetchPending = new Map<string, symbol>();
 
-	function getSiblingInfo(messageId: string): SiblingInfo | undefined {
-		// Use messageId as the lookup key — backend resolves siblings from the
-		// message's parentMessageId (including null for root-level messages).
-		const cacheKey = messageId;
-		const cached = siblingCache.get(cacheKey);
-		if (cached) return cached;
-		if (!siblingFetchPending.has(cacheKey)) {
-			siblingFetchPending.add(cacheKey);
-			const threadId = chatStore.activeThreadId;
-			if (threadId) {
-				chatStore
-					.fetchSiblings(threadId, messageId)
-					.then((siblings) => {
-						if (siblings.length > 1) {
-							const ids = siblings.map((s) => s.id);
-							const idx = ids.indexOf(messageId);
-							siblingCache.set(cacheKey, {
-								ids,
-								currentIndex: idx >= 0 ? idx : ids.length - 1
-							});
-						}
-						siblingFetchPending.delete(cacheKey);
-					})
-					.catch(() => {
-						siblingFetchPending.delete(cacheKey);
-					});
-			}
-		}
-		return undefined;
+	function getSiblingInfo(messageId: string) {
+		const ids = siblingCache.get(messageId);
+		if (ids) return { ids, currentIndex: ids.indexOf(messageId) };
+		const threadId = chatStore.activeThreadId;
+		if (!threadId || siblingFetchPending.has(messageId)) return;
+		const token = Symbol();
+		siblingFetchPending.set(messageId, token);
+		void chatStore
+			.fetchSiblings(threadId, messageId)
+			.then((siblings) => {
+				if (siblingFetchPending.get(messageId) !== token || chatStore.activeThreadId !== threadId)
+					return;
+				const ordered = siblings.map((m) => m.id);
+				if (!ordered.includes(messageId) || siblingCache.has(messageId)) return;
+				for (const id of ordered) siblingCache.set(id, ordered);
+			})
+			.catch(() => {
+				/* Navigation is optional when sibling metadata is unavailable. */
+			})
+			.finally(() => {
+				if (siblingFetchPending.get(messageId) === token) siblingFetchPending.delete(messageId);
+			});
 	}
 
 	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
-		const info = siblingCache.get(messageId);
-		if (!info) return;
-		const newIndex = direction === 'previous' ? info.currentIndex - 1 : info.currentIndex + 1;
-		if (newIndex < 0 || newIndex >= info.ids.length) return;
-		const threadId = chatStore.activeThreadId;
-		if (!threadId) return;
-		const targetId = info.ids[newIndex];
-		siblingCache.set(messageId, { ...info, currentIndex: newIndex });
-		await chatStore.switchToBranch(threadId, targetId);
+		const ids = siblingCache.get(messageId);
+		const threadId = data.threadId;
+		if (!ids || chatStore.isStreaming || chatStore.isSwitchingBranch) return;
+		const index = ids.indexOf(messageId);
+		const target = ids[index + (direction === 'previous' ? -1 : 1)];
+		if (index < 0 || !target) return;
+		try {
+			await chatStore.switchToBranch(threadId, target);
+		} catch {
+			if (data.threadId === threadId)
+				toast.error('Could not switch response. Reload the conversation before continuing.');
+		}
 	}
 
 	const canvasMode = $derived(artifactStore.canvasMode);
@@ -192,6 +186,8 @@
 		const threadId = data.threadId;
 
 		untrack(() => {
+			siblingCache.clear();
+			siblingFetchPending.clear();
 			const prevThreadId = chatStore.activeThreadId;
 			if (prevThreadId && prevThreadId !== threadId) {
 				if (messageContainer) {
@@ -602,7 +598,7 @@
 									<button
 										type="button"
 										class="load-older-btn"
-										disabled={chatStore.isLoadingMessages}
+										disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
 										onclick={() =>
 											chatStore.activeThreadId &&
 											chatStore.loadOlderMessages(chatStore.activeThreadId)}
@@ -741,7 +737,7 @@
 							onstop={handleStop}
 							ondraftchange={handleDraftChange}
 							isStreaming={chatStore.isStreaming}
-							disabled={chatStore.isLoadingMessages}
+							disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
 							prefill={editContent}
 						/>
 					{/key}
