@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { modalFocus } from '#lib/components/modal-focus.ts';
 	import { onDestroy } from 'svelte';
 
 	let {
@@ -138,10 +139,6 @@
 
 	function closeLightbox() {
 		lightboxOpen = false;
-	}
-
-	function handleLightboxKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') closeLightbox();
 	}
 
 	function handleWheel(e: WheelEvent) {
@@ -332,10 +329,10 @@
 {#if lightboxOpen && imageSrc}
 	<div
 		class="lightbox-overlay"
+		use:modalFocus={closeLightbox}
 		role="dialog"
 		aria-modal="true"
 		aria-label="Image lightbox"
-		onkeydown={handleLightboxKeydown}
 		tabindex="-1"
 	>
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -400,6 +397,7 @@
 				type="button"
 				class="lightbox-btn"
 				onclick={closeLightbox}
+				data-initial-focus
 				aria-label="Close lightbox"
 			>
 				<svg
@@ -504,13 +502,21 @@
 	}
 
 	.lightbox-trigger {
-		display: contents;
+		display: flex;
+		max-width: 100%;
+		max-height: 100%;
+		align-items: center;
+		justify-content: center;
 		cursor: zoom-in;
 		background: none;
 		border: none;
 		padding: 0;
 	}
 
+	.lightbox-trigger:focus-visible {
+		outline: 2px solid var(--color-border-focus);
+		outline-offset: 2px;
+	}
 	.main-image {
 		max-width: 100%;
 		max-height: 100%;
