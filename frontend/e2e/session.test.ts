@@ -118,10 +118,11 @@ test('page restore releases the previous stream and resumes notifications once',
 	await mockAuthenticatedApi(page);
 	await page.addInitScript(() => {
 		const fetchOriginal = window.fetch;
-		let attempt = 0;
+		let attempt = Number(sessionStorage.getItem('test-streams'));
 		window.fetch = async (input, init) => {
 			if (input !== '/api/events/stream') return fetchOriginal(input, init);
 			const id = ++attempt;
+			sessionStorage.setItem('test-streams', String(id));
 			return new Response(
 				new ReadableStream({
 					start(controller) {
@@ -160,4 +161,14 @@ test('page restore releases the previous stream and resumes notifications once',
 	await expect(page.getByText('received-2.txt').first()).toBeVisible();
 	await expect.poll(() => closed).toEqual(['/api/events/stream/tab-1']);
 	await expect(page.getByText('received-3.txt')).toHaveCount(0);
+
+	// Simulate a browser discarding a keepalive during document teardown.
+	await page.evaluate(() => {
+		const original = window.fetch;
+		window.fetch = (input, init) =>
+			init?.method === 'DELETE' ? new Promise<Response>(() => {}) : original(input, init);
+	});
+	await page.reload();
+	await expect(page.getByText('received-3.txt').first()).toBeVisible();
+	await expect.poll(() => closed).toEqual(['/api/events/stream/tab-1', '/api/events/stream/tab-2']);
 });

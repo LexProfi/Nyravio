@@ -113,7 +113,7 @@ function attemptConnect(attempt: number): void {
 
 	let connectionId = '';
 	function release() {
-		if (connectionId) void closeEventStream(connectionId);
+		if (connectionId) void closeEventStream(connectionId, signal.reason === 'page-unload');
 		connectionId = '';
 	}
 	signal.addEventListener('abort', release, { once: true });
@@ -192,12 +192,12 @@ function connect(): void {
 	attemptConnect(0);
 }
 
-function disconnect(): void {
+function disconnect(event?: PageTransitionEvent): void {
 	stopped = true;
 	clearReconnectTimer();
 	clearHeartbeatTimer();
 	if (abortController) {
-		abortController.abort();
+		abortController.abort(event && !event.persisted ? 'page-unload' : undefined);
 		abortController = null;
 	}
 	connectionState = 'disconnected';

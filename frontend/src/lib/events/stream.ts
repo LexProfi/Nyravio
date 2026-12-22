@@ -82,17 +82,42 @@ export function parseSseFrames(
 	return { frames, remainder };
 }
 
-// A navigation can leave the socket half-open until the next failed heartbeat.
-// Keep the close independent of the stream's abort signal and never retry on unload.
-export async function closeEventStream(connectionId: string): Promise<void> {
+const PENDING_CLOSE = 'nyravio.events.pending-close';
+
+// A browser may discard a keepalive on unload. Only hand off an ID that the
+// previous document already closed, never a live identifier that a cloned tab
+// could inherit. Retry once, independently of opening the new subscription.
+function retryInterruptedClose(): void {
+	try {
+		const id = sessionStorage.getItem(PENDING_CLOSE);
+		if (!id) return;
+		sessionStorage.removeItem(PENDING_CLOSE);
+		void closeEventStream(id);
+	} catch {
+		// Storage may be disabled. The transport still detects disconnects.
+	}
+}
+
+export async function closeEventStream(connectionId: string, unloading = false): Promise<void> {
+	if (!/^[a-zA-Z0-9-]{1,64}$/.test(connectionId)) return;
 	const headers = getAuthHeaders();
 	if (!headers.Authorization) return;
+	if (unloading) {
+		try {
+			sessionStorage.setItem(PENDING_CLOSE, connectionId);
+		} catch {
+			// Keep sending the close even if storage is unavailable.
+		}
+	}
 	try {
-		await fetch(`${EVENT_STREAM_URL}/${encodeURIComponent(connectionId)}`, {
+		const response = await fetch(`${EVENT_STREAM_URL}/${connectionId}`, {
 			method: 'DELETE',
 			headers,
 			keepalive: true
 		});
+		if (unloading && response.ok && sessionStorage.getItem(PENDING_CLOSE) === connectionId) {
+			sessionStorage.removeItem(PENDING_CLOSE);
+		}
 	} catch {
 		// Offline or already unloading. Server-side transport cleanup remains authoritative.
 	}
@@ -105,6 +130,7 @@ export async function connectEventStream(
 ): Promise<void> {
 	const sessionSignal = authService.getSessionSignal();
 	const combinedSignal = AbortSignal.any([sessionSignal, signal]);
+	if (!combinedSignal.aborted) retryInterruptedClose();
 	const response = await doConnect(lastEventId, handlers, combinedSignal, false);
 	if (!response) return;
 	await consumeStream(response, handlers, combinedSignal);

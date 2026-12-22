@@ -41,8 +41,10 @@ CSRF headers using a keepalive request. The server checks the tenant, user and
 session under the registry lock. Repeated closes and unknown or unowned IDs
 return the same empty response. Other tabs retain their slots.
 
-The close request is best effort. If the browser loses connectivity before it
-can send one, a failed event or heartbeat write ends the subscription. Servlet
+On full page exit the tab records only the ID being closed in session storage.
+If delivery is unconfirmed, the next document retries that idempotent close once
+alongside its handshake. An active ID is never stored for a cloned tab to inherit.
+If neither request arrives, a failed event or heartbeat write ends the subscription. Servlet
 completion and reactive finalization can race, so registry removal is idempotent.
 Quotas remain local to the serving instance. Deployments with multiple instances
 should route the close to the instance hosting the stream for immediate cleanup.

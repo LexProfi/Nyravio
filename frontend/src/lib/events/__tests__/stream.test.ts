@@ -172,6 +172,28 @@ describe('parseSseFrames', () => {
 	});
 });
 
+it('still closes on unload if the browser blocks session storage', async () => {
+	const { getAuthHeaders } = await import('#lib/api/client.ts');
+	const { closeEventStream } = await import('../stream');
+	const fetchClose = vi.fn().mockResolvedValue({ ok: true });
+	const unavailable = () => {
+		throw new DOMException('blocked', 'SecurityError');
+	};
+	vi.stubGlobal('sessionStorage', { setItem: unavailable, getItem: unavailable });
+	vi.stubGlobal('fetch', fetchClose);
+	try {
+		vi.mocked(getAuthHeaders).mockReturnValueOnce({ Authorization: 'Bearer test' });
+		await closeEventStream('tab-1', true);
+		expect(fetchClose).toHaveBeenCalledWith(
+			'/api/events/stream/tab-1',
+			expect.objectContaining({ method: 'DELETE', keepalive: true })
+		);
+		await closeEventStream('../other', true);
+		expect(fetchClose).toHaveBeenCalledTimes(1);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
 describe('connectEventStream', () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
 
