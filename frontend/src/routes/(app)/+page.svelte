@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { untrack } from 'svelte';
 	import { afterNavigate, goto } from '$app/navigation';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
@@ -41,16 +42,21 @@
 		{ capability: 'Image gen', label: 'Generate images' }
 	];
 
+	const draftContext = $derived(
+		projectStore.activeContext.type === 'project'
+			? 'new:' + projectStore.activeContext.projectId
+			: 'new:personal'
+	);
 	let composerKey = $state(0);
 
 	afterNavigate(({ from, to }) => {
 		if (from?.url.pathname === '/' && to?.url.pathname === '/') {
 			chatStore.beginNewConversation();
-			composerPrefill = '';
+			composerPrefill = null;
 			composerKey++;
 		}
 	});
-	let composerPrefill = $state('');
+	let composerPrefill = $state<{ context: string; text: string } | null>(null);
 
 	const activeCapabilities = $derived.by(() => {
 		const model =
@@ -66,7 +72,7 @@
 		untrack(() => {
 			chatStore.beginNewConversation();
 			composerKey++;
-			composerPrefill = '';
+			composerPrefill = null;
 			void corpusStore.loadKnowledgeSources(projectId);
 		});
 		return () => {
@@ -76,9 +82,10 @@
 	});
 
 	function handlePromptClick(text: string) {
-		composerPrefill = '';
+		composerPrefill = null;
+		const context = draftContext;
 		queueMicrotask(() => {
-			composerPrefill = text;
+			composerPrefill = { context, text };
 		});
 	}
 
@@ -178,13 +185,14 @@
 		</div>
 	{/if}
 	<div class="new-chat-composer">
-		{#key composerKey}
+		{#key JSON.stringify([authService.user?.id, draftContext, composerKey])}
 			<ChatComposer
+				{draftContext}
 				onsend={handleSend}
 				isStreaming={chatStore.isStreaming}
 				disabled={chatStore.isCreatingConversation || chatStore.isStreaming}
 				placeholder="Ask anything..."
-				prefill={composerPrefill}
+				prefill={composerPrefill?.context === draftContext ? composerPrefill.text : ''}
 			/>
 		{/key}
 	</div>

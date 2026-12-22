@@ -92,58 +92,38 @@ test.describe('Message editing', () => {
 		await expect(page.locator('button[aria-label="Edit message"]')).toBeVisible();
 	});
 
-	test('clicking edit opens inline editor with current content', async ({ page }) => {
-		await navigateToThread(page, 't-edit');
-		await page.getByText('Original question').hover();
-		await page.locator('button[aria-label="Edit message"]').click();
-
-		const editor = page.locator('textarea[aria-label="Edit message content"]');
-		if (await editor.isVisible()) {
-			await expect(editor).toHaveValue('Original question');
-		}
-	});
-
-	test('cancel edit restores original message', async ({ page }) => {
-		await navigateToThread(page, 't-edit');
-		await page.getByText('Original question').hover();
-		await page.locator('button[aria-label="Edit message"]').click();
-
-		const cancelBtn = page.getByRole('button', { name: /cancel/i });
-		if (await cancelBtn.isVisible()) {
-			await cancelBtn.click();
-			await expect(page.getByText('Original question')).toBeVisible();
-		}
-	});
-
-	test('save edit sends PATCH to backend', async ({ page }) => {
-		let editedContent = '';
-		await page.route('**/api/threads/t-edit/messages/m-user', (route) => {
-			if (route.request().method() === 'PATCH' || route.request().method() === 'PUT') {
-				const body = route.request().postDataJSON();
-				editedContent = body.content;
-				return route.fulfill({
-					status: 200,
-					contentType: 'text/event-stream',
-					body: [
-						`event: message\ndata: ${JSON.stringify({ ...THREAD_MESSAGES.content[0], content: body.content, edited: true })}\n\n`,
-						'event: done\ndata: {}\n\n'
-					].join('')
-				});
+	for (const cancel of ['Escape', 'Cancel edit', 'Send']) {
+		test(`editing in the composer with ${cancel} preserves the ordinary draft`, async ({
+			page
+		}) => {
+			await page.route('**/api/v1/chat/completions', (route) =>
+				route.fulfill({ contentType: 'text/event-stream', body: 'data: [DONE]\n\n' })
+			);
+			await navigateToThread(page, 't-edit');
+			const input = page.getByLabel('Message input');
+			await input.fill('Ordinary draft');
+			await page.getByText('Original question').hover();
+			await page.getByLabel('Edit message', { exact: true }).click();
+			await expect(input).toHaveValue('Original question');
+			await input.fill('');
+			await expect(page.getByText('Editing message', { exact: true })).toBeVisible();
+			if (cancel !== 'Send') {
+				if (cancel === 'Escape') await input.press('Escape');
+				else await page.getByRole('button', { name: cancel }).click();
+				await expect(input).toHaveValue('Ordinary draft');
 			}
-			return route.continue();
+			const content = cancel === 'Send' ? 'Edited question' : 'New question';
+			await input.fill(content);
+			const request = page.waitForRequest('**/api/v1/chat/completions');
+			await input.press('Enter');
+			const body = (await request).postDataJSON();
+			expect(body.messages).toEqual([{ role: 'user', content }]);
+			expect(body.auxiliary_fields.branch_action).toBe(cancel === 'Send' ? 'edit' : undefined);
+			expect(body.auxiliary_fields.branch_target_id).toBe(cancel === 'Send' ? 'm-user' : undefined);
+			await expect(page.getByText('Editing message', { exact: true })).toHaveCount(0);
+			await expect(input).toHaveValue(cancel === 'Send' ? 'Ordinary draft' : '');
 		});
-
-		await navigateToThread(page, 't-edit');
-		await page.getByText('Original question').hover();
-		await page.locator('button[aria-label="Edit message"]').click();
-
-		const editor = page.locator('textarea[aria-label="Edit message content"]');
-		if (await editor.isVisible()) {
-			await editor.fill('Updated question');
-			await page.getByRole('button', { name: /save/i }).click();
-			expect(editedContent).toBe('Updated question');
-		}
-	});
+	}
 
 	test('assistant message has copy and rating buttons', async ({ page }) => {
 		await navigateToThread(page, 't-edit');
@@ -311,9 +291,11 @@ test('retry after a failed first turn stays in the new conversation', async ({ p
 	const composer = page.getByPlaceholder('Ask anything...');
 	await composer.fill('Retry this');
 	await composer.press('Enter');
+	await expect(page.getByLabel('Message input')).toHaveValue('Retry this');
 	await page.getByRole('button', { name: 'Retry', exact: true }).click();
 	await expect.poll(() => targets).toEqual(['fresh', 'fresh']);
 	expect(created).toBe(1);
+	await expect(page.getByLabel('Message input')).toHaveValue('');
 	await expect(page).toHaveURL(/chat\/fresh$/);
 });
 
@@ -416,6 +398,11 @@ test('branch position follows the displayed answer through repeated switches', a
 		return route.fulfill({ status: 204 });
 	});
 	await navigateToThread(page, 't-edit');
+	const input = page.getByLabel('Message input');
+	await input.fill('Before switching');
+	await page.getByText('Original question').hover();
+	await page.getByLabel('Edit message', { exact: true }).click();
+	await expect(input).toHaveValue('Original question');
 	for (const index of [1, 0, 1, 0]) {
 		await expect(page.getByText(variants[index].content, { exact: true })).toBeVisible();
 		await expect(page.getByText(new RegExp(index + 1 + '\\s*/\\s*2'))).toBeVisible();
@@ -423,6 +410,8 @@ test('branch position follows the displayed answer through repeated switches', a
 			page.getByRole('button', { name: index ? 'Next response' : 'Previous response' })
 		).toBeDisabled();
 		await page.getByRole('button', { name: index ? 'Previous response' : 'Next response' }).click();
+		await expect(input).toHaveValue('Before switching');
+		await expect(page.getByText('Editing message', { exact: true })).toHaveCount(0);
 	}
 	await expect(page.getByText('Second variant', { exact: true })).toBeVisible();
 	await page.reload();
@@ -597,3 +586,24 @@ for (const [type, selector] of [
 		expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 	});
 }
+
+test('editing a wrapped question fits the text after a viewport change', async ({ page }) => {
+	await setupChatThread(page);
+	const content = 'Compare the northern and southern harbors by tide height.';
+	await page.route('**/api/threads/t-edit/messages*', (route) =>
+		route.fulfill({
+			json: { ...THREAD_MESSAGES, content: [{ ...THREAD_MESSAGES.content[0], content }] }
+		})
+	);
+	await navigateToThread(page, 't-edit');
+	await page.getByText(content, { exact: true }).hover();
+	await page.getByLabel('Edit message', { exact: true }).click();
+	const input = page.getByLabel('Message input');
+	await expect(input).toHaveValue(content);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await expect
+		.poll(() => input.evaluate((el) => el.scrollHeight - el.clientHeight))
+		.toBeLessThanOrEqual(1);
+	await page.getByRole('button', { name: 'Cancel edit' }).click();
+	await expect(input).toHaveValue('');
+});

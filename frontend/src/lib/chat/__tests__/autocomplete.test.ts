@@ -214,6 +214,31 @@ describe('autocompleteStore', () => {
 		expect(mockRequestAutocomplete).not.toHaveBeenCalled();
 	});
 
+	it('ignores a dismissed completion even if the request resolves after abort', async () => {
+		await autocompleteStore.checkEnabled();
+		const pending = Promise.withResolvers<string>();
+		mockRequestAutocomplete.mockReturnValueOnce(pending.promise);
+		autocompleteStore.requestCompletion('original draft');
+		await vi.advanceTimersByTimeAsync(600);
+		expect(autocompleteStore.loading).toBe(true);
+		autocompleteStore.dismissCompletion();
+		pending.resolve('stale');
+		await vi.advanceTimersByTimeAsync(0);
+		expect(autocompleteStore.completion).toBeNull();
+		expect(autocompleteStore.loading).toBe(false);
+	});
+
+	it('ignores an enablement check from a previous session', async () => {
+		const pending = Promise.withResolvers<boolean>();
+		mockCheckEnabled.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(false);
+		const previous = autocompleteStore.checkEnabled();
+		autocompleteStore.clearOnLogout();
+		await autocompleteStore.checkEnabled();
+		pending.resolve(true);
+		await previous;
+		expect(autocompleteStore.enabled).toBe(false);
+	});
+
 	it('stale response discarded', async () => {
 		await autocompleteStore.checkEnabled();
 

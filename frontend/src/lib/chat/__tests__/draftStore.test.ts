@@ -76,3 +76,19 @@ describe('draftStore', () => {
 		expect(loadDraft('thread-1')).toBe('New');
 	});
 });
+
+it('cancels delayed writes when a draft is cleared, deleted or signed out', async () => {
+	const { scheduleDraft, flushDraft } = await import('../draftStore.svelte.ts');
+	scheduleDraft('one', 'saved');
+	flushDraft('one');
+	scheduleDraft('one', '');
+	scheduleDraft('two', 'pending');
+	removeDraft('two');
+	flushDraft('two');
+	expect(loadDraft('one')).toBe('');
+	expect(loadDraft('two')).toBe('');
+	scheduleDraft('three', 'pending');
+	clearAllDrafts();
+	flushDraft('three');
+	expect(loadDraft('three')).toBe('');
+});

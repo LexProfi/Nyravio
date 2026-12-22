@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { beforeNavigate } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
@@ -47,7 +47,7 @@
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
-	import { loadDraft, saveDraft, removeDraft } from '#lib/chat/draftStore.svelte.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { toast } from 'svelte-sonner';
 
 	let { data } = $props();
@@ -58,16 +58,13 @@
 	let observer: IntersectionObserver | undefined;
 	let skipAnimation = $state(true);
 	let unreadCount = $state(0);
-	let editContent = $state('');
+	let prefill = $state<{ threadId: string; content: string } | null>(null);
 	let editMessageId = $state('');
 	let previousMessageCount = $state(0);
 	let scrollRafId = 0;
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
-	let draftSaveTimer = 0;
-	let lastDraftContent = '';
-
 	const hasMultipleModels = $derived.by(() => {
 		let firstModelId: string | null = null;
 		for (const msg of chatStore.messages) {
@@ -120,6 +117,7 @@
 		const target = ids[index + (direction === 'previous' ? -1 : 1)];
 		if (index < 0 || !target) return;
 		try {
+			cancelEdit();
 			await chatStore.switchToBranch(threadId, target);
 		} catch {
 			if (data.threadId === threadId)
@@ -160,6 +158,13 @@
 		if (willUnload || !window.confirm('Discard unsaved changes?')) cancel();
 	});
 
+	let openedThread = $state('');
+	$effect(() => {
+		if (openedThread === data.threadId && chatStore.activeThreadId === null) {
+			void goto('/', { replaceState: true });
+		}
+	});
+
 	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
 
 	$effect(() => {
@@ -187,6 +192,7 @@
 		const threadId = data.threadId;
 
 		untrack(() => {
+			openedThread = threadId;
 			siblingCache.clear();
 			siblingFetchPending.clear();
 			const prevThreadId = chatStore.activeThreadId;
@@ -194,17 +200,12 @@
 				if (messageContainer) {
 					scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
 				}
-				clearTimeout(draftSaveTimer);
-				if (lastDraftContent.trim()) {
-					saveDraft(prevThreadId, lastDraftContent);
-				}
-				lastDraftContent = '';
 			}
 
 			chatStore
 				.setActiveThread(threadId)
 				.then((loaded) => {
-					if (!loaded && data.threadId === threadId && chatStore.activeThreadId === threadId) {
+					if (!loaded && data.threadId === threadId && chatStore.activeThreadId === null) {
 						toast.error('Chat thread not found');
 					}
 				})
@@ -217,13 +218,8 @@
 			chatSearchStore.close();
 			unreadCount = 0;
 			skipAnimation = true;
-			editContent = '';
+			prefill = null;
 			editMessageId = '';
-
-			const draft = loadDraft(threadId);
-			if (draft) {
-				editContent = draft;
-			}
 
 			const capturedThreadId = threadId;
 			tick().then(() => {
@@ -243,7 +239,7 @@
 	$effect(() => {
 		const prefill = composerBridge.pendingPrefill;
 		if (prefill) {
-			editContent = composerBridge.consume() ?? '';
+			setPrefill(composerBridge.consume() ?? '');
 			editMessageId = '';
 		}
 	});
@@ -297,10 +293,6 @@
 			observer?.disconnect();
 			cancelAnimationFrame(scrollRafId);
 			cancelAnimationFrame(searchDebounceTimer);
-			clearTimeout(draftSaveTimer);
-			if (lastDraftContent.trim() && data.threadId) {
-				saveDraft(data.threadId, lastDraftContent);
-			}
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
@@ -389,11 +381,8 @@
 				);
 			}
 			if (threadId !== data.threadId || chatStore.activeThreadId !== threadId) return false;
-			editContent = '';
+			prefill = null;
 			editMessageId = '';
-			clearTimeout(draftSaveTimer);
-			lastDraftContent = '';
-			removeDraft(data.threadId);
 			return true;
 		} catch (err) {
 			if (err instanceof RateLimitError) {
@@ -405,20 +394,12 @@
 		}
 	}
 
-	function handleDraftChange(content: string) {
-		lastDraftContent = content;
-		clearTimeout(draftSaveTimer);
-		const threadId = data.threadId;
-		draftSaveTimer = window.setTimeout(() => {
-			saveDraft(threadId, content);
-		}, 2000);
-	}
-
 	function handleStop() {
 		chatStore.stopStreaming();
 	}
 
 	function handleRegenerate(messageId: string) {
+		cancelEdit();
 		chatStore.regenerateFrom(messageId).catch((err) => {
 			if (err instanceof RateLimitError) {
 				errorStore.setRateLimit(err.retryAfterMs);
@@ -442,9 +423,18 @@
 		chatStore.clearStreamingError();
 	}
 
+	function setPrefill(content: string) {
+		prefill = { threadId: data.threadId, content };
+	}
+
+	function cancelEdit() {
+		editMessageId = '';
+		prefill = null;
+	}
+
 	function handleEdit(messageId: string, content: string) {
 		editMessageId = messageId;
-		editContent = content;
+		setPrefill(content);
 	}
 
 	function handleDragEnter(event: DragEvent) {
@@ -601,7 +591,9 @@
 								<button
 									type="button"
 									class="load-older-btn"
-									disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
+									disabled={chatStore.activeThreadId !== data.threadId ||
+										chatStore.isLoadingMessages ||
+										chatStore.isSwitchingBranch}
 									onclick={() =>
 										chatStore.activeThreadId &&
 										chatStore.loadOlderMessages(chatStore.activeThreadId)}
@@ -649,7 +641,7 @@
 									activeMatchIndex={chatSearchStore.currentIndex}
 									onregenerateprompt={(prompt) => handleSend(prompt)}
 									onsuggestprompt={(prompt) => {
-										editContent = prompt;
+										setPrefill(prompt);
 										editMessageId = '';
 									}}
 									siblingIndex={siblings?.currentIndex ?? -1}
@@ -672,7 +664,7 @@
 									oncancelall={chatStore.cancelAllApprovals}
 									onregenerateprompt={(prompt) => handleSend(prompt)}
 									onsuggestprompt={(prompt) => {
-										editContent = prompt;
+										setPrefill(prompt);
 										editMessageId = '';
 									}}
 								/>
@@ -725,7 +717,7 @@
 
 		<div class="chat-footer">
 			<div class="footer-inner">
-				{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
+				{#if !editMessageId && chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
 					<SuggestionChips
 						suggestions={chatStore.followUpSuggestions}
 						onselect={(text) => handleSend(text)}
@@ -733,14 +725,20 @@
 					/>
 				{/if}
 
-				{#key data.threadId}
+				{#key JSON.stringify([authService.user?.id, data.threadId, editMessageId])}
 					<ChatComposer
 						onsend={handleSend}
 						onstop={handleStop}
-						ondraftchange={handleDraftChange}
+						draftContext={editMessageId ? '' : data.threadId}
+						unsentContent={!editMessageId && chatStore.activeThreadId === data.threadId
+							? chatStore.unsentContent
+							: null}
+						oncanceledit={editMessageId ? cancelEdit : undefined}
 						isStreaming={chatStore.isStreaming}
-						disabled={chatStore.isLoadingMessages || chatStore.isSwitchingBranch}
-						prefill={editContent}
+						disabled={chatStore.activeThreadId !== data.threadId ||
+							chatStore.isLoadingMessages ||
+							chatStore.isSwitchingBranch}
+						prefill={prefill?.threadId === data.threadId ? prefill.content : ''}
 					/>
 				{/key}
 			</div>
