@@ -40,7 +40,11 @@ async function tick(): Promise<void> {
 	const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT);
 	let healthy = false;
 	try {
-		const response = await fetch(HEALTH_ENDPOINT, { method: 'GET', signal: controller.signal });
+		const response = await fetch(HEALTH_ENDPOINT, {
+			method: 'GET',
+			cache: 'no-store',
+			signal: controller.signal
+		});
 		healthy = response.ok || response.status === 404;
 	} catch {
 		// Timeouts and network errors count as missed heartbeats.

@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- The offline cache can no longer report a healthy server when the network is unavailable.
 - Resizing Canvas or cancelling navigation keeps drafts and unsaved edits intact. The mobile Projects tab opens the project selector.
 - Wide Markdown and artifact tables scroll locally, and collection titles retain space beside management actions.
 - Escape closes the active image viewer immediately without dismissing the underlying dialog.
