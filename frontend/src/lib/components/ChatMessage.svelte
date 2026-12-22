@@ -523,9 +523,9 @@
 		</div>
 	{/if}
 
-	{#if displayContent && !isStreaming && message && !readonly}
+	{#if (displayContent || artifacts.length) && !isStreaming && message && !readonly}
 		<MessageActions
-			content={message.content}
+			content={displayContent}
 			messageId={message.id}
 			threadId={message.threadId}
 			role={isUser ? 'user' : 'assistant'}
@@ -533,7 +533,7 @@
 			feedback={message.feedback ?? null}
 			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
 			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
-			oneditresponse={!isUser
+			oneditresponse={!isUser && displayContent
 				? () => {
 						isEditingResponse = true;
 					}

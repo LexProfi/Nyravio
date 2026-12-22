@@ -128,7 +128,8 @@ async function setupArtifactThread(
 	page: import('@playwright/test').Page,
 	type = 'diagram',
 	content = MERMAID_DIAGRAM_SOURCE,
-	titles?: string[]
+	titles?: string[],
+	reply = 'Here is the diagram.'
 ) {
 	await mockAuthenticatedApi(page);
 
@@ -176,7 +177,7 @@ async function setupArtifactThread(
 			status: 200,
 			contentType: 'application/json',
 			body: JSON.stringify(
-				threadMessages('Here is the diagram.', {
+				threadMessages(reply, {
 					messageId: 'm-asst-diagram',
 					contentType: 'text/markdown'
 				})
@@ -463,4 +464,17 @@ test('historical empty versions show a clear state without a load failure', asyn
 	await navigateToThread(page, 't-render');
 	await page.locator('.artifact-ref-card').click();
 	await expect(page.getByText('This version has no content.')).toBeVisible();
+});
+
+test('an artifact-only assistant reply supports regeneration without empty text actions', async ({
+	page
+}) => {
+	await setupArtifactThread(page, 'code', 'return 42;', undefined, '');
+	await navigateToThread(page, 't-render');
+	const reply = page.locator('.chat-message').filter({ has: page.locator('.artifact-ref-card') });
+	await reply.hover();
+	await expect(reply.getByRole('button', { name: 'Regenerate response' })).toBeVisible();
+	for (const name of ['Copy message', 'Edit response', 'Share response']) {
+		await expect(reply.getByRole('button', { name })).toHaveCount(0);
+	}
 });
