@@ -654,3 +654,51 @@ test.describe('Admin — tab switching stability', () => {
 		await expect(headers).toHaveCount(16);
 	});
 });
+
+test('model forms stay keyboard accessible without sideways scrolling', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	await goToAdminAndExpand(page, 'Model Management');
+	const launch = page.getByRole('button', { name: 'Add model', exact: true });
+	const dialog = page.getByRole('dialog', { name: 'Add model' });
+	for (const [width, height] of [
+		[1920, 1080],
+		[1366, 768],
+		[390, 844],
+		[1280, 720],
+		[768, 1024],
+		[360, 800]
+	]) {
+		await page.setViewportSize({ width, height });
+		await launch.click();
+		const name = dialog.locator('#m-name');
+		await expect(name).toBeFocused();
+		await name.fill('Long model name '.repeat(7));
+		await page.keyboard.press('Tab');
+		await expect(dialog.locator('#m-base')).toBeFocused();
+		await dialog.locator('#m-base').fill('model-v1');
+		const card = dialog.locator('.form-card');
+		expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+		const last = dialog.locator('.form-row-pair input').last();
+		await last.focus();
+		await expect(last).toBeInViewport();
+		await dialog.locator('.form-actions').scrollIntoViewIfNeeded();
+		await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeInViewport({
+			ratio: 1
+		});
+		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(launch).toBeFocused();
+	}
+	await page
+		.locator('.model-card')
+		.filter({ hasText: 'GPT-4o' })
+		.getByRole('button', { name: 'Edit', exact: true })
+		.click();
+	const edit = page.getByRole('dialog', { name: 'Edit model' });
+	await edit.getByRole('button', { name: 'Save changes' }).scrollIntoViewIfNeeded();
+	await expect(edit.getByRole('button', { name: 'Save changes' })).toBeInViewport({ ratio: 1 });
+	await edit.getByRole('button', { name: 'Cancel' }).click();
+	await expect(edit).toHaveCount(0);
+});

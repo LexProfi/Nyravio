@@ -615,6 +615,28 @@
 </div>
 
 <style>
+	.admin-settings :global(.form-card) {
+		min-width: 0;
+		max-height: min(85dvh, 100%);
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(.form-row-pair),
+	.admin-settings :global(.form-row-triple) {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	}
+	.admin-settings :global(.toolbar-left),
+	.admin-settings :global(.form-row),
+	.admin-settings :global(input),
+	.admin-settings :global(select),
+	.admin-settings :global(textarea) {
+		min-width: 0;
+		max-width: 100%;
+	}
+	.admin-settings :global(.section-toolbar),
+	.admin-settings :global(.form-actions) {
+		flex-wrap: wrap;
+	}
+
 	.admin-settings {
 		display: flex;
 		flex-direction: column;

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { authService } from '#lib/auth/service.svelte.ts';
@@ -411,12 +412,7 @@
 				aria-modal="true"
 				aria-label={formTitle}
 				tabindex="-1"
-				onclick={(e) => {
-					if (e.target === e.currentTarget) closeForm();
-				}}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') closeForm();
-				}}
+				use:modalOverlay={closeForm}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{formTitle}</h3>
@@ -449,7 +445,8 @@
 								rows="3"></textarea>
 						</div>
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
+							>
 							<Button
 								variant="primary"
 								size="sm"
@@ -505,6 +502,7 @@
 	}
 
 	.section-toolbar {
+		gap: var(--space-2);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
