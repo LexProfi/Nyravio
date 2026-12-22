@@ -74,6 +74,7 @@ export interface ReactionInfo {
 }
 
 export interface ChatMessage {
+	siblingIds?: string[];
 	optimistic?: boolean;
 	id: string;
 	threadId: string;

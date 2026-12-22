@@ -10,6 +10,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Global search clears obsolete results as soon as the query or project changes. Message matches open and highlight the matching active reply or question, including earlier pages.
+- Long conversations keep the reading position while a reply finishes or earlier messages load. Users following the latest reply stay at the bottom.
+- Narrow layouts keep notifications, model selection and message actions accessible. Long project names wrap inside the project page.
 - Archived projects remain readable and reject new conversations, including first messages submitted after archival.
 - A deleted or inaccessible project now shows a way back to conversations.
 - Drafts stay with the signed-in user and the selected conversation or new-chat workspace. Cancelling an edit restores the ordinary draft.

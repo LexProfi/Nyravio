@@ -14,7 +14,7 @@
  -->
 <script lang="ts">
 	import { beforeNavigate, goto } from '$app/navigation';
-	import { SvelteMap } from 'svelte/reactivity';
+	import { page } from '$app/state';
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
@@ -54,15 +54,16 @@
 	let { data } = $props();
 
 	let messageContainer: HTMLDivElement | undefined = $state(undefined);
-	let scrollSentinel: HTMLDivElement | undefined = $state(undefined);
+	let contentColumn: HTMLDivElement | undefined = $state(undefined);
+	let searchHit = $state<string>();
 	let isAtBottom = $state(true);
-	let observer: IntersectionObserver | undefined;
+
 	let skipAnimation = $state(true);
 	let unreadCount = $state(0);
 	let prefill = $state<{ threadId: string; content: string } | null>(null);
 	let editMessageId = $state('');
 	let previousMessageCount = $state(0);
-	let scrollRafId = 0;
+
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
@@ -80,38 +81,8 @@
 		return false;
 	});
 
-	// All siblings share an ordered set of IDs. Only the server-loaded
-	// message determines which one is displayed.
-	const siblingCache = new SvelteMap<string, string[]>();
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- request tokens must not invalidate rendering
-	const siblingFetchPending = new Map<string, symbol>();
-
-	function getSiblingInfo(messageId: string) {
-		const ids = siblingCache.get(messageId);
-		if (ids) return { ids, currentIndex: ids.indexOf(messageId) };
-		const threadId = chatStore.activeThreadId;
-		if (!threadId || siblingFetchPending.has(messageId)) return;
-		const token = Symbol();
-		siblingFetchPending.set(messageId, token);
-		void chatStore
-			.fetchSiblings(threadId, messageId)
-			.then((siblings) => {
-				if (siblingFetchPending.get(messageId) !== token || chatStore.activeThreadId !== threadId)
-					return;
-				const ordered = siblings.map((m) => m.id);
-				if (!ordered.includes(messageId) || siblingCache.has(messageId)) return;
-				for (const id of ordered) siblingCache.set(id, ordered);
-			})
-			.catch(() => {
-				/* Navigation is optional when sibling metadata is unavailable. */
-			})
-			.finally(() => {
-				if (siblingFetchPending.get(messageId) === token) siblingFetchPending.delete(messageId);
-			});
-	}
-
 	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
-		const ids = siblingCache.get(messageId);
+		const ids = chatStore.messages.find((m) => m.id === messageId)?.siblingIds;
 		const threadId = data.threadId;
 		if (!ids || chatStore.isStreaming || chatStore.isSwitchingBranch) return;
 		const index = ids.indexOf(messageId);
@@ -119,6 +90,7 @@
 		if (index < 0 || !target) return;
 		try {
 			cancelEdit();
+			searchHit = undefined;
 			await chatStore.switchToBranch(threadId, target);
 		} catch {
 			if (data.threadId === threadId)
@@ -166,7 +138,12 @@
 		}
 	});
 
-	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
+	const destination = $derived(
+		page.state.conversationHit?.threadId === data.threadId ? page.state.conversationHit : undefined
+	);
+	const currentThread = $derived(
+		chatStore.threads.find((t) => t.id === data.threadId) ?? destination
+	);
 
 	$effect(() => {
 		if (!userId) return;
@@ -192,50 +169,68 @@
 
 	$effect(() => {
 		const threadId = data.threadId;
-
-		untrack(() => {
-			openedThread = threadId;
-			siblingCache.clear();
-			siblingFetchPending.clear();
-			const prevThreadId = chatStore.activeThreadId;
-			if (prevThreadId && prevThreadId !== threadId) {
-				if (messageContainer) {
-					scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
-				}
+		const hit = destination;
+		let cancelled = false;
+		untrack(async () => {
+			const changed = openedThread !== threadId;
+			const prev = chatStore.activeThreadId;
+			if (changed) {
+				if (prev && prev !== threadId && messageContainer)
+					scrollPositionStore.save(prev, messageContainer.scrollTop, isAtBottom);
+				openedThread = threadId;
+				uploadStore.clearAll();
+				cancelAnimationFrame(searchDebounceTimer);
+				chatSearchStore.close();
+				unreadCount = 0;
+				skipAnimation = true;
+				prefill = null;
+				editMessageId = '';
+				isAtBottom = true;
 			}
-
-			chatStore
-				.setActiveThread(threadId)
-				.then((loaded) => {
-					if (!loaded && data.threadId === threadId && chatStore.activeThreadId === null) {
-						toast.error('Chat thread not found');
-					}
-				})
-				.catch(() => {
-					toast.error('Failed to load chat thread');
-				});
-
-			uploadStore.clearAll();
-			cancelAnimationFrame(searchDebounceTimer);
-			chatSearchStore.close();
-			unreadCount = 0;
-			skipAnimation = true;
-			prefill = null;
-			editMessageId = '';
-
-			const capturedThreadId = threadId;
-			tick().then(() => {
-				if (data.threadId !== capturedThreadId) return;
-				const saved = scrollPositionStore.restore(capturedThreadId);
-				if (saved && !saved.wasAtBottom && messageContainer) {
-					messageContainer.scrollTop = saved.scrollTop;
-				} else {
-					scrollToBottom();
+			searchHit = undefined;
+			if (hit?.projectId && !projectStore.projects.some((p) => p.id === hit.projectId))
+				void projectStore.loadProject(hit.projectId);
+			try {
+				const loaded = !changed || (await chatStore.setActiveThread(threadId, !!hit));
+				if (cancelled || !userId) return;
+				if (!loaded) {
+					if (chatStore.activeThreadId === null) toast.error('Chat thread not found');
+					else toast.error('Failed to load chat thread');
+					return;
 				}
-				skipAnimation = false;
+				if (hit?.messageId) {
+					const found = await chatStore.loadHistoryPage(threadId, hit.messageId);
+					if (cancelled || chatStore.activeThreadId !== threadId) return;
+					if (found) searchHit = hit.messageId;
+					else toast.error('Message unavailable in the active conversation');
+				}
+				await tick();
+				if (cancelled || !messageContainer || chatStore.activeThreadId !== threadId) return;
+				const target = messageContainer.querySelector<HTMLElement>('[data-search-hit]');
+				if (target) {
+					isAtBottom = false;
+					target.scrollIntoView({
+						block: target.offsetHeight > messageContainer.clientHeight ? 'start' : 'center',
+						behavior: 'instant'
+					});
+					trackScroll();
+				} else if (changed) {
+					const saved = scrollPositionStore.restore(threadId);
+					if (saved && !saved.wasAtBottom) {
+						isAtBottom = false;
+						messageContainer.scrollTop = saved.scrollTop;
+					} else scrollToBottom();
+				}
 				previousMessageCount = chatStore.messages.length;
-			});
+			} catch {
+				if (!cancelled) toast.error('Failed to load chat thread');
+			} finally {
+				if (!cancelled) skipAnimation = false;
+			}
 		});
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	$effect(() => {
@@ -292,8 +287,7 @@
 			shortcutStore.unregisterAction('focus-chat-input');
 			shortcutStore.unregisterAction('find-in-chat');
 			chatSearchStore.close();
-			observer?.disconnect();
-			cancelAnimationFrame(scrollRafId);
+
 			cancelAnimationFrame(searchDebounceTimer);
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
@@ -303,49 +297,57 @@
 		};
 	});
 
+	// Following is a scroll decision. A transient change in the height of an
+	// optimistic row must not turn it off during reconciliation.
+	function trackScroll() {
+		if (!messageContainer) return;
+		isAtBottom =
+			messageContainer.scrollHeight - messageContainer.scrollTop - messageContainer.clientHeight <=
+			100;
+		if (isAtBottom) unreadCount = 0;
+	}
+
 	$effect(() => {
-		observer?.disconnect();
-		if (!scrollSentinel || !messageContainer) return;
-		observer = new IntersectionObserver(
-			(entries) => {
-				isAtBottom = entries[0].isIntersecting;
-				if (isAtBottom) unreadCount = 0;
-			},
-			{ root: messageContainer, threshold: 0.1 }
-		);
-		observer.observe(scrollSentinel);
+		if (!messageContainer || !contentColumn || typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => {
+			if (isAtBottom) scrollToBottom();
+		});
+		observer.observe(messageContainer);
+		observer.observe(contentColumn);
+		return () => observer.disconnect();
 	});
 
 	$effect(() => {
-		const currentCount = chatStore.messages.length;
+		const count = chatStore.messages.length;
 		untrack(() => {
-			if (currentCount > previousMessageCount && !isAtBottom) {
-				unreadCount += currentCount - previousMessageCount;
-			}
-			previousMessageCount = currentCount;
+			if (
+				!isAtBottom &&
+				!chatStore.isLoadingOlderMessages &&
+				!skipAnimation &&
+				count > previousMessageCount
+			)
+				unreadCount += count - previousMessageCount;
+			previousMessageCount = count;
 		});
 	});
 
-	$effect(() => {
-		if (isAtBottom && (chatStore.streamingContent || chatStore.messages.length)) {
-			cancelAnimationFrame(scrollRafId);
-			scrollRafId = requestAnimationFrame(scrollToBottom);
+	async function loadEarlier() {
+		const list = messageContainer;
+		if (!list) return;
+		const listTop = list.getBoundingClientRect().top;
+		const anchor = Array.from(list.querySelectorAll<HTMLElement>('.message-row--chat')).find(
+			(row) => row.getBoundingClientRect().bottom > listTop
+		);
+		if (!anchor) return;
+		const top = anchor.getBoundingClientRect().top;
+		const start = list.scrollTop;
+		await chatStore.loadOlderMessages(data.threadId);
+		await tick();
+		if (anchor.isConnected && list === messageContainer && start === list.scrollTop) {
+			list.scrollTop += anchor.getBoundingClientRect().top - top;
+			trackScroll();
 		}
-	});
-
-	let previousApprovalCount = 0;
-	$effect(() => {
-		const count = chatStore.pendingApprovals.length;
-		if (count > previousApprovalCount && messageContainer) {
-			requestAnimationFrame(() => {
-				messageContainer?.scrollTo({
-					top: messageContainer.scrollHeight,
-					behavior: reducedMotionStore.active ? 'instant' : 'smooth'
-				});
-			});
-		}
-		previousApprovalCount = count;
-	});
+	}
 
 	function scrollToBottom() {
 		if (messageContainer) {
@@ -354,6 +356,7 @@
 	}
 
 	function handleScrollToBottom() {
+		isAtBottom = true;
 		scrollToBottom();
 		unreadCount = 0;
 	}
@@ -566,7 +569,7 @@
 			</div>
 		{/if}
 
-		{#if chatStore.isLoadingMessages}
+		{#if chatStore.isLoadingMessages && chatStore.messages.length === 0}
 			<div class="loading-state">
 				<ChatMessageSkeleton />
 			</div>
@@ -586,28 +589,14 @@
 				loading={corpusStore.isLoadingKnowledgeSources}
 			/>
 			<div class="message-area">
-				<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
-					<div class="content-column">
-						{#if chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
-							<div class="load-older-messages">
-								<button
-									type="button"
-									class="load-older-btn"
-									disabled={chatStore.activeThreadId !== data.threadId ||
-										chatStore.isLoadingMessages ||
-										chatStore.isSwitchingBranch}
-									onclick={() =>
-										chatStore.activeThreadId &&
-										chatStore.loadOlderMessages(chatStore.activeThreadId)}
-								>
-									{#if chatStore.isLoadingMessages}
-										<Spinner size="sm" />
-									{:else}
-										Load earlier messages
-									{/if}
-								</button>
-							</div>
-						{/if}
+				<div
+					class="message-list"
+					bind:this={messageContainer}
+					onscroll={trackScroll}
+					role="log"
+					aria-live="polite"
+				>
+					<div class="content-column" bind:this={contentColumn}>
 						{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
 							<div class="empty-state">Send a message to start the conversation</div>
 						{/if}
@@ -619,7 +608,25 @@
 								prevMsg?.role === 'assistant' &&
 								prevMsg.modelId &&
 								message.modelId !== prevMsg.modelId}
-							{@const siblings = message.optimistic ? undefined : getSiblingInfo(message.id)}
+							{@const siblings = message.siblingIds}
+							{#if msgIdx === (chatStore.gapIndex ?? 0) && chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
+								<div class="load-older-messages">
+									<button
+										type="button"
+										class="load-older-btn"
+										disabled={chatStore.activeThreadId !== data.threadId ||
+											chatStore.isLoadingOlderMessages ||
+											chatStore.isLoadingMessages ||
+											chatStore.isSwitchingBranch}
+										onclick={loadEarlier}
+									>
+										{#if chatStore.isLoadingOlderMessages}<Spinner
+												size="sm"
+											/>{:else if chatStore.gapIndex}Load intervening messages{:else}Load earlier
+											messages{/if}
+									</button>
+								</div>
+							{/if}
 							{#if showModelDivider}
 								<ModelSwitchDivider
 									modelName={modelStore.models.find((m) => m.id === message.modelId)?.displayName ??
@@ -627,7 +634,11 @@
 										''}
 								/>
 							{/if}
-							<div class="message-row message-row--chat" in:messageTransition>
+							<div
+								class="message-row message-row--chat"
+								data-search-hit={message.id === searchHit ? message.id : undefined}
+								in:messageTransition
+							>
 								<ChatMessage
 									{message}
 									artifacts={artifactStore.getArtifactsForMessage(data.threadId, message.id)}
@@ -646,8 +657,8 @@
 										setPrefill(prompt);
 										editMessageId = '';
 									}}
-									siblingIndex={siblings?.currentIndex ?? -1}
-									siblingCount={siblings?.ids.length ?? 0}
+									siblingIndex={siblings?.indexOf(message.id) ?? -1}
+									siblingCount={siblings?.includes(message.id) ? siblings.length : 0}
 									onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
 								/>
 							</div>
@@ -708,7 +719,6 @@
 									: ''} awaiting approval
 							</div>
 						{/if}
-						<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
 					</div>
 				</div>
 				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
@@ -979,9 +989,10 @@
 		opacity: 0.6;
 	}
 
-	.scroll-sentinel {
-		height: 1px;
-		flex-shrink: 0;
+	[data-search-hit] {
+		border-radius: var(--radius-md);
+		background: var(--color-accent-subtle-bg);
+		outline: 2px solid var(--color-accent);
 	}
 
 	.streaming-error-container {

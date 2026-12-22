@@ -362,3 +362,33 @@ describe('clearOnLogout', () => {
 		expect(localStorage.removeItem).toHaveBeenCalledWith('nyravio:search-history');
 	});
 });
+
+it('drops rendered results immediately and rejects a late project response after reopening', async () => {
+	searchStore.open();
+	searchStore.setQuery('North');
+	const north = { threadId: 'north' };
+	mockSearchConversations.mockResolvedValueOnce({ results: [north, north], total: 2 });
+	await searchStore.executeSearch();
+	searchStore.selectNext();
+	searchStore.setQuery('South');
+	expect(searchStore.results).toEqual([]);
+	expect(searchStore.total).toBe(0);
+	expect(searchStore.selectedIndex).toBe(0);
+	let resolve!: (value: unknown) => void;
+	mockSearchConversations.mockImplementationOnce(
+		() =>
+			new Promise((r) => {
+				resolve = r;
+			})
+	);
+	searchStore.setProjectFilter('south');
+	searchStore.close();
+	searchStore.open();
+	searchStore.setQuery('North');
+	mockSearchConversations.mockResolvedValueOnce({ results: [north], total: 1 });
+	await searchStore.executeSearch();
+	resolve({ results: [{ threadId: 'south' }], total: 1 });
+	await Promise.resolve();
+	expect(searchStore.results).toEqual([north]);
+	expect(searchStore.projectFilter).toBeNull();
+});

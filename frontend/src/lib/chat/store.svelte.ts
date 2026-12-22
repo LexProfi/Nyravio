@@ -274,25 +274,50 @@ async function loadMoreThreads(): Promise<void> {
 	}
 }
 
-async function loadMessages(threadId: string, force = false): Promise<boolean> {
+// A distant search page can precede the contiguous recent pages. Never
+// present the two as adjacent messages until the intervening pages load.
+const historyGaps = new SvelteMap<string, { page: number; length: number; hasEarlier: boolean }>();
+
+async function messagePage(threadId: string, page: number, around?: string) {
+	const anchor = around ? '&around=' + encodeURIComponent(around) : '';
+	const response = await api.get<PageResponse<ChatMessage>>(
+		`/api/threads/${encodeURIComponent(threadId)}/messages?page=${page}&size=200&sort=createdAt,desc${anchor}`
+	);
+	const normalized = [...response.content]
+		.reverse()
+		.map((m) => ({ ...m, role: m.role.toLowerCase() as ChatMessage['role'] }));
+	return { ...response, content: hydrateToolResults(normalized) };
+}
+
+async function loadMessages(
+	threadId: string,
+	force = false,
+	preserveHistory = false
+): Promise<boolean> {
 	if (!force && messagesCache.has(threadId) && !messageLoads.has(threadId)) return true;
 	const guard = authService.createSessionGuard();
 	const load = Symbol();
 	messageLoads.set(threadId, load);
 	if (threadId === activeThreadId) isLoadingMessages = true;
 	try {
-		const response = await api.get<PageResponse<ChatMessage>>(
-			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,desc`
-		);
+		const response = await messagePage(threadId, 0);
 		if (!guard.isValid() || messageLoads.get(threadId) !== load) return false;
 		if (deferredThread?.id === threadId) deferredThread = null;
-		const normalized = [...response.content].reverse().map((m) => ({
-			...m,
-			role: m.role.toLowerCase() as ChatMessage['role']
-		}));
-		messagesCache.set(threadId, hydrateToolResults(normalized));
-		messagesPageMap.set(threadId, 0);
-		hasMoreMessages.set(threadId, response.number + 1 < response.totalPages);
+		const existing = messagesCache.get(threadId);
+		// A completed turn replaces the optimistic tail. Keep earlier pages when
+		// the new head page still overlaps the same active history.
+		const overlap =
+			preserveHistory && existing
+				? existing.findIndex((m) => m.id === response.content[0]?.id)
+				: -1;
+		if (existing && overlap > 0) {
+			messagesCache.set(threadId, [...existing.slice(0, overlap), ...response.content]);
+		} else {
+			historyGaps.delete(threadId);
+			messagesCache.set(threadId, response.content);
+			messagesPageMap.set(threadId, 0);
+			hasMoreMessages.set(threadId, response.totalPages > 1);
+		}
 		return true;
 	} catch (cause) {
 		// The first turn may fail before admission (for example attachment
@@ -318,33 +343,66 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 	}
 }
 
-async function loadOlderMessages(threadId: string): Promise<void> {
-	if (!hasMoreMessages.get(threadId) || isLoadingOlderMessages) return;
+let pageRequest = 0;
+
+async function loadHistoryPage(threadId: string, around?: string): Promise<boolean> {
+	if (threadId !== activeThreadId) return false;
+	if (around && activeMessages().some((m) => m.id === around)) {
+		pageRequest++;
+		isLoadingOlderMessages = false;
+		return true;
+	}
+	if (!around && (!hasMoreMessages.get(threadId) || isLoadingOlderMessages)) return false;
 	const guard = authService.createSessionGuard();
+	const request = ++pageRequest;
+	const revision = navigationRevision;
+	const existing = activeMessages();
+	const page = messagesPageMap.get(threadId) ?? 0;
 	isLoadingOlderMessages = true;
 	try {
-		const revision = navigationRevision;
-		const currentPage = messagesPageMap.get(threadId) ?? 0;
-		const nextPage = currentPage + 1;
-		const response = await api.get<PageResponse<ChatMessage>>(
-			`/api/threads/${threadId}/messages?page=${nextPage}&size=200&sort=createdAt,desc`
-		);
-		if (!guard.isValid() || revision !== navigationRevision || threadId !== activeThreadId) return;
-		const normalized = [...response.content].reverse().map((m) => ({
-			...m,
-			role: m.role.toLowerCase() as ChatMessage['role']
-		}));
-		const existing = messagesCache.get(threadId) ?? [];
-		const existingIds = new Set(existing.map((m) => m.id));
-		const deduped = hydrateToolResults(normalized).filter((m) => !existingIds.has(m.id));
-		messagesCache.set(threadId, [...deduped, ...existing]);
-		messagesPageMap.set(threadId, nextPage);
-		hasMoreMessages.set(threadId, response.number + 1 < response.totalPages);
+		const response = await messagePage(threadId, page + 1, around);
+		if (
+			!guard.isValid() ||
+			revision !== navigationRevision ||
+			request !== pageRequest ||
+			existing !== activeMessages()
+		)
+			return false;
+		if (around && !response.content.some((m) => m.id === around)) return false;
+		const gap = historyGaps.get(threadId);
+		const recent = existing.slice(gap?.length ?? 0);
+		const ids = new Set(recent.map((m) => m.id));
+		const added = response.content.filter((m) => !ids.has(m.id));
+		const hasEarlier = response.number + 1 < response.totalPages;
+		if (response.number > page + 1) {
+			historyGaps.set(threadId, { page: response.number, length: added.length, hasEarlier });
+			messagesCache.set(threadId, [...added, ...recent]);
+		} else if (response.number <= page) {
+			// A cached page belongs to an older branch. Reconcile from the server.
+			await loadMessages(threadId, true);
+			return activeThreadId === threadId && activeMessages().some((m) => m.id === around);
+		} else {
+			const prefix = gap ? existing.slice(0, gap.length) : [];
+			const prefixIds = new Set(prefix.map((m) => m.id));
+			messagesCache.set(threadId, [
+				...prefix,
+				...added.filter((m) => !prefixIds.has(m.id)),
+				...recent
+			]);
+			const joined = gap && response.number + 1 === gap.page;
+			if (joined) historyGaps.delete(threadId);
+			messagesPageMap.set(threadId, joined ? gap.page : response.number);
+			hasMoreMessages.set(threadId, joined ? gap.hasEarlier : hasEarlier);
+		}
+		return true;
 	} catch {
-		// non-fatal
+		return false;
 	} finally {
-		if (guard.isValid()) isLoadingOlderMessages = false;
+		if (guard.isValid() && request === pageRequest) isLoadingOlderMessages = false;
 	}
+}
+async function loadOlderMessages(threadId: string): Promise<void> {
+	await loadHistoryPage(threadId);
 }
 
 function releaseStream() {
@@ -356,12 +414,14 @@ function releaseStream() {
 }
 
 async function reconcileStream(threadId: string, revision: number) {
-	await loadMessages(threadId, true);
+	await loadMessages(threadId, true, true);
 	if (revision === streamRevision) releaseStream();
 }
 
 function changeConversation(threadId: string | null) {
 	navigationRevision++;
+	pageRequest++;
+	isLoadingOlderMessages = false;
 	creatingConversation = false;
 	if (activeThreadId !== threadId) {
 		if (deferredThread && deferredThread.id !== threadId) {
@@ -402,10 +462,10 @@ function beginNewConversation() {
 	uploadStore.clearAll();
 }
 
-async function setActiveThread(threadId: string): Promise<boolean> {
+async function setActiveThread(threadId: string, refresh = false): Promise<boolean> {
 	changeConversation(threadId);
 	const revision = navigationRevision;
-	const loaded = await loadMessages(threadId);
+	const loaded = await loadMessages(threadId, refresh);
 	if (loaded && revision === navigationRevision && deferredThread?.id !== threadId) {
 		artifactStore.loadArtifacts(threadId);
 	}
@@ -874,6 +934,7 @@ function forgetThread(threadId: string, deleted: boolean) {
 	messageLoads.delete(threadId);
 	messagesCache.delete(threadId);
 	messagesPageMap.delete(threadId);
+	historyGaps.delete(threadId);
 	hasMoreMessages.delete(threadId);
 	scrollPositionStore.clear(threadId);
 	if (deleted) {
@@ -1050,16 +1111,6 @@ function pinnedThreads(): ThreadSummary[] {
 
 function recentThreads(): ThreadSummary[] {
 	return threads.filter((t) => !t.pinned);
-}
-
-async function fetchSiblings(threadId: string, messageId: string): Promise<ChatMessage[]> {
-	const response = await api.get<ChatMessage[]>(
-		`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(messageId)}/siblings`
-	);
-	return response.map((m) => ({
-		...m,
-		role: (m.role as string).toLowerCase() as ChatMessage['role']
-	}));
 }
 
 const branchChanges = new SvelteMap<string, symbol>();
@@ -1484,7 +1535,10 @@ function clearOnLogout(): void {
 	pendingApprovals = [];
 	messagesCache.clear();
 	hasMoreMessages.clear();
+	pageRequest++;
+	isLoadingOlderMessages = false;
 	messagesPageMap.clear();
+	historyGaps.clear();
 	hasMoreThreads = false;
 	threadsPage = 0;
 	hasMoreArchivedThreads = false;
@@ -1695,7 +1749,10 @@ export const chatStore = {
 	sendMessage,
 	regenerateFrom,
 	editAndResend,
-	fetchSiblings,
+	loadHistoryPage,
+	get gapIndex() {
+		return activeThreadId ? historyGaps.get(activeThreadId)?.length : undefined;
+	},
 	switchToBranch,
 	stopStreaming,
 	clearStreamingError,

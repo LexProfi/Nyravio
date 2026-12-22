@@ -379,6 +379,7 @@ test('branch position follows the displayed answer through repeated switches', a
 	const variants = ['First variant', 'Second variant'].map((content, i) => ({
 		...THREAD_MESSAGES.content[1],
 		id: 'answer-' + i,
+		siblingIds: ['answer-0', 'answer-1'],
 		content
 	}));
 	let active = 1;
@@ -387,7 +388,6 @@ test('branch position follows the displayed answer through repeated switches', a
 			json: { ...THREAD_MESSAGES, content: [variants[active], THREAD_MESSAGES.content[0]] }
 		})
 	);
-	await page.route('**/messages/answer-*/siblings', (route) => route.fulfill({ json: variants }));
 	await page.route('**/messages/answer-*/activate', (route) => {
 		active = variants.findIndex((m) =>
 			route
