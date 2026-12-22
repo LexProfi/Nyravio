@@ -448,6 +448,51 @@ describe('streamCompletion', () => {
 		});
 	}
 
+	it.each([true, false])(
+		'reconnect cancels an interrupted turn only while its signal is live (%s)',
+		async (abort) => {
+			const { streamCompletion } = await import('../streaming');
+			const { api } = await import('#lib/api/client.ts');
+			const post = vi.spyOn(api, 'post').mockResolvedValue(undefined);
+			const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+			try {
+				const controller = new AbortController();
+				const cb = makeCallbacks();
+				fetchMock.mockResolvedValue({
+					ok: true,
+					body: new ReadableStream({
+						start(stream) {
+							stream.error(new TypeError('Connection lost'));
+						}
+					})
+				});
+				await streamCompletion(
+					{
+						messages: [],
+						stream: true,
+						auxiliary_fields: {
+							managed_history: 'true',
+							request_id: 'interrupted'
+						}
+					},
+					cb,
+					controller.signal
+				);
+				expect(cb.errors).toHaveLength(1);
+				expect(post).not.toHaveBeenCalled();
+				if (abort) controller.abort();
+				window.dispatchEvent(new Event('online'));
+				window.dispatchEvent(new Event('online'));
+				expect(post).toHaveBeenCalledTimes(abort ? 0 : 1);
+				if (!abort) expect(post).toHaveBeenCalledWith('/api/chat/turns/interrupted/cancel', {});
+				expect(fetchMock).toHaveBeenCalledTimes(1);
+			} finally {
+				post.mockRestore();
+				online.mockRestore();
+			}
+		}
+	);
+
 	it('streams content deltas to callback', async () => {
 		const { streamCompletion } = await import('../streaming');
 		const cb = makeCallbacks();

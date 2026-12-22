@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- After a connection loss, interrupted streams release their turn on reconnect and the next message uses the saved conversation history.
 - Leaving a new conversation before its first send no longer creates an empty thread. Explicitly created threads remain available.
 - Open collections refresh queued and processing files, ingestion details and totals until indexing finishes, including for batches across pages.
 - Only verified source numbers in the current response become interactive citations, including after history reload.

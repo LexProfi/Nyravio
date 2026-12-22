@@ -475,6 +475,17 @@ async function sendMessage(
 		throw new Error('Conversation is no longer active');
 	if (isStreaming) throw new Error('A message is already being streamed');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
+	// Reconciliation can fail while offline. A local placeholder must never
+	// be sent as the expected head of a persisted conversation.
+	if (messagesCache.get(targetThreadId)?.at(-1)?.optimistic) {
+		const revision = navigationRevision;
+		if (!(await loadMessages(targetThreadId, true))) {
+			throw new Error('Cannot continue until the conversation reloads');
+		}
+		if (revision !== navigationRevision || isStreaming || branchChanges.has(targetThreadId)) {
+			throw new Error('Conversation changed while loading history');
+		}
+	}
 	followUpSuggestions = [];
 
 	const expectedHeadId = branch

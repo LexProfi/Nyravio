@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
+import { api, getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk, MemoryEventInfo } from './types.ts';
@@ -222,6 +222,20 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	return true;
 }
 
+// A browser may stop delivering the response while its TCP connection
+// remains open. Notify the server once connectivity returns, but never
+// replay the prompt or cancel a different session's request.
+function cancelInterruptedTurn(request: CompletionRequest, signal: AbortSignal) {
+	const id = request.auxiliary_fields?.request_id;
+	if (!id || request.auxiliary_fields?.managed_history !== 'true' || signal.aborted) return;
+	const cancel = () => {
+		// A committed response wins the race. History reconciliation remains authoritative.
+		void api.post<void>(`/api/chat/turns/${encodeURIComponent(id)}/cancel`, {}).catch(() => {});
+	};
+	if (navigator.onLine) cancel();
+	else window.addEventListener('online', cancel, { once: true, signal });
+}
+
 export async function streamCompletion(
 	request: CompletionRequest,
 	callbacks: StreamCallbacks,
@@ -346,11 +360,13 @@ export async function streamCompletion(
 				}
 			}
 		}
-		if (!signal.aborted && !terminalEventSeen) {
+		if (!combinedSignal.aborted && !terminalEventSeen) {
+			cancelInterruptedTurn(request, combinedSignal);
 			callbacks.onError(new Error('Response interrupted before completion'));
 		}
 	} catch (err) {
-		if (signal.aborted) return;
+		if (combinedSignal.aborted) return;
+		cancelInterruptedTurn(request, combinedSignal);
 		callbacks.onError(err instanceof Error ? err : new Error('Stream reading failed'));
 	} finally {
 		try {

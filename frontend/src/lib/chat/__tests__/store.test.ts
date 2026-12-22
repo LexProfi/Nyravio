@@ -522,6 +522,30 @@ describe('sharing a conversation', () => {
 });
 
 describe('conversation boundaries', () => {
+	it('recovers the persisted head before continuing after offline reconciliation failed', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const streaming = await import('../streaming');
+		const stream = vi
+			.spyOn(streaming, 'streamCompletion')
+			.mockImplementation(() => new Promise(() => {}));
+		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([])));
+		await chatStore.setActiveThread('active');
+		await chatStore.sendMessage('First', 'active');
+		fetchMock.mockRejectedValueOnce(new TypeError('Offline'));
+		stream.mock.calls[0][1].onContent('Partial');
+		stream.mock.calls[0][1].onError(new TypeError('Disconnected'));
+		await vi.waitFor(() => expect(chatStore.isStreaming).toBe(false));
+		const history = Promise.withResolvers<Response>();
+		fetchMock.mockReturnValueOnce(history.promise);
+		const next = chatStore.sendMessage('Next', 'active');
+		expect(stream).toHaveBeenCalledTimes(1);
+		history.resolve(
+			mockFetchJson(mockPageResponse([{ id: 'stored', role: 'USER', content: 'First' }]))
+		);
+		await next;
+		expect(stream.mock.calls[1][0].auxiliary_fields?.expected_head_id).toBe('stored');
+	});
+
 	it.each([undefined, 'project-b'])(
 		'creates a separate thread with the selected context %s',
 		async (projectId) => {
