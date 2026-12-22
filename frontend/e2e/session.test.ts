@@ -137,7 +137,13 @@ test('page restore releases the previous stream and resumes notifications once',
 								})
 						];
 						controller.enqueue(new TextEncoder().encode(frames.join('\n\n') + '\n\n'));
-						init?.signal?.addEventListener('abort', () => controller.close());
+						window.addEventListener('test-drop', () => controller.error(new TypeError('network')), {
+							once: true,
+							signal: init?.signal ?? undefined
+						});
+						init?.signal?.addEventListener('abort', () => {
+							if (controller.desiredSize !== null) controller.close();
+						});
 					}
 				}),
 				{ headers: { 'Content-Type': 'text/event-stream' } }
@@ -162,13 +168,18 @@ test('page restore releases the previous stream and resumes notifications once',
 	await expect.poll(() => closed).toEqual(['/api/events/stream/tab-1']);
 	await expect(page.getByText('received-3.txt')).toHaveCount(0);
 
-	// Simulate a browser discarding a keepalive during document teardown.
-	await page.evaluate(() => {
-		const original = window.fetch;
-		window.fetch = (input, init) =>
-			init?.method === 'DELETE' ? new Promise<Response>(() => {}) : original(input, init);
-	});
-	await page.reload();
-	await expect(page.getByText('received-3.txt').first()).toBeVisible();
-	await expect.poll(() => closed).toEqual(['/api/events/stream/tab-1', '/api/events/stream/tab-2']);
+	// Chromium can interrupt the reader before pagehide, then discard its keepalive.
+	for (const id of [2, 3]) {
+		await page.evaluate((dropReader) => {
+			const original = window.fetch;
+			window.fetch = (input, init) =>
+				init?.method === 'DELETE' ? new Promise<Response>(() => {}) : original(input, init);
+			if (dropReader) window.dispatchEvent(new Event('test-drop'));
+		}, id === 2);
+		await page.reload();
+		await expect(page.getByText(`received-${id + 1}.txt`).first()).toBeVisible();
+		await expect
+			.poll(() => closed)
+			.toEqual(Array.from({ length: id }, (_, i) => '/api/events/stream/tab-' + (i + 1)));
+	}
 });

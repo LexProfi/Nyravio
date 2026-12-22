@@ -84,7 +84,7 @@ export function parseSseFrames(
 
 const PENDING_CLOSE = 'nyravio.events.pending-close';
 
-// A browser may discard a keepalive on unload. Only hand off an ID that the
+// A disconnect can precede pagehide, and browsers may discard the keepalive. Only hand off an ID that the
 // previous document already closed, never a live identifier that a cloned tab
 // could inherit. Retry once, independently of opening the new subscription.
 function retryInterruptedClose(): void {
@@ -98,11 +98,14 @@ function retryInterruptedClose(): void {
 	}
 }
 
-export async function closeEventStream(connectionId: string, unloading = false): Promise<void> {
+export async function closeEventStream(
+	connectionId: string,
+	retryIfUnconfirmed = false
+): Promise<void> {
 	if (!/^[a-zA-Z0-9-]{1,64}$/.test(connectionId)) return;
 	const headers = getAuthHeaders();
 	if (!headers.Authorization) return;
-	if (unloading) {
+	if (retryIfUnconfirmed) {
 		try {
 			sessionStorage.setItem(PENDING_CLOSE, connectionId);
 		} catch {
@@ -115,11 +118,15 @@ export async function closeEventStream(connectionId: string, unloading = false):
 			headers,
 			keepalive: true
 		});
-		if (unloading && response.ok && sessionStorage.getItem(PENDING_CLOSE) === connectionId) {
+		if (
+			retryIfUnconfirmed &&
+			response.ok &&
+			sessionStorage.getItem(PENDING_CLOSE) === connectionId
+		) {
 			sessionStorage.removeItem(PENDING_CLOSE);
 		}
 	} catch {
-		// Offline or already unloading. Server-side transport cleanup remains authoritative.
+		// Offline or already retryIfUnconfirmed. Server-side transport cleanup remains authoritative.
 	}
 }
 
