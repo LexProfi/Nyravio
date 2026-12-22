@@ -306,7 +306,9 @@ test('opening a historical document citation reloads access and clears a revoked
 	let accessible = true;
 	await page.route(`**${path}`, (route) =>
 		accessible
-			? route.fulfill({ json: { fileName: 'guide.txt', text: 'The authorized excerpt' } })
+			? route.fulfill({
+					json: { fileName: 'guide'.repeat(35) + '.txt', text: 'The authorized excerpt' }
+				})
 			: route.fulfill({ status: 404 })
 	);
 	await navigateToThread(page, 't-render');
@@ -314,6 +316,15 @@ test('opening a historical document citation reloads access and clears a revoked
 	await citation.click();
 	await expect(page.getByText('The authorized excerpt')).toBeVisible();
 
+	for (const width of [1366, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		const source = page.locator('.document-source');
+		const name = await source.locator('strong').boundingBox();
+		const close = await source.getByRole('button', { name: 'Close source' }).boundingBox();
+		expect(name!.y).toBeGreaterThan(close!.y + close!.height);
+		expect(name!.x + name!.width).toBeLessThanOrEqual(width);
+		expect(await source.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
 	accessible = false;
 	await citation.click();
 	await expect(page.getByText('Source unavailable')).toBeVisible();

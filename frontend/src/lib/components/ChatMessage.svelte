@@ -546,6 +546,15 @@
 	.document-source {
 		margin-block: 0.75rem;
 	}
+	.document-source button {
+		display: block;
+		margin-block-end: 0.5rem;
+		text-decoration: underline;
+	}
+	.document-source strong {
+		display: block;
+		overflow-wrap: anywhere;
+	}
 	.document-source blockquote {
 		max-block-size: 18rem;
 		overflow: auto;
