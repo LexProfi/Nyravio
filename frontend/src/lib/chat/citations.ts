@@ -41,6 +41,13 @@ export function parseWebSearchResults(resultText: string): WebSource[] {
 		const index = parseInt(match[1], 10);
 		const title = match[2].trim();
 		const url = match[3].trim();
+		if (
+			!Number.isSafeInteger(index) ||
+			index < 1 ||
+			!URL.canParse(url) ||
+			!/^https?:\/\//i.test(url)
+		)
+			continue;
 		const content = match[4].trim();
 
 		sources.push({
@@ -70,5 +77,12 @@ export function extractWebSources(toolCalls: ToolCallInfo[]): WebSource[] {
 		}
 	}
 
-	return allSources;
+	// Independent searches can reuse the same ordinal. Never attribute an
+	// ambiguous number to whichever result happened to arrive last.
+	const unique = new Map<number, WebSource | null>();
+	for (const source of allSources) {
+		if (!unique.has(source.index)) unique.set(source.index, source);
+		else if (unique.get(source.index)?.url !== source.url) unique.set(source.index, null);
+	}
+	return [...unique.values()].filter((source): source is WebSource => source !== null);
 }

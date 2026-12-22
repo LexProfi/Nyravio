@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Only verified source numbers in the current response become interactive citations, including after history reload.
 - Small KaTeX fonts load from local assets under the existing content security policy.
 - Disconnected event streams close without a second error response. Cancellation and completion share one terminal decision.
 - Response navigation follows the saved branch through repeated switches, edits, and regenerations.

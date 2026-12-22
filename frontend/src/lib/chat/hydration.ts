@@ -42,30 +42,22 @@ function parseToolCallsJson(raw: unknown): RawToolCall[] {
 export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 	if (messages.length === 0) return messages;
 
-	const toolResultMap = new Map<string, string>();
-	for (const msg of messages) {
-		if (msg.role === 'tool' && msg.toolCallId) {
-			toolResultMap.set(msg.toolCallId, msg.content);
-		}
-	}
-
-	const hasIntermediateAssistant = messages.some(
-		(m) => m.role === 'assistant' && m.finishReason === 'tool_call'
-	);
-
-	if (toolResultMap.size === 0 && !hasIntermediateAssistant) {
-		return messages.filter((m) => m.role !== 'tool');
-	}
-
 	const result: ChatMessage[] = [];
 	let pendingToolCalls: ToolCallInfo[] = [];
 
-	for (const msg of messages) {
+	for (const [position, msg] of messages.entries()) {
 		if (msg.role === 'tool') {
 			continue;
 		}
 
 		if (msg.role === 'assistant' && msg.finishReason === 'tool_call' && msg.toolCalls != null) {
+			// Providers may reuse call IDs in later turns. Results belong only
+			// to the contiguous tool messages following this assistant call.
+			const toolResultMap = new Map<string, string>();
+			for (let next = position + 1; messages[next]?.role === 'tool'; next++) {
+				const tool = messages[next];
+				if (tool.toolCallId) toolResultMap.set(tool.toolCallId, tool.content);
+			}
 			const rawCalls = parseToolCallsJson(msg.toolCalls);
 			for (let i = 0; i < rawCalls.length; i++) {
 				const call = rawCalls[i];

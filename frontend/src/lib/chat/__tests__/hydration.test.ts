@@ -284,3 +284,18 @@ describe('hydrateToolResults', () => {
 		expect(messages).toHaveLength(originalLength);
 	});
 });
+
+it('keeps reused provider call IDs local to each turn', () => {
+	const messages = ['First', 'Second'].flatMap((content) => [
+		makeMsg({ role: 'user', content }),
+		makeMsg({
+			role: 'assistant',
+			toolCalls: TOOL_CALLS_JSON as unknown as ChatMessage['toolCalls'],
+			finishReason: 'tool_call'
+		}),
+		makeMsg({ role: 'tool', toolCallId: 'call_abc', content }),
+		makeMsg({ role: 'assistant', content: 'Answer' })
+	]);
+	const answers = hydrateToolResults(messages).filter((m) => m.role === 'assistant');
+	expect(answers.map((m) => m.toolCalls?.[0].result)).toEqual(['First', 'Second']);
+});

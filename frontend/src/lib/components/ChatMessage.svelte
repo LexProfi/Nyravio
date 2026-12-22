@@ -131,7 +131,7 @@
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
-	const webSources = $derived(extractWebSources(toolCalls));
+	const webSources = $derived(isUser ? [] : extractWebSources(toolCalls));
 	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
@@ -191,7 +191,7 @@
 	// katexReady is read to force re-derive when KaTeX loads asynchronously
 	const parsed = $derived.by(() => {
 		void katexReady;
-		return renderMarkdown(displayContent);
+		return renderMarkdown(displayContent, !isUser && webSourceMap.size ? webSourceMap : undefined);
 	});
 
 	interface Segment {
@@ -284,7 +284,7 @@
 		return Number.isFinite(idx) ? idx : null;
 	}
 
-	function handleContentMouseover(e: MouseEvent) {
+	function handleContentMouseover(e: MouseEvent | FocusEvent) {
 		const idx = getCitationIndex(e.target as Element);
 		if (idx === null || !webSourceMap.has(idx)) {
 			clearTooltipTimer();
@@ -299,7 +299,7 @@
 		}, 400);
 	}
 
-	function handleContentMouseout(e: MouseEvent) {
+	function handleContentMouseout(e: MouseEvent | FocusEvent) {
 		const idx = getCitationIndex(e.target as Element);
 		if (idx !== null) {
 			clearTooltipTimer();
@@ -307,7 +307,7 @@
 		}
 	}
 
-	function handleContentClick(e: MouseEvent) {
+	function handleContentClick(e: MouseEvent | KeyboardEvent) {
 		const link = (e.target as Element).closest('a');
 		const href = link?.getAttribute('href');
 		if (href && DOCUMENT_CITATION_URL.test(href)) {
@@ -331,8 +331,8 @@
 		highlightCitationIndex = idx;
 		sourcePanelExpanded = true;
 		requestAnimationFrame(() => {
-			const msgId = message?.id ?? '';
-			const anchor = document.getElementById(`source-${msgId}-${idx}`);
+			const msgId = message?.id;
+			const anchor = document.getElementById(msgId ? `source-${msgId}-${idx}` : `source-${idx}`);
 			if (anchor) {
 				anchor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			}
@@ -395,21 +395,18 @@
 			class="message-content"
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
 			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
-			onfocus={webSources.length > 0
-				? () => {
-						/* tooltip handled by mouseover */
-					}
-				: undefined}
-			onblur={webSources.length > 0
-				? () => {
-						clearTooltipTimer();
-						tooltipSource = null;
-					}
-				: undefined}
+			onfocusin={webSources.length ? handleContentMouseover : undefined}
+			onfocusout={webSources.length ? handleContentMouseout : undefined}
 			onclick={handleContentClick}
 			onkeydown={webSources.length > 0
 				? (e) => {
-						if (e.key === 'Enter' || e.key === ' ') handleContentClick(e as unknown as MouseEvent);
+						if (
+							(e.key === 'Enter' || e.key === ' ') &&
+							getCitationIndex(e.target as Element) !== null
+						) {
+							e.preventDefault();
+							handleContentClick(e);
+						}
 					}
 				: undefined}
 		>

@@ -293,3 +293,32 @@ describe('ChatMessage', () => {
 		});
 	});
 });
+
+it('activates only attributed assistant markers when sources arrive after text', async () => {
+	const text = 'Source [1] and section [42].';
+	const message = makeMessage({ content: text });
+	const calls = [
+		{
+			index: 0,
+			id: 'search',
+			name: 'web_search',
+			status: 'completed' as const,
+			arguments: '{}',
+			startedAt: 0,
+			result: '[1] Example\nURL: https://example.com\nResult'
+		}
+	];
+	const { container, rerender } = render(ChatMessage, {
+		message,
+		isStreaming: true,
+		streamingContent: text,
+		streamingToolCalls: []
+	});
+	expect(container.querySelector('.citation-marker')).toBeNull();
+	await rerender({ message, isStreaming: true, streamingContent: text, streamingToolCalls: calls });
+	expect(container.querySelectorAll('.citation-marker')).toHaveLength(1);
+	await rerender({ isStreaming: false, message: { ...message, toolCalls: calls } });
+	expect(container.querySelector('[data-citation="1"]')).toBeTruthy();
+	await rerender({ isStreaming: false, message: { ...message, role: 'user', toolCalls: calls } });
+	expect(container.querySelector('.citation-marker')).toBeNull();
+});

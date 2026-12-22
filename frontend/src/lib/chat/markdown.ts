@@ -72,13 +72,19 @@ function escapeAttr(value: string): string {
  * Inline math is handled as a structural token at a higher level,
  * so it is NOT processed here.
  */
-function formatPlainText(raw: string): string {
+type CitationLookup = { has(index: number): boolean };
+
+function formatPlainText(raw: string, citations?: CitationLookup): string {
 	// Strip escape backslashes: \* → *, \~ → ~, \\ → \, \$ → $
 	// Process from raw text BEFORE HTML escaping so entity refs aren't mangled.
 	const stripped = raw.replace(/\\([\\*~$])/g, '$1');
-	let s = escapeHtml(stripped);
-	s = s.replace(/\[(\d{1,2})\](?!\()/g, '<sup class="citation-marker" data-citation="$1">$1</sup>');
-	return s;
+	const escaped = escapeHtml(stripped);
+	if (!citations) return escaped;
+	return escaped.replace(/(?<![\p{L}\p{N}_$)\\])\[([1-9]\d*)\](?!\()/gu, (literal, digits) => {
+		const index = Number(digits);
+		if (!Number.isSafeInteger(index) || !citations.has(index)) return literal;
+		return `<sup class="citation-marker" data-citation="${digits}" role="button" tabindex="0" aria-label="Source ${digits}">${digits}</sup>`;
+	});
 }
 
 /** Binary search for overlap against a sorted token array. */
@@ -114,7 +120,7 @@ interface FmtDelim {
 	role: 'none' | 'open' | 'close';
 }
 
-function renderInline(text: string): string {
+function renderInline(text: string, citations?: CitationLookup): string {
 	// === Phase 1: Structural tokens (content protected from formatting) ===
 
 	// 1a: Code spans — highest priority, content is literal.
@@ -299,7 +305,7 @@ function renderInline(text: string): string {
 
 	for (const ev of events) {
 		if (ev.pos > pos) {
-			result += formatPlainText(text.slice(pos, ev.pos));
+			result += formatPlainText(text.slice(pos, ev.pos), citations);
 		}
 
 		if (ev.kind === 'struct') {
@@ -326,7 +332,7 @@ function renderInline(text: string): string {
 	}
 
 	if (pos < text.length) {
-		result += formatPlainText(text.slice(pos));
+		result += formatPlainText(text.slice(pos), citations);
 	}
 
 	return result;
@@ -342,7 +348,8 @@ interface ParseResult {
 	codeBlocks: CodeBlock[];
 }
 
-export function renderMarkdown(source: string): ParseResult {
+export function renderMarkdown(source: string, citations?: CitationLookup): ParseResult {
+	const inline = (text: string) => renderInline(text, citations);
 	const lines = source.split('\n');
 	const htmlParts: string[] = [];
 	const codeBlocks: CodeBlock[] = [];
@@ -389,32 +396,32 @@ export function renderMarkdown(source: string): ParseResult {
 		}
 
 		if (line.startsWith('###### ')) {
-			htmlParts.push(`<h6>${renderInline(line.slice(7))}</h6>`);
+			htmlParts.push(`<h6>${inline(line.slice(7))}</h6>`);
 			i++;
 			continue;
 		}
 		if (line.startsWith('##### ')) {
-			htmlParts.push(`<h5>${renderInline(line.slice(6))}</h5>`);
+			htmlParts.push(`<h5>${inline(line.slice(6))}</h5>`);
 			i++;
 			continue;
 		}
 		if (line.startsWith('#### ')) {
-			htmlParts.push(`<h4>${renderInline(line.slice(5))}</h4>`);
+			htmlParts.push(`<h4>${inline(line.slice(5))}</h4>`);
 			i++;
 			continue;
 		}
 		if (line.startsWith('### ')) {
-			htmlParts.push(`<h3>${renderInline(line.slice(4))}</h3>`);
+			htmlParts.push(`<h3>${inline(line.slice(4))}</h3>`);
 			i++;
 			continue;
 		}
 		if (line.startsWith('## ')) {
-			htmlParts.push(`<h2>${renderInline(line.slice(3))}</h2>`);
+			htmlParts.push(`<h2>${inline(line.slice(3))}</h2>`);
 			i++;
 			continue;
 		}
 		if (line.startsWith('# ')) {
-			htmlParts.push(`<h1>${renderInline(line.slice(2))}</h1>`);
+			htmlParts.push(`<h1>${inline(line.slice(2))}</h1>`);
 			i++;
 			continue;
 		}
@@ -431,7 +438,7 @@ export function renderMarkdown(source: string): ParseResult {
 				quoteLines.push(lines[i].startsWith('> ') ? lines[i].slice(2) : '');
 				i++;
 			}
-			const inner = renderMarkdown(quoteLines.join('\n'));
+			const inner = renderMarkdown(quoteLines.join('\n'), citations);
 			const baseIndex = codeBlocks.length;
 			let reindexedHtml = inner.html;
 			for (let ci = inner.codeBlocks.length - 1; ci >= 0; ci--) {
@@ -447,7 +454,7 @@ export function renderMarkdown(source: string): ParseResult {
 
 		// GFM tables: detect header | separator | body rows
 		if (isTableHeaderLine(line) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
-			const tableResult = parseTable(lines, i);
+			const tableResult = parseTable(lines, i, inline);
 			htmlParts.push(tableResult.html);
 			i = tableResult.nextIndex;
 			continue;
@@ -455,7 +462,7 @@ export function renderMarkdown(source: string): ParseResult {
 
 		const ulMatch = line.match(/^(\s*)[*-]\s+(.*)$/);
 		if (ulMatch) {
-			const listResult = parseList(lines, i, false, codeBlocks.length);
+			const listResult = parseList(lines, i, inline, false, codeBlocks.length);
 			htmlParts.push(listResult.html);
 			codeBlocks.push(...listResult.codeBlocks);
 			i = listResult.nextIndex;
@@ -464,7 +471,7 @@ export function renderMarkdown(source: string): ParseResult {
 
 		const olMatch = line.match(/^(\s*)\d+\.\s+(.*)$/);
 		if (olMatch) {
-			const listResult = parseList(lines, i, true, codeBlocks.length);
+			const listResult = parseList(lines, i, inline, true, codeBlocks.length);
 			htmlParts.push(listResult.html);
 			codeBlocks.push(...listResult.codeBlocks);
 			i = listResult.nextIndex;
@@ -492,7 +499,7 @@ export function renderMarkdown(source: string): ParseResult {
 			paraLines.push(lines[i]);
 			i++;
 		}
-		htmlParts.push(`<p>${renderInline(paraLines.join('\n'))}</p>`);
+		htmlParts.push(`<p>${inline(paraLines.join('\n'))}</p>`);
 	}
 
 	const rawHtml = htmlParts.join('\n');
@@ -517,6 +524,7 @@ interface ListParseResult {
 function parseList(
 	lines: string[],
 	startIndex: number,
+	inline: (text: string) => string,
 	ordered: boolean,
 	baseCodeBlockIndex: number = 0
 ): ListParseResult {
@@ -540,6 +548,7 @@ function parseList(
 			const nested = parseList(
 				lines,
 				i,
+				inline,
 				/^\s*\d+\.\s+/.test(lines[i]),
 				baseCodeBlockIndex + codeBlocks.length
 			);
@@ -552,7 +561,7 @@ function parseList(
 			continue;
 		}
 
-		items.push(renderInline(match[2]));
+		items.push(inline(match[2]));
 		i++;
 	}
 
@@ -599,7 +608,11 @@ interface TableParseResult {
 	nextIndex: number;
 }
 
-function parseTable(lines: string[], startIndex: number): TableParseResult {
+function parseTable(
+	lines: string[],
+	startIndex: number,
+	inline: (text: string) => string
+): TableParseResult {
 	const headers = splitTableCells(lines[startIndex]);
 	const alignments = parseAlignments(lines[startIndex + 1]);
 	const bodyRows: string[][] = [];
@@ -619,7 +632,7 @@ function parseTable(lines: string[], startIndex: number): TableParseResult {
 	};
 
 	const thead = `<thead><tr>${headers
-		.map((h, idx) => `<th${alignAttr(idx)}>${renderInline(h)}</th>`)
+		.map((h, idx) => `<th${alignAttr(idx)}>${inline(h)}</th>`)
 		.join('')}</tr></thead>`;
 
 	const tbody =
@@ -630,7 +643,7 @@ function parseTable(lines: string[], startIndex: number): TableParseResult {
 							`<tr>${headers
 								.map((_, idx) => {
 									const cell = idx < row.length ? row[idx] : '';
-									return `<td${alignAttr(idx)}>${renderInline(cell)}</td>`;
+									return `<td${alignAttr(idx)}>${inline(cell)}</td>`;
 								})
 								.join('')}</tr>`
 					)

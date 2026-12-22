@@ -390,3 +390,56 @@ test('branch position follows the displayed answer through repeated switches', a
 	await page.reload();
 	await expect(page.getByText('Second variant', { exact: true })).toBeVisible();
 });
+
+test('source markers and document links stay attached to the matching answer after reload', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const documentPath = '/api/corpora/citations/example.' + 'a'.repeat(43);
+	const calls = JSON.stringify([
+		{ id: 'search', type: 'function', function: { name: 'web_search', arguments: '{}' } }
+	]);
+	const content = [
+		{ ...THREAD_MESSAGES.content[0], content: '[1] and [42]' },
+		{
+			...THREAD_MESSAGES.content[1],
+			id: 'call',
+			content: '',
+			toolCalls: calls,
+			finishReason: 'tool_call'
+		},
+		{
+			...THREAD_MESSAGES.content[1],
+			id: 'result',
+			role: 'TOOL',
+			toolCallId: 'search',
+			content: '[1] River report\nURL: https://example.com/report\nDepth readings'
+		},
+		{
+			...THREAD_MESSAGES.content[1],
+			content: 'Water depth [1]. See [42], items[1] and [Document source](' + documentPath + ').'
+		}
+	].reverse();
+	await page.route('**/api/threads/t-edit/messages*', (route) =>
+		route.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	await page.route('**' + documentPath, (route) =>
+		route.fulfill({ json: { fileName: 'Gauge.txt', text: 'Depth 5 m' } })
+	);
+	await page.route('https://www.google.com/**', (route) => route.abort());
+	await navigateToThread(page, 't-edit');
+	for (const reload of [false, true]) {
+		if (reload) await page.reload();
+		const marker = page.getByRole('button', { name: 'Source 1', exact: true });
+		await expect(marker).toHaveCount(1);
+		await marker.hover();
+		await expect(page.getByRole('tooltip')).toContainText('River report');
+		await marker.click();
+		await expect(page.getByRole('link', { name: 'River report' })).toHaveAttribute(
+			'href',
+			'https://example.com/report'
+		);
+		await page.getByRole('link', { name: 'Document source' }).click();
+		await expect(page.getByText('Depth 5 m')).toBeVisible();
+	}
+});
