@@ -877,6 +877,9 @@ function forgetThread(threadId: string, deleted: boolean) {
 	hasMoreMessages.delete(threadId);
 	scrollPositionStore.clear(threadId);
 	if (deleted) {
+		// The delete transaction has already removed the turn. Abort the
+		// transport locally without issuing a second cancellation for it.
+		if (activeManagedThreadId === threadId) activeManagedRequestId = null;
 		removeDraft(draftKey(threadId));
 		removeFromArchive(threadId);
 	}
