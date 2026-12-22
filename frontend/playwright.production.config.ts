@@ -26,12 +26,18 @@ import { defineConfig, devices } from '@playwright/test';
 
 const PRODUCTION_URL = process.env.PRODUCTION_URL ?? 'http://127.0.0.1:8080';
 
+const journeys = Boolean(process.env.E2E_PROVIDER);
+
 export default defineConfig({
-	use: { baseURL: PRODUCTION_URL, trace: 'retain-on-failure' },
+	reporter: process.env.CI ? [['./e2e/production/summary.ts']] : 'list',
+	outputDir: journeys ? 'test-results/journeys' : 'test-results/security',
+	use: { baseURL: PRODUCTION_URL, trace: 'off', video: 'off' },
 	// No webServer — targets an already-running Docker deployment.
 	testDir: 'e2e/production',
 	timeout: 120_000,
-	retries: process.env.CI ? 1 : 0,
+	testIgnore: journeys ? 'browser-security.test.ts' : 'journeys.test.ts',
+	workers: 1,
+	retries: 0,
 	projects: [
 		{
 			name: 'production-chromium',
