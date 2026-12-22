@@ -32,6 +32,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class ThreadService {
@@ -101,15 +103,19 @@ public class ThreadService {
     }
 
     private void recordCreation(ChatThread saved, String tenantId, String ownerId, String title) {
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED,
-                        AuditResourceType.THREAD)
-                .actorId(ownerId)
-                .resourceId(saved.getId())
-                .details("{\"title\":\"" + escapeJson(title) + "\"}")
-                .build());
-
-        log.info("Thread created (id={}, owner={}, tenant={})",
-                saved.getId(), ownerId, tenantId);
+        String threadId = saved.getId();
+        // The independent audit queue cannot roll back with the first message.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED, AuditResourceType.THREAD)
+                        .actorId(ownerId)
+                        .resourceId(threadId)
+                        .details("{\"title\":\"" + escapeJson(title) + "\"}")
+                        .build());
+                log.info("Thread created (id={}, owner={}, tenant={})", threadId, ownerId, tenantId);
+            }
+        });
     }
 
     @Transactional(readOnly = true)

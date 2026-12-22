@@ -83,6 +83,39 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
 
     @Autowired ThreadService threadService;
 
+    @Test
+    void onlyCommittedThreadsPublishCreationToTheTenantAuditQueue() {
+        var existing = fixture();
+        String tenant = existing.getTenantId();
+        String user = existing.getOwnerId();
+        String rolledBack = UUID.randomUUID().toString();
+        assertThatThrownBy(() -> history.prepareFirstTurn(rolledBack, tenant, user, null, "first",
+                "invalid", java.util.List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(threads.findById(rolledBack)).isEmpty();
+        String denied = UUID.randomUUID().toString();
+        assertThatThrownBy(() -> history.prepareFirstTurn(denied, tenant, user, UUID.randomUUID().toString(),
+                "first", UUID.randomUUID().toString(), java.util.List.of()))
+                .isInstanceOf(ai.evacortex.nyravio.error.ForbiddenOperationException.class);
+
+        String committed = UUID.randomUUID().toString();
+        history.prepareFirstTurn(committed, tenant, user, null, "first",
+                UUID.randomUUID().toString(), java.util.List.of());
+        assertThatThrownBy(() -> history.prepareFirstTurn(committed, tenant, user, null, "duplicate",
+                UUID.randomUUID().toString(), java.util.List.of())).isInstanceOf(RuntimeException.class);
+
+        // The independent audit worker drains in FIFO order. Wait for a later,
+        // ordinary creation before asserting that no earlier event escaped.
+        String marker = threadService.createThread(tenant, user, "Marker", null, null, null).getId();
+        String sql = "select resource_id from audit_log where resource_type='THREAD' and action='CREATED' ";
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForList(sql + "and tenant_id=? and actor_id=? and resource_id=?",
+                        String.class, tenant, user, marker)).containsExactly(marker));
+        assertThat(jdbc.queryForList(sql + "and tenant_id=? and actor_id=?", String.class, tenant, user))
+                .containsExactlyInAnyOrder(committed, marker);
+        assertThat(jdbc.queryForList(sql + "and resource_id in (?,?,?,?)", String.class,
+                committed, marker, denied, rolledBack)).containsExactlyInAnyOrder(committed, marker);
+    }
+
     @Test void abandonedDraftIsTransientAndFirstTurnIsInsertOnly() {
         ChatThread existing = fixture();
         String tenant = existing.getTenantId();
