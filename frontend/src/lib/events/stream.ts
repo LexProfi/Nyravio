@@ -82,6 +82,22 @@ export function parseSseFrames(
 	return { frames, remainder };
 }
 
+// A navigation can leave the socket half-open until the next failed heartbeat.
+// Keep the close independent of the stream's abort signal and never retry on unload.
+export async function closeEventStream(connectionId: string): Promise<void> {
+	const headers = getAuthHeaders();
+	if (!headers.Authorization) return;
+	try {
+		await fetch(`${EVENT_STREAM_URL}/${encodeURIComponent(connectionId)}`, {
+			method: 'DELETE',
+			headers,
+			keepalive: true
+		});
+	} catch {
+		// Offline or already unloading. Server-side transport cleanup remains authoritative.
+	}
+}
+
 export async function connectEventStream(
 	lastEventId: string | null,
 	handlers: StreamHandlers,
@@ -128,7 +144,7 @@ async function doConnect(
 		return null;
 	}
 
-	if (response.status === 403) {
+	if (response.status === 401 || response.status === 403) {
 		handlers.onDisconnected('unauthorized');
 		return null;
 	}
@@ -157,12 +173,13 @@ async function consumeStream(
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
-			if (done) break;
+			if (done || signal.aborted) break;
 
 			const result = parseSseFrames(value, buffer);
 			buffer = result.remainder;
 
 			for (const frame of result.frames) {
+				if (signal.aborted) return;
 				if (frame.id === null && frame.event === null && frame.data === null) {
 					handlers.onHeartbeat();
 					continue;

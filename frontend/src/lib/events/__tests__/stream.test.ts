@@ -316,6 +316,16 @@ describe('connectEventStream', () => {
 		expect(handlers.events).toHaveLength(0);
 	});
 
+	it('ends the session after a second unauthorized handshake', async () => {
+		const { attemptRefresh } = await import('#lib/api/client.ts');
+		vi.mocked(attemptRefresh).mockResolvedValueOnce(true);
+		fetchMock.mockResolvedValue({ status: 401, ok: false });
+		const handlers = makeHandlers();
+		await connectEventStream(null, handlers, new AbortController().signal);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(handlers.disconnections).toEqual(['unauthorized']);
+	});
+
 	it('calls onDisconnected on network error', async () => {
 		fetchMock.mockRejectedValue(new Error('Network failure'));
 

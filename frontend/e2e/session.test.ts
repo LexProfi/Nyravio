@@ -111,3 +111,53 @@ test.describe('Keyboard navigation', () => {
 		await expect(page.locator('body')).toBeVisible();
 	});
 });
+
+test('page restore releases the previous stream and resumes notifications once', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page);
+	await page.addInitScript(() => {
+		const fetchOriginal = window.fetch;
+		let attempt = 0;
+		window.fetch = async (input, init) => {
+			if (input !== '/api/events/stream') return fetchOriginal(input, init);
+			const id = ++attempt;
+			return new Response(
+				new ReadableStream({
+					start(controller) {
+						const frames = [
+							'event:system.connected\ndata:' + JSON.stringify({ connectionId: 'tab-' + id }),
+							'event:upload.completed\ndata:' +
+								JSON.stringify({
+									id: String(id),
+									type: 'upload.completed',
+									timestamp: new Date().toISOString(),
+									payload: { filename: 'received-' + id + '.txt' }
+								})
+						];
+						controller.enqueue(new TextEncoder().encode(frames.join('\n\n') + '\n\n'));
+						init?.signal?.addEventListener('abort', () => controller.close());
+					}
+				}),
+				{ headers: { 'Content-Type': 'text/event-stream' } }
+			);
+		};
+	});
+	const closed: string[] = [];
+	await page.route('**/api/events/stream/*', async (route) => {
+		const req = route.request();
+		if (req.method() === 'DELETE' && req.headers().authorization)
+			closed.push(new URL(req.url()).pathname);
+		await route.fulfill({ status: 204 });
+	});
+	await page.goto('/');
+	await expect(page.getByText('received-1.txt').first()).toBeVisible();
+	await page.evaluate(() => {
+		for (const type of ['pagehide', 'pagehide', 'pageshow', 'pageshow']) {
+			window.dispatchEvent(new PageTransitionEvent(type, { persisted: true }));
+		}
+	});
+	await expect(page.getByText('received-2.txt').first()).toBeVisible();
+	await expect.poll(() => closed).toEqual(['/api/events/stream/tab-1']);
+	await expect(page.getByText('received-3.txt')).toHaveCount(0);
+});

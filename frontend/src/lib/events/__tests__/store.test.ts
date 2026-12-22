@@ -14,6 +14,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import type { StreamHandlers } from '../stream';
 import type { RealtimeEvent } from '../types';
 
 let connectMock: ReturnType<typeof vi.fn>;
@@ -37,7 +38,8 @@ afterEach(() => {
 
 async function importStore() {
 	vi.doMock('../stream', () => ({
-		connectEventStream: connectMock
+		connectEventStream: connectMock,
+		closeEventStream: vi.fn()
 	}));
 	vi.doMock('#lib/auth/service.svelte.ts', () => ({
 		authService: { isAuthenticated: true }
@@ -259,4 +261,75 @@ describe('eventStore.clearOnLogout', () => {
 		store.clearOnLogout();
 		expect(store.connectionState).toBe('disconnected');
 	});
+});
+
+it('ignores delayed frames and completion from a replaced subscription', async () => {
+	vi.useFakeTimers();
+	try {
+		const store = await importStore();
+		const old = Promise.withResolvers<void>();
+		connectMock.mockReturnValueOnce(old.promise);
+		store.connect();
+		const superseded = connectMock.mock.calls[0][1] as StreamHandlers;
+		store.disconnect();
+		store.connect();
+		const active = connectMock.mock.calls[1][1] as StreamHandlers;
+		active.onConnected('current');
+		const receive = vi.fn();
+		store.subscribe('*', receive);
+		superseded.onEvent(makeEvent('stale'));
+		superseded.onDisconnected('network');
+		old.resolve();
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(receive).not.toHaveBeenCalled();
+		expect(store.connectionState).toBe('connected');
+		expect(connectMock).toHaveBeenCalledTimes(2);
+		store.disconnect();
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('reconnects once after a silent stream and cancels retries on disconnect', async () => {
+	vi.useFakeTimers();
+	try {
+		const store = await importStore();
+		store.connect();
+		const [, handlers, signal] = connectMock.mock.calls[0];
+		handlers.onConnected('quiet');
+		await vi.advanceTimersByTimeAsync(65000);
+		expect(signal.aborted).toBe(true);
+		expect(connectMock).toHaveBeenCalledTimes(2);
+		connectMock.mock.calls[1][1].onDisconnected('network');
+		store.disconnect();
+		await vi.advanceTimersByTimeAsync(60000);
+		expect(connectMock).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
+it('backs off across short-lived connections and stops on session revocation', async () => {
+	vi.useFakeTimers();
+	vi.spyOn(Math, 'random').mockReturnValue(0);
+	try {
+		const store = await importStore();
+		store.connect();
+		for (const [index, delay] of [2000, 4000, 8000, 16000, 30000, 30000].entries()) {
+			const handlers = connectMock.mock.calls[index][1] as StreamHandlers;
+			handlers.onConnected(String(index));
+			handlers.onDisconnected('closed');
+			await vi.advanceTimersByTimeAsync(delay - 1);
+			expect(connectMock).toHaveBeenCalledTimes(index + 1);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(connectMock).toHaveBeenCalledTimes(index + 2);
+		}
+		const active = connectMock.mock.calls.at(-1)![1] as StreamHandlers;
+		active.onSessionRevoked();
+		await vi.advanceTimersByTimeAsync(60000);
+		expect(connectMock).toHaveBeenCalledTimes(7);
+		expect(store.connectionState).toBe('disconnected');
+	} finally {
+		vi.useRealTimers();
+	}
 });

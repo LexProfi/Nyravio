@@ -175,6 +175,11 @@
 		projectStore.loadProjects();
 		folderStore.loadFolders();
 		eventStore.connect();
+		const resume = (event: PageTransitionEvent) => {
+			if (event.persisted) eventStore.connect();
+		};
+		window.addEventListener('pagehide', eventStore.disconnect);
+		window.addEventListener('pageshow', resume);
 		heartbeatService.start();
 
 		const destroySwipe = breakpointStore.isCompact
@@ -218,6 +223,9 @@
 				'cmd-personal-workspace'
 			]);
 			unsubscribe();
+			window.removeEventListener('pagehide', eventStore.disconnect);
+			window.removeEventListener('pageshow', resume);
+			eventStore.disconnect();
 			destroySwipe?.();
 			heartbeatService.stop();
 		};

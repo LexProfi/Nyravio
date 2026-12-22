@@ -32,6 +32,25 @@ the database commit, including when a caller supplies an enclosing transaction.
 Storage cleanup is best effort. A storage failure after commit can leave an
 unreferenced file and is logged for operators.
 
+## Realtime connections
+
+A signed-in tab opens `GET /api/events/stream`. The `system.connected` frame
+provides a server-generated connection ID. On page exit the browser sends
+`DELETE /api/events/stream/{connectionId}` with its usual authentication and
+CSRF headers using a keepalive request. The server checks the tenant, user and
+session under the registry lock. Repeated closes and unknown or unowned IDs
+return the same empty response. Other tabs retain their slots.
+
+The close request is best effort. If the browser loses connectivity before it
+can send one, a failed event or heartbeat write ends the subscription. Servlet
+completion and reactive finalization can race, so registry removal is idempotent.
+Quotas remain local to the serving instance. Deployments with multiple instances
+should route the close to the instance hosting the stream for immediate cleanup.
+
+Spring Security retains the validated principal in request attributes through
+servlet redispatch without opening an HTTP session. A committed SSE response
+cannot render Tomcat's included error page a second time.
+
 ## Prompt pipeline and tool dispatch
 
 `PersonalMemoryService` checks recall policy and loads visible facts once.

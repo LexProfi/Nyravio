@@ -28,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.codec.ServerSentEvent;
@@ -96,8 +97,7 @@ public class ConnectionRegistry implements SessionInvalidationListener {
             connections.put(connectionId, entry);
             addToSessionIndex(tenantId, sessionId, connectionId);
 
-            log.debug("Connection registered: tenant={}, user={}, session={}, id={}",
-                    tenantId, userId, sessionId, connectionId);
+            log.debug("Realtime connection registered: tenant={}, active={}", tenantId, connections.size());
             return entry;
         } finally {
             lock.unlock();
@@ -105,6 +105,15 @@ public class ConnectionRegistry implements SessionInvalidationListener {
     }
 
     public void unregister(String tenantId, String connectionId) {
+        remove(tenantId, connectionId, entry -> true);
+    }
+
+    void closeOwned(String tenantId, String userId, String sessionId, String connectionId) {
+        remove(tenantId, connectionId, entry -> entry.userId().equals(userId)
+                && sessionId != null && sessionId.equals(entry.sessionId()));
+    }
+
+    private void remove(String tenantId, String connectionId, Predicate<ConnectionEntry> allowed) {
         ConnectionEntry removed;
         ReentrantLock lock = lockFor(tenantId);
         lock.lock();
@@ -113,21 +122,20 @@ public class ConnectionRegistry implements SessionInvalidationListener {
             if (connections == null) {
                 return;
             }
-            removed = connections.remove(connectionId);
-            if (removed != null) {
-                removeFromSessionIndex(tenantId, removed.sessionId(), connectionId);
+            removed = connections.get(connectionId);
+            if (removed == null || !allowed.test(removed)) {
+                return;
             }
+            connections.remove(connectionId);
+            removeFromSessionIndex(tenantId, removed.sessionId(), connectionId);
+            log.debug("Realtime connection unregistered: tenant={}, active={}", tenantId, connections.size());
             if (connections.isEmpty()) {
                 tenants.remove(tenantId, connections);
             }
         } finally {
             lock.unlock();
         }
-        if (removed != null) {
-            removed.terminate("unregistered");
-            log.debug("Connection unregistered: tenant={}, user={}, id={}",
-                    tenantId, removed.userId(), connectionId);
-        }
+        removed.terminate("unregistered");
     }
 
     public Collection<ConnectionEntry> getByTenant(String tenantId) {
