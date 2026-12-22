@@ -650,5 +650,8 @@ function parseTable(
 					.join('')}</tbody>`
 			: '';
 
-	return { html: `<table>${thead}${tbody}</table>`, nextIndex: i };
+	return {
+		html: `<div class="markdown-table"><table>${thead}${tbody}</table></div>`,
+		nextIndex: i
+	};
 }

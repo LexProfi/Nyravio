@@ -299,7 +299,9 @@
 		</button>
 		{#if corpusStore.currentCorpus}
 			<div class="collection-header-text">
-				<h1 class="collection-title">{corpusStore.currentCorpus.name}</h1>
+				<h1 class="collection-title" title={corpusStore.currentCorpus.name}>
+					{corpusStore.currentCorpus.name}
+				</h1>
 				<span class="scope-badge">
 					{SCOPE_LABELS[corpusStore.currentCorpus.scope]}
 				</span>
@@ -736,6 +738,7 @@
 	}
 
 	.collection-header {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
@@ -783,7 +786,7 @@
 		display: flex;
 		align-items: baseline;
 		gap: var(--space-3);
-		flex: 1;
+		flex: 1 1 14rem;
 		min-width: 0;
 	}
 
@@ -809,6 +812,7 @@
 	}
 
 	.collection-header-actions {
+		margin-inline-start: auto;
 		display: flex;
 		align-items: center;
 		gap: var(--space-1_5);

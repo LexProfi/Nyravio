@@ -45,7 +45,7 @@ test('the open collection follows ingestion and stops at the final totals', asyn
 		route.fulfill({
 			json: {
 				id: 'manual',
-				name: 'Guide',
+				name: 'Guide'.repeat(24),
 				enabled: true,
 				scope: 'USER_PRIVATE',
 				fileCount: 1,
@@ -65,4 +65,10 @@ test('the open collection follows ingestion and stops at the final totals', asyn
 	await expect(page.locator('.stat-value')).toHaveText(['1', '51 B', '2']);
 	await page.clock.fastForward(30000);
 	expect(reads).toBe(3);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await expect(page.getByRole('button', { name: 'Delete', exact: true }).first()).toBeInViewport();
+	expect(await page.locator('.collection-title').evaluate((el) => el.clientWidth)).toBeGreaterThan(
+		120
+	);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });

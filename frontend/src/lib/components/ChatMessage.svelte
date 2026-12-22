@@ -627,11 +627,11 @@
 		height: auto;
 	}
 
-	.message-content :global(table) {
-		display: block;
-		width: max-content;
-		max-width: 100%;
-		overflow-x: auto;
+	.message-content :global(th),
+	.message-content :global(td) {
+		padding: var(--space-1_5) var(--space-2);
+		text-align: start;
+		vertical-align: top;
 	}
 
 	.message-content :global(h1) {
