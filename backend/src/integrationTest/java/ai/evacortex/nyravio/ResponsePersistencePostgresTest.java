@@ -88,6 +88,48 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     @Autowired ai.evacortex.nyravio.search.HybridSearchService search;
 
     @Test
+    void internalMessagesCannotSupplyConversationHitsOrPreviews() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String user = thread.getOwnerId();
+        String id = thread.getId();
+        int dimensions = jdbc.queryForObject("SELECT atttypmod FROM pg_attribute "
+                + "WHERE attrelid = 'chat_messages'::regclass AND attname = 'embedding'", Integer.class);
+        String vector = "[1" + ",0".repeat(dimensions - 1) + "]";
+        for (var role : java.util.List.of(MessageRole.SYSTEM, MessageRole.TOOL)) {
+            String secret = role.name() + "Private841";
+            var internal = new ChatMessage(id, tenant, role,
+                    secret + " Shared741 Shared741 Shared741", "text/plain");
+            internal.setEmbedding(vector);
+            messages.save(internal);
+            assertThat(messages.findSimilarMessageThreads(tenant, user, vector, null, 10)).isEmpty();
+            assertThat(search.searchConversations(tenant, user, secret, null, 10)).isEmpty();
+        }
+        var visibleIds = new java.util.ArrayList<String>();
+        for (var role : java.util.List.of(MessageRole.USER, MessageRole.ASSISTANT)) {
+            String term = role.name() + "Visible841";
+            var target = new ChatMessage(id, tenant, role, term + " Shared741", "text/plain");
+            target.setEmbedding(vector);
+            messages.save(target);
+            visibleIds.add(target.getId());
+            var semantic = messages.findSimilarMessageThreads(tenant, user, vector, null, 10);
+            assertThat(semantic).hasSize(1);
+            assertThat(semantic.getFirst()[5]).isIn(visibleIds);
+            assertThat((String) semantic.getFirst()[6]).contains("Visible841").doesNotContain("Private841");
+            var hits = search.searchConversations(tenant, user, term, null, 10);
+            assertThat(hits).singleElement().extracting("messageId").isEqualTo(target.getId());
+            assertThat(hits.getFirst().snippet()).contains(term).doesNotContain("Private841");
+            var common = search.searchConversations(tenant, user, "Shared741", null, 10);
+            assertThat(common).hasSize(1);
+            assertThat(common.getFirst().snippet()).contains("Visible841").doesNotContain("Private841");
+            assertThat(common.getFirst().messageId()).isIn(visibleIds);
+        }
+        var title = search.searchConversations(tenant, user, "Response", null, 10);
+        assertThat(title).singleElement().extracting("messageId").isNull();
+        assertThat(title.getFirst().snippet()).doesNotContain("Private841");
+    }
+
+    @Test
     void conversationHitIdentifiesTheVisibleMessageBeyondTheSnippetPrefix() {
         var parent = fixture();
         String tenant = parent.getTenantId();
