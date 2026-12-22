@@ -101,6 +101,8 @@ Nyravio uses PostgreSQL 16 with the pgvector extension. The default Docker Compo
 3. Update `.env` with your connection details
 4. Run migrations automatically on first start
 
+In single-tenant mode, `nyravio.tenant.default-id` sets the ID only when the database has no tenants. On restart or upgrade, Nyravio uses the sole installed tenant and logs a warning if the configured ID differs. Changing this setting never renames a tenant or moves data. If the database contains multiple tenants, single-tenant startup fails. Check the database connection and deployment mode before restarting.
+
 ### Migrating an existing Debian database volume to Alpine
 
 The new PostgreSQL 16 deployment image uses Alpine. An existing Debian volume

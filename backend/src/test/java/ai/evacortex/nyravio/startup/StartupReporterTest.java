@@ -22,7 +22,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.admin.AdminConfigEntry;
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -43,8 +43,8 @@ class StartupReporterTest {
                 "http://retrieval:8080", "http://encoder:8080",
                 "http://extractor:8080", "http://embedding:8080",
                 "http://provider:8080", false);
-        var tenantProps = new TenantProperties(false, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(false, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{});
 
@@ -62,8 +62,8 @@ class StartupReporterTest {
     @Test
     void reportsMissingOptionalServices(CapturedOutput output) {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
-        var tenantProps = new TenantProperties(false, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(false, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{});
 
@@ -79,8 +79,8 @@ class StartupReporterTest {
     @Test
     void failsFastDevTenantInProduction() {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
-        var tenantProps = new TenantProperties(true, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(true, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{"prod"});
 
@@ -92,8 +92,8 @@ class StartupReporterTest {
     @Test
     void noWarningDevTenantInDev(CapturedOutput output) {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
-        var tenantProps = new TenantProperties(true, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(true, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{"dev"});
         when(adminConfigRepository.findByTenantIdAndConfigKey("default", "setup.completed"))
@@ -108,8 +108,8 @@ class StartupReporterTest {
     @Test
     void detectsSetupMode(CapturedOutput output) {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
-        var tenantProps = new TenantProperties(true, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(true, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{});
         when(environment.getProperty("server.port", "8080")).thenReturn("8080");
@@ -127,8 +127,8 @@ class StartupReporterTest {
     @Test
     void skipsSetupModeWhenUsersExist(CapturedOutput output) {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
-        var tenantProps = new TenantProperties(true, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(true, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{});
         when(adminConfigRepository.findByTenantIdAndConfigKey("default", "setup.completed"))
@@ -144,8 +144,8 @@ class StartupReporterTest {
     @Test
     void skipsSetupModeWhenFlagExists(CapturedOutput output) {
         var serviceUrls = new ExternalServiceUrlProperties(null, null, null, null, null, false);
-        var tenantProps = new TenantProperties(true, "default", null);
-        var reporter = new StartupReporter(serviceUrls, tenantProps,
+        var binding = new TenantBinding(true, "default");
+        var reporter = new StartupReporter(serviceUrls, binding,
                 adminConfigRepository, userRepository, environment);
         when(environment.getActiveProfiles()).thenReturn(new String[]{});
         when(adminConfigRepository.findByTenantIdAndConfigKey("default", "setup.completed"))

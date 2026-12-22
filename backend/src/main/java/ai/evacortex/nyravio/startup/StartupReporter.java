@@ -16,7 +16,7 @@ package ai.evacortex.nyravio.startup;
 
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import java.util.Arrays;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,18 +33,18 @@ public class StartupReporter {
     private static final String SETUP_COMPLETED_KEY = "setup.completed";
 
     private final ExternalServiceUrlProperties serviceUrls;
-    private final TenantProperties tenantProperties;
+    private final TenantBinding binding;
     private final AdminConfigRepository adminConfigRepository;
     private final UserRepository userRepository;
     private final Environment environment;
 
     public StartupReporter(ExternalServiceUrlProperties serviceUrls,
-                           TenantProperties tenantProperties,
+                           TenantBinding binding,
                            AdminConfigRepository adminConfigRepository,
                            UserRepository userRepository,
                            Environment environment) {
         this.serviceUrls = serviceUrls;
-        this.tenantProperties = tenantProperties;
+        this.binding = binding;
         this.adminConfigRepository = adminConfigRepository;
         this.userRepository = userRepository;
         this.environment = environment;
@@ -75,7 +75,7 @@ public class StartupReporter {
     }
 
     private void checkDevModeInProduction() {
-        if (!tenantProperties.singleTenant()) {
+        if (!binding.singleTenant()) {
             return;
         }
         String[] profiles = environment.getActiveProfiles();
@@ -91,10 +91,10 @@ public class StartupReporter {
     }
 
     private void detectSetupMode() {
-        if (!tenantProperties.singleTenant()) {
+        if (!binding.singleTenant()) {
             return;
         }
-        String tenantId = tenantProperties.defaultId();
+        String tenantId = binding.defaultId();
         boolean setupCompleted = adminConfigRepository
                 .findByTenantIdAndConfigKey(tenantId, SETUP_COMPLETED_KEY)
                 .isPresent();

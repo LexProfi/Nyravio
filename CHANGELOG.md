@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Single-tenant installations keep their existing workspace after a change to the configured default ID. Setup no longer offers to create a second administrator for a missing tenant.
 - Global search clears obsolete results as soon as the query or project changes. Message matches open and highlight the matching active reply or question, including earlier pages.
 - Long conversations keep the reading position while a reply finishes or earlier messages load. Users following the latest reply stay at the bottom.
 - Narrow layouts keep notifications, model selection and message actions accessible. Long project names wrap inside the project page.

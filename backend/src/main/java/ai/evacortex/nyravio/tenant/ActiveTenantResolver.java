@@ -19,11 +19,11 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class ActiveTenantResolver {
-    private final TenantProperties properties;
+    private final TenantBinding binding;
     private final TenantRepository tenants;
 
-    public ActiveTenantResolver(TenantProperties properties, TenantRepository tenants) {
-        this.properties = properties;
+    public ActiveTenantResolver(TenantBinding binding, TenantRepository tenants) {
+        this.binding = binding;
         this.tenants = tenants;
     }
 
@@ -36,7 +36,7 @@ public class ActiveTenantResolver {
     }
 
     private String resolve(String id, String missing, String invalid) {
-        if (properties.singleTenant()) return properties.defaultId();
+        if (binding.singleTenant()) return binding.defaultId();
         if (id == null || id.isBlank()) throw new TenantResolutionException(missing);
         if (!TenantProperties.TENANT_ID_PATTERN.matcher(id).matches()) {
             throw new TenantResolutionException(invalid);

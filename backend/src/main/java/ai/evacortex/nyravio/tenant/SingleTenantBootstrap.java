@@ -16,20 +16,12 @@ package ai.evacortex.nyravio.tenant;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
-/**
- * In single-tenant mode, auto-provisions the default tenant at startup
- * if none exists. Refuses to start if more than one tenant is present.
- */
-@Component
+@Configuration(proxyBeanMethods = false)
 public class SingleTenantBootstrap {
-
     private static final Logger log = LoggerFactory.getLogger(SingleTenantBootstrap.class);
-
     private final TenantProperties properties;
     private final TenantRepository tenantRepository;
 
@@ -38,25 +30,30 @@ public class SingleTenantBootstrap {
         this.tenantRepository = tenantRepository;
     }
 
-    @EventListener(ApplicationReadyEvent.class)
-    @Order(1)
-    public void bootstrap() {
+    // Consumers, including Setup, must see the same binding before accepting requests.
+    @Bean
+    public TenantBinding bootstrap() {
+        String configured = properties.defaultId();
         if (!properties.singleTenant()) {
-            return;
+            return new TenantBinding(false, configured);
         }
 
-        long count = tenantRepository.count();
-        if (count > 1) {
-            throw new IllegalStateException(
-                    "Single-tenant mode requires 0 or 1 tenants but found " + count);
+        var existing = tenantRepository.findFirst2ByOrderByIdAsc();
+        if (existing.size() > 1) {
+            throw new IllegalStateException("Single-tenant mode requires at most one tenant. "
+                    + "Check the database connection and nyravio.tenant.single-tenant.");
+        }
+        if (existing.isEmpty()) {
+            tenantRepository.save(new Tenant(configured, "Default Tenant"));
+            log.info("Single-tenant mode: auto-provisioned tenant '{}'", configured);
+            return new TenantBinding(true, configured);
         }
 
-        if (count == 0) {
-            Tenant tenant = new Tenant(properties.defaultId(), "Default Tenant");
-            tenantRepository.save(tenant);
-            log.info("Single-tenant mode: auto-provisioned tenant '{}'", properties.defaultId());
-        } else {
-            log.info("Single-tenant mode: using existing tenant");
+        String installed = existing.getFirst().getId();
+        if (!installed.equals(configured)) {
+            log.warn("Single-tenant mode: using the existing tenant. "
+                    + "nyravio.tenant.default-id only applies to an empty installation.");
         }
+        return new TenantBinding(true, installed);
     }
 }

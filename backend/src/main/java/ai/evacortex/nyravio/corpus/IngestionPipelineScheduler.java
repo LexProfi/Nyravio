@@ -16,7 +16,7 @@ package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.upload.FileUploadRepository;
 import ai.evacortex.nyravio.tenant.TenantContext;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.time.Instant;
@@ -51,7 +51,7 @@ class IngestionPipelineScheduler {
     private final IngestJobRepository ingestJobRepository;
     private final FileUploadRepository fileUploadRepository;
     private final IngestionProperties config;
-    private final TenantProperties tenants;
+    private final TenantBinding tenants;
     private final TenantRepository tenantRepository;
     private final TransactionTemplate tx;
 
@@ -62,7 +62,7 @@ class IngestionPipelineScheduler {
                                IngestJobRepository ingestJobRepository,
                                FileUploadRepository fileUploadRepository,
                                IngestionProperties config,
-                               TenantProperties tenants,
+                               TenantBinding tenants,
                                TenantRepository tenantRepository,
                                TransactionTemplate tx) {
         this.extractStage = extractStage;
