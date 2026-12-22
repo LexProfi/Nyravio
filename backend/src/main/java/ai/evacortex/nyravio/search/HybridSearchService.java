@@ -168,12 +168,11 @@ public class HybridSearchService {
         List<ConversationSearchResult> results = new ArrayList<>(top.size());
         for (FusedResult r : top) {
             String snippet = snippetGenerator.generate(
-                    r.threadId(), trimmed,
-                    properties.snippetMessageFetch(),
+                    r.content(), trimmed,
                     properties.snippetMaxLength());
             results.add(new ConversationSearchResult(
                     r.threadId(), r.title(), snippet,
-                    r.score(), r.projectId(), r.updatedAt()));
+                    r.score(), r.projectId(), r.updatedAt(), r.messageId()));
         }
         return results;
     }
@@ -269,7 +268,7 @@ public class HybridSearchService {
 
             if (similarity >= minRelevance) {
                 hits.add(new SemanticHit(threadId, title, rowProjectId,
-                        updatedAt, similarity));
+                        updatedAt, similarity, (String) row[5], (String) row[6]));
             }
         }
         return hits;

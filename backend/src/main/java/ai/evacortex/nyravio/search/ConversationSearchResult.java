@@ -22,5 +22,11 @@ public record ConversationSearchResult(
         String snippet,
         double score,
         String projectId,
-        Instant updatedAt
-) {}
+        Instant updatedAt,
+        String messageId
+) {
+    public ConversationSearchResult(String threadId, String title, String snippet, double score,
+                                    String projectId, Instant updatedAt) {
+        this(threadId, title, snippet, score, projectId, updatedAt, null);
+    }
+}

@@ -35,37 +35,21 @@ class PostgresKeywordSearchStrategy implements KeywordSearchStrategy {
     public List<KeywordHit> searchConversations(String tenantId, String userId,
                                                 String query, String projectId,
                                                 int limit) {
-        StringBuilder sql = new StringBuilder();
-        sql.append("SELECT ct.id, ct.title, ct.project_id, ct.updated_at, ");
-        sql.append("MAX(GREATEST(");
-        sql.append("ts_rank(cm.search_vector, plainto_tsquery('english', :query)), ");
-        sql.append("ts_rank(cm.search_vector, plainto_tsquery('simple', :query)), ");
-        sql.append("ts_rank(ct.search_vector, plainto_tsquery('english', :query)), ");
-        sql.append("ts_rank(ct.search_vector, plainto_tsquery('simple', :query))");
-        sql.append(")) AS relevance ");
-        sql.append("FROM chat_threads ct ");
-        sql.append("JOIN chat_messages cm ON cm.thread_id = ct.id ");
-        sql.append("WHERE ct.tenant_id = :tenantId ");
-        sql.append("AND ct.owner_id = :userId ");
-        sql.append("AND ct.archived = false ");
-        sql.append("AND (cm.search_vector @@ (plainto_tsquery('english', :query) ");
-        sql.append("|| plainto_tsquery('simple', :query)) ");
-        sql.append("OR ct.search_vector @@ (plainto_tsquery('english', :query) ");
-        sql.append("|| plainto_tsquery('simple', :query))) ");
-
-        if (projectId != null) {
-            sql.append("AND ct.project_id = :projectId ");
-        }
-
-        sql.append("GROUP BY ct.id, ct.title, ct.project_id, ct.updated_at ");
-        sql.append("ORDER BY relevance DESC ");
-        sql.append("LIMIT :limit");
-
-        Query nativeQuery = entityManager.createNativeQuery(sql.toString());
+        String terms = "(plainto_tsquery('english', :query) || plainto_tsquery('simple', :query))";
+        String match = "cm.search_vector @@ " + terms;
+        String condition = match + " OR ct.search_vector @@ " + terms;
+        String score = """
+                GREATEST(ts_rank(cm.search_vector, plainto_tsquery('english', :query)),
+                         ts_rank(cm.search_vector, plainto_tsquery('simple', :query)),
+                         ts_rank(ct.search_vector, plainto_tsquery('english', :query)),
+                         ts_rank(ct.search_vector, plainto_tsquery('simple', :query)))
+                """;
+        String querySql = ConversationRanking.sql(score, match, condition, projectId);
+        Query nativeQuery = entityManager.createNativeQuery(querySql);
         nativeQuery.setParameter("tenantId", tenantId);
         nativeQuery.setParameter("userId", userId);
         nativeQuery.setParameter("query", query);
-        nativeQuery.setParameter("limit", limit);
+        nativeQuery.setParameter("lim", limit);
 
         if (projectId != null) {
             nativeQuery.setParameter("projectId", projectId);
@@ -81,7 +65,7 @@ class PostgresKeywordSearchStrategy implements KeywordSearchStrategy {
                     (String) row[1],
                     (String) row[2],
                     toInstant(row[3]),
-                    ((Number) row[4]).doubleValue()));
+                    ((Number) row[4]).doubleValue(), (String) row[5], (String) row[6]));
         }
         return results;
     }

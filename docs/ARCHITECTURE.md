@@ -193,3 +193,22 @@ messages use a short marker. Tool calls and results keep their native structure.
 Thread summaries include earlier message references for versioned artifacts.
 Each card opens the last edit anchored to its own message. A historical card
 uses the existing read-only version endpoint, including on sibling branches.
+
+## Conversation search and history
+
+`GET /api/search/conversations` ranks conversations. A result can include
+`messageId` when its snippet comes from a matching message on the active
+branch. A title match without a matching message opens the conversation
+normally. Clients should accept both absent and null message IDs.
+
+The authenticated `GET /api/threads/{threadId}/messages` endpoint accepts
+an optional `around` message ID. This selects the page containing that
+message in newest-first order, with ties broken by descending ID. The server
+checks ownership and the active branch before locating the page. A missing
+or inactive target returns 404. Opening a result never activates a branch.
+Clients should verify that the response still contains the target because
+history can change between requests.
+
+Authenticated history pages include ordered `siblingIds` for branch
+navigation, limited to 100 per parent. The server loads these IDs in one
+batch without returning alternative message bodies.

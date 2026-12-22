@@ -85,6 +85,70 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Autowired ThreadService threadService;
+    @Autowired ai.evacortex.nyravio.search.HybridSearchService search;
+
+    @Test
+    void conversationHitIdentifiesTheVisibleMessageBeyondTheSnippetPrefix() {
+        var parent = fixture();
+        String tenant = parent.getTenantId();
+        String user = parent.getOwnerId();
+        var project = projects.createProject(tenant, user, "Bay", null, null);
+        var thread = threadService.createThread(tenant, user, "Arctic", project.getId(), null, null);
+        String id = thread.getId();
+        for (int i = 0; i < 24; i++) {
+            messages.save(new ChatMessage(id, tenant, MessageRole.USER, "Coast " + i, "text/plain"));
+        }
+        var target = messages.save(new ChatMessage(id, tenant, MessageRole.USER,
+                "coast ".repeat(100) + "Маяк742 Harbor556", "text/plain"));
+        var alternate = new ChatMessage(id, tenant, MessageRole.USER, "Hidden997", "text/plain");
+        alternate.setTruncated(true);
+        messages.save(alternate);
+        for (String term : java.util.List.of("Маяк742", "Harbor556")) {
+            var hits = search.searchConversations(tenant, user, term, project.getId(), 10);
+            assertThat(hits).hasSize(1);
+            assertThat(hits.getFirst().snippet()).contains(term);
+            assertThat(hits.getFirst()).extracting("messageId").isEqualTo(target.getId());
+        }
+        assertThat(search.searchConversations(tenant, user, "Arctic", null, 10))
+                .singleElement().extracting("messageId").isNull();
+        assertThat(search.searchConversations(tenant, user, "Hidden997", null, 10)).isEmpty();
+        assertThat(search.searchConversations(tenant, user, "Harbor556", "other", 10)).isEmpty();
+        assertThat(search.searchConversations(tenant, "other", "Harbor556", null, 10)).isEmpty();
+        assertThat(search.searchConversations("other", user, "Harbor556", null, 10)).isEmpty();
+    }
+
+    @Test
+    void anchoredPageUsesTheActiveBranchAndBatchesSiblingIds() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String user = thread.getOwnerId();
+        String id = thread.getId();
+        var first = messages.save(new ChatMessage(id, tenant, MessageRole.USER, "Harbor556", "text/plain"));
+        var hidden = new ChatMessage(id, tenant, MessageRole.USER, "Harbor556", "text/plain");
+        hidden.setTruncated(true);
+        messages.save(hidden);
+        String previous = first.getId();
+        for (int i = 0; i < 8; i++) {
+            var next = new ChatMessage(id, tenant, MessageRole.USER, "Harbor556", "text/plain");
+            next.setParentMessageId(previous);
+            previous = messages.save(next).getId();
+        }
+        var request = org.springframework.data.domain.PageRequest.of(0, 3);
+        var page = messageService.pageContaining(id, tenant, user, first.getId(), request);
+        assertThat(page.getNumber()).isEqualTo(2);
+        assertThat(page.getContent()).hasSize(3).extracting(ChatMessage::getId).contains(first.getId());
+        assertThat(messages.siblingIds(id, tenant, java.util.List.of(first.getId(), previous)))
+                .extracting(row -> row[1]).containsExactlyInAnyOrder(first.getId(), hidden.getId(), previous);
+        assertThat(messages.siblingIds(id, "other", java.util.List.of(first.getId()))).isEmpty();
+        assertThatThrownBy(() -> messageService.pageContaining(id, tenant, user, hidden.getId(), request))
+                .isInstanceOf(MessageNotFoundException.class);
+        assertThatThrownBy(() -> messageService.pageContaining(id, tenant, "other", first.getId(), request))
+                .isInstanceOf(ThreadNotFoundException.class);
+        assertThatThrownBy(() -> messageService.pageContaining(id, "other", user, first.getId(), request))
+                .isInstanceOf(ThreadNotFoundException.class);
+        var hits = search.searchConversations(tenant, user, "Harbor556", null, 10);
+        assertThat(hits).singleElement().extracting("messageId").isEqualTo(first.getId());
+    }
 
     @Test
     void onlyCommittedThreadsPublishCreationToTheTenantAuditQueue() {

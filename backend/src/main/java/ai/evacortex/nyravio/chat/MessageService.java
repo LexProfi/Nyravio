@@ -23,7 +23,9 @@ import ai.evacortex.nyravio.agent.TaskState;
 import ai.evacortex.nyravio.search.MessageEmbeddingService;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -193,6 +195,31 @@ public class MessageService {
         return newestFirst
                 ? messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(threadId, capped)
                 : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ChatMessage> pageContaining(String threadId, String tenantId, String ownerId,
+                                             String messageId, Pageable pageable) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        var target = messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> tenantId.equals(m.getTenantId()) && !m.isTruncated())
+                .orElseThrow(MessageNotFoundException::new);
+        int size = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE).getPageSize();
+        long newer = messageRepository.countNewer(threadId, tenantId, target.getCreatedAt(), messageId);
+        return messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                threadId, PageRequest.of(Math.toIntExact(newer / size), size));
+    }
+
+    // Input is the already authorized message page. Alternatives never expose their bodies.
+    Map<String, List<String>> siblingIdsByParent(String threadId, String tenantId,
+                                                 java.util.Set<String> messageIds) {
+        Map<String, List<String>> groups = new HashMap<>();
+        if (!messageIds.isEmpty()) {
+            for (Object[] row : messageRepository.siblingIds(threadId, tenantId, messageIds)) {
+                groups.computeIfAbsent((String) row[0], key -> new ArrayList<>()).add((String) row[1]);
+            }
+        }
+        return groups;
     }
 
     @Transactional

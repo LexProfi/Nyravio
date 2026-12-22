@@ -28,6 +28,27 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface MessageRepository extends JpaRepository<ChatMessage, String> {
 
+    @Query("""
+            SELECT count(m) FROM ChatMessage m
+            WHERE m.threadId = :threadId AND m.tenantId = :tenantId AND m.truncated = false
+              AND (m.createdAt > :createdAt OR (m.createdAt = :createdAt AND m.id > :id))
+            """)
+    long countNewer(String threadId, String tenantId, java.time.Instant createdAt, String id);
+
+    // Apply the same per-parent limit as the individual siblings endpoint.
+    @Query(value = """
+            SELECT parent_message_id, id FROM (
+                SELECT m.parent_message_id, m.id,
+                       row_number() OVER (PARTITION BY m.parent_message_id ORDER BY m.created_at, m.id) AS ord
+                FROM chat_messages m
+                JOIN (SELECT DISTINCT parent_message_id FROM chat_messages
+                      WHERE thread_id = :threadId AND tenant_id = :tenantId AND id IN (:ids)) p
+                  ON p.parent_message_id IS NOT DISTINCT FROM m.parent_message_id
+                WHERE m.thread_id = :threadId AND m.tenant_id = :tenantId
+            ) siblings WHERE ord <= 100 ORDER BY ord
+            """, nativeQuery = true)
+    List<Object[]> siblingIds(String threadId, String tenantId, Collection<String> ids);
+
     /** Query the live branch before applying pagination. */
     Page<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
             String threadId, Pageable pageable);
@@ -162,10 +183,10 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
      * Only searches messages owned by the specified user via thread ownership.
      */
     @Query(value = """
-            SELECT thread_id, title, project_id, updated_at, similarity
+            SELECT thread_id, title, project_id, updated_at, similarity, message_id, content
             FROM (
                 SELECT DISTINCT ON (t.id)
-                       t.id AS thread_id,
+                       t.id AS thread_id, m.id AS message_id, m.content,
                        t.title,
                        t.project_id,
                        t.updated_at,
@@ -176,10 +197,11 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
                   AND t.tenant_id = :tenantId
                   AND t.owner_id = :userId
                   AND m.embedding IS NOT NULL
+                  AND m.role IN ('USER', 'ASSISTANT')
                   AND m.truncated = false
                   AND t.archived = false
                   AND (:projectId IS NULL OR t.project_id = :projectId)
-                ORDER BY t.id, m.embedding::vector <=> cast(:queryVector AS vector)
+                ORDER BY t.id, m.embedding::vector <=> cast(:queryVector AS vector), m.created_at, m.id
             ) sub
             ORDER BY similarity DESC
             LIMIT :maxResults
