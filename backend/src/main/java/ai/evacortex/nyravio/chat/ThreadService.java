@@ -36,6 +36,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ThreadService {
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
     private static final Logger log = LoggerFactory.getLogger(ThreadService.class);
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
@@ -65,14 +68,39 @@ public class ThreadService {
     public ChatThread createThread(String tenantId, String ownerId, String title,
                                    String projectId, String modelId,
                                    String systemPromptOverride) {
-        if (projectId != null && !projectId.isBlank()
-                && !projectAccessPolicy.canAccess(tenantId, ownerId, projectId)) {
-            throw new ForbiddenOperationException("Not authorized for this project");
-        }
+        checkProject(tenantId, ownerId, projectId);
         ChatThread thread = new ChatThread(tenantId, ownerId, title,
                 projectId, modelId, systemPromptOverride);
         ChatThread saved = threadRepository.save(thread);
 
+        recordCreation(saved, tenantId, ownerId, title);
+        return saved;
+    }
+
+    private void checkProject(String tenantId, String ownerId, String projectId) {
+        if (projectId != null && !projectId.isBlank()
+                && !projectAccessPolicy.canAccess(tenantId, ownerId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
+        }
+    }
+
+    public ChatThread draftThread(String tenantId, String ownerId, String projectId) {
+        checkProject(tenantId, ownerId, projectId);
+        return new ChatThread(tenantId, ownerId, null, projectId, null, null);
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void insertFirstTurnThread(String id, String tenantId, String ownerId, String projectId) {
+        checkProject(tenantId, ownerId, projectId);
+        ChatThread thread = ChatThread.firstTurn(id, tenantId, ownerId, projectId);
+        // A client-supplied draft ID must only ever INSERT. Repository save
+        // may merge an assigned identifier into an unrelated existing row.
+        entityManager.persist(thread);
+        entityManager.flush();
+        recordCreation(thread, tenantId, ownerId, null);
+    }
+
+    private void recordCreation(ChatThread saved, String tenantId, String ownerId, String title) {
         auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED,
                         AuditResourceType.THREAD)
                 .actorId(ownerId)
@@ -82,7 +110,6 @@ public class ThreadService {
 
         log.info("Thread created (id={}, owner={}, tenant={})",
                 saved.getId(), ownerId, tenantId);
-        return saved;
     }
 
     @Transactional(readOnly = true)

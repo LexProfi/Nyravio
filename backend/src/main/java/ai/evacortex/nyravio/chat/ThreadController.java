@@ -62,6 +62,13 @@ public class ThreadController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        if (Boolean.TRUE.equals(body.deferUntilFirstTurn())) {
+            if (body.title() != null || body.modelId() != null || body.systemPromptOverride() != null) {
+                throw new IllegalArgumentException("Deferred threads accept only a project");
+            }
+            return ResponseEntity.ok(ThreadResponse.from(threadService.draftThread(
+                    claims.tenantId(), claims.subject(), body.projectId())));
+        }
         ChatThread thread = threadService.createThread(
                 claims.tenantId(), claims.subject(),
                 body.title(), body.projectId(),

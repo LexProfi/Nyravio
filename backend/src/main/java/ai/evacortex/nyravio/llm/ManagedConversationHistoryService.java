@@ -123,6 +123,16 @@ public class ManagedConversationHistoryService {
                                String assistantParentId, int assistantParentEditCount,
                                List<String> restoredFileIds) {}
 
+    /** Commit the conversation and its first user message together, or neither. */
+    @Transactional
+    public PreparedTurn prepareFirstTurn(String threadId, String tenantId, String ownerId,
+                                         String projectId, String content, String requestId,
+                                         List<String> fileIds) {
+        threadService.insertFirstTurnThread(threadId, tenantId, ownerId, projectId);
+        return prepareTurn(threadId, tenantId, ownerId, content, requestId,
+                null, null, null, fileIds);
+    }
+
     /**
      * Reserve a managed turn under an owner-scoped database row lock. Branch
      * changes and the new user turn are committed together. A duplicate

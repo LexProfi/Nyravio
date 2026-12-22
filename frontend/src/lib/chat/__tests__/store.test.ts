@@ -540,12 +540,15 @@ describe('conversation boundaries', () => {
 			projectStore.setContext(
 				projectId ? { type: 'project', projectId, projectName: 'Beta' } : { type: 'personal' }
 			);
-			fetchMock.mockResolvedValueOnce(mockFetchJson({ id: 'private' }));
+			fetchMock.mockResolvedValueOnce(mockFetchJson({ id: 'private', projectId }));
 			expect(await chatStore.startConversation('draft', ['file'])).toBe('private');
-			expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual(
-				projectId ? { projectId } : {}
-			);
+			expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({
+				deferUntilFirstTurn: true,
+				projectId
+			});
 			expect(stream.mock.calls[0][0]).toMatchObject({ chat_id: 'private', file_ids: ['file'] });
+			expect(stream.mock.calls[0][0].auxiliary_fields?.create_thread).toBe('true');
+			expect(stream.mock.calls[0][0].auxiliary_fields?.new_project_id).toBe(projectId);
 			expect(stream.mock.calls[0][0].auxiliary_fields).not.toHaveProperty('expected_head_id');
 			const signal = stream.mock.calls[0][2];
 			await chatStore.setActiveThread('published');
@@ -568,6 +571,7 @@ describe('conversation boundaries', () => {
 		await chatStore.setActiveThread('other');
 		create.resolve(mockFetchJson({ id: 'late' }));
 		expect(await pending).toBeNull();
+		expect(chatStore.threads).toHaveLength(0);
 		expect(chatStore.activeThreadId).toBe('other');
 		expect(chatStore.isStreaming).toBe(false);
 	});

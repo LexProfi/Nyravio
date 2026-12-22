@@ -46,6 +46,7 @@ import { registerSessionStore } from '#lib/session/registry.ts';
 let threads: ThreadSummary[] = $state([]);
 let navigationRevision = 0;
 let creatingConversation = $state(false);
+let deferredThread: ThreadSummary | null = null;
 let streamRevision = 0;
 const messageLoads = new SvelteMap<string, symbol>();
 let activeThreadId: string | null = $state(null);
@@ -280,6 +281,7 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 			`/api/threads/${threadId}/messages?page=0&size=200&sort=createdAt,desc`
 		);
 		if (!guard.isValid() || messageLoads.get(threadId) !== load) return false;
+		if (deferredThread?.id === threadId) deferredThread = null;
 		const normalized = [...response.content].reverse().map((m) => ({
 			...m,
 			role: m.role.toLowerCase() as ChatMessage['role']
@@ -288,7 +290,19 @@ async function loadMessages(threadId: string, force = false): Promise<boolean> {
 		messagesPageMap.set(threadId, 0);
 		hasMoreMessages.set(threadId, response.number + 1 < response.totalPages);
 		return true;
-	} catch {
+	} catch (cause) {
+		// The first turn may fail before admission (for example attachment
+		// extraction). Retry can safely repeat the insert-only operation.
+		if (
+			guard.isValid() &&
+			messageLoads.get(threadId) === load &&
+			deferredThread?.id === threadId &&
+			cause instanceof HttpError &&
+			cause.status === 404
+		) {
+			messagesCache.set(threadId, []);
+			return true;
+		}
 		return false;
 	} finally {
 		if (messageLoads.get(threadId) === load) {
@@ -344,6 +358,11 @@ function changeConversation(threadId: string | null) {
 	navigationRevision++;
 	creatingConversation = false;
 	if (activeThreadId !== threadId) {
+		if (deferredThread && deferredThread.id !== threadId) {
+			const draftId = deferredThread.id;
+			deferredThread = null;
+			if (!messagesCache.get(draftId)?.length) threads = threads.filter((t) => t.id !== draftId);
+		}
 		if (abortController && activeThreadId) messagesCache.delete(activeThreadId);
 		stopStreaming();
 		streamRevision++;
@@ -381,7 +400,7 @@ async function setActiveThread(threadId: string): Promise<boolean> {
 	changeConversation(threadId);
 	const revision = navigationRevision;
 	const loaded = await loadMessages(threadId);
-	if (loaded && revision === navigationRevision) {
+	if (loaded && revision === navigationRevision && deferredThread?.id !== threadId) {
 		artifactStore.loadArtifacts(threadId);
 	}
 	return loaded;
@@ -412,8 +431,7 @@ function appendMessage(threadId: string, message: ChatMessage): void {
 	messagesCache.set(threadId, [...existing, message]);
 }
 
-// Creating a thread and continuing one are distinct intents. A late POST may
-// add its empty thread to the list but must never send into a different workspace.
+// The server validates the workspace without persisting an empty thread.
 async function startConversation(
 	content: string,
 	fileIds?: string[],
@@ -426,10 +444,15 @@ async function startConversation(
 	const guard = authService.createSessionGuard();
 	creatingConversation = true;
 	try {
-		const thread = await createThread(ctx.type === 'project' ? ctx.projectId : undefined);
+		const thread = await api.post<ThreadSummary>('/api/threads', {
+			deferUntilFirstTurn: true,
+			projectId: ctx.type === 'project' ? ctx.projectId : undefined
+		});
 		if (!guard.isValid() || revision !== navigationRevision || ctx !== projectStore.activeContext)
 			return null;
 		changeConversation(thread.id);
+		deferredThread = thread;
+		threads = [thread, ...threads.filter((t) => t.id !== thread.id)];
 		return sendMessage(content, thread.id, fileIds, systemComponent, webSearchEnabled);
 	} catch (error) {
 		if (!guard.isValid() || revision !== navigationRevision || ctx !== projectStore.activeContext)
@@ -474,6 +497,10 @@ async function sendMessage(
 		managed_history: 'true',
 		request_id: crypto.randomUUID()
 	};
+	if (deferredThread?.id === targetThreadId) {
+		auxiliaryFields.create_thread = 'true';
+		if (deferredThread.projectId) auxiliaryFields.new_project_id = deferredThread.projectId;
+	}
 	if (expectedHeadId) auxiliaryFields.expected_head_id = expectedHeadId;
 	if (branch) {
 		auxiliaryFields.branch_action = branch.action;
@@ -1338,6 +1365,7 @@ async function retryLastMessage(): Promise<string | void> {
 }
 
 function clearOnLogout(): void {
+	deferredThread = null;
 	navigationRevision++;
 	streamRevision++;
 	creatingConversation = false;

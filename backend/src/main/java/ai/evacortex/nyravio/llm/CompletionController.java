@@ -287,7 +287,17 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         String promptComponent = body.auxiliaryFields() == null ? null : body.auxiliaryFields().get(
                 PromptLibraryInput.KEY);
         PromptLibraryInput.validate(promptComponent);
-        if (body.chatId() != null && !body.chatId().isBlank()) {
+        boolean first = managed && "true".equals(body.auxiliaryFields().get("create_thread"));
+        if (first) {
+            verifiedProjectId = body.auxiliaryFields().get("new_project_id");
+            if (verifiedProjectId != null && verifiedProjectId.isBlank()) verifiedProjectId = null;
+            if (body.auxiliaryFields().containsKey("branch_action")
+                    || body.auxiliaryFields().containsKey("branch_target_id")
+                    || body.auxiliaryFields().containsKey("expected_head_id")) {
+                throw new IllegalArgumentException("New threads cannot select an existing branch");
+            }
+            verifiedThreadPrompt = "";
+        } else if (body.chatId() != null && !body.chatId().isBlank()) {
             var thread = threadService.getThread(
                     body.chatId(), claims.tenantId(), claims.subject());
             verifiedProjectId = thread.getProjectId();
@@ -321,7 +331,10 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 newContent = "[Attached files]";
             }
             managedRequestId = body.auxiliaryFields().get("request_id");
-            var prepared = managedHistory.prepareTurn(
+            var prepared = first
+                    ? managedHistory.prepareFirstTurn(body.chatId(), claims.tenantId(), claims.subject(),
+                            verifiedProjectId, newContent, managedRequestId, body.fileIds())
+                    : managedHistory.prepareTurn(
                     body.chatId(), claims.tenantId(), claims.subject(), newContent,
                     managedRequestId,
                     body.auxiliaryFields().get("branch_action"),
@@ -419,7 +432,8 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                     if (entry.getKey() != null && entry.getValue() != null
                             && !entry.getKey().isBlank()) {
                         String key = entry.getKey();
-                        if (key.equals("chat_id") || key.equals("file_ids")
+                        if (key.equals("create_thread") || key.equals("new_project_id")
+                                || key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
                                 || key.equals(PromptLibraryInput.KEY)

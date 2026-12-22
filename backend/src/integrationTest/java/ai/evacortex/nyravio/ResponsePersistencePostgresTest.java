@@ -81,6 +81,29 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @Autowired ThreadService threadService;
+
+    @Test void abandonedDraftIsTransientAndFirstTurnIsInsertOnly() {
+        ChatThread existing = fixture();
+        String tenant = existing.getTenantId();
+        String user = existing.getOwnerId();
+        String id = threadService.draftThread(tenant, user, null).getId();
+        assertThat(threads.findById(id)).isEmpty();
+        assertThatThrownBy(() -> history.prepareFirstTurn(id, tenant, user, null, "first",
+                "invalid", java.util.List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(threads.findById(id)).isEmpty();
+        var first = history.prepareFirstTurn(id, tenant, user, null, "first",
+                UUID.randomUUID().toString(), java.util.List.of());
+        assertThat(messages.findById(first.userMessageId())).isPresent();
+        for (String owner : java.util.List.of(user, "another-user")) {
+            assertThatThrownBy(() -> history.prepareFirstTurn(id, tenant, owner, null, "other",
+                    UUID.randomUUID().toString(), java.util.List.of())).isInstanceOf(RuntimeException.class);
+        }
+        assertThat(threads.findById(id).orElseThrow().getOwnerId()).isEqualTo(user);
+        assertThat(messages.findById(first.userMessageId()).orElseThrow().getContent()).isEqualTo("first");
+        assertThat(threads.findById(existing.getId())).isPresent();
+    }
+
     private ChatCompletionRequest prepare(ChatThread thread, String id) {
         var prepared = history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
                 "Question", id, null, null, thread.getActiveHeadMessageId());

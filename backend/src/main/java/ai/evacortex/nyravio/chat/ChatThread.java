@@ -95,6 +95,15 @@ public class ChatThread {
         this.updatedAt = this.createdAt;
     }
 
+    static ChatThread firstTurn(String id, String tenantId, String ownerId, String projectId) {
+        if (!UUID.fromString(id).toString().equals(id)) {
+            throw new IllegalArgumentException("Invalid draft ID");
+        }
+        ChatThread thread = new ChatThread(tenantId, ownerId, null, projectId, null, null);
+        thread.id = id;
+        return thread;
+    }
+
     @PrePersist
     void onPrePersist() {
         if (this.createdAt == null) {
