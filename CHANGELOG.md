@@ -10,6 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- The sharing dialog shows the current link immediately after creation and keeps it available if revocation fails.
 - The sidebar can create the first folder. Nested actions wait for the parent folder to be saved.
 - Cancelling context assembly stops subsequent providers and memory vector repairs. Local embedding timeouts still allow lexical results.
 - Concurrent requests to add the same project member now return the same membership and record the assignment only after commit.

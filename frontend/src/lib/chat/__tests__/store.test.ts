@@ -488,3 +488,35 @@ describe('chatStore.followUpSuggestions', () => {
 		expect(chatStore.followUpSuggestions).toEqual([]);
 	});
 });
+
+describe('sharing a conversation', () => {
+	it('serializes changes and preserves a newly created link across a stale list response', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const page = mockPageResponse([{ id: 't', shareId: null }]);
+		fetchMock.mockResolvedValueOnce(mockFetchJson(page));
+		await chatStore.loadThreads();
+		const stale = Promise.withResolvers<Response>();
+		const create = Promise.withResolvers<Response>();
+		fetchMock.mockReturnValueOnce(stale.promise).mockReturnValueOnce(create.promise);
+		const refresh = chatStore.loadThreads();
+		const sharing = chatStore.shareThread('t');
+		await expect(chatStore.shareThread('t')).rejects.toThrow();
+		expect(chatStore.shareOperation('t')).toBe('create');
+		create.resolve(mockFetchJson({ shareId: 'shared' }));
+		await sharing;
+		stale.resolve(mockFetchJson(page));
+		await refresh;
+		expect(chatStore.threads[0].shareId).toBe('shared');
+		await chatStore.shareThread('t');
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+	it('leaves a failed create private and allows another attempt', async () => {
+		const { chatStore } = await import('../store.svelte');
+		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 't', shareId: null }])));
+		await chatStore.loadThreads();
+		fetchMock.mockResolvedValueOnce(mockFetchJson({}));
+		await expect(chatStore.shareThread('t')).rejects.toThrow();
+		expect(chatStore.threads[0].shareId).toBeNull();
+		expect(chatStore.shareOperation('t')).toBeUndefined();
+	});
+});

@@ -43,7 +43,10 @@
 	let menuPosition: { x: number; y: number } = $state({ x: 0, y: 0 });
 	let editingThreadId: string | null = $state(null);
 	let deleteThread: ThreadSummary | null = $state(null);
-	let shareDialogThread: ThreadSummary | null = $state(null);
+	let shareDialogThreadId: string | null = $state(null);
+	const shareDialogThread = $derived(
+		chatStore.threads.find((t) => t.id === shareDialogThreadId) ?? null
+	);
 	let instructionsThreadId: string | null = $state(null);
 	let moveToFolderThread: ThreadSummary | null = $state(null);
 	let loadMoreSentinel: HTMLDivElement | undefined = $state();
@@ -127,7 +130,7 @@
 
 	function handleShare() {
 		if (menuThread) {
-			shareDialogThread = menuThread;
+			shareDialogThreadId = menuThread.id;
 		}
 	}
 
@@ -307,7 +310,7 @@
 <ShareDialog
 	thread={shareDialogThread}
 	open={shareDialogThread !== null}
-	onclose={() => (shareDialogThread = null)}
+	onclose={() => (shareDialogThreadId = null)}
 />
 
 <SystemInstructionsDialog

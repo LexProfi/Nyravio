@@ -63,6 +63,8 @@ let hasMoreArchivedThreads: boolean = $state(false);
 let archivedThreadsPage: number = 0;
 let isLoadingMoreThreads: boolean = $state(false);
 let threadsGeneration: number = 0;
+const shareOperations = new SvelteMap<string, 'create' | 'revoke'>();
+let shareRevision = 0;
 let loadMoreAbortController: AbortController | null = null;
 let isLoadingOlderMessages: boolean = $state(false);
 let isLoadingMoreArchivedThreads: boolean = $state(false);
@@ -211,11 +213,17 @@ async function loadThreads(): Promise<void> {
 	loadMoreAbortController = null;
 	const guard = authService.createSessionGuard();
 	const gen = ++threadsGeneration;
+	const revision = shareRevision;
 	try {
 		const response = await api.get<PageResponse<ThreadSummary>>(
 			'/api/threads?page=0&size=50&sort=updatedAt,desc'
 		);
 		if (!guard.isValid() || gen !== threadsGeneration) return;
+		if (revision !== shareRevision) {
+			const current = new Map(threads.map((t) => [t.id, t.shareId]));
+			for (const item of response.content)
+				if (current.has(item.id)) item.shareId = current.get(item.id);
+		}
 		threads = response.content;
 		threadsPage = 0;
 		hasMoreThreads = response.number + 1 < response.totalPages;
@@ -331,7 +339,8 @@ async function refreshThreadTitle(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	try {
 		const thread = await api.get<ThreadSummary>(`/api/threads/${threadId}`);
-		if (guard.isValid()) threads = threads.map((t) => (t.id === threadId ? thread : t));
+		if (guard.isValid())
+			threads = threads.map((t) => (t.id === threadId ? { ...t, title: thread.title } : t));
 	} catch {
 		// non-fatal
 	}
@@ -699,12 +708,15 @@ function stopStreaming(): void {
 
 async function renameThread(threadId: string, title: string): Promise<void> {
 	const guard = authService.createSessionGuard();
-	const previous = threads.map((t) => (t.id === threadId ? { ...t } : t));
+	const previous = threads.find((t) => t.id === threadId)?.title;
 	threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
 	try {
 		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { title });
 	} catch {
-		if (guard.isValid()) threads = previous;
+		if (guard.isValid())
+			threads = threads.map((t) =>
+				t.id === threadId && t.title === title ? { ...t, title: previous ?? null } : t
+			);
 	}
 }
 
@@ -783,19 +795,29 @@ async function exportThread(threadId: string): Promise<void> {
 	URL.revokeObjectURL(objectUrl);
 }
 
-async function shareThread(threadId: string): Promise<string> {
-	const guard = authService.createSessionGuard();
-	const result = await api.post<{ shareId: string }>(`/api/threads/${threadId}/share`);
-	if (guard.isValid())
-		threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: result.shareId } : t));
-	return result.shareId;
-}
+async function updateSharing(threadId: string, operation: 'create' | 'revoke') {
+	const thread = threads.find((t) => t.id === threadId);
+	if (!thread || shareOperations.has(threadId)) throw new Error('Cannot update sharing');
+	if (operation === 'create' && thread.shareId) return thread.shareId;
+	if (operation === 'revoke' && !thread.shareId) return null;
 
-async function revokeShare(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
-	await api.delete(`/api/threads/${threadId}/share`);
-	if (guard.isValid())
-		threads = threads.map((t) => (t.id === threadId ? { ...t, shareId: null } : t));
+	const url = `/api/threads/${threadId}/share`;
+	shareOperations.set(threadId, operation);
+	try {
+		let shareId: string | null = null;
+		if (operation === 'create') {
+			const result = await api.post<{ shareId: string }>(url);
+			if (!result.shareId) throw new Error('Missing share link');
+			shareId = result.shareId;
+		} else await api.delete(url);
+		if (!guard.isValid()) throw new Error('Session changed');
+		shareRevision++;
+		threads = threads.map((t) => (t.id === threadId ? { ...t, shareId } : t));
+		return shareId;
+	} finally {
+		if (guard.isValid()) shareOperations.delete(threadId);
+	}
 }
 
 async function loadArchivedThreads(): Promise<void> {
@@ -1274,6 +1296,7 @@ function clearOnLogout(): void {
 	taskSteps = [];
 	activeManagedRequestId = null;
 	activeManagedThreadId = null;
+	shareOperations.clear();
 	threads = [];
 	archivedThreads = [];
 	activeThreadId = null;
@@ -1486,8 +1509,9 @@ export const chatStore = {
 	archiveThread,
 	deleteThread,
 	exportThread,
-	shareThread,
-	revokeShare,
+	shareOperation: (id: string) => shareOperations.get(id),
+	shareThread: (id: string) => updateSharing(id, 'create'),
+	revokeShare: (id: string) => updateSharing(id, 'revoke'),
 	loadArchivedThreads,
 	loadMoreArchivedThreads,
 	unarchiveThread,

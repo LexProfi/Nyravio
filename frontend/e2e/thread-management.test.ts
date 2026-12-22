@@ -299,3 +299,38 @@ test('a thread can move into a renamed subfolder and survives reload', async ({ 
 	await page.reload();
 	await expect(page.getByRole('tree').getByText('First conversation')).toBeVisible();
 });
+
+test('share link is current in the open dialog and survives reopening', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await mockThreadList(page);
+	let createCount = 0;
+	let failRevoke = true;
+	await page.route('**/api/threads/t-1/share', (route) => {
+		if (route.request().method() === 'DELETE') {
+			if (failRevoke) return route.fulfill({ status: 409, json: { message: 'Conflict' } });
+			return route.fulfill({ status: 204 });
+		}
+		createCount++;
+		return route.fulfill({ json: { shareId: 'published' } });
+	});
+	await page.goto('/');
+	const open = async () => {
+		await page.getByText('First conversation').hover();
+		await page.getByLabel('Thread actions for First conversation').click();
+		await page.getByText('Share', { exact: true }).click();
+	};
+	await open();
+	await page.getByText('Create share link').click();
+	const url = page.getByLabel('Share URL');
+	await expect(url).toHaveValue(/\/shared\/published$/);
+	await page.getByText('Done', { exact: true }).click();
+	await open();
+	await expect(url).toBeVisible();
+	expect(createCount).toBe(1);
+	await page.getByText('Revoke link').click();
+	await expect(page.getByText('Failed to revoke share link')).toBeVisible();
+	await expect(url).toBeVisible();
+	failRevoke = false;
+	await page.getByText('Revoke link').click();
+	await expect(page.getByText(/Link revoked/)).toBeVisible();
+});
