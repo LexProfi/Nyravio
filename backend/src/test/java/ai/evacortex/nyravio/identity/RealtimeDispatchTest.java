@@ -37,6 +37,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import org.apache.catalina.core.AsyncContextImpl;
+import org.apache.tomcat.util.net.AbstractEndpoint;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -47,9 +48,12 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.boot.tomcat.TomcatWebServer;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.util.ReflectionTestUtils;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {"nyravio.realtime.heartbeat-interval-seconds=1", "server.shutdown=immediate"})
@@ -79,6 +83,7 @@ class RealtimeDispatchTest {
 
     @Autowired BlockingQueue<AsyncContext> streams;
     @LocalServerPort int port;
+    @Autowired WebServerApplicationContext server;
     @Autowired TokenService tokens;
     @Autowired UserRepository users;
     @Autowired ConnectionRegistry registry;
@@ -142,6 +147,26 @@ class RealtimeDispatchTest {
         }
     }
 
+    private void injectTransportError(AsyncContextImpl async, Socket client) throws InterruptedException {
+        // Tomcat's SocketProcessorBase holds this lock while dispatching a
+        // transport failure. Injecting outside it races request recycling
+        // while setErrorState is still checking the error-page outcome.
+        var tomcat = ((TomcatWebServer) server.getWebServer()).getTomcat();
+        var protocol = tomcat.getConnector().getProtocolHandler();
+        AbstractEndpoint<?, ?> endpoint = ReflectionTestUtils.invokeMethod(protocol, "getEndpoint");
+        assertThat(endpoint).isNotNull();
+        var connection = endpoint.getConnections().stream()
+                .filter(socket -> socket.getRemotePort() == client.getLocalPort())
+                .findFirst().orElseThrow();
+        var lock = connection.getLock();
+        assertThat(lock.tryLock(5, TimeUnit.SECONDS)).isTrue();
+        try {
+            async.setErrorState(new IOException("Connection reset by peer"), false);
+        } finally {
+            lock.unlock();
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void terminalDispatchReleasesQuotaWithoutRenderingAnErrorPage(
@@ -164,9 +189,7 @@ class RealtimeDispatchTest {
                 var async = (AsyncContextImpl) streams.poll(5, TimeUnit.SECONDS);
                 assertThat(async).isNotNull();
                 if (transportError) {
-                    // A TCP reset alone races MVC's write failure handler. Force
-                    // Tomcat's own error-page path before that handler dispatches.
-                    async.setErrorState(new IOException("Connection reset by peer"), false);
+                    injectTransportError(async, socket);
                 } else {
                     async.complete();
                 }
