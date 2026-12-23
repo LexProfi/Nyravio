@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
+import ai.evacortex.nyravio.llm.ToolDefinition;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -75,6 +76,18 @@ public final class SkillDisclosure implements PipelineStage {
         boolean discovery = !repeated && tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
         var core = skills.stream().filter(s -> s.name().equals("artifact-authoring")).findFirst().orElseThrow();
         StringBuilder instructions = new StringBuilder(builtIns.platform).append("\n\n").append(core.compact());
+        int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+        boolean inline = !discovery && active.isEmpty();
+        // Keep the cacheable prefix stable across revisions when all guidance fits.
+        // Full inline guidance already names every format and needs no lookup catalog.
+        if (inline && room > 0) {
+            StringBuilder full = new StringBuilder(instructions);
+            for (var skill : skills) {
+                if (skill != core) full.append("\n\n").append(skill.compact());
+                full.append("\n\n").append(skill.instructions());
+            }
+            if (fits(full.toString(), room)) return withBlock(request, messages, full, tools);
+        }
         int catalogStart = instructions.length();
         if (discovery) instructions.append("\n\n").append(builtIns.discovery);
         for (var skill : skills) {
@@ -84,10 +97,8 @@ public final class SkillDisclosure implements PipelineStage {
         }
 
         int catalogEnd = instructions.length();
-        int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         var delivered = new HashMap<String, String>();
         delivered.put(core.name(), "Compact.");
-        boolean inline = !discovery && active.isEmpty();
         String previous = latestArtifact(messages);
         var candidates = skills.stream()
                 .filter(s -> inline || active.contains(s.name()))
@@ -115,16 +126,24 @@ public final class SkillDisclosure implements PipelineStage {
                 for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
             }
         }
+        return withBlock(request, messages, instructions, tools);
+    }
+
+    private static ChatCompletionRequest withBlock(ChatCompletionRequest request, List<MessageEntry> messages,
+                                                    StringBuilder instructions, List<ToolDefinition> tools) {
         messages.addFirst(new MessageEntry(LlmRole.SYSTEM, instructions.toString(), null, null, null, BLOCK));
         return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
     }
 
+    private static boolean fits(String instructions, int room) {
+        return TokenEstimator.estimateMessage(new MessageEntry(LlmRole.SYSTEM, instructions, null, null)) <= room;
+    }
+
     private static boolean append(StringBuilder block, String text, int room) {
         String addition = "\n\n" + text;
-        if (room <= 0 || TokenEstimator.estimateMessage(
-                new MessageEntry(LlmRole.SYSTEM, block.toString() + addition, null, null)) > room) return false;
+        if (room <= 0 || !fits(block.toString() + addition, room)) return false;
         block.append(addition);
         return true;
     }

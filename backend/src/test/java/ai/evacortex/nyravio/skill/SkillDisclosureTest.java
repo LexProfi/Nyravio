@@ -112,6 +112,8 @@ class SkillDisclosureTest {
         var previous = new MessageEntry(LlmRole.ASSISTANT,
                 "<antArtifact identifier=\"sales\" type=\"chart\">...</antArtifact>", null, null);
         var input = request(false, List.of(previous, question));
+        var initial = stage.render(request(false, List.of(question)), route, 8192);
+        assertThat(stage.render(input, route, 8192).messages().getFirst()).isEqualTo(initial.messages().getFirst());
         var chart = registry.resolve(null, "data-visualization").orElseThrow();
         String core = stage.preDispatch(input, route).messages().getFirst().content();
         int budget = TokenEstimator.estimate(input.messages()) + TokenEstimator.estimateMessage(
