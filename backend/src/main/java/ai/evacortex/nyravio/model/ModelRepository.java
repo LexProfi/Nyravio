@@ -44,8 +44,6 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
 
     Optional<RegisteredModel> findByIdAndTenantId(String id, String tenantId);
 
-    List<RegisteredModel> findAllByTenantIdAndDeletedFalse(String tenantId, Pageable pageable);
-
     boolean existsByTenantIdAndDeletedFalse(String tenantId);
 
     long countByTenantIdAndDeletedFalse(String tenantId);
@@ -55,13 +53,20 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
             + "WHERE m.tenantId = :tenantId AND m.deleted = false")
     long countForUpdateByTenantId(@Param("tenantId") String tenantId);
 
-    @Query("SELECT m FROM RegisteredModel m "
-            + "WHERE m.tenantId = :tenantId AND m.deleted = false "
+    String ADMIN_FILTER = "WHERE m.tenantId = :tenantId AND (:includeDeleted = true OR m.deleted = false) ";
+
+    @Query("SELECT m FROM RegisteredModel m " + ADMIN_FILTER)
+    List<RegisteredModel> findAdminPage(@Param("tenantId") String tenantId,
+                                        @Param("includeDeleted") boolean includeDeleted,
+                                        Pageable pageable);
+
+    @Query("SELECT m FROM RegisteredModel m " + ADMIN_FILTER
             + "AND (m.createdAt > :afterCreatedAt "
             + "OR (m.createdAt = :afterCreatedAt AND m.id > :afterId)) "
             + "ORDER BY m.createdAt ASC, m.id ASC")
     List<RegisteredModel> findPageAfterCursor(
             @Param("tenantId") String tenantId,
+            @Param("includeDeleted") boolean includeDeleted,
             @Param("afterCreatedAt") Instant afterCreatedAt,
             @Param("afterId") String afterId,
             Pageable pageable);

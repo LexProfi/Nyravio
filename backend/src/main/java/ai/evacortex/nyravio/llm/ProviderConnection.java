@@ -30,6 +30,16 @@ public record ProviderConnection(
         ConnectionTimeouts timeouts
 ) {
 
+    public boolean allowsModel(String model) {
+        if (allowedModels == null || allowedModels.isEmpty()) {
+            return true;
+        }
+        if (model == null || model.isBlank()) {
+            return true;
+        }
+        return allowedModels.contains(model);
+    }
+
     /**
      * Returns a copy with a different credential value.
      */

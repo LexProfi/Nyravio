@@ -18,6 +18,7 @@ import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
+import java.util.function.BiPredicate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -36,8 +37,10 @@ import org.springframework.web.bind.annotation.RestController;
 public class ModelController {
 
     private final ModelService modelService;
+    private final ModelConnections connections;
 
-    public ModelController(ModelService modelService) {
+    public ModelController(ModelService modelService, ModelConnections connections) {
+        this.connections = connections;
         this.modelService = modelService;
     }
 
@@ -64,6 +67,8 @@ public class ModelController {
     public ResponseEntity<List<ModelResponse>> list(
             @RequestParam(required = false) String after,
             @RequestParam(required = false) Integer size,
+            @RequestParam(defaultValue = "false") boolean includeDeleted,
+            @RequestParam(defaultValue = "false") boolean excludeUnavailableBindings,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
@@ -74,8 +79,14 @@ public class ModelController {
                 : MAX_PAGE_SIZE;
         ModelPage page = modelService.listModelsPaginated(
                 claims.tenantId(), claims.subject(), claims.role(),
-                after, pageSize);
+                after, pageSize, includeDeleted);
+        // Advance by the authorized page even if every binding on this page is disabled.
+        BiPredicate<String, String> available = excludeUnavailableBindings
+                && page.content().stream().anyMatch(model -> model.getProviderConnectionId() != null)
+                ? connections.availableBindings() : (index, model) -> true;
         List<ModelResponse> responses = page.content().stream()
+                .filter(model -> model.getProviderConnectionId() == null
+                        || available.test(model.getProviderConnectionId(), model.getBaseModelId()))
                 .map(ModelResponse::from)
                 .toList();
         HttpHeaders headers = new HttpHeaders();

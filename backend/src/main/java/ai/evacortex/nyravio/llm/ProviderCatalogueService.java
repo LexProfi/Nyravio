@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.admin.AdminConfigEncryption;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.admin.ConfigUpdatedEvent;
+import ai.evacortex.nyravio.model.ModelConnections;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Instant;
@@ -26,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiPredicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -37,7 +39,7 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
 
 @Service
-public class ProviderCatalogueService {
+public class ProviderCatalogueService implements ModelConnections {
 
     private static final Logger log =
             LoggerFactory.getLogger(ProviderCatalogueService.class);
@@ -70,6 +72,21 @@ public class ProviderCatalogueService {
         this.encryption = encryption;
         this.cacheTtlSeconds = catalogueProperties.cacheTtlSeconds();
         this.maxCachedTenants = catalogueProperties.maxCachedTenants();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public BiPredicate<String, String> availableBindings() {
+        Map<String, ProviderConnection> enabled = new LinkedHashMap<>();
+        for (ProviderConnection connection : getCatalogue()) {
+            if (connection.enabled()) {
+                enabled.put(Integer.toString(connection.connectionIndex()), connection);
+            }
+        }
+        return (index, model) -> {
+            ProviderConnection connection = enabled.get(index);
+            return connection != null && connection.allowsModel(model);
+        };
     }
 
     @Transactional(readOnly = true)

@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -74,7 +75,8 @@ public class ModelService {
                 request.displayName(), request.baseModelId());
         model.setShortDescription(request.shortDescription());
         model.setLongDescription(request.longDescription());
-        model.setProviderConnectionId(request.providerConnectionId());
+        String binding = request.providerConnectionId();
+        model.setProviderConnectionId(binding == null || binding.isBlank() ? null : binding);
         model.setCustomSystemPrompt(request.customSystemPrompt());
         model.setParameterOverrides(request.parameterOverrides());
         model.setCapabilities(request.capabilities());
@@ -110,15 +112,19 @@ public class ModelService {
 
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
-        return listModelsPaginated(tenantId, userId, role, null, MAX_LIST_PAGE_SIZE)
+        return listModelsPaginated(tenantId, userId, role, null, MAX_LIST_PAGE_SIZE, false)
                 .content();
     }
 
     @Transactional(readOnly = true)
     public ModelPage listModelsPaginated(String tenantId, String userId, Role role,
-                                          String afterCursor, int pageSize) {
+                                          String afterCursor, int pageSize, boolean includeDeleted) {
         int querySize = pageSize + 1;
         boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
+
+        if (includeDeleted && !isAdmin) {
+            throw new AccessDeniedException("Only administrators can list deleted models");
+        }
 
         List<RegisteredModel> raw;
         if (afterCursor != null) {
@@ -126,7 +132,7 @@ public class ModelService {
                     .orElseThrow(ModelNotFoundException::new);
             if (isAdmin) {
                 raw = modelRepository.findPageAfterCursor(
-                        tenantId, cursor.getCreatedAt(), cursor.getId(),
+                        tenantId, includeDeleted, cursor.getCreatedAt(), cursor.getId(),
                         PageRequest.of(0, querySize));
             } else {
                 raw = modelRepository.findVisiblePageAfterCursor(
@@ -135,9 +141,8 @@ public class ModelService {
             }
         } else {
             if (isAdmin) {
-                raw = modelRepository.findAllByTenantIdAndDeletedFalse(
-                        tenantId, PageRequest.of(0, querySize,
-                                Sort.by("createdAt", "id")));
+                raw = modelRepository.findAdminPage(tenantId, includeDeleted,
+                        PageRequest.of(0, querySize, Sort.by("createdAt", "id")));
             } else {
                 raw = modelRepository.findVisiblePage(
                         tenantId, userId, PageRequest.of(0, querySize));
@@ -205,7 +210,8 @@ public class ModelService {
             model.setLongDescription(request.longDescription());
         }
         if (request.providerConnectionId() != null) {
-            model.setProviderConnectionId(request.providerConnectionId());
+            model.setProviderConnectionId(request.providerConnectionId().isBlank()
+                    ? null : request.providerConnectionId());
         }
         if (request.customSystemPrompt() != null) {
             model.setCustomSystemPrompt(request.customSystemPrompt());
