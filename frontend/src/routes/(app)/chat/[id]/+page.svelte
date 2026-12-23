@@ -650,8 +650,7 @@
 							<div class="message-row message-row--chat">
 								<ChatMessage
 									isStreaming={true}
-									streamingModelId={chatStore.streamingModelId ??
-										modelStore.resolveEffectiveModelInfo()?.id}
+									streamingModelId={chatStore.streamingModelId}
 									responsePhase={chatStore.responsePhase}
 									oncancel={chatStore.stopStreaming}
 									streamingContent={chatStore.streamingContent}

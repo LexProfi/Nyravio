@@ -324,9 +324,7 @@
 			? modelStore.displayNameFor(registration)
 			: undefined
 	);
-	const showAttribution = $derived(
-		!readonly && (message?.role === 'assistant' || (isStreaming && !!registration))
-	);
+	const showAttribution = $derived(!readonly && (message?.role === 'assistant' || isStreaming));
 
 	function getCitationIndex(el: Element): number | null {
 		const marker = el.closest('.citation-marker') as HTMLElement | null;
@@ -444,6 +442,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="message-content"
+			class:typing={phase === 'text'}
 			{@attach cursor}
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
 			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
@@ -763,16 +762,22 @@
 		background: var(--color-accent-base);
 		margin-left: var(--space-0_5);
 		vertical-align: text-bottom;
+		opacity: var(--caret-opacity, 1);
+	}
+
+	/* The Markdown nodes change for every token. Keep the animation on
+       their stable parent so rapid deltas never restart the blink. */
+	.message-content.typing {
 		animation: blink 1s step-end infinite;
 	}
 
 	@keyframes blink {
 		0%,
 		100% {
-			opacity: 1;
+			--caret-opacity: 1;
 		}
 		50% {
-			opacity: 0;
+			--caret-opacity: 0;
 		}
 	}
 
@@ -836,8 +841,7 @@
 		color: var(--color-text-tertiary);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.message-content :global(.streaming-cursor:not(.code-block))::after,
-		.message-content :global(.streaming-cursor.code-block pre code)::after {
+		.message-content.typing {
 			animation: none;
 		}
 	}
