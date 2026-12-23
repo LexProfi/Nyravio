@@ -1,10 +1,9 @@
 ---
 name: spreadsheet-authoring
 title: Spreadsheets
-description: Build an editable grid (spreadsheet).
-version: 1
+description: Editable grid (spreadsheet).
+version: 2
 ---
-Build an editable grid.
+For type="spreadsheet" language="json" return a rectangular array of arrays with unique headers including units, then one record per row. Use numbers for quantities, strings for padded IDs and literal numeric totals. Formulas do not execute.
 
-Use language="json". Return a rectangular array of arrays. Give columns distinct names in the first row and include units where useful. Use one record per row and numbers for numeric cells. Provide calculated values, verify totals independently and explain assumptions briefly outside the grid. Do not rely on formula execution, merged cells or multiple sheets. Keep columns suitable for editing and CSV export.
-<antArtifact identifier="unique-slug" type="spreadsheet" title="Title" language="json">FULL BODY</antArtifact>
+Put key fields first and label inputs separately from results. Keep dates, precision and categories consistent. Check duplicates, gaps, totals, percentages and rounding. Include samples only on request. Keep CSV export clean. Avoid decorative rows, styling, merges and multiple sheets.

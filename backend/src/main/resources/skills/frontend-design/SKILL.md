@@ -1,11 +1,15 @@
 ---
 name: frontend-design
 title: Interfaces
-description: Build pages (document) and working apps (interactive_component).
-version: 1
+description: HTML pages (document) and apps (interactive_component).
+version: 2
 ---
-Build pages and working apps.
+Use type="document" for static pages or type="interactive_component" for working apps, language="html". Write complete HTML with inline CSS and, for apps, inline JS. No remote assets, imports, network, navigation, storage or parent access. Make the main action work immediately in a narrow Canvas.
 
-Use language="html" and a complete HTML page with inline CSS. For interactive_component include inline JavaScript, real event handlers and a visible outcome. Work within an isolated iframe. Do not depend on external assets, network requests, browser storage, parent access or navigation. Match the audience and visual brief. Use a clear focal point, deliberate typography, a coherent palette with readable contrast, consistent spacing and layouts that fit narrow previews. Use semantic labels, keyboard focus, feedback for invalid input, and motion only where useful. Respect reduced motion. Check calculations, empty inputs, zero and boundary cases.
-<antArtifact identifier="unique-slug" type="document" title="Title" language="html">FULL BODY</antArtifact>
-<antArtifact identifier="unique-slug" type="interactive_component" title="Title" language="html">FULL BODY</antArtifact>
+Silently identify the audience, task and focal point. Choose one direction rooted in the subject. Let it shape the grid, type and a distinctive detail such as a custom illustration or data view. Omit unneeded navigation, dashboard shells, repetitive cards and nested panels.
+
+Lead with the key information or action. Align related elements, group by proximity and separate dense areas with whitespace. Use CSS variables for spacing, color and consistent edges. Set a few system type sizes with comfortable leading, compact headings and tabular numerals. Pair readable neutrals with purposeful accents. Reserve depth and gradients for meaningful emphasis. Prefer consistent inline SVG icons.
+
+Use semantic controls, accessible names, keyboard operation and visible focus. Distinguish hover, selection, errors and disabled states beyond color. Wire every control to a visible outcome. Show useful empty states and immediate feedback. Label illustrative data and never invent credentials, endorsements or real metrics. Animate changes sparingly and respect prefers-reduced-motion.
+
+Let grids collapse, controls wrap and media scale. Silently test the main flow, calculations, invalid input, zero and boundary values. Check narrow widths for clipping, overlap and horizontal overflow.

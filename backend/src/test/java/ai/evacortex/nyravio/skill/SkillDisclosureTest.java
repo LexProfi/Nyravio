@@ -106,4 +106,34 @@ class SkillDisclosureTest {
         assertThat(TokenEstimator.estimate(compact.messages()) + TokenEstimator.estimateToolDefinitions(compact.tools()))
                 .isLessThanOrEqualTo(budget);
     }
+
+    @Test
+    void previousChartGetsPriorityWhenOnlyOneFormatFits() {
+        var previous = new MessageEntry(LlmRole.ASSISTANT,
+                "<antArtifact identifier=\"sales\" type=\"chart\">...</antArtifact>", null, null);
+        var input = request(false, List.of(previous, question));
+        var chart = registry.resolve(null, "data-visualization").orElseThrow();
+        String core = stage.preDispatch(input, route).messages().getFirst().content();
+        int budget = TokenEstimator.estimate(input.messages()) + TokenEstimator.estimateMessage(
+                new MessageEntry(LlmRole.SYSTEM, core + "\n\n" + chart.compact(), null, null));
+        var output = stage.render(input, route, budget);
+        assertThat(output.messages().getFirst().content()).contains(chart.compact())
+                .doesNotContain(registry.resolve(null, "frontend-design").orElseThrow().compact());
+        assertThat(TokenEstimator.estimate(output.messages())).isLessThanOrEqualTo(budget);
+    }
+
+    @Test
+    void everyFormatHasOneContractAndCompactGuidance() {
+        var skills = builtIns.available(null);
+        assertThat(skills).hasSize(7).allSatisfy(skill -> {
+            assertThat(skill.compact()).isNotBlank().endsWith(".");
+            assertThat(skill.instructions()).doesNotContain("<antArtifact");
+        });
+        String inline = stage.render(request(false, List.of(question)), route, 8192).messages().getFirst().content();
+        assertThat(inline).containsOnlyOnce("<antArtifact ");
+        for (String type : List.of("document", "interactive_component", "vector_graphic", "image",
+                "formatted_document", "rich_document", "chart", "diagram", "data_table", "spreadsheet", "code")) {
+            assertThat(inline).containsOnlyOnce("type=\"" + type + "\"");
+        }
+    }
 }

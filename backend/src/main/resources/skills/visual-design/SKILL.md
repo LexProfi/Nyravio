@@ -1,11 +1,9 @@
 ---
 name: visual-design
 title: Graphics
-description: Draw vectors (vector_graphic) or display a supplied image (image).
-version: 1
+description: SVG (vector_graphic) or raster (image).
+version: 2
 ---
-Draw vectors or display a supplied image.
+For type="vector_graphic" language="svg" draw a complete SVG with viewBox, title and local shapes. No scripts or external references. For type="image" language="text" use only a verified image source. Never invent URLs or encoded data. If generation is unavailable, say so.
 
-For vector_graphic use language="svg". Return a full SVG with viewBox, accessible title, local paths and shapes. Use purposeful silhouettes, negative space and balanced alignment. Keep strokes and small details legible when scaled. Avoid scripts and external references. For image use only a confirmed, safe image source. Never fabricate encoded data or a URL. If no image source or suitable generation capability exists, explain what is missing.
-<antArtifact identifier="unique-slug" type="vector_graphic" title="Title" language="svg">FULL BODY</antArtifact>
-<antArtifact identifier="unique-slug" type="image" title="Title" language="text">FULL BODY</antArtifact>
+Build a recognizable silhouette with intentional negative space. Choose geometry and a limited palette suited to the subject. Check logos at icon size, removing fine detail and generic badges. Give illustrations depth with overlap, lighting and tonal contrast. Keep the subject dominant. Group clean paths, reuse definitions and limit filters. Check bounds, strokes and aspect ratio at both sizes.

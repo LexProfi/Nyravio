@@ -1,10 +1,9 @@
 ---
 name: code-authoring
 title: Source files
-description: Provide standalone source (code).
-version: 1
+description: Standalone source (code).
+version: 2
 ---
-Provide standalone source.
+For type="code" set language to the requested programming language. Deliver a complete file with imports and entry point where needed. Respect runtime, architecture and public interfaces.
 
-Use the requested language in the language attribute. Choose a suitable language if unspecified. Return a complete, formatted file with required imports, a usable entry point where applicable, clear names and appropriate error handling. Keep dependencies minimal. Account for invalid input and resource cleanup. Avoid unfinished stubs and omitted sections. Preserve existing interfaces and user changes on revision. Describe how to verify the result without claiming unperformed tests.
-<antArtifact identifier="unique-slug" type="code" title="Title" language="source-language">FULL BODY</antArtifact>
+Prefer direct control flow, clear names and minimal dependencies. Validate inputs and boundaries, handle errors and release resources. Consider performance and security risks specific to the task. Comment only on non-obvious constraints. Give a short usage or verification step if useful. Never claim unverified execution.

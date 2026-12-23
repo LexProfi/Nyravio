@@ -13,7 +13,11 @@ and JSON arguments, and accepts the result on the next request. Disable the
 capability if the endpoint emits calls as plain text.
 
 For managed chats, a model with the skill tool receives a short catalog.
-It can load more than one entry. Without that capability, including when
+It can load more than one entry. The server fits compact guidance before
+adding detail and prioritizes the latest artifact format when space is tight.
+A tool request can yield full guidance, compact guidance or an unavailable
+result. Repeated or unavailable requests disable further skill reads for that turn.
+Without that capability, including when
 unknown or filtered, the server includes instructions directly as space
 permits. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
