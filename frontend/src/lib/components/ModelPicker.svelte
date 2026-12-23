@@ -88,6 +88,7 @@
 	const reducedMotion = $derived(reducedMotionStore.active);
 
 	function toggle() {
+		if (modelStore.canGenerate === false) return;
 		if (open) {
 			close();
 		} else {
@@ -327,8 +328,17 @@
 		aria-haspopup="dialog"
 		aria-expanded={open}
 		aria-label="Select model"
+		disabled={modelStore.canGenerate === false}
 	>
-		<span class="trigger-label">{modelStore.displayLabel}</span>
+		<span class="trigger-label"
+			>{modelStore.canGenerate === false
+				? modelStore.readiness === 'loading'
+					? 'Loading models…'
+					: modelStore.readiness === 'error'
+						? 'Models unavailable'
+						: 'No available model'
+				: modelStore.displayLabel}</span
+		>
 		{#if isAutoMode && modelStore.autoResolvedModelId}
 			<span class="auto-badge">Auto</span>
 		{/if}

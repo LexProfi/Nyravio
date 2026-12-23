@@ -67,23 +67,33 @@
 			!isSaving
 	);
 
-	onMount(async () => {
+	let current = false;
+	onMount(() => {
+		current = true;
+		void loadProviders();
+		return () => {
+			current = false;
+		};
+	});
+	async function loadProviders() {
 		try {
-			providers = await adminApi.listLlmProviders();
+			providers = (await adminApi.listLlmProviders()).filter((provider) => provider.enabled);
+			if (!current) return;
 			if (providers.length === 1) {
 				selectedProviderIndex = providers[0].connectionIndex;
 			}
 		} catch {
-			// non-critical
+			error = 'Could not load connections. Skip this step or go back to try again.';
+			return;
 		} finally {
 			isLoadingProviders = false;
 		}
 
-		if (providers.length === 0) {
+		if (current && providers.length === 0) {
 			toast.info('No AI provider configured. You can set this up later in Settings \u2192 Admin.');
 			oncontinue();
 		}
-	});
+	}
 
 	function selectSuggestion(suggestion: ModelSuggestion) {
 		baseModelId = suggestion.id;
@@ -105,7 +115,8 @@
 
 		try {
 			await adminApi.createModel(req);
-			await modelStore.loadModels();
+			await modelStore.refreshModels();
+			if (!current) return;
 			toast.success('Model registered');
 			oncontinue();
 		} catch (err) {
@@ -127,7 +138,7 @@
 
 <div class="model-step">
 	<h2 id="onboarding-title" class="step-title">Register your first model</h2>
-	<p class="step-description">Add an AI model from the provider you just connected.</p>
+	<p class="step-description">Add an AI model from a connected provider.</p>
 
 	{#if isLoadingProviders}
 		<div class="loading-area">
@@ -219,7 +230,7 @@
 	.model-step {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-4);
+		gap: var(--space-2);
 	}
 
 	.step-title {
@@ -338,7 +349,7 @@
 		display: flex;
 		gap: var(--space-2);
 		justify-content: center;
-		margin-top: var(--space-1);
+		margin-top: auto;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

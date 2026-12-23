@@ -73,10 +73,15 @@ export class AdminCatalogs {
 		const binding = String(row.connectionIndex);
 		if (
 			(!old?.enabled || allowlistChanged) &&
-			(!this.models.loaded ||
-				this.models.items.some((m) => !m.deleted && m.providerConnectionId === binding))
+			(!modelStore.models.length ||
+				!this.models.loaded ||
+				this.models.items.some(
+					(m) => !m.deleted && (!m.providerConnectionId || m.providerConnectionId === binding)
+				))
 		) {
-			void modelStore.refreshModels((m) => m.providerConnectionId === binding);
+			void modelStore.refreshModels(
+				(m) => !m.providerConnectionId || m.providerConnectionId === binding
+			);
 		}
 	}
 
@@ -99,7 +104,7 @@ export class AdminCatalogs {
 			old.visibility !== next.visibility ||
 			old.accessGroupIds !== next.accessGroupIds ||
 			old.providerConnectionId !== next.providerConnectionId ||
-			(next.providerConnectionId && old.baseModelId !== next.baseModelId)
+			old.baseModelId !== next.baseModelId
 		) {
 			// A changed binding or ACL must be admitted by the caller's own catalog.
 			void modelStore.refreshModels((row) => row.id === next.id);

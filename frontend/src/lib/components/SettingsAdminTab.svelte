@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import ModelManagement from './admin/ModelManagement.svelte';
@@ -33,9 +33,21 @@
 	import GroupManagement from './admin/GroupManagement.svelte';
 	import PermissionManagement from './admin/PermissionManagement.svelte';
 
+	let { target }: { target?: 'models' | 'providers' } = $props();
+	let modelsButton: HTMLButtonElement | undefined;
+	let providersButton: HTMLButtonElement | undefined;
+	onMount(() => {
+		const button =
+			target === 'providers' ? providersButton : target === 'models' ? modelsButton : undefined;
+		button?.focus({ preventScroll: true });
+		button?.scrollIntoView({ block: 'center' });
+	});
 	const catalogs = new AdminCatalogs();
 	onDestroy(catalogs.dispose);
-	let expandedSections = new SvelteSet(['models']);
+	let expandedSections = new SvelteSet([
+		'models',
+		...(untrack(() => target) === 'providers' ? ['providers'] : [])
+	]);
 
 	function toggleSection(id: string) {
 		if (expandedSections.has(id)) {
@@ -68,6 +80,7 @@
 		<button
 			type="button"
 			class="section-header"
+			bind:this={modelsButton}
 			onclick={() => toggleSection('models')}
 			aria-expanded={expandedSections.has('models')}
 		>
@@ -102,6 +115,7 @@
 		<button
 			type="button"
 			class="section-header"
+			bind:this={providersButton}
 			onclick={() => toggleSection('providers')}
 			aria-expanded={expandedSections.has('providers')}
 		>

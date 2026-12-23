@@ -42,6 +42,7 @@
 		oncanceledit,
 		isStreaming = false,
 		disabled = false,
+		sendBlocked = false,
 		placeholder = 'Send a message...',
 		prefill = ''
 	}: {
@@ -57,6 +58,7 @@
 		oncanceledit?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
+		sendBlocked?: boolean;
 		placeholder?: string;
 		prefill?: string;
 	} = $props();
@@ -368,7 +370,8 @@
 			return;
 		}
 		const trimmed = value.trim();
-		if (!trimmed || isStreaming || disabled || sendPending || uploadStore.hasPending) return;
+		if (!trimmed || isStreaming || sendBlocked || disabled || sendPending || uploadStore.hasPending)
+			return;
 
 		const fileIds = uploadStore.getReadyFileIds();
 		const systemComponent = promptLibraryStore.pendingSystemComponent ?? undefined;
@@ -428,6 +431,7 @@
 	const canSend = $derived(
 		value.trim().length > 0 &&
 			!isStreaming &&
+			!sendBlocked &&
 			!disabled &&
 			!sendPending &&
 			!uploadStore.hasPending &&

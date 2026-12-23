@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -357,6 +358,7 @@
 
 {#if onboardingStore.isActive}
 	<OnboardingWizard
+		onsetup={(section) => goto(resolve(`/(app)/settings?setup=${section}`))}
 		onsendmessage={async (content) => {
 			const threadId = await chatStore.startConversation(content);
 			if (!threadId) return;

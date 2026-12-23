@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { toast } from 'svelte-sonner';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
 		LlmProviderType,
@@ -115,6 +116,7 @@
 
 		try {
 			savedProvider = await adminApi.createLlmProvider(req);
+			await modelStore.refreshModels();
 		} catch (err) {
 			if (err instanceof HttpError) {
 				error = err.body.message || 'Failed to save provider connection.';
@@ -268,7 +270,9 @@
 				<Button variant="secondary" size="sm" loading={isTesting} onclick={handleTest}>
 					Test connection
 				</Button>
-				<Button variant="primary" size="sm" onclick={handleContinue}>Continue</Button>
+				<Button variant="primary" size="sm" disabled={isSaving} onclick={handleContinue}
+					>Continue</Button
+				>
 			</div>
 		</div>
 	{/if}
@@ -444,7 +448,7 @@
 	.step-action {
 		display: flex;
 		justify-content: center;
-		margin-top: var(--space-2);
+		margin-top: auto;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

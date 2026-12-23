@@ -98,6 +98,15 @@
 		.theme-grid {
 			grid-template-columns: 1fr;
 		}
+		.theme-grid .theme-card {
+			display: grid;
+			grid-template-columns: 28% 1fr;
+			text-align: left;
+			gap: var(--space-1) var(--space-3);
+		}
+		.theme-preview {
+			grid-row: span 2;
+		}
 	}
 
 	.theme-card {
@@ -208,7 +217,7 @@
 	.step-action {
 		display: flex;
 		justify-content: center;
-		margin-top: var(--space-2);
+		margin-top: auto;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

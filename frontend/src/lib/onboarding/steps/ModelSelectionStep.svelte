@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
+	import SetupNotice from './SetupNotice.svelte';
 	import Button from '#lib/components/Button.svelte';
 
 	let { oncontinue }: { oncontinue: () => void } = $props();
@@ -40,13 +41,10 @@
 
 <div class="model-step">
 	<h2 id="onboarding-title" class="step-title">Choose your default model</h2>
-	<p class="step-description">You can change this at any time from the model picker.</p>
-
-	{#if modelStore.models.length === 0}
-		<div class="no-models">
-			<p>No models are configured yet. You can set this up later.</p>
-		</div>
+	{#if !modelStore.canGenerate}
+		<SetupNotice />
 	{:else}
+		<p class="step-description">You can change this at any time from the model picker.</p>
 		<div class="model-grid" role="radiogroup" aria-label="Available models">
 			{#each modelStore.models as model (model.id)}
 				<button
@@ -88,17 +86,6 @@
 	}
 
 	.step-description {
-		font-size: var(--font-size-sm);
-		color: var(--color-text-tertiary);
-		margin: 0;
-	}
-
-	.no-models {
-		padding: var(--space-6);
-		text-align: center;
-	}
-
-	.no-models p {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-tertiary);
 		margin: 0;
@@ -171,7 +158,7 @@
 	.step-action {
 		display: flex;
 		justify-content: center;
-		margin-top: var(--space-2);
+		margin-top: auto;
 	}
 
 	@media (prefers-reduced-motion: reduce) {

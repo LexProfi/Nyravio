@@ -30,6 +30,7 @@
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
+	import SystemReadinessBanner from '#lib/components/SystemReadinessBanner.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
@@ -367,8 +368,8 @@
 		systemComponent?: string,
 		webSearchEnabled?: boolean
 	) {
-		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
-			toast.error('No models configured. Please contact your administrator.');
+		if (!modelStore.canGenerate) {
+			toast.error(modelStore.guidance.message);
 			return false;
 		}
 		const threadId = data.threadId;
@@ -739,7 +740,9 @@
 
 				{#if userId}
 					{#key JSON.stringify([userId, data.threadId, editMessageId])}
+						<SystemReadinessBanner />
 						<ChatComposer
+							sendBlocked={!modelStore.canGenerate}
 							onsend={handleSend}
 							onstop={handleStop}
 							draftContext={editMessageId ? '' : data.threadId}

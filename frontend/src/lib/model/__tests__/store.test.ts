@@ -100,9 +100,7 @@ describe('modelStore', () => {
 		it('fetches models from API and stores them', async () => {
 			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
-			expect(api.getWithHeaders).toHaveBeenCalledWith(
-				'/api/models?excludeUnavailableBindings=true'
-			);
+			expect(api.getWithHeaders).toHaveBeenCalledWith('/api/models?requireRoute=true');
 			expect(modelStore.models).toHaveLength(2);
 			expect(modelStore.models[0].id).toBe('gpt-4o');
 		});
@@ -595,7 +593,7 @@ describe('model catalog revisions', () => {
 			.mockResolvedValueOnce(pagedResponse(mockModels));
 		await modelStore.loadModels();
 		expect(api.getWithHeaders).toHaveBeenLastCalledWith(
-			'/api/models?excludeUnavailableBindings=true&after=a%2Fb'
+			'/api/models?requireRoute=true&after=a%2Fb'
 		);
 		vi.mocked(api.getWithHeaders).mockRejectedValueOnce(new Error('Offline'));
 		await modelStore.refreshModels();

@@ -15,6 +15,9 @@
 import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import { SvelteSet } from 'svelte/reactivity';
+import { authService } from '#lib/auth/service.svelte.ts';
+import { HttpError } from '#lib/api/types.ts';
+import { readiness, guidance, type SetupHint } from './readiness.ts';
 import { Catalog } from '#lib/catalog.svelte.ts';
 import { readModelPages } from './pages.ts';
 import { notificationStore } from '#lib/notifications/store.svelte.ts';
@@ -78,10 +81,35 @@ function loadPersonalDefault(): string | null {
 	return browserPreferences.getItem(PERSONAL_DEFAULT_KEY) || null;
 }
 
-const catalog = new Catalog<ModelInfo>(
-	async (current) =>
-		(await readModelPages<ModelResponse>('excludeUnavailableBindings', current)).map(toModelInfo),
-	reconcileSelection
+let setupHint = $state<SetupHint>('access');
+const catalog = new Catalog<ModelInfo>(async (current) => {
+	let hint: SetupHint = 'access';
+	try {
+		const rows = await readModelPages<ModelResponse>('requireRoute', current, (value) => {
+			if (
+				value === 'connect' ||
+				value === 'disabled' ||
+				value === 'register' ||
+				value === 'unroutable'
+			)
+				hint = value;
+		});
+		if (current()) setupHint = hint;
+		return rows.map(toModelInfo);
+	} catch (error) {
+		if (!(error instanceof HttpError && error.status === 403)) throw error;
+		if (current()) setupHint = 'access';
+		return [];
+	}
+}, reconcileSelection);
+const generation = $derived(
+	readiness(catalog.items.length, catalog.loading || !catalog.loaded, catalog.error, setupHint)
+);
+const nextAction = $derived(
+	guidance(
+		generation,
+		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
+	)
 );
 const models = $derived(catalog.items);
 let selectedModelId: string | null = $state(null);
@@ -139,11 +167,16 @@ function updateModel(model: ModelResponse) {
 function removeModel(id: string) {
 	catalog.update((rows) => rows.filter((row) => row.id !== id));
 	if (catalog.loaded) reconcileSelection(catalog.items);
+	if (!catalog.items.length) void catalog.refresh();
 }
 
 function connectionDisabled(index: number) {
+	// Explicit bindings are definitively invalid. Automatic routes may still have another match.
 	catalog.update((rows) => rows.filter((row) => row.providerConnectionId !== String(index)));
 	if (catalog.loaded) reconcileSelection(catalog.items);
+	if (!catalog.items.length || catalog.items.some((row) => !row.providerConnectionId)) {
+		void refreshModels((row) => !row.providerConnectionId);
+	}
 }
 
 function reconcileSelection(models: ModelInfo[]) {
@@ -287,6 +320,7 @@ function setGroupingMode(mode: GroupingMode): void {
 
 function clearOnLogout(): void {
 	catalog.reset();
+	setupHint = 'access';
 	selectedModelId = null;
 
 	pinnedModelIds = new SvelteSet();
@@ -330,6 +364,15 @@ function getDisplayLabel(): string {
 registerSessionStore(clearOnLogout);
 
 export const modelStore = {
+	get readiness() {
+		return generation;
+	},
+	get guidance() {
+		return nextAction;
+	},
+	get canGenerate() {
+		return generation === 'ready';
+	},
 	get models() {
 		return models;
 	},

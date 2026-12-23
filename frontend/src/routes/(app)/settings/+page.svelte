@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
@@ -36,13 +37,20 @@
 	} from '#lib/utils/settingsPortability.ts';
 	import { toast } from 'svelte-sonner';
 
-	let activeTab = $state('profile');
+	const setup = page.url.searchParams.get('setup');
+	const target = setup === 'providers' || setup === 'models' ? setup : undefined;
+
 	let importInputRef: HTMLInputElement | undefined = $state(undefined);
 
 	const isAdmin = $derived(
 		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
 	);
 
+	let activeTab = $state(
+		target && (authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN')
+			? 'admin'
+			: 'profile'
+	);
 	const tabs = $derived.by(() => {
 		const base = [
 			{ id: 'profile', label: 'Profile' },
@@ -196,7 +204,7 @@
 			{:else if activeTab === 'api-keys'}
 				<SettingsApiKeysTab />
 			{:else if activeTab === 'admin' && isAdmin}
-				<SettingsAdminTab />
+				<SettingsAdminTab {target} />
 			{:else}
 				<div class="coming-soon">
 					<svg

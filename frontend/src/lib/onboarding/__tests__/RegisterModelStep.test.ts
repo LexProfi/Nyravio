@@ -26,7 +26,7 @@ vi.mock('#lib/admin/api.ts', () => ({
 
 vi.mock('#lib/model/store.svelte.ts', () => ({
 	modelStore: {
-		loadModels: vi.fn().mockResolvedValue(undefined)
+		refreshModels: vi.fn().mockResolvedValue(undefined)
 	}
 }));
 
@@ -140,7 +140,7 @@ describe('RegisterModelStep', () => {
 				})
 			);
 		});
-		expect(modelStore.loadModels).toHaveBeenCalled();
+		expect(modelStore.refreshModels).toHaveBeenCalled();
 		expect(oncontinue).toHaveBeenCalled();
 	});
 

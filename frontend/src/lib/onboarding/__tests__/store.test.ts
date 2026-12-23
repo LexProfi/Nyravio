@@ -20,6 +20,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 let mockThreads: { id: string; title: string }[] = [];
 let mockUserRole = 'SYSTEM_ADMIN';
 
+vi.mock('#lib/model/store.svelte.ts', () => ({ modelStore: { readiness: 'ready' } }));
 vi.mock('#lib/chat/store.svelte.ts', () => ({
 	chatStore: {
 		get threads() {

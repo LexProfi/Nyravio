@@ -98,8 +98,8 @@
 		webSearchEnabled?: boolean
 	) {
 		if (chatStore.isCreatingConversation) return false;
-		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
-			toast.error('No models configured. Please contact your administrator.');
+		if (!modelStore.canGenerate) {
+			toast.error(modelStore.guidance.message);
 			return false;
 		}
 		try {
@@ -120,25 +120,25 @@
 </script>
 
 <div class="new-chat">
-	{#if modelStore.models.length === 0 && !modelStore.isLoading}
-		<SystemReadinessBanner />
-	{/if}
+	<SystemReadinessBanner />
 	<div class="new-chat-hero">
-		<h1 class="new-chat-heading">How can I help you?</h1>
-		<p class="new-chat-hint">Start a conversation with Nyravio</p>
+		<h1 class="new-chat-heading">
+			{modelStore.canGenerate ? 'How can I help you?' : 'Your workspace'}
+		</h1>
+		{#if modelStore.canGenerate}<p class="new-chat-hint">Start a conversation with Nyravio</p>{/if}
 		<div class="new-chat-model">
 			<ModelPicker />
 		</div>
 	</div>
 
-	<div class="prompt-pills" role="group" aria-label="Suggested prompts">
-		{#each SUGGESTED_PROMPTS as prompt (prompt)}
-			<button type="button" class="prompt-pill" onclick={() => handlePromptClick(prompt)}>
-				{prompt}
-			</button>
-		{/each}
-	</div>
-
+	{#if modelStore.canGenerate}<div class="prompt-pills" role="group" aria-label="Suggested prompts">
+			{#each SUGGESTED_PROMPTS as prompt (prompt)}
+				<button type="button" class="prompt-pill" onclick={() => handlePromptClick(prompt)}>
+					{prompt}
+				</button>
+			{/each}
+		</div>
+	{/if}
 	{#if activeCapabilities.length > 0}
 		<div class="capability-hints" aria-label="Available capabilities">
 			{#each activeCapabilities as hint (hint.capability)}
@@ -190,6 +190,7 @@
 		{#if userId}
 			{#key JSON.stringify([userId, draftContext, composerKey])}
 				<ChatComposer
+					sendBlocked={!modelStore.canGenerate}
 					{draftContext}
 					onsend={handleSend}
 					isStreaming={chatStore.isStreaming}

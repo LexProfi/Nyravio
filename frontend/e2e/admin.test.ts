@@ -941,7 +941,7 @@ test.describe('Related admin catalogs', () => {
 			visibility: 'TENANT_WIDE',
 			origin: 'MANUAL'
 		};
-		await page.route('**/api/models?excludeUnavailableBindings=true', async (route) => {
+		await page.route('**/api/models?requireRoute=true', async (route) => {
 			if (++reads === 1) {
 				await held;
 				await route.fulfill({ json: [] });
@@ -987,7 +987,7 @@ test.describe('Related admin catalogs', () => {
 				? route.fulfill({ status: 409, json: { message: 'Name conflict' } })
 				: route.fulfill({ json: { ...deleted, deleted: false } })
 		);
-		await page.route('**/api/models?excludeUnavailableBindings=true', (route) =>
+		await page.route('**/api/models?requireRoute=true', (route) =>
 			route.fulfill({ json: attempts === 2 ? [{ ...deleted, deleted: false }] : [] })
 		);
 		await goToAdminAndExpand(page, 'Background Tasks');

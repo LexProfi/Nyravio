@@ -14,6 +14,7 @@
  */
 import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
+import { modelStore } from '#lib/model/store.svelte.ts';
 import { chatStore } from '#lib/chat/store.svelte.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
@@ -51,6 +52,8 @@ function isAdmin(): boolean {
 }
 
 function isStepApplicable(step: OnboardingStep): boolean {
+	if (step === 'register-model')
+		return isAdmin() && ['register', 'ready', 'unroutable'].includes(modelStore.readiness);
 	if (ADMIN_ONLY_STEPS.has(step)) {
 		return isAdmin();
 	}

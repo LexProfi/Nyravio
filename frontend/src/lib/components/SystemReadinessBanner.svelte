@@ -14,51 +14,32 @@
  -->
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import { authService } from '#lib/auth/service.svelte.ts';
-
-	const DISMISS_KEY = 'nyravio_readiness_dismissed';
-
-	function wasSessionDismissed(): boolean {
-		try {
-			return sessionStorage.getItem(DISMISS_KEY) === 'true';
-		} catch {
-			return false;
-		}
-	}
-
-	let dismissed = $state(wasSessionDismissed());
-
-	const isAdmin = $derived(
-		authService.user?.role === 'ADMIN' || authService.user?.role === 'SYSTEM_ADMIN'
-	);
-
-	function dismiss() {
-		dismissed = true;
-		try {
-			sessionStorage.setItem(DISMISS_KEY, 'true');
-		} catch {
-			// non-fatal
-		}
-	}
+	import { modelStore } from '#lib/model/store.svelte.ts';
+	const action = $derived(modelStore.guidance);
+	let dismissed = $state('');
 </script>
 
-{#if !dismissed}
+{#if !modelStore.canGenerate && dismissed !== modelStore.readiness}
 	<div class="readiness-banner" role="status">
 		<div class="banner-content">
-			{#if isAdmin}
-				<p class="banner-text">
-					No AI models are available yet.
-					<a href={resolve('/(app)/settings')} class="banner-link">Connect a provider in Settings</a
-					> to start chatting.
-				</p>
-			{:else}
-				<p class="banner-text">
-					The workspace is being set up by your administrator. AI features will be available once an
-					AI provider is configured.
-				</p>
-			{/if}
+			<p class="banner-text">
+				{action.message}
+				{#if action.section}
+					<a href={resolve(`/(app)/settings?setup=${action.section}`)} class="banner-link"
+						>{action.action}</a
+					>
+				{:else if modelStore.readiness === 'error'}
+					<button type="button" class="banner-link" onclick={() => modelStore.loadModels()}
+						>{action.action}</button
+					>
+				{/if}
+			</p>
 		</div>
-		<button class="banner-dismiss" onclick={dismiss} aria-label="Dismiss">
+		<button
+			class="banner-dismiss"
+			onclick={() => (dismissed = modelStore.readiness)}
+			aria-label="Dismiss"
+		>
 			<svg
 				width="16"
 				height="16"
