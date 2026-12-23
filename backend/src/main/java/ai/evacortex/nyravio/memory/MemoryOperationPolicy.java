@@ -88,7 +88,16 @@ public class MemoryOperationPolicy {
      */
     public PolicyDecision checkAutoRecall(String tenantId,
                                            String conversationId) {
-        MemoryModuleConfig config = configResolver.resolve();
+        return recall(tenantId, conversationId, configResolver.resolve());
+    }
+
+    public PolicyDecision checkToolRecall(String tenantId, String conversationId) {
+        var config = configResolver.resolve();
+        return config.toolExposureEnabled() ? recall(tenantId, conversationId, config)
+                : PolicyDecision.deny("Memory tools are currently disabled");
+    }
+
+    private PolicyDecision recall(String tenantId, String conversationId, MemoryModuleConfig config) {
         if (config.configState() != MemoryModuleConfig.ConfigState.ACTIVE) {
             return denyByState(config);
         }

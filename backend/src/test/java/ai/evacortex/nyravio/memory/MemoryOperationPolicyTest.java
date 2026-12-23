@@ -106,6 +106,7 @@ class MemoryOperationPolicyTest {
         @Test
         void deniedWhenToolExposureDisabled() {
             when(configResolver.resolve()).thenReturn(withToolExposureOff());
+            assertThat(policy.checkToolRecall(TENANT, CONVERSATION).allowed()).isFalse();
 
             PolicyDecision result = policy.checkAutoExtraction(TENANT, CONVERSATION);
 
@@ -209,6 +210,7 @@ class MemoryOperationPolicyTest {
         @Test
         void deniedWhenAutoInjectionDisabled() {
             when(configResolver.resolve()).thenReturn(withAutoInjectionOff());
+            assertThat(policy.checkToolRecall(TENANT, CONVERSATION).allowed()).isFalse();
 
             PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
 

@@ -39,9 +39,7 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "generate_image";
 
     static final String DESCRIPTION =
-            "Generate images from text descriptions using an AI image "
-            + "generation model. Use this tool when the user asks you to "
-            + "create, draw, design, or visualize something as an image.";
+            "Generate a raster image for an explicit image request. For editable SVG, charts or diagrams use Canvas.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"prompt":{"type":"string",\
@@ -67,6 +65,13 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
             ObjectMapper objectMapper) {
         this.imageGenerationService = imageGenerationService;
         this.objectMapper = objectMapper;
+    }
+
+    @Override
+    public boolean availableFor(ai.evacortex.nyravio.llm.ChatCompletionRequest request,
+                                ai.evacortex.nyravio.llm.ProviderRoute route) {
+        return request.auxiliaryFields() != null && request.auxiliaryFields().get("chat_id") != null
+                && imageGenerationService.enabled();
     }
 
     @Override

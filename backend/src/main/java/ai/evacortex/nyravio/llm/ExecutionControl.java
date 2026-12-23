@@ -23,6 +23,17 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /** Cancellation and absolute deadline shared by all tools in one request. */
 public final class ExecutionControl {
+    // Search anchors expire with the invocation. They never grant access on their own.
+    private final java.util.Set<String> conversationHits = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    public void recordConversationHit(String id) {
+        conversationHits.add(id);
+    }
+
+    public boolean hasConversationHit(String id) {
+        return conversationHits.contains(id);
+    }
+
     public static <T> reactor.core.publisher.Flux<T> untilCancelled(
             reactor.core.publisher.Flux<T> source, reactor.core.publisher.Mono<Void> cancellation) {
         return reactor.core.publisher.Flux.defer(() -> {

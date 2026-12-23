@@ -1,0 +1,165 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import ai.evacortex.nyravio.artifact.ArtifactService;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.llm.*;
+import ai.evacortex.nyravio.preferences.ConversationSearchConsent;
+import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
+    @Autowired BuiltInToolRegistry registry;
+    @Autowired UserRepository users;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ConversationSearchConsent consent;
+    @Autowired ArtifactService artifacts;
+    @Autowired List<PipelineStage> stages;
+    private final String tenant = "test-tenant";
+
+    @org.junit.jupiter.api.BeforeEach
+    void bindTenant() { ai.evacortex.nyravio.tenant.TenantContext.set(tenant); }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenant() { ai.evacortex.nyravio.tenant.TenantContext.clear(); }
+
+    private String id() { return UUID.randomUUID().toString(); }
+
+    private String user() {
+        return users.save(new User(tenant, id() + "@example.test", "Reader", "unused", Role.USER)).getId();
+    }
+
+    private String chat(String owner, String title) {
+        String id = id();
+        jdbc.update("""
+                insert into chat_threads(id,tenant_id,owner_id,title,created_at,updated_at)
+                values (?,?,?,?,now(),now())
+                """, id, tenant, owner, title);
+        return id;
+    }
+
+    private String message(String chat, String text) {
+        String id = id();
+        jdbc.update("""
+                insert into chat_messages(id,thread_id,tenant_id,role,content,created_at)
+                values (?,?,?,'USER',?,clock_timestamp())
+                """, id, chat, tenant, text);
+        jdbc.update("update chat_threads set active_head_message_id=? where id=?", id, chat);
+        return id;
+    }
+
+    private ToolDispatchContext context(String user, String thread) {
+        return new ToolDispatchContext(tenant, user, null, id(), thread, null,
+                Set.of("search_conversations", "read_conversation", "read_artifact"),
+                new ExecutionControl(Instant.now().plusSeconds(60)));
+    }
+
+    private ToolCallResult run(ToolDispatchContext context, String name, String args) {
+        return registry.handler(name).orElseThrow()
+                .execute(new AccumulatedToolCall(0, id(), name, args), context).join();
+    }
+
+    @Test
+    void anchorsAreScopedToOneExecutionAndRevocationStopsRedispatch() {
+        String owner = user(), other = user(), current = chat(owner, "Current"), prior = chat(owner, "Earlier");
+        String term = "iris" + id().replace("-", "");
+        message(prior, "Nearby");
+        String hit = message(prior, term);
+        message(chat(other, "Foreign"), term);
+        String project = id(), scoped = chat(owner, "Separate");
+        jdbc.update("insert into projects(id,tenant_id,owner_id,name,created_at,updated_at) values (?,?,?,?,now(),now())",
+                project, tenant, owner, "Sample");
+        jdbc.update("update chat_threads set project_id=? where id=?", project, scoped);
+        message(scoped, term);
+        message(current, term);
+        var context = context(owner, current);
+        String query = "{\"query\":\"" + term + "\"}";
+        String read = "{\"messageId\":\"" + hit + "\"}";
+        assertThat(consent.allowed(tenant, owner)).isFalse();
+        assertThat(run(context, "search_conversations", query)).isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(consent.update(tenant, owner, true)).isTrue();
+        assertThat(consent.allowed("another-tenant", owner)).isFalse();
+        assertThat(consent.allowed(tenant, other)).isFalse();
+        assertThat(run(context, "read_conversation", read)).isInstanceOf(ToolCallResult.Failure.class);
+        var found = (ToolCallResult.Success) run(context, "search_conversations", query);
+        assertThat(found.content()).contains(hit, "Earlier").doesNotContain("Foreign", "Current", "Separate");
+        var result = (ToolCallResult.Success) run(context, "read_conversation", read);
+        assertThat(result.content()).contains("Nearby");
+        assertThat(run(context(owner, current), "read_conversation", read)).isInstanceOf(ToolCallResult.Failure.class);
+        var stage = stages.stream().filter(s -> s.getClass().getSimpleName().equals("WorkspaceTools"))
+                .findFirst().orElseThrow();
+        var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.TOOL,
+                result.content(), result.toolCallId(), null, null, result.serverTag())), true, null, null,
+                List.of(registry.handler("read_conversation").orElseThrow().toolDefinition()),
+                null, null, null, new RequestMetadata(owner, null, id()),
+                Map.of("chat_id", current, PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+        var route = new ProviderRoute(null, tenant, id());
+        stage.beforeModelDispatch(request, route);
+        consent.update(tenant, owner, false);
+        assertThatThrownBy(() -> stage.beforeModelDispatch(request, route)).isInstanceOf(IllegalStateException.class);
+        assertThat(run(context, "read_conversation", read)).isInstanceOf(ToolCallResult.Failure.class);
+    }
+
+    @Test
+    void artifactReadsFollowTheActiveBranchAndRejectStalePageVersions() {
+        String owner = user(), current = chat(owner, "Current"), anchor = message(current, "Create");
+        var context = context(owner, current);
+        String key = id();
+        var base = artifacts.saveArtifact(current, tenant, owner, anchor, key, "code", "Example", "js", "initial");
+        artifacts.saveEdit(base, owner, "edited");
+        String args = "{\"identifier\":\"" + key + "\"}";
+        assertThat(((ToolCallResult.Success) run(context, "read_artifact", args)).content())
+                .contains("edited").doesNotContain("initial");
+        assertThat(run(context, "read_artifact", "{\"identifier\":\"" + key + "\",\"offset\":1,\"version\":1}"))
+                .isInstanceOf(ToolCallResult.Failure.class);
+        assertThat(run(context(owner, chat(owner, "Another")), "read_artifact", args))
+                .isInstanceOf(ToolCallResult.Failure.class);
+        jdbc.update("update chat_messages set truncated=true where id=?", anchor);
+        assertThat(run(context, "read_artifact", args)).isInstanceOf(ToolCallResult.Failure.class);
+    }
+
+    @Autowired ai.evacortex.nyravio.memory.UserFactRepository facts;
+
+    @Test
+    void manualRecallUsesTheCallersVisibleActiveFacts() {
+        var owner = user();
+        var current = chat(owner, "Memory");
+        var context = context(owner, current).withAllowedToolNames(Set.of("search_memory"));
+        String question = "{\"query\":\"coastal\"}";
+        var active = facts.save(new ai.evacortex.nyravio.memory.UserFact(
+                tenant, owner, "coastal landscape", "preference", current, null, 1.0));
+        facts.save(new ai.evacortex.nyravio.memory.UserFact(
+                tenant, user(), "coastal foreign", "preference", null, null, 1.0));
+        var result = (ToolCallResult.Success) run(context, "search_memory", question);
+        assertThat(result.content()).contains("coastal landscape").doesNotContain("foreign");
+        active.setForgotten(true);
+        facts.save(active);
+        var updated = (ToolCallResult.Success) run(context, "search_memory", question);
+        assertThat(updated.content()).doesNotContain("coastal landscape", "foreign");
+    }
+}

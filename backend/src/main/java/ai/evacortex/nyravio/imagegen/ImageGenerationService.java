@@ -66,6 +66,10 @@ public class ImageGenerationService {
         this.backgroundTaskService = backgroundTaskService;
     }
 
+    boolean enabled() {
+        return ImageGenerationConfig.resolve(adminConfigService, objectMapper).enabled();
+    }
+
     public ImageGenerationServiceResult generateImages(
             ImageGenerationServiceRequest req) {
 

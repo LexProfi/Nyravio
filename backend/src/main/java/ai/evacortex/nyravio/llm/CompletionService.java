@@ -474,11 +474,13 @@ public class CompletionService {
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && (aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
+        if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
+                || aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
                 || aux.containsKey(PipelineRequestKeys.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
+            aux.remove(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS);
             aux.remove(PipelineRequestKeys.RESOLVED_MODEL_ID);
             aux.remove(PipelineRequestKeys.MODEL_PROMPT);
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
