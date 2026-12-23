@@ -243,3 +243,6 @@ export function getThinkingDelta(chunk: StreamChunk): string | null {
 	if (!chunk.choices || chunk.choices.length === 0) return null;
 	return chunk.choices[0].delta.reasoning_content ?? null;
 }
+
+export type ResponsePhase =
+	'idle' | 'waiting' | 'slow' | 'text' | 'thinking' | 'tools' | 'artifact' | 'task';

@@ -39,7 +39,6 @@
 	import StreamingError from '#lib/errors/StreamingError.svelte';
 	import AriaAnnouncer from '#lib/components/AriaAnnouncer.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
-	import StreamingWaitIndicator from '#lib/components/StreamingWaitIndicator.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
@@ -651,7 +650,10 @@
 							<div class="message-row message-row--chat">
 								<ChatMessage
 									isStreaming={true}
-									streamingModelId={chatStore.streamingModelId}
+									streamingModelId={chatStore.streamingModelId ??
+										modelStore.resolveEffectiveModelInfo()?.id}
+									responsePhase={chatStore.responsePhase}
+									oncancel={chatStore.stopStreaming}
 									streamingContent={chatStore.streamingContent}
 									streamingThinking={chatStore.streamingThinking}
 									streamingToolCalls={chatStore.streamingToolCalls}
@@ -668,14 +670,7 @@
 								/>
 							</div>
 						{/if}
-						{#if chatStore.isStreaming && !chatStore.streamingContent && !chatStore.streamingThinking && chatStore.streamWaitPhase !== 'none'}
-							<div class="message-row message-row--chat" in:messageTransition>
-								<StreamingWaitIndicator
-									phase={chatStore.streamWaitPhase}
-									oncancel={chatStore.stopStreaming}
-								/>
-							</div>
-						{/if}
+
 						{#if chatStore.activeTaskId && chatStore.activeTaskState}
 							<div class="message-row" in:messageTransition>
 								<AgentTaskProgress

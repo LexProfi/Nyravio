@@ -13,7 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
+	import type {
+		ChatMessage as ChatMessageType,
+		ToolCallInfo,
+		ResponsePhase
+	} from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { renderMarkdown, ensureKatexLoaded, DOCUMENT_CITATION_URL } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
@@ -25,6 +29,7 @@
 	import { isImageType } from '#lib/upload/types.ts';
 	import { fetchFileUrl } from '#lib/api/client.ts';
 	import type { ArtifactSummary } from '#lib/artifact/store.svelte.ts';
+	import StreamingWaitIndicator from './StreamingWaitIndicator.svelte';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import ToolCallBlock from './ToolCallBlock.svelte';
@@ -63,6 +68,8 @@
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
 		memoryRecalledCount = 0,
+		responsePhase,
+		oncancel,
 		streamingModelId = null
 	}: {
 		message?: Pick<
@@ -101,6 +108,8 @@
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
 		memoryRecalledCount?: number;
+		responsePhase?: ResponsePhase;
+		oncancel?: () => void;
 		streamingModelId?: string | null;
 	} = $props();
 
@@ -138,6 +147,37 @@
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
+	const phase = $derived(
+		!isStreaming
+			? 'idle'
+			: (responsePhase ??
+					(toolCalls.length
+						? 'tools'
+						: displayContent.trim()
+							? 'text'
+							: thinkingContent
+								? 'thinking'
+								: 'waiting'))
+	);
+
+	// Attach the caret to the last rendered block. A sibling of a paragraph
+	// would occupy a new line even when the paragraph still has room.
+	function cursor(node: HTMLElement) {
+		$effect(() => {
+			if (phase !== 'text' || !displayContent.trim()) return;
+			void segments;
+			let tail = node.lastElementChild;
+			while (
+				tail?.matches('ul,ol,blockquote,li,.markdown-table,table,tbody,thead,tr') &&
+				tail.lastElementChild?.matches('p,li,ol,ul,table,thead,tbody,tr,td,th')
+			)
+				tail = tail.lastElementChild;
+			if (!tail || !tail.textContent?.trim()) return;
+			tail.classList.add('streaming-cursor');
+			return () => tail.classList.remove('streaming-cursor');
+		});
+	}
+
 	const webSources = $derived(isUser ? [] : extractWebSources(toolCalls));
 	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
@@ -363,7 +403,7 @@
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
 	{#if thinkingContent}
-		<ThinkingBlock content={thinkingContent} {isStreaming} />
+		<ThinkingBlock content={thinkingContent} isStreaming={phase === 'thinking'} />
 	{/if}
 
 	{#if toolCalls.length > 0}
@@ -384,7 +424,7 @@
 
 	{#if !isUser}
 		<MemoryStoredIndicator {toolCalls} />
-		<StatusIndicator {toolCalls} {isStreaming} />
+		<StatusIndicator {toolCalls} isStreaming={phase === 'tools'} />
 	{/if}
 
 	{#if isEditingResponse && message}
@@ -399,11 +439,12 @@
 		{#if editSaveError}
 			<div class="edit-error" role="alert">{editSaveError}</div>
 		{/if}
-	{:else if displayContent || isStreaming}
+	{:else if displayContent.trim()}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="message-content"
+			{@attach cursor}
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
 			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
 			onfocusin={webSources.length ? handleContentMouseover : undefined}
@@ -434,12 +475,12 @@
 					{@html segment.html}
 				{/if}
 			{/each}
-			{#if isStreaming}
-				<span class="streaming-cursor" aria-hidden="true"></span>
-			{/if}
 		</div>
 	{/if}
 
+	{#if phase === 'waiting' || phase === 'slow' || phase === 'artifact'}
+		<StreamingWaitIndicator {phase} {oncancel} />
+	{/if}
 	{#if attachments.length > 0}
 		<div class="message-attachments">
 			{#if imageAttachments.length > 0}
@@ -713,7 +754,9 @@
 		margin: var(--space-4) 0;
 	}
 
-	.streaming-cursor {
+	.message-content :global(.streaming-cursor:not(.code-block))::after,
+	.message-content :global(.streaming-cursor.code-block pre code)::after {
+		content: '';
 		display: inline-block;
 		width: var(--space-0_5);
 		height: 1.1em;
@@ -793,7 +836,8 @@
 		color: var(--color-text-tertiary);
 	}
 	@media (prefers-reduced-motion: reduce) {
-		.streaming-cursor {
+		.message-content :global(.streaming-cursor:not(.code-block))::after,
+		.message-content :global(.streaming-cursor.code-block pre code)::after {
 			animation: none;
 		}
 	}

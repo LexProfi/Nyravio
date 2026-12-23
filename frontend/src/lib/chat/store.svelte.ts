@@ -35,6 +35,7 @@ import { cancelAgentTask as cancelAgentTaskApi } from '#lib/agent/api.ts';
 import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 import type { StreamingErrorInfo } from '#lib/errors/types.ts';
 import type {
+	ResponsePhase,
 	ThreadSummary,
 	ChatMessage,
 	CompletionRequest,
@@ -87,36 +88,56 @@ let streamingModelId: string | null = $state(null);
 let memoryRecalledCount: number = $state(0);
 let abortController = $state.raw<AbortController | null>(null);
 let activeManagedRequestId: string | null = null;
-let streamWaitPhase: 'none' | 'waiting' | 'slow' = $state('none');
-let streamWaitTimer1: ReturnType<typeof setTimeout> | null = null;
-let streamWaitTimer2: ReturnType<typeof setTimeout> | null = null;
+let responsePhase = $state<ResponsePhase>('idle');
+let waitTimer: ReturnType<typeof setTimeout> | undefined;
 
-function startStreamWaitTimers(): void {
-	clearStreamWaitTimers();
-	streamWaitPhase = 'none';
-	streamWaitTimer1 = setTimeout(() => {
-		if (isStreaming && !streamingContent && !streamingThinking) {
-			streamWaitPhase = 'waiting';
-		}
-	}, 10_000);
-	streamWaitTimer2 = setTimeout(() => {
-		if (isStreaming && !streamingContent && !streamingThinking) {
-			streamWaitPhase = 'slow';
-		}
-	}, 30_000);
+function setPhase(next: ResponsePhase) {
+	if (waitTimer !== undefined) {
+		clearTimeout(waitTimer);
+		waitTimer = undefined;
+	}
+	responsePhase = next;
+	if (next === 'waiting') waitTimer = setTimeout(() => setPhase('slow'), 30_000);
 }
 
-function clearStreamWaitTimers(): void {
-	if (streamWaitTimer1) {
-		clearTimeout(streamWaitTimer1);
-		streamWaitTimer1 = null;
-	}
-	if (streamWaitTimer2) {
-		clearTimeout(streamWaitTimer2);
-		streamWaitTimer2 = null;
-	}
-	streamWaitPhase = 'none';
+function responseCallbacks(revision: number) {
+	return {
+		onContent(text: string) {
+			if (text.trim()) setPhase('text');
+			streamingContent += text;
+		},
+		onModelResolved: (id) => confirmModel(revision, id),
+		onThinking(text: string) {
+			if (text.trim()) setPhase('thinking');
+			streamingThinking += text;
+		},
+		onToolCall(
+			index: number,
+			id: string | undefined,
+			name: string | undefined,
+			args: string | undefined
+		) {
+			setPhase('tools');
+			lastAttemptHadToolActivity = true;
+			streamingToolCalls = mergeToolCallDelta(streamingToolCalls, index, id, name, args);
+		},
+		onToolResult(toolCallId: string, content: string) {
+			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
+			if (tc) {
+				tc.result = content;
+				tc.status = 'completed';
+				tc.completedAt = Date.now();
+				streamingToolCalls = [...streamingToolCalls];
+			}
+		},
+		onMemoryEvent(event) {
+			if (event.type === 'recalled') {
+				memoryRecalledCount = event.count;
+			}
+		}
+	} satisfies Partial<StreamCallbacks>;
 }
+
 let activeManagedThreadId: string | null = null;
 let titleUpdateSubscribed = false;
 let titleUpdateUnsubscribe: (() => void) | null = null;
@@ -414,7 +435,7 @@ function confirmModel(revision: number, id: string) {
 function releaseStream() {
 	isStreaming = false;
 	streamingModelId = null;
-	clearStreamWaitTimers();
+	setPhase('idle');
 	abortController = null;
 	activeManagedRequestId = null;
 	activeManagedThreadId = null;
@@ -424,7 +445,7 @@ async function reconcileStream(threadId: string, revision: number) {
 	// Keep sends locked during history reconciliation without rendering a second live row.
 	abortController = null;
 	streamingModelId = null;
-	clearStreamWaitTimers();
+	setPhase('idle');
 	await loadMessages(threadId, true, true);
 	if (revision === streamRevision) releaseStream();
 }
@@ -640,7 +661,7 @@ async function sendMessage(
 	streamingError = null;
 	streamStoppedByUser = false;
 	isStreaming = true;
-	startStreamWaitTimers();
+	setPhase('waiting');
 	const revision = ++streamRevision;
 	abortController = new AbortController();
 	lastSentContent = content;
@@ -703,39 +724,9 @@ async function sendMessage(
 	}
 
 	const callbacks: StreamCallbacks = {
-		onContent(text: string) {
-			clearStreamWaitTimers();
-			streamingContent += text;
-		},
-		onModelResolved: (id) => confirmModel(revision, id),
-		onThinking(text: string) {
-			clearStreamWaitTimers();
-			streamingThinking += text;
-		},
-		onToolCall(
-			index: number,
-			id: string | undefined,
-			name: string | undefined,
-			args: string | undefined
-		) {
-			lastAttemptHadToolActivity = true;
-			streamingToolCalls = mergeToolCallDelta(streamingToolCalls, index, id, name, args);
-		},
-		onToolResult(toolCallId: string, content: string) {
-			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
-			if (tc) {
-				tc.result = content;
-				tc.status = 'completed';
-				tc.completedAt = Date.now();
-				streamingToolCalls = [...streamingToolCalls];
-			}
-		},
-		onMemoryEvent(event) {
-			if (event.type === 'recalled') {
-				memoryRecalledCount = event.count;
-			}
-		},
+		...responseCallbacks(revision),
 		onApprovalRequired(request) {
+			setPhase('tools');
 			lastAttemptHadToolActivity = true;
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
@@ -753,10 +744,12 @@ async function sendMessage(
 			}
 		},
 		onArtifact(event) {
+			setPhase('artifact');
 			receivedArtifact = true;
 			artifactStore.handleArtifactEvent(capturedThreadId, event);
 		},
 		onTaskStarted(event) {
+			setPhase('task');
 			activeTaskId = event.taskId;
 			activeTaskState = event.state;
 			taskSteps = [];
@@ -1201,7 +1194,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	streamingError = null;
 	streamStoppedByUser = false;
 	isStreaming = true;
-	startStreamWaitTimers();
+	setPhase('waiting');
 	const revision = ++streamRevision;
 	abortController = new AbortController();
 	lastRegenerateMessageId = messageId;
@@ -1251,34 +1244,9 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	}
 
 	const callbacks: StreamCallbacks = {
-		onContent(text: string) {
-			clearStreamWaitTimers();
-			streamingContent += text;
-		},
-		onModelResolved: (id) => confirmModel(revision, id),
-		onThinking(text: string) {
-			clearStreamWaitTimers();
-			streamingThinking += text;
-		},
-		onToolCall(
-			index: number,
-			id: string | undefined,
-			name: string | undefined,
-			args: string | undefined
-		) {
-			lastAttemptHadToolActivity = true;
-			streamingToolCalls = mergeToolCallDelta(streamingToolCalls, index, id, name, args);
-		},
-		onToolResult(toolCallId: string, content: string) {
-			const tc = streamingToolCalls.find((t) => t.id === toolCallId);
-			if (tc) {
-				tc.result = content;
-				tc.status = 'completed';
-				tc.completedAt = Date.now();
-				streamingToolCalls = [...streamingToolCalls];
-			}
-		},
+		...responseCallbacks(revision),
 		onApprovalRequired(request) {
+			setPhase('tools');
 			lastAttemptHadToolActivity = true;
 			const approval: ApprovalRequest = {
 				approvalId: request.approvalId,
@@ -1296,10 +1264,12 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			}
 		},
 		onArtifact(event) {
+			setPhase('artifact');
 			receivedArtifact = true;
 			artifactStore.handleArtifactEvent(capturedThreadId, event);
 		},
 		onTaskStarted(event) {
+			setPhase('task');
 			activeTaskId = event.taskId;
 			activeTaskState = event.state;
 			taskSteps = [];
@@ -1562,7 +1532,7 @@ function clearOnLogout(): void {
 	lastUsage = null;
 	isStreaming = false;
 	streamingModelId = null;
-	clearStreamWaitTimers();
+	setPhase('idle');
 	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
 	artifactStore.clearOnLogout();
@@ -1745,8 +1715,8 @@ export const chatStore = {
 	get followUpSuggestions(): string[] {
 		return followUpSuggestions;
 	},
-	get streamWaitPhase(): 'none' | 'waiting' | 'slow' {
-		return streamWaitPhase;
+	get responsePhase() {
+		return responsePhase;
 	},
 	get streamStoppedByUser(): boolean {
 		return streamStoppedByUser;

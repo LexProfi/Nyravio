@@ -38,6 +38,48 @@ function makeMessage(overrides: Partial<ChatMessageType> = {}): ChatMessageType 
 }
 
 describe('ChatMessage', () => {
+	it('waits above attribution without creating a blank paragraph or cursor', () => {
+		const { container } = render(ChatMessage, { isStreaming: true, streamingModelId: 'model' });
+		expect(container.querySelector('.streaming-cursor')).toBeNull();
+		expect(container.querySelector('.message-content')).toBeNull();
+		expect(screen.getByText('Waiting for model...')).toBeTruthy();
+		expect(
+			container
+				.querySelector('.message-meta')
+				?.previousElementSibling?.classList.contains('streaming-wait')
+		).toBe(true);
+	});
+	it('does not show a cursor or wait indicator during reasoning', () => {
+		const { container } = render(ChatMessage, {
+			isStreaming: true,
+			streamingThinking: 'Reasoning'
+		});
+		expect(container.querySelector('.streaming-cursor, .streaming-wait')).toBeNull();
+	});
+
+	it('replaces each live phase in place and releases the cursor on completion', async () => {
+		const { container, rerender } = render(ChatMessage, {
+			isStreaming: true,
+			responsePhase: 'slow'
+		});
+		expect(screen.getByText(/Still waiting/)).toBeTruthy();
+		await rerender({ isStreaming: true, responsePhase: 'artifact' });
+		expect(screen.getByText(/Generating artifact/)).toBeTruthy();
+		expect(container.querySelector('.streaming-cursor')).toBeNull();
+		for (const [streamingContent, selector] of [
+			['First\n\nLast', 'p'],
+			['- one\n- two', 'li'],
+			['```java\nint x;\n```', '.code-block']
+		]) {
+			await rerender({ isStreaming: true, responsePhase: 'text', streamingContent });
+			expect(container.querySelectorAll('.streaming-cursor')).toHaveLength(1);
+			expect(container.querySelector(selector + '.streaming-cursor')).toBeTruthy();
+			expect(container.querySelector('.streaming-wait')).toBeNull();
+		}
+		await rerender({ isStreaming: false, message: makeMessage() });
+		expect(container.querySelector('.streaming-cursor, .streaming-wait')).toBeNull();
+	});
+
 	it.each(['', ' \n', '```xml\n\n```'])(
 		'keeps only response actions for an artifact with residual text %j',
 		(content) => {
