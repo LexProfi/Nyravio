@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- New and edited connections and groups appear in open model and permission forms. Editing a connection clears its old connectivity result.
+- Model selection, task settings and conversation labels follow registry changes. Models bound to disabled or missing connections leave the picker.
+- Administrators can find and restore deleted models after reopening settings, including the last model in a workspace.
+
 - Stopping a reply aborts the upstream HTTP exchange even when the provider stops sending tokens. The next message can proceed without waiting for the old response to finish.
 - Reloading or restoring a page releases its previous realtime connection. Other tabs keep receiving notifications, and interrupted streams retry with bounded backoff.
 - Single-tenant installations keep their existing workspace after a change to the configured default ID. Setup no longer offers to create a second administrator for a missing tenant.

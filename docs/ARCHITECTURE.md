@@ -233,3 +233,42 @@ history can change between requests.
 Authenticated history pages include ordered `siblingIds` for branch
 navigation, limited to 100 per parent. The server loads these IDs in one
 batch without returning alternative message bodies.
+
+## Model and administration catalogs
+
+The settings administration tab owns its connection, model and group lists.
+Expanded sections subscribe to these lists and keep edits in separate drafts.
+Successful writes update the owning list from the server response. A connection
+test belongs to one saved revision. A change to that revision invalidates both
+the displayed result and any outstanding test for it.
+
+The session model store owns the selection catalog. An edit to an already
+authorized model can update its display fields directly. New models, restores,
+visibility changes and binding changes require a selection catalog read.
+Deleting a model or disabling its connection immediately removes unavailable
+selections and pins. Messages retain their original model IDs. Task settings
+refer to base model names where present and mark unavailable options explicitly.
+
+Readers of a list share the pending request. A write or refresh supersedes
+all pages of the pending snapshot. After the pending read settles the owner
+performs one new read for the latest revision. A failed read retains the last
+complete snapshot. Logout invalidates pending work and clears session data.
+
+### Model list API
+
+`GET /api/models` continues to require `READ_MODELS` and defaults to active
+records visible to the caller in the current tenant. Two optional boolean query
+parameters default to false.
+
+- `includeDeleted=true` includes soft-deleted records. The server requires
+  the administrator or system administrator role. Other callers receive 403.
+- `excludeUnavailableBindings=true` filters out explicit bindings to missing
+  or disabled connections and bindings whose allowlist excludes the base model. Unbound models retain automatic routing semantics.
+  This filter checks configuration only and performs no network probes.
+
+Use the same flags on subsequent requests with `after` set to the previous
+`X-Next-Cursor`. Follow `X-Has-More` even for an empty filtered page. The
+cursor advances over the authorized rows before the connection filter.
+On `PATCH /api/models/{id}` an empty `providerConnectionId` removes the binding.
+Omitting it preserves the binding. Restoring a model can return 409 when its
+name is in use or the tenant is at its model limit.
