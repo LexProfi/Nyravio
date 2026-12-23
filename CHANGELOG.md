@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Onboarding keeps navigation in place as steps change. The wizard and chat now offer setup guidance when no model has a configured route. Administrators can jump directly to the relevant settings.
+- Conversation rows keep a single highlight across the title, time and actions. Escape closes the workspace switcher after a mouse click and restores keyboard focus.
+- Project owners can link a shared collection before creating any project collections.
+
 - Removing a provider now retires its numeric ID. Models bound to it stay unavailable until an administrator selects another connection, including after a restart or model restore.
 - Titles, suggestions, emoji, autocomplete and image prompts now use the initiating user's current access to registered models. These text tasks cannot invoke interactive tools. Task settings distinguish registrations sharing a provider model name.
 

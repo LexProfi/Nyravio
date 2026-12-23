@@ -36,11 +36,35 @@ test('first administrator configures a streaming model in one document', async (
 	}
 	await expect(start).toBeVisible({ timeout: 15000 });
 	const original = await page.evaluateHandle(() => document);
-	await page.keyboard.press('Escape');
-	await settings();
+	const wizard = page.getByRole('dialog');
+	await start.click();
+	for (const title of [
+		'Connect an AI provider',
+		'Choose your default model',
+		'Choose your theme',
+		'Key concepts'
+	]) {
+		await expect(wizard).toHaveAccessibleName(title);
+		await wizard.getByRole('button', { name: 'Skip', exact: true }).click();
+	}
+	await expect(wizard.getByRole('button', { name: 'Connect provider' })).toBeVisible();
+	await expect(wizard.getByRole('textbox')).toHaveCount(0);
+	await expect(wizard.getByRole('button', { name: 'Send message' })).toHaveCount(0);
+	await button('Connect provider').click();
 	await expect(page.getByText('No models configured yet.', { exact: true })).toBeVisible();
-	await page.getByText('LLM Providers', { exact: true }).click();
 	await expect(page.getByText('No LLM providers configured yet.', { exact: true })).toBeVisible();
+	const providers = page.getByRole('button', { name: /^LLM Providers/ });
+	await expect(providers).toHaveAttribute('aria-expanded', 'true');
+	await expect
+		.poll(() =>
+			providers.evaluate((el) => {
+				const box = el.getBoundingClientRect();
+				return el.contains(
+					document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+				);
+			})
+		)
+		.toBe(true);
 	await button('Add provider').click();
 	await page.locator('#p-type').selectOption('LOCAL');
 	await page.locator('#p-url').fill('http://provider:11434');
