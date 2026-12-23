@@ -92,6 +92,10 @@
 	});
 
 	function handleTriggerKeydown(e: KeyboardEvent) {
+		if (isOpen && e.key === 'Escape') {
+			handleDropdownKeydown(e);
+			return;
+		}
 		if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
 			if (!isOpen) {
@@ -118,7 +122,7 @@
 				break;
 			case 'Enter':
 				e.preventDefault();
-				activateItem(focusedIndex);
+				if (focusedIndex >= 0) activateItem(focusedIndex);
 				break;
 		}
 	}
@@ -135,11 +139,13 @@
 	}
 
 	$effect(() => {
-		if (!isOpen || focusedIndex < 0) return;
-		requestAnimationFrame(() => {
-			const items = dropdownRef?.querySelectorAll<HTMLElement>('[role="option"], .dropdown-action');
-			items?.[focusedIndex]?.focus();
-		});
+		if (!isOpen || !dropdownRef) return;
+		if (focusedIndex < 0) {
+			dropdownRef.focus();
+			return;
+		}
+		const items = dropdownRef.querySelectorAll<HTMLElement>('[role="option"], .dropdown-action');
+		items[focusedIndex]?.focus();
 	});
 </script>
 
@@ -186,7 +192,7 @@
 	{#if isOpen}
 		<div
 			class="dropdown-backdrop"
-			transition:fade={{ duration: transitionDuration }}
+			in:fade={{ duration: transitionDuration }}
 			aria-hidden="true"
 		></div>
 		<div
@@ -196,7 +202,7 @@
 			aria-label="Workspace context"
 			tabindex="-1"
 			onkeydown={handleDropdownKeydown}
-			transition:fly={{ y: -4, duration: transitionDuration }}
+			in:fly={{ y: -4, duration: transitionDuration }}
 		>
 			<button
 				class="dropdown-item"

@@ -61,6 +61,7 @@
 	const dateGroups = $derived(groupByDate(projectThreads));
 	const projectCorpora = $derived(projectStore.projectCorpora);
 	const boundCorpora = $derived(projectStore.boundCorpora);
+	const canManageCollections = $derived(isOwner && !project?.archived);
 	const boundCorpusIds = $derived(boundCorpora.map((c) => c.id));
 
 	const tabs = [
@@ -119,7 +120,7 @@
 	}
 
 	async function handleCreateCollection() {
-		if (isCreatingCollection || !newCollectionName.trim()) return;
+		if (!canManageCollections || isCreatingCollection || !newCollectionName.trim()) return;
 		isCreatingCollection = true;
 		try {
 			const corpus = await createCorpusApi({
@@ -140,6 +141,7 @@
 	}
 
 	async function handleBind(corpusId: string) {
+		if (!canManageCollections) return;
 		const ok = await projectStore.bindCorpus(data.projectId, corpusId);
 		if (ok) {
 			toast.success('Collection linked');
@@ -150,7 +152,7 @@
 	}
 
 	async function handleUnbind(corpusId: string) {
-		if (unbindingCorpusId) return;
+		if (!canManageCollections || unbindingCorpusId) return;
 		unbindingCorpusId = corpusId;
 		try {
 			const ok = await projectStore.unbindCorpus(data.projectId, corpusId);
@@ -304,6 +306,21 @@
 					{/if}
 				</div>
 			{:else if activeTab === 'collections'}
+				{#snippet createCollection()}<Button
+						variant="primary"
+						size="sm"
+						onclick={() => (showCreateCollection = true)}
+					>
+						New collection
+					</Button>{/snippet}
+				{#snippet linkCollection()}<Button
+						variant="secondary"
+						size="sm"
+						onclick={() => (showBindDialog = true)}
+					>
+						Link collection
+					</Button>{/snippet}
+				{#snippet collectionActions()}{@render createCollection()}{@render linkCollection()}{/snippet}
 				<div id="tabpanel-collections" role="tabpanel" aria-labelledby="tab-collections">
 					{#if projectStore.isLoadingProjectCorpora}
 						<div class="loading-state">
@@ -312,11 +329,10 @@
 					{:else if projectCorpora.length === 0 && boundCorpora.length === 0 && !showCreateCollection && !projectStore.isLoadingBoundCorpora}
 						<EmptyState
 							heading="No collections yet"
-							description={isOwner
-								? 'Create a collection to organize knowledge for this project.'
+							description={canManageCollections
+								? 'Create a collection or link a shared one to this project.'
 								: 'This project has no collections yet.'}
-							actionLabel={isOwner ? 'New collection' : undefined}
-							onaction={isOwner ? () => (showCreateCollection = true) : undefined}
+							actions={canManageCollections ? collectionActions : undefined}
 						/>
 					{:else}
 						<div class="project-collections">
@@ -325,14 +341,12 @@
 									{projectStore.projectCorporaTotalElements}
 									collection{projectStore.projectCorporaTotalElements !== 1 ? 's' : ''}
 								</span>
-								{#if isOwner}
-									<Button variant="primary" size="sm" onclick={() => (showCreateCollection = true)}>
-										New collection
-									</Button>
+								{#if canManageCollections}
+									{@render createCollection()}
 								{/if}
 							</div>
 
-							{#if showCreateCollection && isOwner}
+							{#if showCreateCollection && canManageCollections}
 								<form
 									class="create-collection-form"
 									onsubmit={(e) => {
@@ -397,13 +411,11 @@
 								</button>
 							{/each}
 
-							{#if boundCorpora.length > 0 || isOwner}
+							{#if boundCorpora.length > 0 || canManageCollections}
 								<div class="bound-section-header">
 									<span class="bound-section-label">Linked collections</span>
-									{#if isOwner}
-										<Button variant="secondary" size="sm" onclick={() => (showBindDialog = true)}>
-											Link collection
-										</Button>
+									{#if canManageCollections}
+										{@render linkCollection()}
 									{/if}
 								</div>
 
@@ -437,7 +449,7 @@
 													<span>{formatFileSize(corpus.totalSizeBytes)}</span>
 												</div>
 											</button>
-											{#if isOwner}
+											{#if canManageCollections}
 												<button
 													type="button"
 													class="unlink-btn"
@@ -587,7 +599,7 @@
 />
 
 <BindCollectionDialog
-	open={showBindDialog}
+	open={showBindDialog && canManageCollections}
 	{boundCorpusIds}
 	onclose={() => (showBindDialog = false)}
 	onbind={handleBind}

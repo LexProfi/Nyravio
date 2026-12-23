@@ -238,6 +238,7 @@
 						{#each pinnedThreads as thread (thread.id)}
 							<div role="listitem">
 								<ConversationItem
+									menuOpen={menuThread?.id === thread.id}
 									{thread}
 									active={thread.id === activeThreadId}
 									editing={editingThreadId === thread.id}
@@ -257,6 +258,7 @@
 					{#each group.threads as thread (thread.id)}
 						<div role="listitem">
 							<ConversationItem
+								menuOpen={menuThread?.id === thread.id}
 								{thread}
 								active={thread.id === activeThreadId}
 								editing={editingThreadId === thread.id}
