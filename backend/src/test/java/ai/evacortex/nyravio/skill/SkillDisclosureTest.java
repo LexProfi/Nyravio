@@ -67,6 +67,7 @@ class SkillDisclosureTest {
             messages.add(new MessageEntry(LlmRole.TOOL, result.content(), "id", null, null, result.serverTag()));
         }
         var output = stage.render(request(true, messages), route, 8192);
+        assertThat(output.tools()).doesNotContain(tool.toolDefinition());
         assertThat(output.messages().getFirst().content()).containsOnlyOnce("zero and boundary")
                 .containsOnlyOnce("one value per label").doesNotContain("rectangular array");
         assertThat(stage.render(output, route, 8192)).isEqualTo(output);
@@ -84,5 +85,25 @@ class SkillDisclosureTest {
                 List.of(), null, null, null, new RequestMetadata("owner", null, "request"),
                 Map.of("chat_id", "thread", PipelineRequestKeys.BACKGROUND_TASK, "true"));
         assertThat(stage.preDispatch(background, route)).isSameAs(background);
+    }
+
+    @Test
+    void receiptReflectsTheActualBudgetAndDoesNotInviteRetries() {
+        var skill = registry.resolve(null, "frontend-design").orElseThrow();
+        var receipt = new MessageEntry(LlmRole.TOOL, "Use the platform guidance for frontend-design.",
+                "call", null, null, ReadSkillTool.ACTIVATION + skill.name());
+        var input = request(true, List.of(question, receipt));
+        int minimum = TokenEstimator.estimate(stage.preDispatch(input, route).messages())
+                + TokenEstimator.estimateToolDefinitions(input.tools());
+        var unavailable = stage.render(input, route, minimum);
+        assertThat(unavailable.messages().getLast().content()).contains("Unavailable");
+        assertThat(unavailable.tools()).doesNotContain(tool.toolDefinition());
+        assertThat(unavailable.messages().getFirst().content()).contains(builtIns.platform, "antArtifact");
+        int budget = minimum + TokenEstimator.estimate(skill.compact()) + 8;
+        var compact = stage.render(input, route, budget);
+        assertThat(compact.messages().getFirst().content()).contains(skill.compact()).doesNotContain(skill.instructions());
+        assertThat(compact.messages().getLast().content()).contains("Compact");
+        assertThat(TokenEstimator.estimate(compact.messages()) + TokenEstimator.estimateToolDefinitions(compact.tools()))
+                .isLessThanOrEqualTo(budget);
     }
 }

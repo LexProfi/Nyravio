@@ -69,7 +69,7 @@ final class ReadSkillTool implements BuiltInToolHandler {
                 if (args.size() == 1 && registry.resolve(scope, name).isPresent()) {
                     // Only a receipt travels in TOOL. Resolve trusted text again at the dispatch boundary.
                     return CompletableFuture.completedFuture(new ToolCallResult.Success(
-                            call.toolCallId(), NAME, "Use the platform guidance for " + name + ".",
+                            call.toolCallId(), NAME, "Requested " + name + ".",
                             null, null, ACTIVATION + name));
                 }
             } catch (tools.jackson.core.JacksonException invalid) {

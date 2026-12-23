@@ -22,6 +22,8 @@ import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import org.springframework.stereotype.Service;
@@ -58,19 +60,22 @@ public final class SkillDisclosure implements PipelineStage {
                 .map(SkillRegistry.Entry::skill).toList();
         var messages = new ArrayList<MessageEntry>();
         var active = new LinkedHashSet<String>();
+        boolean repeated = false;
         for (var message : request.messages()) {
             if (message.role() == LlmRole.SYSTEM && BLOCK.equals(message.name())) continue;
-            if (message.role() == LlmRole.TOOL && message.name() != null
-                    && message.name().startsWith(ReadSkillTool.ACTIVATION)) {
-                active.add(message.name().substring(ReadSkillTool.ACTIVATION.length()));
+            String name = activation(message);
+            if (name != null) {
+                repeated |= !active.add(name);
+                // Reserve the longest outcome before deciding which guidance fits.
+                message = receipt(message, "Unavailable. Do not retry.");
             }
             messages.add(message);
         }
-        boolean discovery = request.tools() != null
-                && request.tools().stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
-        StringBuilder instructions = new StringBuilder(builtIns.platform);
-        instructions.append("\n\n").append(skills.stream().filter(s -> s.name().equals("artifact-authoring"))
-                .findFirst().orElseThrow().compact());
+        var tools = request.tools();
+        boolean discovery = !repeated && tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
+        var core = skills.stream().filter(s -> s.name().equals("artifact-authoring")).findFirst().orElseThrow();
+        StringBuilder instructions = new StringBuilder(builtIns.platform).append("\n\n").append(core.compact());
+        int catalogStart = instructions.length();
         if (discovery) instructions.append("\n\n").append(builtIns.discovery);
         for (var skill : skills) {
             instructions.append("\n");
@@ -78,25 +83,84 @@ public final class SkillDisclosure implements PipelineStage {
             instructions.append(skill.description());
         }
 
-        if (budget == 0) return withBlock(request, messages, instructions);
-        int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(request.tools());
-        for (var skill : skills) {
-            boolean requested = active.contains(skill.name());
-            if (discovery && !requested) continue;
-            String details = "\n\n" + skill.instructions();
-            if (TokenEstimator.estimateMessage(new MessageEntry(LlmRole.SYSTEM,
-                    instructions.toString() + details, null, null)) <= room) {
-                instructions.append(details);
+        int catalogEnd = instructions.length();
+        int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+        var delivered = new HashMap<String, String>();
+        delivered.put(core.name(), "Compact.");
+        boolean inline = !discovery && active.isEmpty();
+        String previous = latestArtifact(messages);
+        var candidates = skills.stream()
+                .filter(s -> inline || active.contains(s.name()))
+                .sorted(Comparator.comparing(s -> !matchesArtifact(s, previous)))
+                .toList();
+        // Cover all applicable formats before spending spare capacity on refinements.
+        for (var skill : candidates) {
+            if (skill != core && append(instructions, skill.compact(), room)) {
+                delivered.put(skill.name(), "Compact.");
             }
         }
-        return withBlock(request, messages, instructions);
-    }
-
-    private static ChatCompletionRequest withBlock(ChatCompletionRequest request, List<MessageEntry> messages,
-                                                    StringBuilder instructions) {
+        for (var skill : candidates) {
+            if (delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
+                delivered.put(skill.name(), "Loaded.");
+            }
+        }
+        messages.replaceAll(message -> {
+            String name = activation(message);
+            return name != null && delivered.containsKey(name) ? receipt(message, delivered.get(name)) : message;
+        });
+        if (budget > 0 && tools != null && (repeated || !delivered.keySet().containsAll(active))) {
+            tools = tools.stream().filter(t -> !ReadSkillTool.NAME.equals(t.name())).toList();
+            if (discovery) {
+                instructions.delete(catalogStart, catalogEnd);
+                for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
+            }
+        }
         messages.addFirst(new MessageEntry(LlmRole.SYSTEM, instructions.toString(), null, null, null, BLOCK));
         return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
-                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private static boolean append(StringBuilder block, String text, int room) {
+        String addition = "\n\n" + text;
+        if (room <= 0 || TokenEstimator.estimateMessage(
+                new MessageEntry(LlmRole.SYSTEM, block.toString() + addition, null, null)) > room) return false;
+        block.append(addition);
+        return true;
+    }
+
+    private static String activation(MessageEntry message) {
+        return message.role() == LlmRole.TOOL && message.name() != null
+                && message.name().startsWith(ReadSkillTool.ACTIVATION)
+                ? message.name().substring(ReadSkillTool.ACTIVATION.length()) : null;
+    }
+
+    private static MessageEntry receipt(MessageEntry message, String status) {
+        return new MessageEntry(LlmRole.TOOL, status, message.toolCallId(), null, null, message.name());
+    }
+
+    private static String latestArtifact(List<MessageEntry> messages) {
+        for (var message : messages.reversed()) {
+            if (message.role() != LlmRole.ASSISTANT || message.content() == null) continue;
+            String text = message.content();
+            int start = text.lastIndexOf("<antArtifact ");
+            int end = text.indexOf('>', start);
+            if (start >= 0 && end > start) return text.substring(start, end);
+        }
+        return "";
+    }
+
+    private static boolean matchesArtifact(SkillSource.Skill skill, String tag) {
+        if (tag.isEmpty()) return false;
+        return switch (skill.name()) {
+            case "frontend-design" -> tag.contains("type=\"document\"") || tag.contains("type=\"interactive_component\"");
+            case "visual-design" -> tag.contains("type=\"vector_graphic\"") || tag.contains("type=\"image\"");
+            case "data-visualization" -> tag.contains("type=\"chart\"") || tag.contains("type=\"diagram\"")
+                    || tag.contains("type=\"data_table\"");
+            case "document-authoring" -> tag.contains("type=\"rich_document\"") || tag.contains("type=\"formatted_document\"");
+            case "spreadsheet-authoring" -> tag.contains("type=\"spreadsheet\"");
+            case "code-authoring" -> tag.contains("type=\"code\"");
+            default -> false;
+        };
     }
 }
