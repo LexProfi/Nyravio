@@ -115,6 +115,7 @@ public class ArtifactDetectionOperator {
                               StreamEvent event,
                               FluxSink<StreamEvent> sink) {
         if (!(event instanceof StreamEvent.ContentDelta cd)) {
+            if (event instanceof StreamEvent.FinishEvent) st.fence.finish(sink);
             sink.next(event);
             return;
         }
@@ -143,11 +144,11 @@ public class ArtifactDetectionOperator {
                     int ltPos = text.indexOf('<', i);
                     if (ltPos < 0) {
                         // No '<' anywhere — whole remaining text is passthrough.
-                        emitContentDelta(text.substring(i), sink);
+                        st.fence.text(text.substring(i), sink);
                         return;
                     }
                     if (ltPos > i) {
-                        emitContentDelta(text.substring(i, ltPos), sink);
+                        st.fence.text(text.substring(i, ltPos), sink);
                     }
                     // Start buffering from '<'
                     st.tagBuffer.setLength(0);
@@ -166,7 +167,7 @@ public class ArtifactDetectionOperator {
                         // Not enough chars yet — check if still a viable prefix.
                         if (!OPEN_TAG_PREFIX.startsWith(buf)) {
                             // Definitely not <antArtifact — flush as content.
-                            emitContentDelta(buf, sink);
+                            st.fence.text(buf, sink);
                             st.tagBuffer.setLength(0);
                             st.state = State.PASSTHROUGH;
                         }
@@ -177,7 +178,7 @@ public class ArtifactDetectionOperator {
                             // Valid prefix matched; wait for next char
                             // (space or '>') before deciding.
                         } else {
-                            emitContentDelta(buf, sink);
+                            st.fence.text(buf, sink);
                             st.tagBuffer.setLength(0);
                             st.state = State.PASSTHROUGH;
                         }
@@ -190,11 +191,12 @@ public class ArtifactDetectionOperator {
                                 && afterPrefix != '\n' && afterPrefix != '\r'
                                 && afterPrefix != '>') {
                             // Not <antArtifact — flush buffer as content.
-                            emitContentDelta(buf, sink);
+                            st.fence.text(buf, sink);
                             st.tagBuffer.setLength(0);
                             st.state = State.PASSTHROUGH;
                         } else if (c == '>') {
                             // Tag is complete.
+                            st.fence.artifact(sink);
                             parseAndEmitOpenTag(st, buf, sink);
                             st.state = State.IN_ARTIFACT;
                         }
@@ -262,7 +264,7 @@ public class ArtifactDetectionOperator {
                 // Incomplete open tag — treat as plain content.
                 String pending = st.tagBuffer.toString();
                 if (!pending.isEmpty()) {
-                    emitContentDelta(pending, sink);
+                    st.fence.text(pending, sink);
                 }
             }
             case CLOSE_TAG_BUFFER -> {
@@ -276,6 +278,7 @@ public class ArtifactDetectionOperator {
                 // Nothing extra to flush.
             }
         }
+        st.fence.finish(sink);
     }
 
     // -------------------------------------------------------------------------
@@ -358,6 +361,101 @@ public class ArtifactDetectionOperator {
     // State machine types
     // -------------------------------------------------------------------------
 
+    /**
+     * Delay only a possible Markdown delimiter and its leading whitespace.
+     * A structured artifact start confirms the wrapper before either the
+     * persistence accumulator or the SSE encoder sees any delimiter bytes.
+     */
+    private static final class Fence {
+        private static final Pattern OPEN = Pattern.compile(
+                " {0,3}(`{3,}|~{3,})[ \\t]*[\\w.+#-]*[ \\t]*\\r?\\n");
+        private final StringBuilder pending = new StringBuilder();
+        private boolean lineStart = true;
+        private String delimiter;
+        private boolean wrapping;
+
+        void text(String text, FluxSink<StreamEvent> sink) {
+            if (pending.isEmpty() && delimiter == null && text.indexOf('\n') < 0
+                    && (!lineStart || !possibleStart(text.charAt(0)))) {
+                lineStart = false;
+                emitContentDelta(text, sink);
+                return;
+            }
+            StringBuilder visible = new StringBuilder();
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                if (delimiter != null) {
+                    if (Character.isWhitespace(c) || wrapping && c == delimiter.charAt(0)) {
+                        pending.append(c);
+                        if (wrapping && c == '\n' && closes()) reset();
+                    } else {
+                        drain(visible);
+                        visible.append(c);
+                        lineStart = false;
+                    }
+                } else if (lineStart && (!pending.isEmpty() || possibleStart(c))) {
+                    pending.append(c);
+                    if (c == '\n') {
+                        Matcher match = OPEN.matcher(pending);
+                        if (match.matches()) delimiter = match.group(1);
+                        else drain(visible);
+                    } else if (pending.length() <= 7 && !couldOpen()) {
+                        drain(visible);
+                    }
+                } else {
+                    visible.append(c);
+                    lineStart = c == '\n';
+                }
+                if (pending.length() > 256) drain(visible);
+            }
+            emitContentDelta(visible.toString(), sink);
+        }
+
+        private static boolean possibleStart(char c) {
+            return c == ' ' || c == '`' || c == '~';
+        }
+
+        private boolean couldOpen() {
+            Matcher match = OPEN.matcher(pending);
+            return match.matches() || match.hitEnd();
+        }
+
+        void artifact(FluxSink<StreamEvent> sink) {
+            if (delimiter == null || wrapping && !pending.toString().isBlank()) {
+                finish(sink);
+                lineStart = false;
+            } else {
+                wrapping = true;
+                pending.setLength(0);
+            }
+        }
+
+        void finish(FluxSink<StreamEvent> sink) {
+            if (!pending.isEmpty() && !(wrapping && closes())) emitContentDelta(pending.toString(), sink);
+            reset();
+        }
+
+        private boolean closes() {
+            String line = pending.toString().strip();
+            return line.length() >= delimiter.length() && line.chars().allMatch(c -> c == delimiter.charAt(0));
+        }
+
+        private void drain(StringBuilder visible) {
+            if (pending.isEmpty() && delimiter == null) return;
+            visible.append(pending);
+            boolean newline = !pending.isEmpty() && pending.charAt(pending.length() - 1) == '\n';
+            reset();
+            lineStart = newline;
+        }
+
+        private void reset() {
+            pending.setLength(0);
+            delimiter = null;
+            wrapping = false;
+            lineStart = true;
+        }
+    }
+
     enum State {
         /** Normal text pass-through mode. */
         PASSTHROUGH,
@@ -377,6 +475,7 @@ public class ArtifactDetectionOperator {
 
     /** Per-subscription mutable state.  Never shared across streams. */
     private static final class StreamState {
+        final Fence fence = new Fence();
         State state = State.PASSTHROUGH;
         final StringBuilder tagBuffer   = new StringBuilder();
         final StringBuilder closeBuffer = new StringBuilder();

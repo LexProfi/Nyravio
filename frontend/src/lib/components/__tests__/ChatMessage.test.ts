@@ -38,6 +38,32 @@ function makeMessage(overrides: Partial<ChatMessageType> = {}): ChatMessageType 
 }
 
 describe('ChatMessage', () => {
+	it.each(['', ' \n', '```xml\n\n```'])(
+		'keeps only response actions for an artifact with residual text %j',
+		(content) => {
+			const { container } = render(ChatMessage, {
+				message: makeMessage({ content }),
+				artifacts: [
+					{
+						id: 'a',
+						artifactId: 'a',
+						threadId: 'thread-1',
+						messageId: 'msg-1',
+						type: 'code',
+						title: 'Example',
+						language: 'java',
+						version: 1,
+						createdAt: new Date().toISOString()
+					}
+				]
+			});
+			expect(container.querySelector('.message-content')).toBeNull();
+			expect(container.querySelector('.artifact-ref-card')).toBeTruthy();
+			expect(screen.queryByLabelText('Edit response')).toBeNull();
+			expect(screen.queryByLabelText('Copy message')).toBeNull();
+			expect(container.querySelector('.message-actions')).toBeTruthy();
+		}
+	);
 	it('renders user message with user class', () => {
 		const msg = makeMessage({ role: 'user', content: 'Hi there' });
 		const { container } = render(ChatMessage, { message: msg });

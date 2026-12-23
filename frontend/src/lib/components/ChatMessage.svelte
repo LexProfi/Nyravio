@@ -126,7 +126,14 @@
 	}
 
 	const isUser = $derived(message?.role === 'user');
-	const displayContent = $derived(isStreaming ? streamingContent : (message?.content ?? ''));
+	const displayContent = $derived.by(() => {
+		const content = isStreaming ? streamingContent : (message?.content ?? '');
+		if (isUser || !artifacts.length || message?.edited) return content;
+		// Older histories may contain only the empty fence left after extraction.
+		return /^(`{3,}|~{3,})[\w.+#-]*[ \t]*\r?\n\s*\1$/.test(content.trim()) || !content.trim()
+			? ''
+			: content;
+	});
 	const thinkingContent = $derived(
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
@@ -392,7 +399,7 @@
 		{#if editSaveError}
 			<div class="edit-error" role="alert">{editSaveError}</div>
 		{/if}
-	{:else}
+	{:else if displayContent || isStreaming}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div

@@ -24,6 +24,31 @@ import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
 class ArtifactDetectionOperatorTest {
+    @Test
+    void fencedArtifactsNeverEmitTechnicalMarkdownEvenAcrossSingleCharacterChunks() {
+        String tag = "<antArtifact identifier=\"a\" type=\"code\">x</antArtifact>";
+        for (String fence : List.of("```", "~~~~")) {
+            String input = "Before\n" + fence + "xml\r\n  " + tag + "\n" + tag + "\n" + fence + "\nAfter";
+            var events = operator.apply(Flux.range(0, input.length())
+                    .map(i -> delta(input.substring(i, i + 1)))).collectList().block();
+            assertThat(events.stream().filter(StreamEvent.ContentDelta.class::isInstance)
+                    .map(StreamEvent.ContentDelta.class::cast).map(StreamEvent.ContentDelta::text)
+                    .collect(java.util.stream.Collectors.joining())).isEqualTo("Before\nAfter");
+            assertThat(events.stream().filter(StreamEvent.ArtifactEvent.class::isInstance)).hasSize(6);
+        }
+    }
+
+    @Test
+    void ordinaryFencesAndIncompleteTagsRoundTrip() {
+        for (String input : List.of("```xml\n<book/>\n```", "```java\nvar a = 3;\n```\n",
+                "```xml\n<antArt", "```\n```", "a `b`\n~~~text\nabc\n~~~")) {
+            var output = operator.apply(Flux.range(0, input.length()).map(i -> delta(input.substring(i, i + 1))))
+                    .cast(StreamEvent.ContentDelta.class).map(StreamEvent.ContentDelta::text)
+                    .collect(java.util.stream.Collectors.joining()).block();
+            assertThat(output).isEqualTo(input);
+        }
+    }
+
 
     private final ArtifactDetectionOperator operator =
             new ArtifactDetectionOperator();

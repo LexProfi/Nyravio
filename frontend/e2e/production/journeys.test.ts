@@ -507,6 +507,25 @@ async function canvas(page: Page, name: string) {
 	await button(page, 'Close canvas').click();
 }
 
+test('fenced artifact leaves no empty XML message or text actions after reload', async ({
+	page
+}) => {
+	const reply = await plan({ text: '```xml\n' + artifact('Harbor') + '\n```' });
+	await send(page, reply.id);
+	await canvas(page, 'Harbor');
+	const row = page
+		.locator('.chat-message.assistant')
+		.filter({ has: page.locator('.artifact-ref-card') });
+	for (const reload of [false, true]) {
+		if (reload) await page.reload();
+		await expect(row).toHaveCount(1);
+		await expect(row.locator('.message-content')).toHaveCount(0);
+		await expect(row.getByLabel('Edit response')).toHaveCount(0);
+		await expect(row.getByLabel('Copy message')).toHaveCount(0);
+		await expect(row.locator('.message-actions')).toBeVisible();
+	}
+});
+
 test('equal model identifiers yield independent stored artifacts', async ({ page, email }) => {
 	const urls: string[] = [];
 	const names = ['Harbor', 'Forest'];
