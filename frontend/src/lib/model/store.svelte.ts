@@ -15,8 +15,8 @@
 import { browserPreferences } from '#lib/stores/browser-preferences.ts';
 
 import { SvelteSet } from 'svelte/reactivity';
-import { api } from '#lib/api/client.ts';
-import { authService } from '#lib/auth/service.svelte.ts';
+import { Catalog } from '#lib/catalog.svelte.ts';
+import { readModelPages } from './pages.ts';
 import { notificationStore } from '#lib/notifications/store.svelte.ts';
 import type { UserPreferences } from '#lib/stores/preferences.svelte.ts';
 import type { ModelInfo, GroupingMode } from './types.ts';
@@ -36,7 +36,7 @@ interface ModelResponse {
 	longDescription: string | null;
 	baseModelId: string | null;
 	providerConnectionId: string | null;
-	capabilities: string;
+	capabilities: string | null;
 	contextWindow: number | null;
 	maxOutputTokens: number | null;
 	costTier: string | null;
@@ -78,17 +78,19 @@ function loadPersonalDefault(): string | null {
 	return browserPreferences.getItem(PERSONAL_DEFAULT_KEY) || null;
 }
 
-let models: ModelInfo[] = $state([]);
+const catalog = new Catalog<ModelInfo>(
+	async (current) =>
+		(await readModelPages<ModelResponse>('excludeUnavailableBindings', current)).map(toModelInfo),
+	reconcileSelection
+);
+const models = $derived(catalog.items);
 let selectedModelId: string | null = $state(null);
-let isLoading: boolean = $state(false);
+
 let pinnedModelIds: Set<string> = $state(loadPinnedIds());
 let groupingMode: GroupingMode = $state(loadGroupingMode());
 let autoRoutingEnabled: boolean = $state(loadAutoRouting());
 let personalDefaultModelId: string | null = $state(loadPersonalDefault());
 let autoResolvedModelId: string | null = $state(null);
-
-// Plain counter (not $state) — staleness guard for in-flight operations.
-let generation = 0;
 
 function toModelInfo(r: ModelResponse): ModelInfo {
 	return {
@@ -109,69 +111,73 @@ function toModelInfo(r: ModelResponse): ModelInfo {
 	};
 }
 
-async function loadModels(): Promise<void> {
-	if (isLoading) return;
-	const guard = authService.createSessionGuard();
-	const gen = generation;
-	isLoading = true;
-	try {
-		const allModels: ModelInfo[] = [];
-		let cursor: string | null = null;
-		let hasMore = true;
-		const MAX_PAGES = 20;
-		let pageCount = 0;
+function loadModels() {
+	return catalog.load();
+}
 
-		while (hasMore && pageCount < MAX_PAGES) {
-			pageCount++;
-			const path: string = cursor
-				? `/api/models?after=${encodeURIComponent(cursor)}`
-				: '/api/models';
-			const page: { data: ModelResponse[]; headers: Headers } =
-				await api.getWithHeaders<ModelResponse[]>(path);
-			if (!guard.isValid() || gen !== generation) return;
+// Suspend uncertain rows immediately. Only a complete authorized read can decide
+// whether their saved pins and explicit selection should be permanently removed.
+function refreshModels(affected?: (row: ModelInfo) => boolean) {
+	if (affected) catalog.update((rows) => rows.filter((row) => !affected(row)));
+	return catalog.refresh();
+}
 
-			allModels.push(...page.data.map(toModelInfo));
-			hasMore = page.headers.get('X-Has-More') === 'true';
-			cursor = page.headers.get('X-Next-Cursor');
-		}
+/** Only replace previously authorized rows. New visibility must come from the user endpoint. */
+function updateModel(model: ModelResponse) {
+	const next = toModelInfo(model);
+	catalog.update((rows) =>
+		rows.map((row) =>
+			row.id === next.id
+				? next
+				: next.defaultModel && row.defaultModel
+					? { ...row, defaultModel: false }
+					: row
+		)
+	);
+}
 
-		models = allModels;
+function removeModel(id: string) {
+	catalog.update((rows) => rows.filter((row) => row.id !== id));
+	if (catalog.loaded) reconcileSelection(catalog.items);
+}
 
-		// Clean stale pins that reference models no longer in the list
-		const validIds = new Set(models.map((m) => m.id));
-		let changed = false;
-		for (const id of pinnedModelIds) {
-			if (!validIds.has(id)) {
-				pinnedModelIds.delete(id);
-				changed = true;
-			}
+function connectionDisabled(index: number) {
+	catalog.update((rows) => rows.filter((row) => row.providerConnectionId !== String(index)));
+	if (catalog.loaded) reconcileSelection(catalog.items);
+}
+
+function reconcileSelection(models: ModelInfo[]) {
+	const ids = new Set(models.map((m) => m.id));
+	if (selectedModelId && !ids.has(selectedModelId)) selectedModelId = null;
+	if (autoResolvedModelId && !ids.has(autoResolvedModelId)) autoResolvedModelId = null;
+	// Clean stale pins that reference models no longer in the list
+
+	let changed = false;
+	for (const id of pinnedModelIds) {
+		if (!ids.has(id)) {
+			pinnedModelIds.delete(id);
+			changed = true;
 		}
-		if (changed) {
-			pinnedModelIds = new SvelteSet(pinnedModelIds);
-			savePinnedIds(pinnedModelIds);
-		}
-		// Stale personal default detection
-		if (personalDefaultModelId && !validIds.has(personalDefaultModelId)) {
-			const alreadyNotified = browserPreferences.getItem(STALE_DEFAULT_NOTIFIED_KEY);
-			if (alreadyNotified !== personalDefaultModelId) {
-				browserPreferences.setItem(STALE_DEFAULT_NOTIFIED_KEY, personalDefaultModelId);
-				notificationStore.add({
-					id: `stale-default-${Date.now()}`,
-					severity: 'warning',
-					title: 'Default model unavailable',
-					description:
-						'Your personal default model is no longer available. Auto-routing will be used instead.',
-					read: false,
-					dismissed: false,
-					createdAt: new Date().toISOString()
-				});
-			}
-		}
-	} catch {
-		// model loading failure is non-fatal
-	} finally {
-		if (guard.isValid()) {
-			isLoading = false;
+	}
+	if (changed) {
+		pinnedModelIds = new SvelteSet(pinnedModelIds);
+		savePinnedIds(pinnedModelIds);
+	}
+	// Stale personal default detection
+	if (personalDefaultModelId && !ids.has(personalDefaultModelId)) {
+		const alreadyNotified = browserPreferences.getItem(STALE_DEFAULT_NOTIFIED_KEY);
+		if (alreadyNotified !== personalDefaultModelId) {
+			browserPreferences.setItem(STALE_DEFAULT_NOTIFIED_KEY, personalDefaultModelId);
+			notificationStore.add({
+				id: `stale-default-${Date.now()}`,
+				severity: 'warning',
+				title: 'Default model unavailable',
+				description:
+					'Your personal default model is no longer available. Auto-routing will be used instead.',
+				read: false,
+				dismissed: false,
+				createdAt: new Date().toISOString()
+			});
 		}
 	}
 }
@@ -187,15 +193,7 @@ function clearSelection(): void {
 }
 
 function resolveEffectiveModel(): string | undefined {
-	if (selectedModelId && models.some((m) => m.id === selectedModelId)) return selectedModelId;
-	if (!autoRoutingEnabled) {
-		if (personalDefaultModelId && models.some((m) => m.id === personalDefaultModelId)) {
-			return personalDefaultModelId;
-		}
-	}
-	const tenantDefault = getDefaultModel();
-	if (tenantDefault) return tenantDefault.id;
-	return models.length > 0 ? models[0].id : undefined;
+	return resolveEffectiveModelInfo()?.id;
 }
 
 function resolveEffectiveModelInfo(): ModelInfo | null {
@@ -288,10 +286,9 @@ function setGroupingMode(mode: GroupingMode): void {
 }
 
 function clearOnLogout(): void {
-	generation++;
-	models = [];
+	catalog.reset();
 	selectedModelId = null;
-	isLoading = false;
+
 	pinnedModelIds = new SvelteSet();
 	browserPreferences.removeItem(PINNED_KEY);
 	groupingMode = 'flat';
@@ -337,10 +334,13 @@ export const modelStore = {
 		return models;
 	},
 	get selectedModelId() {
-		return selectedModelId;
+		return getSelectedModel()?.id ?? null;
 	},
 	get isLoading() {
-		return isLoading;
+		return catalog.loading;
+	},
+	get loadError() {
+		return catalog.error;
 	},
 	get selectedModel() {
 		return getSelectedModel();
@@ -373,6 +373,10 @@ export const modelStore = {
 		return getPersonalDefaultModel();
 	},
 	loadModels,
+	refreshModels,
+	updateModel,
+	removeModel,
+	connectionDisabled,
 	selectModel,
 	clearSelection,
 	resolveEffectiveModel,

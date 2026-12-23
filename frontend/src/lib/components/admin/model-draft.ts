@@ -107,6 +107,7 @@ export function buildUpdateRequest(
 	capabilities: ReadonlySet<string>
 ): AdminUpdateModelRequest {
 	const req: AdminUpdateModelRequest = buildCreateRequest(draft, capabilities);
+	req.providerConnectionId = draft.providerConnectionId.trim();
 	req.pinned = draft.pinned;
 	req.displayOrder = parseInt(draft.displayOrder, 10) || 0;
 	req.locked = draft.locked;

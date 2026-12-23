@@ -92,6 +92,10 @@
 		})
 	);
 
+	function unavailable(value: string) {
+		return !!value && !modelStore.models.some((m) => (m.baseModelId ?? m.id) === value);
+	}
+	const invalidSelection = $derived(unavailable(localTaskModel) || unavailable(externalTaskModel));
 	const isDirty = $derived(currentSnapshot !== serverSnapshot);
 
 	onMount(() => {
@@ -168,7 +172,7 @@
 	}
 
 	async function handleSave() {
-		if (!isDirty || saving) return;
+		if (!isDirty || saving || invalidSelection) return;
 		saving = true;
 		try {
 			const value: BackgroundTasksConfig = {
@@ -236,7 +240,17 @@
 			<div class="form-section">
 				<h4 class="form-section-title">Model selection</h4>
 
-				{#if modelStore.models.length === 0}
+				{#if modelStore.loadError}
+					<Button variant="secondary" size="sm" onclick={() => modelStore.loadModels()}
+						>Retry loading models</Button
+					>
+				{:else if modelStore.isLoading && !modelStore.models.length}
+					<p class="form-hint">Loading models…</p>
+				{:else if invalidSelection}
+					<p class="error-text">
+						Select an available model or use the system default before saving.
+					</p>
+				{:else if modelStore.models.length === 0}
 					<p class="form-hint form-hint-info">
 						No models configured yet. Add models in the Models tab to select task-specific models
 						here.
@@ -246,6 +260,9 @@
 				<div class="form-row">
 					<label class="form-label" for="bt-local-model">Local task model</label>
 					<select id="bt-local-model" class="form-input" bind:value={localTaskModel}>
+						{#if unavailable(localTaskModel)}<option disabled value={localTaskModel}
+								>Unavailable model</option
+							>{/if}
 						<option value="">System default</option>
 						{#each modelStore.models as m (m.id)}
 							<option value={m.baseModelId ?? m.id}>
@@ -261,6 +278,9 @@
 				<div class="form-row">
 					<label class="form-label" for="bt-external-model">External task model</label>
 					<select id="bt-external-model" class="form-input" bind:value={externalTaskModel}>
+						{#if unavailable(externalTaskModel)}<option disabled value={externalTaskModel}
+								>Unavailable model</option
+							>{/if}
 						<option value="">System default</option>
 						{#each modelStore.models as m (m.id)}
 							<option value={m.baseModelId ?? m.id}>
@@ -504,7 +524,7 @@
 					variant="primary"
 					size="sm"
 					onclick={handleSave}
-					disabled={!isDirty || saving}
+					disabled={!isDirty || saving || invalidSelection}
 					loading={saving}
 				>
 					Save changes

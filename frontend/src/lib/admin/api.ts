@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { readModelPages } from '#lib/model/pages.ts';
 import { api } from '#lib/api/client.ts';
 import type {
 	FederationProviderRequest,
@@ -153,8 +154,8 @@ export const adminApi = {
 		);
 	},
 
-	listModels(): Promise<AdminModelResponse[]> {
-		return api.get<AdminModelResponse[]>(MODELS_BASE);
+	listModels(current: () => boolean): Promise<AdminModelResponse[]> {
+		return readModelPages<AdminModelResponse>('includeDeleted', current);
 	},
 
 	createModel(req: AdminCreateModelRequest): Promise<AdminModelResponse> {

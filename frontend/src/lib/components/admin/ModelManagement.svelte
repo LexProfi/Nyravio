@@ -13,16 +13,12 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
-	import type {
-		AdminModelResponse,
-		ModelVisibility,
-		ModelOrigin,
-		ProviderConnectionResponse
-	} from '#lib/admin/types.ts';
+	import type { AdminModelResponse, ModelVisibility, ModelOrigin } from '#lib/admin/types.ts';
 	import {
 		modelDraft,
 		parseCapabilities,
@@ -34,6 +30,8 @@
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
+
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
 
 	const CAPABILITY_LABELS: Record<string, string> = {
 		TEXT_INPUT: 'Text input',
@@ -69,11 +67,10 @@
 		IMPORTED: 'Imported'
 	};
 
-	let models = $state<AdminModelResponse[]>([]);
-	let providers = $state<ProviderConnectionResponse[]>([]);
-	let loading = $state(true);
-	let error = $state('');
-
+	const models = $derived(catalogs.models.items);
+	const providers = $derived(catalogs.providers.items);
+	const loading = $derived(catalogs.models.loading);
+	const error = $derived(catalogs.models.error);
 	let showForm = $state(false);
 	let editingId = $state<string | null>(null);
 	let saving = $state(false);
@@ -111,25 +108,14 @@
 	});
 
 	onMount(() => {
-		loadModels();
+		void catalogs.models.ensure();
+		void catalogs.providers.ensure();
 	});
 
-	async function loadModels() {
-		loading = true;
-		error = '';
-		try {
-			const [modelsResult, providersResult] = await Promise.all([
-				adminApi.listModels(),
-				adminApi.listLlmProviders().catch(() => [] as ProviderConnectionResponse[])
-			]);
-			models = modelsResult;
-			providers = providersResult;
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load models';
-		} finally {
-			loading = false;
-		}
-	}
+	const missingProvider = $derived(
+		Boolean(draft.providerConnectionId) &&
+			!providers.some((p) => p.enabled && String(p.connectionIndex) === draft.providerConnectionId)
+	);
 
 	function openAdd() {
 		draft = modelDraft();
@@ -195,15 +181,18 @@
 					editingId,
 					buildUpdateRequest(draft, formCapabilities)
 				);
-				models = models.map((m) => (m.id === editingId ? updated : m));
+				if (!catalogs.valid()) return;
+				catalogs.saveModel(updated);
 				toast.success('Model updated');
 			} else {
 				const created = await adminApi.createModel(buildCreateRequest(draft, formCapabilities));
-				models = [...models, created];
+				if (!catalogs.valid()) return;
+				catalogs.saveModel(created);
 				toast.success('Model created');
 			}
 			closeForm();
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to save model');
 		} finally {
 			saving = false;
@@ -221,9 +210,11 @@
 		deleteTargetId = null;
 		try {
 			await adminApi.deleteModel(id);
-			models = models.map((m) => (m.id === id ? { ...m, deleted: true } : m));
+			if (!catalogs.valid()) return;
+			catalogs.deleteModel(id);
 			toast.success('Model deleted');
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to delete model');
 		}
 	}
@@ -232,13 +223,11 @@
 		settingDefaultId = model.id;
 		try {
 			const updated = await adminApi.setDefaultModel(model.id);
-			models = models.map((m) => {
-				if (m.id === updated.id) return updated;
-				if (m.defaultModel) return { ...m, defaultModel: false };
-				return m;
-			});
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 			toast.success(`${model.displayName} set as default`);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to set default model');
 		} finally {
 			settingDefaultId = null;
@@ -248,8 +237,10 @@
 	async function handleTogglePin(model: AdminModelResponse) {
 		try {
 			const updated = await adminApi.updateModel(model.id, { pinned: !model.pinned });
-			models = models.map((m) => (m.id === model.id ? updated : m));
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to update model');
 		}
 	}
@@ -257,8 +248,10 @@
 	async function handleToggleLock(model: AdminModelResponse) {
 		try {
 			const updated = await adminApi.updateModel(model.id, { locked: !model.locked });
-			models = models.map((m) => (m.id === model.id ? updated : m));
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to update model');
 		}
 	}
@@ -266,9 +259,11 @@
 	async function handleRestore(model: AdminModelResponse) {
 		try {
 			const updated = await adminApi.restoreModel(model.id);
-			models = models.map((m) => (m.id === model.id ? updated : m));
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 			toast.success(`${model.displayName} restored`);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to restore model');
 		}
 	}
@@ -306,7 +301,7 @@
 	{:else if error}
 		<div class="error-state">
 			<p>{error}</p>
-			<Button variant="secondary" size="sm" onclick={loadModels}>Retry</Button>
+			<Button variant="secondary" size="sm" onclick={() => catalogs.models.load()}>Retry</Button>
 		</div>
 	{:else}
 		<div class="section-toolbar">
@@ -316,20 +311,18 @@
 			<Button variant="primary" size="sm" onclick={openAdd}>Add model</Button>
 		</div>
 
-		{#if models.length > 1}
-			<div class="filter-row">
-				<input
-					type="search"
-					class="search-input"
-					placeholder="Search by name or base model…"
-					bind:value={search}
-				/>
-				<label class="filter-toggle">
-					<input type="checkbox" bind:checked={showDeleted} />
-					<span>Deleted</span>
-				</label>
-			</div>
-		{/if}
+		<div class="filter-row">
+			<input
+				type="search"
+				class="search-input"
+				placeholder="Search by name or base model…"
+				bind:value={search}
+			/>
+			<label class="filter-toggle">
+				<input type="checkbox" bind:checked={showDeleted} />
+				<span>Deleted</span>
+			</label>
+		</div>
 
 		{#if displayModels.length === 0}
 			<p class="empty-text">
@@ -425,14 +418,17 @@
 						{/if}
 
 						<div class="model-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(model)}>Edit</button
-							>
+							{#if !model.deleted}<button
+									type="button"
+									class="action-link"
+									onclick={() => openEdit(model)}>Edit</button
+								>{/if}
 							{#if !model.defaultModel && !model.deleted}
 								<button
 									type="button"
 									class="action-link"
 									onclick={() => handleSetDefault(model)}
-									disabled={settingDefaultId === model.id}
+									disabled={settingDefaultId !== null}
 								>
 									{settingDefaultId === model.id ? 'Setting\u2026' : 'Set default'}
 								</button>
@@ -631,12 +627,29 @@
 								<div class="form-group-fields">
 									<div class="form-row">
 										<label class="form-label" for="m-provider">Provider connection</label>
+										{#if catalogs.providers.error}
+											<p role="alert">{catalogs.providers.error}</p>
+											<Button
+												variant="secondary"
+												size="sm"
+												type="button"
+												onclick={() => catalogs.providers.load()}>Retry</Button
+											>
+										{:else if catalogs.providers.loading}
+											<Spinner size="sm" />
+										{:else if missingProvider}
+											<p role="alert">The assigned connection is disabled or missing.</p>
+										{/if}
 										<select
+											disabled={!catalogs.providers.loaded}
 											id="m-provider"
 											class="form-input"
 											bind:value={draft.providerConnectionId}
 										>
 											<option value="">None (use default routing)</option>
+											{#if missingProvider}<option disabled value={draft.providerConnectionId}
+													>Unavailable #{draft.providerConnectionId}</option
+												>{/if}
 											{#each providers.filter((p) => p.enabled) as p (p.connectionIndex)}
 												<option value={String(p.connectionIndex)}>
 													{p.providerType} #{p.connectionIndex}{p.credentialHint

@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import ModelManagement from './admin/ModelManagement.svelte';
 	import ProviderManagement from './admin/ProviderManagement.svelte';
@@ -31,6 +33,8 @@
 	import GroupManagement from './admin/GroupManagement.svelte';
 	import PermissionManagement from './admin/PermissionManagement.svelte';
 
+	const catalogs = new AdminCatalogs();
+	onDestroy(catalogs.dispose);
 	let expandedSections = new SvelteSet(['models']);
 
 	function toggleSection(id: string) {
@@ -89,7 +93,7 @@
 		</button>
 		{#if expandedSections.has('models')}
 			<div class="section-body">
-				<ModelManagement />
+				<ModelManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -123,7 +127,7 @@
 		</button>
 		{#if expandedSections.has('providers')}
 			<div class="section-body">
-				<ProviderManagement />
+				<ProviderManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -225,7 +229,7 @@
 		</button>
 		{#if expandedSections.has('groups')}
 			<div class="section-body">
-				<GroupManagement />
+				<GroupManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -259,7 +263,7 @@
 		</button>
 		{#if expandedSections.has('permissions')}
 			<div class="section-body">
-				<PermissionManagement />
+				<PermissionManagement {catalogs} />
 			</div>
 		{/if}
 	</div>

@@ -302,7 +302,7 @@
 		if (isAutoMode) return null;
 		return (
 			modelStore.selectedModelId ??
-			modelStore.personalDefaultModelId ??
+			modelStore.personalDefaultModel?.id ??
 			modelStore.defaultModel?.id ??
 			null
 		);
@@ -473,7 +473,12 @@
 						aria-label="Available models"
 						aria-activedescendant={focusedOptionId}
 					>
-						{#if modelStore.isLoading}
+						{#if modelStore.loadError}
+							<button type="button" class="picker-item" onclick={() => modelStore.loadModels()}
+								>Unable to update models. Retry</button
+							>
+						{/if}
+						{#if modelStore.isLoading && !modelStore.models.length}
 							<div class="picker-loading">
 								<Spinner size="md" />
 							</div>
@@ -674,7 +679,12 @@
 						aria-label="Available models"
 						aria-activedescendant={focusedOptionId}
 					>
-						{#if modelStore.isLoading}
+						{#if modelStore.loadError}
+							<button type="button" class="picker-item" onclick={() => modelStore.loadModels()}
+								>Unable to update models. Retry</button
+							>
+						{/if}
+						{#if modelStore.isLoading && !modelStore.models.length}
 							<div class="picker-loading">
 								<Spinner size="md" />
 							</div>
