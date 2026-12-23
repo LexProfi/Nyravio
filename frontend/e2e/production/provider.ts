@@ -35,11 +35,15 @@ type Step = {
 	status?: 429 | 503;
 	disconnect?: boolean;
 };
-export type Call = { state: string; messages: { role: string; content: string }[] };
+export type Call = { model: string; state: string; messages: { role: string; content: string }[] };
 // Keep browser cookies out of the provider control channel.
-export async function plan(...steps: Step[]) {
+export function plan(...steps: Step[]) {
+	return planAt(process.env.E2E_PROVIDER!, ...steps);
+}
+
+export async function planAt(provider: string, ...steps: Step[]) {
 	const id = marker();
-	const url = process.env.E2E_PROVIDER + '/cases/' + id;
+	const url = provider + '/cases/' + id;
 	async function control(method: string, body?: string): Promise<Call[]> {
 		const response = await fetch(url, { method, body, signal: AbortSignal.timeout(5000) });
 		expect(response.status).toBe(200);

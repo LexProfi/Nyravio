@@ -13,7 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test as base, type Page } from '@playwright/test';
-import { sql, marker, plan, type Call } from './provider.js';
+import { execFileSync } from 'node:child_process';
+import { sql, marker, plan, planAt, type Call } from './provider.js';
 
 function account() {
 	const email = marker() + '@nyravio.test';
@@ -340,7 +341,7 @@ async function attach(page: Page, name: string) {
 		.locator('input[type=file]')
 		.first()
 		.setInputFiles({ name, mimeType: 'text/plain', buffer: Buffer.from('Document for ' + name) });
-	await expect(page.getByText(name, { exact: true })).toBeVisible();
+	await expect(page.getByRole('main').getByText(name, { exact: true })).toBeVisible();
 	await expect(button(page, 'Remove ' + name)).toBeVisible();
 }
 
@@ -373,11 +374,11 @@ test('personal and project drafts, uploads and saved messages stay scoped', asyn
 	await expect(page).toHaveURL(south);
 	await expect(page.locator('.switcher-trigger')).toContainText('South Bay');
 	await expect(input(page)).toHaveValue('South draft');
-	await expect(page.getByText(/pending.txt|north.txt/)).toHaveCount(0);
+	await expect(page.getByRole('main').getByText(/pending.txt|north.txt/)).toHaveCount(0);
 	await page.goBack();
 	await expect(page).toHaveURL(north);
 	await expect(input(page)).toHaveValue(reply.id + ' north draft');
-	await expect(page.getByText('pending.txt')).toHaveCount(0);
+	await expect(page.getByRole('main').getByText('pending.txt')).toHaveCount(0);
 	await button(page, 'Send message').click();
 	expect(await answered(page, 'North followup')).toBe(north);
 	await page.goto(personal);
@@ -525,3 +526,177 @@ test('an artifact-only turn survives reload in the next provider context', async
 	await answered(page, 'Continued from artifact');
 	await openArtifact(page, 'Bay');
 });
+
+async function administration(origin = process.env.PRODUCTION_URL!) {
+	const headers: Record<string, string> = {
+		'Content-Type': 'application/json',
+		'X-Requested-With': 'Nyravio'
+	};
+	async function call(path: string, method = 'GET', body?: unknown) {
+		const response = await fetch(origin + '/api/' + path, {
+			method,
+			headers,
+			body: JSON.stringify(body),
+			signal: AbortSignal.timeout(20000)
+		});
+		expect(response.ok, path + ' returned ' + response.status).toBe(true);
+		return response;
+	}
+	const login = await (
+		await call('auth/login', 'POST', {
+			email: 'admin@nyravio.test',
+			password: process.env.TEST_PASSWORD
+		})
+	).json();
+	headers.Authorization = 'Bearer ' + login.accessToken;
+	headers['X-CSRF-Token'] = login.csrfToken;
+	return call;
+}
+
+function registration(displayName: string, baseModelId: string, connection: number) {
+	return {
+		displayName,
+		baseModelId,
+		providerConnectionId: String(connection),
+		visibility: 'TENANT_WIDE',
+		capabilities: 'TEXT_INPUT,TEXT_OUTPUT,STREAMING'
+	};
+}
+
+test('registered task model generates the persisted title and live suggestions', async ({
+	page,
+	email
+}) => {
+	const api = await administration();
+	const model = await (
+		await api('models', 'POST', registration('Task model', 'task-model', 0))
+	).json();
+	const settings = (enabled: boolean) =>
+		api('admin/config/background-tasks', 'PUT', {
+			value: {
+				autoTitlingEnabled: enabled,
+				followUpSuggestionsEnabled: enabled,
+				localTaskModel: enabled ? model.id : ''
+			}
+		});
+	try {
+		await settings(true);
+		const reply = await plan(
+			{ text: 'Main answer' },
+			{ text: '{"title":"Provider title"}' },
+			{ text: '{"questions":["Which detail next?"]}' }
+		);
+		await send(page, reply.id);
+		await answered(page, 'Main answer');
+		await expect(page.getByText('Which detail next?', { exact: true })).toBeVisible({
+			timeout: 20000
+		});
+		await expect(page.getByText('Provider title', { exact: true }).first()).toBeVisible();
+		expect((await reply.calls()).map((c) => c.model)).toEqual([
+			'test-model',
+			'task-model',
+			'task-model'
+		]);
+		expect(
+			sql(
+				`select t.title,m.content from chat_threads t join chat_messages m on m.thread_id=t.id join users u on u.id=t.owner_id where u.email='${email}' and m.role='ASSISTANT'`
+			)
+		).toBe('Provider title|Main answer');
+	} finally {
+		await settings(false);
+		await api('models/' + model.id + '/delete', 'POST');
+	}
+});
+
+base(
+	'provider removal cannot redirect a registration across application restarts',
+	async ({ page }) => {
+		base.setTimeout(300000);
+		let api = await administration();
+		const secondary = process.env.E2E_ALTERNATE!;
+		const create = async (host: string) =>
+			(
+				await (
+					await api('admin/llm-providers', 'POST', {
+						providerType: 'LOCAL',
+						baseUrl: 'http://' + host + ':11434',
+						authStrategy: 'NONE',
+						enabled: true
+					})
+				).json()
+			).connectionIndex as number;
+		const a = await create('provider');
+		const model = await (
+			await api('models', 'POST', registration('Bound model', 'test-model', a))
+		).json();
+		const sibling = await (
+			await api('models', 'POST', registration('Restorable model', 'test-model', a))
+		).json();
+		const generate = async (id: string, prompt: string) =>
+			(
+				await api('chat/completions', 'POST', {
+					model: id,
+					messages: [{ role: 'user', content: prompt }],
+					stream: true
+				})
+			).text();
+		const first = await plan({ text: 'Source response' });
+		expect(await generate(model.id, first.id)).toContain('Source response');
+		expect(await first.calls()).toHaveLength(1);
+		await api('models/' + sibling.id + '/delete', 'POST');
+		await api('admin/llm-providers/' + a, 'DELETE');
+		const beforeRestart = await create('alternate');
+		expect(beforeRestart).toBeGreaterThan(a);
+		await api('models/' + sibling.id + '/restore', 'POST');
+		const denied = async () => {
+			for (const id of [model.id, sibling.id]) {
+				expect(await generate(id, marker())).toContain('No configured model provider');
+			}
+			expect(await (await fetch(secondary + '/attempts')).json()).toBe(0);
+		};
+		await denied();
+		await api('admin/llm-providers/' + beforeRestart, 'DELETE');
+		const app = process.env.E2E_APP!;
+		execFileSync('docker', ['restart', app]);
+		const origin =
+			'http://' + execFileSync('docker', ['port', app, '8080/tcp'], { encoding: 'utf8' }).trim();
+		await expect
+			.poll(
+				async () =>
+					fetch(origin + '/health/ready', { signal: AbortSignal.timeout(3000) }).then(
+						(r) => r.ok,
+						() => false
+					),
+				{ timeout: 150000 }
+			)
+			.toBe(true);
+		api = await administration(origin);
+		const b = await create('alternate');
+		expect(b).toBeGreaterThan(beforeRestart);
+		await denied();
+		await page.goto(origin + '/login');
+		await page.getByLabel(/email/i).fill('admin@nyravio.test');
+		await page.locator('#password').fill(process.env.TEST_PASSWORD!);
+		await button(page, 'Sign in').click();
+		await page.getByText('Get started', { exact: true }).waitFor({ timeout: 15000 });
+		await page.keyboard.press('Escape');
+		await button(page, 'Settings').click();
+		await page.getByRole('tab', { name: 'Admin' }).click();
+		const card = page.locator('.model-card').filter({ hasText: 'Bound model' });
+		await card.getByText('Edit').click();
+		const binding = page.locator('#m-provider');
+		await expect(binding).toHaveValue(String(a));
+		await expect(binding.locator('option:checked')).toBeDisabled();
+		await binding.selectOption(String(b));
+		const saved = page.waitForResponse(
+			(r) => r.url().endsWith('/models/' + model.id) && r.request().method() === 'PATCH'
+		);
+		await page.getByRole('dialog').getByText('Save changes').click();
+		expect((await saved).ok()).toBe(true);
+		const next = await planAt(secondary, { text: 'Destination response' });
+		expect(await generate(model.id, next.id)).toContain('Destination response');
+		expect((await next.calls()).map((c) => c.model)).toEqual(['test-model']);
+		expect(await generate(sibling.id, marker())).toContain('No configured model provider');
+		expect(await (await fetch(secondary + '/attempts')).json()).toBe(1);
+	}
+);

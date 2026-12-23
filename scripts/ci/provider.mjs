@@ -4,17 +4,20 @@
 import { createServer } from "node:http";
 
 const model = "test-model";
+let attempts = 0;
 const scripts = new Map();
 
 function complete(res, body) {
+  attempts++;
+  const model = body.model;
   const messages = body.messages;
   const prompt = messages.findLast((m) => m.role === "user").content;
   const id = JSON.stringify(prompt).match(/case[a-f0-9]{16}/)?.[0];
   const plan = scripts.get(id);
-  if (body.model !== model) return res.writeHead(404).end();
+  if (!["test-model", "task-model"].includes(model)) return res.writeHead(404).end();
   const step = plan?.steps.shift();
   if (!step) return res.writeHead(400).end();
-  const call = { messages, state: "open" };
+  const call = { model, messages, state: "open" };
   plan.calls.push(call);
   const timer = setTimeout(() => {
     call.state = "expired";
@@ -72,6 +75,7 @@ createServer(async (req, res) => {
       raw += part;
       if (raw.length > 1048576) return res.writeHead(413).end();
     }
+    if (req.url === "/attempts") return res.end(JSON.stringify(attempts));
     if (req.url === "/v1/models")
       return res.end(
         JSON.stringify({

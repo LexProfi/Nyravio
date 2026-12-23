@@ -35,9 +35,12 @@ NYRAVIO_SETUP_TOKEN=$(openssl rand -hex 32)
 TEST_PASSWORD="Test!4$(openssl rand -hex 16)"
 run db --tmpfs /var/lib/postgresql/data:rw,size=512m -e POSTGRES_USER=e2e -e POSTGRES_PASSWORD "${NYRAVIO_DB_IMAGE:-nyravio-pgvector:local}"
 run tika -p 127.0.0.1::9998 "${NYRAVIO_TIKA_IMAGE:-nyravio-tika:local}"
-run provider -p 127.0.0.1::11434 --user node --read-only \
-    --mount "type=bind,src=$PWD/scripts/ci/provider.mjs,dst=/provider.mjs,readonly" \
-    node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a node /provider.mjs
+start_provider() {
+    run "$1" -p 127.0.0.1::11434 --user node --read-only \
+        --mount "type=bind,src=$PWD/scripts/ci/provider.mjs,dst=/provider.mjs,readonly" \
+        node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a node /provider.mjs
+}
+start_provider provider
 export E2E_PROVIDER PRODUCTION_URL
 E2E_PROVIDER=$(endpoint provider 11434)
 ready "$E2E_PROVIDER/v1/models"
@@ -64,6 +67,10 @@ if [[ ${1:-} == --setup-only ]]; then
     E2E_SETUP=1 npx playwright test --config=playwright.production.config.ts "$@"
     exit
 fi
+start_provider alternate
+export E2E_ALTERNATE E2E_APP="$stack-app"
+E2E_ALTERNATE=$(endpoint alternate 11434)
+ready "$E2E_ALTERNATE/v1/models"
 node scripts/ci/configure-e2e.mjs
 unset NYRAVIO_SETUP_TOKEN
 cd frontend
