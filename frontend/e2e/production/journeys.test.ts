@@ -40,7 +40,11 @@ async function login(page: Page, email: string, first = true) {
 	await page.goto('/login');
 	await page.getByLabel(/email/i).fill(email);
 	await page.locator('#password').fill(process.env.TEST_PASSWORD!);
+	const response = page.waitForResponse(
+		(r) => r.url().endsWith('/api/auth/login') && r.request().method() === 'POST'
+	);
 	await button(page, 'Sign in').click();
+	expect((await response).status(), 'Member login').toBe(200);
 	if (first) {
 		await page.getByText('Get started', { exact: true }).waitFor({ timeout: 15000 });
 		await page.keyboard.press('Escape');
@@ -566,6 +570,12 @@ test('an artifact-only turn survives reload in the next provider context', async
 	await page.reload();
 	await answered(page, 'Continued from artifact');
 	await openArtifact(page, 'Bay');
+
+	// Compare both capability modes in separate chats under the same member session.
+	await test.step('load two skills and persist only the resulting artifact', async () => {
+		await fresh(page);
+		await verifySkillActivation(page);
+	});
 });
 
 // Member sessions stay isolated. Reuse the worker's administrative session
@@ -612,9 +622,7 @@ function registration(displayName: string, baseModelId: string, connection: numb
 	};
 }
 
-test('a tool-capable model loads two skills and persists only the resulting artifact', async ({
-	page
-}) => {
+async function verifySkillActivation(page: Page) {
 	const api = await administration();
 	const definition = registration('Skill model', 'test-model', 0);
 	const model = await (
@@ -648,7 +656,7 @@ test('a tool-capable model loads two skills and persists only the resulting arti
 	} finally {
 		await api('models/' + model.id + '/delete', 'POST');
 	}
-});
+}
 
 test('registered task model generates the persisted title and live suggestions', async ({
 	page,
