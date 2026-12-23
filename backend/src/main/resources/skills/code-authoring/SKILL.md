@@ -2,8 +2,8 @@
 name: code-authoring
 title: Source files
 description: Standalone source (code).
-version: 2
+version: 3
 ---
-For type="code" set language to the requested programming language. Deliver a complete file with imports and entry point where needed. Respect runtime, architecture and public interfaces.
+For standalone programs use type="code" and set language to the requested language. Include imports and any entry point. Respect runtime, architecture and public interfaces.
 
-Prefer direct control flow, clear names and minimal dependencies. Validate inputs and boundaries, handle errors and release resources. Consider performance and security risks specific to the task. Comment only on non-obvious constraints. Give a short usage or verification step if useful. Never claim unverified execution.
+Prefer direct control flow, clear names and minimal dependencies. Validate inputs and boundaries, handle errors and release resources. Check relevant performance and security risks. Comment only on non-obvious constraints. If needed give one invocation outside the file. Never claim unverified execution.

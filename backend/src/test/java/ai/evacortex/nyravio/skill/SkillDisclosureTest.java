@@ -132,7 +132,9 @@ class SkillDisclosureTest {
             assertThat(skill.instructions()).doesNotContain("<antArtifact");
         });
         String inline = stage.render(request(false, List.of(question)), route, 8192).messages().getFirst().content();
-        assertThat(inline).containsOnlyOnce("<antArtifact ");
+        assertThat(inline).containsOnlyOnce("<antArtifact ")
+                .endsWith(registry.resolve(null, "artifact-authoring").orElseThrow().compact());
+        assertThat(inline).contains("polarArea", "scatter", "bubble", "doughnut", "radar", "area");
         for (String type : List.of("document", "interactive_component", "vector_graphic", "image",
                 "formatted_document", "rich_document", "chart", "diagram", "data_table", "spreadsheet", "code")) {
             assertThat(inline).containsOnlyOnce("type=\"" + type + "\"");

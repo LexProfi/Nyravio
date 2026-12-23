@@ -81,11 +81,13 @@ public final class SkillDisclosure implements PipelineStage {
         // Keep the cacheable prefix stable across revisions when all guidance fits.
         // Full inline guidance already names every format and needs no lookup catalog.
         if (inline && room > 0) {
-            StringBuilder full = new StringBuilder(instructions);
+            StringBuilder full = new StringBuilder(builtIns.platform);
             for (var skill : skills) {
-                if (skill != core) full.append("\n\n").append(skill.compact());
-                full.append("\n\n").append(skill.instructions());
+                if (skill == core) continue;
+                full.append("\n\n").append(skill.compact()).append("\n\n").append(skill.instructions());
             }
+            // Finish with the shared output contract so format advice never replaces it.
+            full.append("\n\n").append(core.instructions()).append("\n\n").append(core.compact());
             if (fits(full.toString(), room)) return withBlock(request, messages, full, tools);
         }
         int catalogStart = instructions.length();
