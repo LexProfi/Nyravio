@@ -772,6 +772,13 @@ test.describe('Related admin catalogs', () => {
 			await local.selectOption(id);
 			await save.click();
 			await expect.poll(() => value.localTaskModel).toBe(id);
+			// The mock receives the PUT before the form applies its response.
+			await expect(
+				page
+					.locator('.config-panel')
+					.filter({ has: local })
+					.getByRole('button', { name: 'Reset to defaults' })
+			).toBeEnabled();
 			await expect(local).toHaveValue(id);
 		}
 	});
