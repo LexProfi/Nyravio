@@ -68,20 +68,6 @@
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
-	const hasMultipleModels = $derived.by(() => {
-		let firstModelId: string | null = null;
-		for (const msg of chatStore.messages) {
-			if (msg.role === 'assistant' && msg.modelId) {
-				if (firstModelId === null) {
-					firstModelId = msg.modelId;
-				} else if (msg.modelId !== firstModelId) {
-					return true;
-				}
-			}
-		}
-		return false;
-	});
-
 	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
 		const ids = chatStore.messages.find((m) => m.id === messageId)?.siblingIds;
 		const threadId = data.threadId;
@@ -529,8 +515,8 @@
 		});
 	});
 
-	function messageTransition(node: Element) {
-		if (skipAnimation || reducedMotionStore.active) return { duration: 0 };
+	function messageTransition(node: Element, options?: { assistant: boolean }) {
+		if (options?.assistant || skipAnimation || reducedMotionStore.active) return { duration: 0 };
 		if (breakpointStore.isCompact) {
 			return fade(node, { duration: 100 });
 		}
@@ -630,20 +616,17 @@
 							{/if}
 							{#if showModelDivider}
 								<ModelSwitchDivider
-									modelName={modelStore.models.find((m) => m.id === message.modelId)?.displayName ??
-										message.modelId ??
-										''}
+									modelName={modelStore.displayNameFor(message.modelId) ?? 'Assistant'}
 								/>
 							{/if}
 							<div
 								class="message-row message-row--chat"
 								data-search-hit={message.id === searchHit ? message.id : undefined}
-								in:messageTransition
+								in:messageTransition={{ assistant: message.role === 'assistant' }}
 							>
 								<ChatMessage
 									{message}
 									artifacts={artifactStore.getArtifactsForMessage(data.threadId, message.id)}
-									showModelBadge={hasMultipleModels}
 									onregenerate={handleRegenerate}
 									onedit={handleEdit}
 									onartifactclick={(artifactId) => {
@@ -664,10 +647,11 @@
 								/>
 							</div>
 						{/each}
-						{#if chatStore.isStreaming}
-							<div class="message-row message-row--chat" in:messageTransition>
+						{#if chatStore.hasLiveStream}
+							<div class="message-row message-row--chat">
 								<ChatMessage
 									isStreaming={true}
+									streamingModelId={chatStore.streamingModelId}
 									streamingContent={chatStore.streamingContent}
 									streamingThinking={chatStore.streamingThinking}
 									streamingToolCalls={chatStore.streamingToolCalls}

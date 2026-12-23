@@ -162,6 +162,8 @@ export interface StreamDelta {
 }
 
 export interface StreamChunk {
+	/** Server-authorized registration. The envelope model can be the original request. */
+	resolved_model_id?: string;
 	id?: string;
 	object?: string;
 	model?: string;

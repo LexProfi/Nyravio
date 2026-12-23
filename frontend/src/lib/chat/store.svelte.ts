@@ -85,7 +85,7 @@ let taskSteps: TaskStepInfo[] = $state([]);
 let followUpSuggestions: string[] = $state([]);
 let streamingModelId: string | null = $state(null);
 let memoryRecalledCount: number = $state(0);
-let abortController: AbortController | null = null;
+let abortController = $state.raw<AbortController | null>(null);
 let activeManagedRequestId: string | null = null;
 let streamWaitPhase: 'none' | 'waiting' | 'slow' = $state('none');
 let streamWaitTimer1: ReturnType<typeof setTimeout> | null = null;
@@ -405,8 +405,15 @@ async function loadOlderMessages(threadId: string): Promise<void> {
 	await loadHistoryPage(threadId);
 }
 
+function confirmModel(revision: number, id: string) {
+	if (revision !== streamRevision || !abortController || streamingModelId === id) return;
+	streamingModelId = id;
+	modelStore.setAutoResolvedModel(id);
+}
+
 function releaseStream() {
 	isStreaming = false;
+	streamingModelId = null;
 	clearStreamWaitTimers();
 	abortController = null;
 	activeManagedRequestId = null;
@@ -414,6 +421,10 @@ function releaseStream() {
 }
 
 async function reconcileStream(threadId: string, revision: number) {
+	// Keep sends locked during history reconciliation without rendering a second live row.
+	abortController = null;
+	streamingModelId = null;
+	clearStreamWaitTimers();
 	await loadMessages(threadId, true, true);
 	if (revision === streamRevision) releaseStream();
 }
@@ -644,6 +655,7 @@ async function sendMessage(
 
 	const capturedThreadId = targetThreadId;
 	let finalized = false;
+	let receivedArtifact = false;
 
 	function finalizeStream() {
 		if (finalized || revision !== streamRevision) return;
@@ -656,12 +668,13 @@ async function sendMessage(
 			status: tc.status === 'failed' ? tc.status : ('completed' as const),
 			completedAt: tc.completedAt ?? Date.now()
 		}));
-		if (streamingContent) {
+		if (streamingContent || receivedArtifact) {
 			const assistantMessage: ChatMessage = {
 				id: crypto.randomUUID(),
 				optimistic: true,
 				threadId: capturedThreadId,
 				role: 'assistant',
+				modelId: streamingModelId ?? undefined,
 				content: streamingContent,
 				createdAt: new Date().toISOString(),
 				thinkingContent: streamingThinking || undefined,
@@ -694,10 +707,7 @@ async function sendMessage(
 			clearStreamWaitTimers();
 			streamingContent += text;
 		},
-		onModelResolved(modelId: string) {
-			modelStore.setAutoResolvedModel(modelId);
-			streamingModelId = modelId;
-		},
+		onModelResolved: (id) => confirmModel(revision, id),
 		onThinking(text: string) {
 			clearStreamWaitTimers();
 			streamingThinking += text;
@@ -743,6 +753,7 @@ async function sendMessage(
 			}
 		},
 		onArtifact(event) {
+			receivedArtifact = true;
 			artifactStore.handleArtifactEvent(capturedThreadId, event);
 		},
 		onTaskStarted(event) {
@@ -812,6 +823,7 @@ async function sendMessage(
 					optimistic: true,
 					threadId: capturedThreadId,
 					role: 'assistant',
+					modelId: streamingModelId ?? undefined,
 					content: streamingContent,
 					createdAt: new Date().toISOString(),
 					thinkingContent: streamingThinking || undefined,
@@ -1198,6 +1210,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	lastAttemptHadToolActivity = false;
 
 	let finalized = false;
+	let receivedArtifact = false;
 	const capturedThreadId = threadId;
 
 	function finalizeRegeneration() {
@@ -1209,12 +1222,13 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			status: tc.status === 'failed' ? tc.status : ('completed' as const),
 			completedAt: tc.completedAt ?? Date.now()
 		}));
-		if (streamingContent) {
+		if (streamingContent || receivedArtifact) {
 			const assistantMessage: ChatMessage = {
 				id: crypto.randomUUID(),
 				optimistic: true,
 				threadId: capturedThreadId,
 				role: 'assistant',
+				modelId: streamingModelId ?? undefined,
 				content: streamingContent,
 				createdAt: new Date().toISOString(),
 				thinkingContent: streamingThinking || undefined,
@@ -1241,10 +1255,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			clearStreamWaitTimers();
 			streamingContent += text;
 		},
-		onModelResolved(modelId: string) {
-			modelStore.setAutoResolvedModel(modelId);
-			streamingModelId = modelId;
-		},
+		onModelResolved: (id) => confirmModel(revision, id),
 		onThinking(text: string) {
 			clearStreamWaitTimers();
 			streamingThinking += text;
@@ -1285,6 +1296,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 			}
 		},
 		onArtifact(event) {
+			receivedArtifact = true;
 			artifactStore.handleArtifactEvent(capturedThreadId, event);
 		},
 		onTaskStarted(event) {
@@ -1353,6 +1365,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 					optimistic: true,
 					threadId: capturedThreadId,
 					role: 'assistant',
+					modelId: streamingModelId ?? undefined,
 					content: streamingContent,
 					createdAt: new Date().toISOString(),
 					thinkingContent: streamingThinking || undefined,
@@ -1548,6 +1561,7 @@ function clearOnLogout(): void {
 	streamingToolCalls = [];
 	lastUsage = null;
 	isStreaming = false;
+	streamingModelId = null;
 	clearStreamWaitTimers();
 	uploadStore.clearAll();
 	preferencesStore.clearOnLogout();
@@ -1643,6 +1657,9 @@ export const chatStore = {
 	},
 	get streamingToolCalls(): ToolCallInfo[] {
 		return streamingToolCalls;
+	},
+	get hasLiveStream() {
+		return isStreaming && abortController !== null;
 	},
 	get streamingModelId(): string | null {
 		return streamingModelId;

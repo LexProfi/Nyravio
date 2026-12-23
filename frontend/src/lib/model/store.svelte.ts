@@ -112,6 +112,8 @@ const nextAction = $derived(
 	)
 );
 const models = $derived(catalog.items);
+const namesByRegistration = $derived(new Map(models.map((model) => [model.id, model.displayName])));
+
 let selectedModelId: string | null = $state(null);
 
 let pinnedModelIds: Set<string> = $state(loadPinnedIds());
@@ -364,6 +366,9 @@ function getDisplayLabel(): string {
 registerSessionStore(clearOnLogout);
 
 export const modelStore = {
+	displayNameFor(id?: string | null) {
+		return id ? namesByRegistration.get(id) : undefined;
+	},
 	get readiness() {
 		return generation;
 	},

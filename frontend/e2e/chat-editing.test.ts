@@ -638,3 +638,157 @@ test('signing out discards pending input without starting a new composer', async
 	).toEqual([]);
 	expect(unauthenticated).toEqual([]);
 });
+
+test('confirmed registration survives streaming and delayed history with a different selected model', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	let reads = 0;
+	await page.route('**/api/models?requireRoute=true', (r) => {
+		reads++;
+		return r.fulfill({
+			json: ['Selected', 'Actual'].map((displayName, i) => ({
+				id: 'test-model-' + (i + 1),
+				displayName,
+				baseModelId: 'shared',
+				defaultModel: i === 0
+			}))
+		});
+	});
+	await page.addInitScript(() => {
+		const original = window.fetch;
+		window.fetch = async (input, options) => {
+			if (!String(input).endsWith('/api/v1/chat/completions')) return original(input, options);
+			const stream = new ReadableStream({
+				start(controller) {
+					const encoder = new TextEncoder();
+					const emit = (s: string) => controller.enqueue(encoder.encode('data: ' + s + '\n\n'));
+					emit(JSON.stringify({ model: 'test-model-1', choices: [] }));
+					window.addEventListener(
+						'resolve-model',
+						() => emit(JSON.stringify({ resolved_model_id: 'test-model-2', choices: [] })),
+						{ once: true }
+					);
+					window.addEventListener(
+						'token',
+						() =>
+							emit(
+								JSON.stringify({
+									model: 'test-model-1',
+									choices: [{ delta: { content: 'Confirmed answer' } }]
+								})
+							),
+						{ once: true }
+					);
+					window.addEventListener(
+						'finish',
+						() => {
+							emit('[DONE]');
+							controller.close();
+						},
+						{ once: true }
+					);
+				}
+			});
+			return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+		};
+	});
+	await navigateToThread(page, 't-edit');
+	await expect(page.getByText('Original question')).toBeVisible();
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => {
+		release = resolve;
+	});
+	const question = { ...THREAD_MESSAGES.content[0], id: 'next', content: 'Next turn' };
+	const answer = {
+		...THREAD_MESSAGES.content[1],
+		id: 'saved',
+		content: 'Confirmed answer',
+		modelId: 'test-model-2',
+		createdAt: new Date().toISOString()
+	};
+	await page.route('**/api/threads/t-edit/messages*', async (r) => {
+		await gate;
+		return r.fulfill({
+			json: {
+				...THREAD_MESSAGES,
+				content: [answer, question, ...THREAD_MESSAGES.content],
+				totalElements: 4
+			}
+		});
+	});
+	await page.getByLabel('Message input', { exact: true }).fill(question.content);
+	await page.getByRole('button', { name: 'Send message', exact: true }).click();
+	const row = page.locator('.chat-message').last();
+	const label = row.getByLabel('Response model', { exact: true });
+	const emit = (name: string) => page.evaluate((n) => window.dispatchEvent(new Event(n)), name);
+	await expect(page.getByRole('button', { name: 'Stop generating' })).toBeVisible();
+	await expect(row).not.toContainText('Selected');
+	await emit('resolve-model');
+	await expect(label).toHaveText('Actual');
+	await emit('token');
+	await expect(row).toContainText(answer.content);
+	await expect(label).toHaveText('Actual');
+	const left = async () => (await label.boundingBox())!.x;
+	const x = await left();
+	const reload = page.waitForRequest('**/api/threads/t-edit/messages*');
+	await emit('finish');
+	await reload;
+	await expect(label).toHaveText('Actual');
+	await expect(row.locator('time')).toBeVisible();
+	expect(await left()).toBeCloseTo(x, 0);
+	const stamp = await row.locator('time').boundingBox();
+	release();
+	await expect(page.getByRole('button', { name: 'Stop generating' })).toBeHidden();
+	await expect(label).toHaveText('Actual');
+	expect(await left()).toBeCloseTo(x, 0);
+	expect((await row.locator('time').boundingBox())!.x).toBeCloseTo(stamp!.x, 0);
+	expect(reads).toBe(1);
+});
+
+test('long histories resolve only authorized registration IDs and never query per message', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const names: string[] = [];
+	const longName = 'Long registration name '.repeat(8).trim();
+	page.on('request', (r) => {
+		if (new URL(r.url()).pathname.startsWith('/api/models')) names.push(r.url());
+	});
+	await page.route('**/api/models?requireRoute=true', (r) =>
+		r.fulfill({
+			json: [{ id: 'available', baseModelId: 'shared', displayName: longName, defaultModel: true }]
+		})
+	);
+	const content = Array.from({ length: 50 }, (_, i) => ({
+		...THREAD_MESSAGES.content[1],
+		id: 'answer-' + i,
+		content: 'Response ' + i,
+		modelId: ['available', 'hidden', 'shared', undefined][i % 4]
+	}));
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({
+			json: {
+				content: [...content].reverse(),
+				totalPages: 1,
+				totalElements: content.length,
+				number: 0
+			}
+		})
+	);
+	await page.setViewportSize({ width: 360, height: 800 });
+	await navigateToThread(page, 't-edit');
+	const labels = page.getByLabel('Response model', { exact: true });
+	await expect(labels).toHaveText(
+		content.map((m) => (m.modelId === 'available' ? longName : 'Assistant'))
+	);
+	await expect(labels.first()).toHaveAttribute('title', longName);
+	expect(await labels.first().evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+	expect(
+		await page
+			.locator('.message-meta')
+			.first()
+			.evaluate((el) => el.scrollWidth <= el.clientWidth)
+	).toBe(true);
+	expect(names).toHaveLength(1);
+});

@@ -58,6 +58,9 @@ function message(page: Page, text: string) {
 
 async function answered(page: Page, text: string) {
 	await expect(message(page, text)).toBeVisible({ timeout: 15000 });
+	await expect(message(page, text).getByLabel('Response model', { exact: true })).toHaveText(
+		'Browser model'
+	);
 	await expect(button(page, 'Stop generating')).toBeHidden();
 	await expect(page).toHaveURL(/\/chat\/[^/]+$/);
 	return page.url();
@@ -151,6 +154,9 @@ test('streaming, reload and continuation preserve exactly one ordered history', 
 	await expect(message(page, 'Early words')).toBeInViewport({ timeout: 15000 });
 	await expect(button(page, 'Stop generating')).toBeVisible();
 	await expect(message(page, 'final words')).toHaveCount(0);
+	await expect(message(page, 'Early words').getByLabel('Response model')).toHaveText(
+		'Browser model'
+	);
 	await reply.release();
 	const text = 'Early words final words';
 	const url = await answered(page, text);
@@ -164,6 +170,11 @@ test('streaming, reload and continuation preserve exactly one ordered history', 
 		['user', next]
 	]);
 	await persisted(page, prompt, text, next, 'Followup answer');
+	await expect(page.getByLabel('Response model', { exact: true })).toHaveText([
+		'Browser model',
+		'Browser model'
+	]);
+	expect(calls.map((call) => call.model)).toEqual(['test-model', 'test-model']);
 });
 
 test('New chat starts a separate history and leaves the previous one intact', async ({ page }) => {
@@ -513,7 +524,9 @@ test('an artifact-only turn survives reload in the next provider context', async
 	const reply = await plan({ text: artifact('Bay') }, { text: 'Continued from artifact' });
 	await send(page, reply.id);
 	await canvas(page, 'Bay');
+	await expect(page.getByLabel('Response model', { exact: true })).toHaveText('Browser model');
 	await page.reload();
+	await expect(page.getByLabel('Response model', { exact: true })).toHaveText('Browser model');
 	await openArtifact(page, 'Bay');
 	const next = reply.id + ' continue';
 	await turn(page, next, 'Continued from artifact');

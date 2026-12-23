@@ -91,8 +91,8 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		return false;
 	}
 
-	if (chunk.model && callbacks.onModelResolved) {
-		callbacks.onModelResolved(chunk.model);
+	if (chunk.resolved_model_id && callbacks.onModelResolved) {
+		callbacks.onModelResolved(chunk.resolved_model_id);
 	}
 
 	if (chunk.approval_required && callbacks.onApprovalRequired) {

@@ -63,7 +63,7 @@
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
 		memoryRecalledCount = 0,
-		showModelBadge = true
+		streamingModelId = null
 	}: {
 		message?: Pick<
 			ChatMessageType,
@@ -101,7 +101,7 @@
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
 		memoryRecalledCount?: number;
-		showModelBadge?: boolean;
+		streamingModelId?: string | null;
 	} = $props();
 
 	let isEditingResponse = $state(false);
@@ -271,11 +271,15 @@
 			: ''
 	);
 
-	const modelLabel = $derived.by(() => {
-		if (isUser || !message?.modelId || !showModelBadge) return null;
-		const model = modelStore.models.find((m) => m.id === message.modelId);
-		return model?.displayName ?? message.modelId;
-	});
+	const registration = $derived(isStreaming ? streamingModelId : message?.modelId);
+	const modelLabel = $derived(
+		!readonly && (isStreaming || message?.role === 'assistant')
+			? modelStore.displayNameFor(registration)
+			: undefined
+	);
+	const showAttribution = $derived(
+		!readonly && (message?.role === 'assistant' || (isStreaming && !!registration))
+	);
 
 	function getCitationIndex(el: Element): number | null {
 		const marker = el.closest('.citation-marker') as HTMLElement | null;
@@ -498,10 +502,15 @@
 		<CitationTooltip source={tooltipSource.source} x={tooltipSource.x} y={tooltipSource.y} />
 	{/if}
 
-	{#if timestamp || message?.edited || modelLabel || siblingCount > 1 || memoryRecalledCount > 0}
+	{#if timestamp || message?.edited || showAttribution || siblingCount > 1 || memoryRecalledCount > 0}
 		<div class="message-meta">
-			{#if modelLabel}
-				<span class="model-badge" title={message?.modelId ?? ''}>{modelLabel}</span>
+			{#if showAttribution}
+				<span class="model-label" role="note" aria-label="Response model" title={modelLabel}
+					>{modelLabel ?? 'Assistant'}</span
+				>
+			{/if}
+			{#if timestamp}
+				<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
 			{/if}
 			{#if memoryRecalledCount > 0}
 				<MemoryRecalledBadge count={memoryRecalledCount} />
@@ -513,9 +522,6 @@
 					onprevious={() => onsiblingnavigate?.('previous')}
 					onnext={() => onsiblingnavigate?.('next')}
 				/>
-			{/if}
-			{#if timestamp}
-				<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
 			{/if}
 			{#if message?.edited}
 				<span class="edited-indicator" aria-label="Edited">(edited)</span>
@@ -529,7 +535,7 @@
 			messageId={message.id}
 			threadId={message.threadId}
 			role={isUser ? 'user' : 'assistant'}
-			modelName={modelStore.displayLabel}
+			modelName={modelLabel ?? ''}
 			feedback={message.feedback ?? null}
 			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
 			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
@@ -761,6 +767,7 @@
 	}
 
 	.message-time {
+		flex-shrink: 0;
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 	}
@@ -770,15 +777,14 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.model-badge {
+	.model-label {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
-		padding: var(--space-0_5) var(--space-1_5);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-sm);
-		font-weight: var(--font-weight-medium);
 	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.streaming-cursor {
 			animation: none;

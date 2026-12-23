@@ -282,7 +282,7 @@ describe('dispatchChunk', () => {
 		expect(approvals[0].isPersonal).toBe(true);
 	});
 
-	it('dispatches onModelResolved when chunk.model is present', () => {
+	it('only reports server-confirmed registrations, ignoring the requested model', () => {
 		const cb = makeCallbacks();
 		const resolvedModels: string[] = [];
 		cb.onModelResolved = (modelId: string) => resolvedModels.push(modelId);
@@ -291,8 +291,9 @@ describe('dispatchChunk', () => {
 			model: 'gpt-4o',
 			choices: [{ delta: { content: 'Hi' }, index: 0 }]
 		};
+		dispatchChunk({ resolved_model_id: 'authorized', choices: [] }, cb);
 		dispatchChunk(chunk, cb);
-		expect(resolvedModels).toEqual(['gpt-4o']);
+		expect(resolvedModels).toEqual(['authorized']);
 		expect(cb.contentParts).toEqual(['Hi']);
 	});
 
@@ -311,7 +312,7 @@ describe('dispatchChunk', () => {
 	it('skips onModelResolved when callback is not provided', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
-			model: 'claude-sonnet',
+			resolved_model_id: 'claude-sonnet',
 			choices: [{ delta: { content: 'Hi' }, index: 0 }]
 		};
 		expect(() => dispatchChunk(chunk, cb)).not.toThrow();
