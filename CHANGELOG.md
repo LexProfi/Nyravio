@@ -15,6 +15,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Artifact-only replies omit the surrounding Markdown fence and empty text actions. Waiting, reasoning, tool use and Canvas generation share one response status. The streaming caret follows visible text.
+- Conversations receive a local title when the first message is saved. Background title generation preserves that title if it fails and respects manual renames. Migration V88 records title ownership and protects existing names.
+
 - Assistant replies show the confirmed model during streaming and keep it while conversation history loads, including in single-model chats. Unavailable registrations use a neutral label.
 - Onboarding skips default model selection when the workspace has no available models.
 
