@@ -31,6 +31,23 @@ class SseEventSerializerTest {
     private static final long CREATED_AT = 1700000000L;
 
     @Test
+    void exposesOnlyTheValidatedRegistrationAlongsideTheRequestedModel() {
+        var request = new ChatCompletionRequest("shared-base", List.of(), true,
+                null, null, null, null, null, null, null,
+                java.util.Map.of(PipelineRequestKeys.RESOLVED_MODEL_ID, "authorized-id",
+                        "internal", "not-for-clients"));
+        var event = new StreamEvent.ValidatedAuxEvent(request);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        assertThat(json).isNotNull().doesNotContain("shared-base", "not-for-clients");
+        var node = objectMapper.readTree(json);
+        assertThat(node.get("resolved_model_id").stringValue()).isEqualTo("authorized-id");
+        assertThat(node.get("model").stringValue()).isEqualTo(MODEL);
+        assertThat(node.get("choices").isEmpty()).isTrue();
+        assertThat(serializer.serialize(new StreamEvent.ValidatedAuxEvent(
+                request.auxiliaryFields(), List.of()), COMPLETION_ID, MODEL, CREATED_AT)).isNull();
+    }
+
+    @Test
     void serializesContentDelta() throws Exception {
         StreamEvent event = new StreamEvent.ContentDelta("Hello world");
         String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);

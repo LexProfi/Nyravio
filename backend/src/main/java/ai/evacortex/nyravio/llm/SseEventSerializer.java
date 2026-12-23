@@ -80,7 +80,18 @@ public class SseEventSerializer {
                     serializeMemoryEvent(memoryEvent);
             case StreamEvent.AgentParentResolved ignored -> null;
             case StreamEvent.ValidatedToolsEvent ignored -> null;
-            case StreamEvent.ValidatedAuxEvent ignored -> null;
+            case StreamEvent.ValidatedAuxEvent validated -> {
+                // The envelope echoes the requested model. Only the authorized dispatch
+                // can identify the registration used for persistence.
+                var request = validated.request();
+                String registration = request == null || request.auxiliaryFields() == null
+                        ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID);
+                if (registration == null || registration.isBlank()) yield null;
+                ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+                root.put("resolved_model_id", registration);
+                root.putArray("choices");
+                yield root.toString();
+            }
         };
     }
 
