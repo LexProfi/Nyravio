@@ -397,7 +397,7 @@ public class CompletionService {
         // identifiers are not an authorization bypass. An apparently unknown
         // ID must fail closed rather than select an arbitrary enabled route.
         RequestMetadata principal = request.metadata();
-        boolean hasCatalogue = modelRepository.existsByTenantIdAndDeletedFalse(tenantId);
+        boolean hasCatalogue = modelRepository.existsByTenantId(tenantId);
         if (!hasCatalogue) {
             return withoutUntrustedRouting(request);
         }

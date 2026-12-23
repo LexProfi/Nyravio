@@ -72,6 +72,7 @@ public class AdminConfigController {
         requireClaims(request);
         List<AdminConfigEntry> entries = configService.readAll();
         List<AdminConfigResponse> responses = entries.stream()
+                .filter(entry -> !managedProviderKey(entry.getConfigKey()))
                 .map(e -> {
                     JsonNode value = defaults
                             ? configService.readWithDefaults(e.getConfigKey())
@@ -229,7 +230,14 @@ public class AdminConfigController {
         return ResponseEntity.noContent().build();
     }
 
+    private static boolean managedProviderKey(String key) {
+        return "llm.provider.catalogue".equals(key) || "llm.provider.high-water".equals(key);
+    }
+
     private static void validateKey(String key) {
+        if (managedProviderKey(key)) {
+            throw new IllegalArgumentException("Use the provider management endpoint");
+        }
         if (key == null || !VALID_KEY.matcher(key).matches()) {
             throw new IllegalArgumentException("Invalid config key format");
         }

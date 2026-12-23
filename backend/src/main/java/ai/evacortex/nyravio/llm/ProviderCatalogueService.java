@@ -21,7 +21,6 @@ import ai.evacortex.nyravio.model.ModelConnections;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.time.Instant;
-import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,7 +54,7 @@ public class ProviderCatalogueService implements ModelConnections {
     private final ConcurrentHashMap<String, CachedCatalogue> catalogueCache =
             new ConcurrentHashMap<>();
 
-    private record CachedCatalogue(List<ProviderConnection> connections, Instant expiresAt) {
+    private record CachedCatalogue(String source, List<ProviderConnection> connections, Instant expiresAt) {
         boolean isExpired() {
             return Instant.now().isAfter(expiresAt);
         }
@@ -91,18 +90,19 @@ public class ProviderCatalogueService implements ModelConnections {
 
     @Transactional(readOnly = true)
     public List<ProviderConnection> getCatalogue() {
-        String tenantId = TenantContext.get();
-        if (tenantId != null) {
-            CachedCatalogue cached = catalogueCache.get(tenantId);
-            if (cached != null && !cached.isExpired()) {
-                return cached.connections();
-            }
+        String tenantId = TenantContext.require();
+        // Check the persisted encrypted snapshot even on cache hits. Another
+        // application instance can commit a deletion without a local event.
+        var entry = adminConfigService.readEntry(CONFIG_KEY);
+        if (entry.isEmpty()) return List.of();
+        String source = entry.get().getConfigValue();
+        CachedCatalogue cached = catalogueCache.get(tenantId);
+        if (cached != null && !cached.isExpired() && cached.source().equals(source)) {
+            return cached.connections();
         }
-        Optional<JsonNode> node = adminConfigService.read(CONFIG_KEY);
-        if (node.isEmpty() || !node.get().isArray()) {
-            return Collections.emptyList();
-        }
-        List<ProviderConnection> raw = objectMapper.convertValue(node.get(),
+        JsonNode node = objectMapper.readTree(source);
+        if (!node.isArray()) throw new IllegalStateException("Invalid provider catalogue");
+        List<ProviderConnection> raw = objectMapper.convertValue(node,
                 objectMapper.getTypeFactory()
                         .constructCollectionType(List.class, ProviderConnection.class));
         List<ProviderConnection> result = raw.stream()
@@ -117,13 +117,8 @@ public class ProviderCatalogueService implements ModelConnections {
                     return c;
                 })
                 .toList();
-        if (tenantId != null) {
-            catalogueCache.compute(tenantId, (k, existing) -> {
-                if (existing != null && !existing.isExpired()) return existing;
-                return new CachedCatalogue(result, Instant.now().plusSeconds(cacheTtlSeconds));
-            });
-            enforceCacheBounds();
-        }
+        catalogueCache.put(tenantId, new CachedCatalogue(source, result, Instant.now().plusSeconds(cacheTtlSeconds)));
+        enforceCacheBounds();
         return result;
     }
 

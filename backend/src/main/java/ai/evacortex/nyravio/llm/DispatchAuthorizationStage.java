@@ -31,9 +31,12 @@ final class DispatchAuthorizationStage implements PipelineStage {
     private final ThreadService threads;
     private final ProjectAccessPolicy projects;
     private final UserRepository users;
+    private final ProviderCatalogueService providers;
 
     DispatchAuthorizationStage(ModelRepository models, ModelService modelService,
-                               ThreadService threads, ProjectAccessPolicy projects, UserRepository users) {
+                               ThreadService threads, ProjectAccessPolicy projects, UserRepository users,
+                               ProviderCatalogueService providers) {
+        this.providers = providers;
         this.models = models;
         this.modelService = modelService;
         this.threads = threads;
@@ -85,13 +88,16 @@ final class DispatchAuthorizationStage implements PipelineStage {
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
             contextWindow = model.getContextWindow();
+            if (route.connection() == null || !providers.getCatalogue().contains(route.connection())) {
+                throw new IllegalStateException("Provider configuration changed during execution");
+            }
             if ((model.getBaseModelId() != null && !Objects.equals(model.getBaseModelId(), request.modelIdentifier()))
                     || (model.getProviderConnectionId() != null
                         && (route.connection() == null || !model.getProviderConnectionId()
                                 .equals(String.valueOf(route.connection().connectionIndex()))))) {
                 throw new IllegalStateException("Resolved model route changed during execution");
             }
-        } else if (models.existsByTenantIdAndDeletedFalse(tenant)) {
+        } else if (models.existsByTenantId(tenant)) {
             throw new IllegalStateException("Registered model identity is unavailable");
         }
         if (chatId != null && !chatId.isBlank()) {

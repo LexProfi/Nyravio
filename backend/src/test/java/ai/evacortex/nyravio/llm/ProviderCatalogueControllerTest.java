@@ -23,6 +23,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import ai.evacortex.nyravio.admin.AdminConfigRepository;
+import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.SessionRepository;
@@ -56,6 +57,7 @@ class ProviderCatalogueControllerTest {
     @Autowired private SessionRepository sessionRepository;
     @Autowired private TokenRevocationRepository revocationRepository;
     @Autowired private AdminConfigRepository configRepository;
+    @Autowired private AdminConfigService config;
     @Autowired private ProviderCatalogueService catalogueService;
     @Autowired private ObjectMapper objectMapper;
 
@@ -71,6 +73,7 @@ class ProviderCatalogueControllerTest {
         // Clear any existing catalogue
         TenantContext.set("test-tenant");
         catalogueService.saveCatalogue(List.of(), "setup");
+        config.write(ProviderCatalogueEditor.HIGH_WATER, objectMapper.valueToTree(-1), "setup");
         TenantContext.clear();
 
         User admin = new User("test-tenant", "admin-llm@example.com",
@@ -183,6 +186,42 @@ class ProviderCatalogueControllerTest {
                 .andExpect(jsonPath("$.providerType").value("OPENAI_COMPATIBLE"))
                 .andExpect(jsonPath("$.baseUrl").value("https://api.openai.com"))
                 .andExpect(jsonPath("$.enabled").value(true));
+    }
+
+    @Test
+    void genericConfigurationCannotReplaceOrResetProviderIdentity() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+        for (String key : List.of("llm.provider.catalogue", ProviderCatalogueEditor.HIGH_WATER)) {
+            String path = "/api/admin/config/" + key;
+            mockMvc.perform(put(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON).content("{\"value\":0}"))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(delete(path).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void deletingLastConnectionDoesNotRecycleItsIdentity() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createConnectionJson()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.connectionIndex").value(0));
+        mockMvc.perform(delete("/api/admin/llm-providers/0")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isNoContent());
+        catalogueService.clearCache();
+
+        mockMvc.perform(post("/api/admin/llm-providers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(createConnectionJson("ANTHROPIC", "https://api.anthropic.com")))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.connectionIndex").value(1));
     }
 
     @Test

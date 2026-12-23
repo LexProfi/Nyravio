@@ -44,6 +44,8 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
 
     Optional<RegisteredModel> findByIdAndTenantId(String id, String tenantId);
 
+    boolean existsByTenantId(String tenantId);
+
     boolean existsByTenantIdAndDeletedFalse(String tenantId);
 
     long countByTenantIdAndDeletedFalse(String tenantId);

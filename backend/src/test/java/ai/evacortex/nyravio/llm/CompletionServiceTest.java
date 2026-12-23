@@ -66,7 +66,7 @@ class CompletionServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "thread", "project", "disabled", "missing", "other-tenant"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "provider", "thread", "project", "disabled", "missing", "other-tenant"})
     void dispatchRechecksModelProjectAndConversationBeforeSendingAContinuation(String revoked) throws Exception {
         var models = mock(ai.evacortex.nyravio.model.ModelRepository.class);
         var modelService = mock(ai.evacortex.nyravio.model.ModelService.class);
@@ -103,7 +103,7 @@ class CompletionServiceTest {
                     .thenReturn(thread).thenThrow(new IllegalStateException("Conversation unavailable"));
         }
         var pipeline = new PromptPipeline(List.of(
-                new DispatchAuthorizationStage(models, modelService, threads, projects, users)));
+                new DispatchAuthorizationStage(models, modelService, threads, projects, users, catalogueService)));
         var http = mock(java.net.http.HttpClient.class);
         when(http.send(any(), any())).thenAnswer(invocation -> {
             var response = mock(java.net.http.HttpResponse.class);
@@ -117,6 +117,7 @@ class CompletionServiceTest {
         var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
                 "http://localhost:11434", null, AuthStrategy.NONE, true, null, null, null, null),
                 "test-tenant", "test-request");
+        catalogueService.saveCatalogue(List.of(route.connection()), "user");
         var initial = new ChatCompletionRequest("provider-model",
                 List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, null, List.of(),
                 null, null, null, new RequestMetadata("user", "project", "test-request", ai.evacortex.nyravio.identity.Role.ADMIN),
@@ -129,13 +130,14 @@ class CompletionServiceTest {
         var continuation = defaultOrchestrator().buildFollowUpRequest(initial,
                 List.of(new AccumulatedToolCall(0, "call", "lookup", "{}")),
                 List.of(new ToolCallResult.Success("call", "lookup", "result")));
+        if ("provider".equals(revoked)) catalogueService.saveCatalogue(List.of(), "user");
         StepVerifier.create(service.dispatch(continuation, route, adapter))
                 .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
                         && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
         org.mockito.Mockito.verify(http).send(any(), any());
         boolean rejectedPrincipal = List.of("disabled", "missing", "other-tenant").contains(revoked);
-        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times("model".equals(revoked) || rejectedPrincipal ? 1 : 2))
+        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times(List.of("model", "provider").contains(revoked) || rejectedPrincipal ? 1 : 2))
                 .getThread("thread", "test-tenant", "user");
         org.mockito.Mockito.verify(modelService, org.mockito.Mockito.times(rejectedPrincipal ? 1 : 2))
                 .getModel("model", "test-tenant", "user", ai.evacortex.nyravio.identity.Role.USER);
@@ -146,7 +148,7 @@ class CompletionServiceTest {
         var users = mock(ai.evacortex.nyravio.identity.UserRepository.class);
         var stage = new DispatchAuthorizationStage(mock(ai.evacortex.nyravio.model.ModelRepository.class),
                 mock(ai.evacortex.nyravio.model.ModelService.class), mock(ai.evacortex.nyravio.chat.ThreadService.class),
-                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class), users);
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class), users, catalogueService);
         var request = new ChatCompletionRequest("internal-model",
                 List.of(new MessageEntry(LlmRole.USER, "Summarize", null, null)), true,
                 null, null, List.of(), null, null, null, null, null);
