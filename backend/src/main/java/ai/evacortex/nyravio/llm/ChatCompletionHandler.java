@@ -439,8 +439,7 @@ public class ChatCompletionHandler {
             }
             ChatThread thread = threadService.getThread(
                     chatId, tenantId, ownerId);
-            if (thread.getTitle() != null
-                    && !thread.getTitle().isBlank()) {
+            if (!thread.canGenerateTitle()) {
                 return;
             }
             postStreamEnrichment.generateTitleSync(

@@ -23,7 +23,6 @@ import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.chat.ThreadService;
-import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.group.Group;
 import ai.evacortex.nyravio.group.GroupMember;
 import ai.evacortex.nyravio.group.GroupMemberRepository;
@@ -70,7 +69,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired AdminConfigService config;
     @Autowired CompletionService completions;
     @Autowired ThreadService threadService;
-    @Autowired EventPublisher events;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
     @Autowired BackgroundTaskService tasks;
 
@@ -140,10 +139,30 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void manualRenameWinsBetweenClaimAndProviderResponse() {
+        String id = thread.getId();
+        assertThat(threadService.claimTitleGeneration(id, tenant, owner.getId())).isTrue();
+        assertThat(threadService.claimTitleGeneration(id, tenant, owner.getId())).isFalse();
+        threadService.updateThread(id, tenant, owner.getId(), "Manual", null, null, null, null);
+        assertThat(threadService.applyGeneratedTitle(id, tenant, owner.getId(), "Late")).isFalse();
+        assertThat(threads.findById(id).orElseThrow().getTitle()).isEqualTo("Manual");
+        assertTitleEvent("Manual");
+    }
+
+    private void assertTitleEvent(String expected) {
+        var payloads = jdbc.queryForList("SELECT payload FROM event_log WHERE tenant_id=? "
+                + "AND target_id=? AND event_type='thread.title_updated'", String.class, tenant, owner.getId());
+        assertThat(payloads).hasSize(1);
+        assertThat(mapper.readTree(payloads.getFirst()).get("threadId").asString()).isEqualTo(thread.getId());
+        assertThat(mapper.readTree(payloads.getFirst()).get("title").asString()).isEqualTo(expected);
+    }
+
+    @Test
     void titleAndSuggestionsUseOnlyTheAuthorizedRegistration() {
         assertThat(tasks.generateTitleSync(thread.getId(), tenant, owner.getId(), chat.getId()))
                 .isEqualTo("From provider");
         assertThat(threads.findById(thread.getId()).orElseThrow().getTitle()).isEqualTo("From provider");
+        assertTitleEvent("From provider");
         config.write("background-tasks", mapper.valueToTree(Map.of("localTaskModel", task.getId())), other.getId());
         task.setVisibility(ModelVisibility.PRIVATE);
         models.save(task);
@@ -184,7 +203,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     void delayedWorkRechecksRoleAndAccountAndRestoresWorkerContext() throws Exception {
         var queue = new ArrayDeque<Runnable>();
         var delayed = new BackgroundTaskService(queue::add, completions, config, threadService,
-                messages, mapper, events, users);
+                messages, mapper, users);
         chat.setVisibility(ModelVisibility.OPERATOR_ONLY);
         models.save(chat);
         owner.setRole(Role.ADMIN);

@@ -22,6 +22,14 @@ unknown or filtered, the server includes instructions directly as space
 permits. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
 
+## Conversation titles
+
+Saving the first user message gives the conversation a local name of up to 56 grapheme clusters within the database limit. Whitespace and common Markdown markers are normalized. An attachment-only turn uses the attachment placeholder. This works even when the first response fails.
+
+With auto-titling enabled in **Admin → Background Tasks**, an eligible model can refine the name after an exchange. A failed or invalid result leaves the local name intact. An automatic attempt is claimed once per conversation. Renaming a conversation prevents a pending result from replacing the chosen name, including when you enter the same text. Other background tasks have independent switches.
+
+Back up the database before upgrading. Flyway V88 adds title origin to chat threads. Existing nonempty titles are treated as manually chosen because their authorship is unknown.
+
 ## Canvas
 
 Use ordinary language, for example “Plot these monthly sales as a line chart.”

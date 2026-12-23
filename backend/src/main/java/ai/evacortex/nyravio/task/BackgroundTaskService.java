@@ -21,8 +21,6 @@ import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.common.AsyncContextSnapshot;
-import ai.evacortex.nyravio.event.EventPublisher;
-import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
@@ -33,6 +31,7 @@ import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.SamplingParameters;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.chat.LocalTitle;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,8 +54,6 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
     static final double DEFAULT_TEMPERATURE = 0.3;
     static final int FIRST_MESSAGES_PAGE_SIZE = 2;
     static final int FOLLOW_UP_CONTEXT_PAGE_SIZE = 6;
-    static final int FALLBACK_TITLE_MAX_LENGTH =
-            TitleOutputParser.TITLE_MAX_LENGTH;
     static final String FALLBACK_EMOJI = EmojiOutputParser.FALLBACK_EMOJI;
 
     private static final Logger log =
@@ -69,7 +66,6 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ObjectMapper objectMapper;
-    private final EventPublisher eventPublisher;
 
     public BackgroundTaskService(
             @Qualifier("tenantTaskExecutor") Executor tenantExecutor,
@@ -78,7 +74,6 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             ThreadService threadService,
             MessageRepository messageRepository,
             ObjectMapper objectMapper,
-            EventPublisher eventPublisher,
             UserRepository users) {
         this.users = users;
         this.tenantExecutor = tenantExecutor;
@@ -87,7 +82,6 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.objectMapper = objectMapper;
-        this.eventPublisher = eventPublisher;
     }
 
     public String generateTitleSync(String threadId, String tenantId,
@@ -120,32 +114,16 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             return null;
         }
 
+        if (!threadService.claimTitleGeneration(threadId, tenantId, ownerId)) return null;
         String rawTitle = callLlm(config.titleGenerationPrompt(),
                 config.titleMaxOutputTokens(), conversationContent,
                 config.syncTimeoutSeconds(), modelId, "title generation", tenantId, ownerId, threadId);
         if (rawTitle == null || rawTitle.isBlank()) {
-            String firstUserContent =
-                    extractFirstUserContent(messages);
-            rawTitle = fallbackTitle(
-                    firstUserContent != null
-                            ? firstUserContent : conversationContent);
+            return LocalTitle.from(extractFirstUserContent(messages));
         }
-
         String title = TitleOutputParser.parse(rawTitle, objectMapper);
-
-        if (title != null) {
-            threadService.updateThread(threadId, tenantId, ownerId,
-                    title, null, null, null, null);
-            try {
-                eventPublisher.publish(tenantId, "thread.title_updated",
-                        Map.of("threadId", threadId, "title", title),
-                        EventTarget.forUser(ownerId));
-            } catch (RuntimeException ignored) {
-                // event publishing is fire-and-forget — must not fail title update
-            }
-        }
-
-        return title;
+        return title != null && threadService.applyGeneratedTitle(threadId, tenantId, ownerId, title)
+                ? title : null;
     }
 
     public void generateTitleAsync(String threadId, String tenantId,
@@ -163,8 +141,7 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             try {
                 ChatThread thread = threadService.getThread(
                         threadId, tenantId, ownerId);
-                if (thread.getTitle() != null
-                        && !thread.getTitle().isBlank()) {
+                if (!thread.canGenerateTitle()) {
                     return;
                 }
                 generateTitleSync(threadId, tenantId, ownerId, chatModelId);
@@ -410,16 +387,5 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             return config.externalTaskModel();
         }
         return chatModelId;
-    }
-
-    static String fallbackTitle(String userContent) {
-        if (userContent == null || userContent.isBlank()) {
-            return null;
-        }
-        String trimmed = userContent.strip();
-        if (trimmed.length() > FALLBACK_TITLE_MAX_LENGTH) {
-            return trimmed.substring(0, FALLBACK_TITLE_MAX_LENGTH);
-        }
-        return trimmed;
     }
 }

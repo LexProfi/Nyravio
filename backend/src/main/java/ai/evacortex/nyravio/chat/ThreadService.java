@@ -21,6 +21,9 @@ import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
+import java.util.Map;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -49,6 +52,7 @@ public class ThreadService {
     private final MessageRepository messageRepository;
     private final ArtifactRepository artifactRepository;
     private final ChatProperties chatProperties;
+    private final EventPublisher events;
     private final AuditService auditService;
     private final ProjectAccessPolicy projectAccessPolicy;
 
@@ -56,13 +60,14 @@ public class ThreadService {
                          MessageRepository messageRepository,
                          ArtifactRepository artifactRepository,
                          ChatProperties chatProperties,
-                         AuditService auditService,
+                         AuditService auditService, EventPublisher events,
                          ProjectAccessPolicy projectAccessPolicy) {
         this.threadRepository = threadRepository;
         this.messageRepository = messageRepository;
         this.artifactRepository = artifactRepository;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
+        this.events = events;
         this.projectAccessPolicy = projectAccessPolicy;
     }
 
@@ -149,17 +154,37 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
     }
 
+    void publishTitle(ChatThread thread) {
+        events.publish(thread.getTenantId(), "thread.title_updated",
+                Map.of("threadId", thread.getId(), "title", thread.getTitle()),
+                EventTarget.forUser(thread.getOwnerId()));
+    }
+
+    /** Claim once across workers, without holding the lock while calling the provider. */
+    @Transactional
+    public boolean claimTitleGeneration(String id, String tenantId, String ownerId) {
+        return lockThreadForOwner(id, tenantId, ownerId).claimTitleGeneration();
+    }
+
+    @Transactional
+    public boolean applyGeneratedTitle(String id, String tenantId, String ownerId, String title) {
+        ChatThread thread = lockThreadForOwner(id, tenantId, ownerId);
+        if (!thread.acceptGeneratedTitle(title)) return false;
+        publishTitle(thread);
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.THREAD)
+                .actorId(ownerId).resourceId(id).build());
+        return true;
+    }
+
     @Transactional
     public ChatThread updateThread(String threadId, String tenantId, String ownerId,
                                    String title, Boolean pinned, Boolean archived,
                                    String systemPromptOverride,
                                    Boolean memoryExtractionEnabled) {
-        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
-                        threadId, tenantId, ownerId)
-                .orElseThrow(ThreadNotFoundException::new);
-
+        ChatThread thread = lockThreadForOwner(threadId, tenantId, ownerId);
         if (title != null) {
             thread.setTitle(title);
+            publishTitle(thread);
         }
         if (pinned != null) {
             thread.setPinned(pinned);

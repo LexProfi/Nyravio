@@ -27,12 +27,11 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.LocalTitle;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadNotFoundException;
 import ai.evacortex.nyravio.chat.ThreadService;
-import ai.evacortex.nyravio.event.EventPublisher;
-import ai.evacortex.nyravio.event.EventTarget;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
@@ -42,7 +41,6 @@ import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,8 +71,7 @@ class BackgroundTaskServiceTest {
     private ThreadService threadService;
     @Mock
     private MessageRepository messageRepository;
-    @Mock
-    private EventPublisher eventPublisher;
+
 
     private final ObjectMapper objectMapper = new ObjectMapper();
     @Mock private UserRepository users;
@@ -92,11 +89,15 @@ class BackgroundTaskServiceTest {
                 new User(TENANT_ID, "owner@example.test", "Owner", "hash", Role.USER)));
         org.mockito.Mockito.lenient().when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID))
                 .thenReturn(new ChatThread(TENANT_ID, OWNER_ID, null, null, CHAT_MODEL_ID, null));
+        org.mockito.Mockito.lenient().when(threadService.claimTitleGeneration(
+                THREAD_ID, TENANT_ID, OWNER_ID)).thenReturn(true);
+        org.mockito.Mockito.lenient().when(threadService.applyGeneratedTitle(
+                eq(THREAD_ID), eq(TENANT_ID), eq(OWNER_ID), any())).thenReturn(true);
         service = new BackgroundTaskService(
                 Runnable::run,
                 completionService, adminConfigService,
                 threadService, messageRepository,
-                objectMapper, eventPublisher, users);
+                objectMapper, users);
     }
 
     @Test
@@ -116,9 +117,8 @@ class BackgroundTaskServiceTest {
         assertThat(sent.getValue().isBackgroundTask()).isTrue();
         assertThat(sent.getValue().metadata()).isNotNull();
         assertThat(sent.getValue().metadata().userId()).isEqualTo(OWNER_ID);
-        verify(threadService).updateThread(
-                THREAD_ID, TENANT_ID, OWNER_ID,
-                "Kubernetes deployment guide", null, null, null, null);
+        verify(threadService).applyGeneratedTitle(THREAD_ID, TENANT_ID, OWNER_ID,
+                "Kubernetes deployment guide");
     }
 
     @Test
@@ -145,9 +145,7 @@ class BackgroundTaskServiceTest {
                 THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         assertThat(title).isEqualTo("Help with Python decorators");
-        verify(threadService).updateThread(
-                THREAD_ID, TENANT_ID, OWNER_ID,
-                "Help with Python decorators", null, null, null, null);
+        verify(threadService, never()).applyGeneratedTitle(any(), any(), any(), any());
     }
 
     @Test
@@ -314,10 +312,8 @@ class BackgroundTaskServiceTest {
         service.generateTitleAsync(
                 THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
-        verify(threadService, timeout(2000)).updateThread(
-                eq(THREAD_ID), eq(TENANT_ID), eq(OWNER_ID),
-                eq("DNS resolution explained"),
-                eq(null), eq(null), eq(null), eq(null));
+        verify(threadService, timeout(2000)).applyGeneratedTitle(
+                THREAD_ID, TENANT_ID, OWNER_ID, "DNS resolution explained");
     }
 
     @Test
@@ -373,16 +369,16 @@ class BackgroundTaskServiceTest {
     void fallbackTitleTruncatesLongContent() {
         String longContent = "A".repeat(200);
 
-        String fallback = BackgroundTaskService.fallbackTitle(longContent);
+        String fallback = LocalTitle.from(longContent);
 
         assertThat(fallback).hasSize(
-                BackgroundTaskService.FALLBACK_TITLE_MAX_LENGTH);
+                LocalTitle.LIMIT);
     }
 
     @Test
     void fallbackTitleReturnsNullForBlankOrNull() {
-        assertThat(BackgroundTaskService.fallbackTitle("  ")).isNull();
-        assertThat(BackgroundTaskService.fallbackTitle(null)).isNull();
+        assertThat(LocalTitle.from("  ")).isNull();
+        assertThat(LocalTitle.from(null)).isNull();
     }
 
     @Test
@@ -398,7 +394,7 @@ class BackgroundTaskServiceTest {
         String title = service.generateTitleSync(
                 THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
-        assertThat(title).isEqualTo("How do I deploy");
+        assertThat(title).isEqualTo("How do I deploy?");
     }
 
     @Test
@@ -445,19 +441,21 @@ class BackgroundTaskServiceTest {
     }
 
     @Test
-    void syncTitlePublishesEventAfterUpdate() {
+    void aConcurrentClaimDoesNotDispatchAnotherRequest() {
         setupDefaultConfig();
         setupMessages(userMessage("Deploy to Kubernetes"));
-        setupLlmResponse("{\"title\": \"K8s deployment\"}");
+        when(threadService.claimTitleGeneration(THREAD_ID, TENANT_ID, OWNER_ID)).thenReturn(false);
+        assertThat(service.generateTitleSync(THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID)).isNull();
+        verify(completionService, never()).complete(any());
+    }
 
-        service.generateTitleSync(
-                THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
-
-        verify(eventPublisher).publish(
-                eq(TENANT_ID), eq("thread.title_updated"),
-                eq(Map.of("threadId", THREAD_ID,
-                        "title", "K8s deployment")),
-                eq(EventTarget.forUser(OWNER_ID)));
+    @Test
+    void multilineCodeCannotReplaceTheLocalTitle() {
+        setupDefaultConfig();
+        setupMessages(userMessage("Deploy to Kubernetes"));
+        setupLlmResponse("```java\nint x;\n```");
+        assertThat(service.generateTitleSync(THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID)).isNull();
+        verify(threadService, never()).applyGeneratedTitle(any(), any(), any(), any());
     }
 
     @Test
@@ -470,7 +468,7 @@ class BackgroundTaskServiceTest {
         service.generateTitleSync(
                 THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
-        verify(eventPublisher, never()).publish(
+        verify(threadService, never()).applyGeneratedTitle(
                 any(), any(), any(), any());
     }
 
@@ -484,7 +482,7 @@ class BackgroundTaskServiceTest {
         service.generateTitleSync(
                 THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
-        verify(eventPublisher, never()).publish(
+        verify(threadService, never()).applyGeneratedTitle(
                 any(), any(), any(), any());
     }
 

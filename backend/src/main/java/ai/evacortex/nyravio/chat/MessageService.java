@@ -148,6 +148,9 @@ public class MessageService {
 
         ChatMessage saved = messageRepository.save(message);
 
+        if (role == MessageRole.USER && thread.initializeTitle(content)) {
+            threadService.publishTitle(thread);
+        }
         thread.setActiveHeadMessageId(saved.getId());
         thread.setUpdatedAt(Instant.now());
 

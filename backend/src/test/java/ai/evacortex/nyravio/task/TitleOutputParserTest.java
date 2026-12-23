@@ -41,11 +41,11 @@ class TitleOutputParserTest {
     }
 
     @Test
-    void malformedJsonFallsBackToPlainText() {
+    void malformedJsonCannotReplaceTheLocalTitle() {
         String result = TitleOutputParser.parse(
                 "{invalid json}", objectMapper);
 
-        assertThat(result).isEqualTo("{invalid json}");
+        assertThat(result).isNull();
     }
 
     @Test
@@ -121,11 +121,11 @@ class TitleOutputParserTest {
     }
 
     @Test
-    void jsonWithoutTitleFieldFallsBackToRawText() {
+    void jsonWithoutTitleFieldIsRejected() {
         String result = TitleOutputParser.parse(
                 "{\"summary\": \"text\"}", objectMapper);
 
-        assertThat(result).isEqualTo("{\"summary\": \"text\"}");
+        assertThat(result).isNull();
     }
 
     @Test
@@ -162,10 +162,10 @@ class TitleOutputParserTest {
     }
 
     @Test
-    void jsonWithNonStringTitleFallsBackToRawText() {
+    void jsonWithNonStringTitleIsRejected() {
         String result = TitleOutputParser.parse(
                 "{\"title\": 42}", objectMapper);
 
-        assertThat(result).isEqualTo("{\"title\": 42}");
+        assertThat(result).isNull();
     }
 }

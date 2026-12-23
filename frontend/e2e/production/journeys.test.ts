@@ -95,8 +95,18 @@ for (const hold of ['before', 'stream'] as const) {
 			await expect
 				.poll(async () => (await reply.calls())[0]?.state, { timeout: 15000 })
 				.toBe('open');
-			if (hold === 'stream') await expect(message(page, 'Initial fragment')).toBeInViewport();
-			else await expect(message(page, 'Initial fragment')).toHaveCount(0);
+			await expect(
+				page.locator('.conv-title').filter({ hasText: reply.id + ' interrupt' })
+			).toHaveCount(1);
+			if (hold === 'stream') {
+				await expect(message(page, 'Initial fragment')).toBeInViewport();
+				await expect(page.locator('.message-content p.streaming-cursor')).toHaveCount(1);
+				await expect(page.locator('.streaming-wait')).toHaveCount(0);
+			} else {
+				await expect(message(page, 'Initial fragment')).toHaveCount(0);
+				await expect(page.locator('.streaming-wait')).toHaveCount(1);
+				await expect(page.locator('.streaming-cursor')).toHaveCount(0);
+			}
 			const ack = page.waitForResponse(/\/turns\/[^/]+\/cancel/);
 			await button(page, 'Stop generating').click();
 			expect((await ack).status()).toBe(204);
@@ -107,6 +117,10 @@ for (const hold of ['before', 'stream'] as const) {
 			await page.reload();
 			await answered(page, 'Second answer');
 			await expect(message(page, 'Late fragment')).toHaveCount(0);
+			await expect(
+				page.locator('.conv-title').filter({ hasText: reply.id + ' interrupt' })
+			).toHaveCount(1);
+			await expect(page.locator('.streaming-cursor, .streaming-wait')).toHaveCount(0);
 			expect((await reply.calls()).map((call) => call.state)).toEqual(['disconnected', 'finished']);
 			expect(
 				sql(

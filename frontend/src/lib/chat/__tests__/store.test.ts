@@ -738,3 +738,21 @@ it('aborts a deleted stream without sending a cancellation for the removed turn'
 	expect(fetchMock).toHaveBeenCalledTimes(1);
 	stream.mockRestore();
 });
+
+it('keeps an incoming title when an older conversation list finishes later', async () => {
+	const { eventStore } = await import('../../events/store.svelte');
+	const subscribe = vi.spyOn(eventStore, 'subscribe');
+	const { chatStore } = await import('../store.svelte');
+	fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 't1', title: null }])));
+	const load = chatStore.loadThreads();
+	const handler = subscribe.mock.calls.find(([name]) => name === 'thread.title_updated')![1];
+	handler({
+		id: '1',
+		type: 'thread.title_updated',
+		timestamp: new Date().toISOString(),
+		payload: { threadId: 't1', title: 'Saved question' }
+	});
+	await load;
+	expect(chatStore.threads[0].title).toBe('Saved question');
+	subscribe.mockRestore();
+});

@@ -74,6 +74,8 @@ let threadsGeneration = 0;
 let archiveGeneration = 0;
 const shareOperations = new SvelteMap<string, 'create' | 'revoke'>();
 let shareRevision = 0;
+// A list fetch may have started before the title event committed.
+const titlesDuringLoad = new SvelteMap<string, string | null>();
 let loadMoreAbortController: AbortController | null = null;
 let isLoadingOlderMessages: boolean = $state(false);
 let isLoadingMoreArchivedThreads: boolean = $state(false);
@@ -218,12 +220,20 @@ function subscribeToTaskEvents(): void {
 	);
 }
 
+function applyTitle(threadId: string, title: string | null) {
+	if (isLoadingThreads) titlesDuringLoad.set(threadId, title);
+	for (const list of [threads, archivedThreads, projectStore.projectThreads]) {
+		const item = list.find((t) => t.id === threadId);
+		if (item) item.title = title;
+	}
+}
+
 async function loadThreads(refresh = false): Promise<void> {
 	if (!titleUpdateSubscribed) {
 		titleUpdateSubscribed = true;
 		titleUpdateUnsubscribe = eventStore.subscribe('thread.title_updated', (event) => {
 			const { threadId, title } = event.payload as { threadId: string; title: string };
-			threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
+			applyTitle(threadId, title);
 		});
 		suggestionsUnsubscribe = eventStore.subscribe('thread.suggestions_generated', (event) => {
 			const { threadId, suggestions } = event.payload as {
@@ -243,6 +253,7 @@ async function loadThreads(refresh = false): Promise<void> {
 	isLoadingMoreThreads = false;
 	const guard = authService.createSessionGuard();
 	const gen = ++threadsGeneration;
+	titlesDuringLoad.clear();
 	const revision = shareRevision;
 	try {
 		const response = await api.get<PageResponse<ThreadSummary>>(
@@ -254,6 +265,10 @@ async function loadThreads(refresh = false): Promise<void> {
 			for (const item of response.content)
 				if (current.has(item.id)) item.shareId = current.get(item.id);
 		}
+		for (const item of response.content) {
+			const title = titlesDuringLoad.get(item.id);
+			if (title !== undefined) item.title = title;
+		}
 		threads = response.content;
 		threadsPage = 0;
 		hasMoreThreads = response.number + 1 < response.totalPages;
@@ -262,6 +277,7 @@ async function loadThreads(refresh = false): Promise<void> {
 	} finally {
 		if (guard.isValid() && gen === threadsGeneration) {
 			isLoadingThreads = false;
+			titlesDuringLoad.clear();
 		}
 	}
 }
@@ -446,7 +462,9 @@ async function reconcileStream(threadId: string, revision: number) {
 	abortController = null;
 	streamingModelId = null;
 	setPhase('idle');
-	await loadMessages(threadId, true, true);
+	const loaded = await loadMessages(threadId, true, true);
+	if (loaded && revision === streamRevision && !threads.find((t) => t.id === threadId)?.title)
+		void refreshThreadTitle(threadId);
 	if (revision === streamRevision) releaseStream();
 }
 
@@ -523,8 +541,8 @@ async function refreshThreadTitle(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	try {
 		const thread = await api.get<ThreadSummary>(`/api/threads/${threadId}`);
-		if (guard.isValid())
-			threads = threads.map((t) => (t.id === threadId ? { ...t, title: thread.title } : t));
+		if (guard.isValid() && thread.title && !threads.find((t) => t.id === threadId)?.title)
+			applyTitle(threadId, thread.title);
 	} catch {
 		// non-fatal
 	}
@@ -717,10 +735,6 @@ async function sendMessage(
 		// Replace temporary IDs with server-authored message IDs before accepting
 		// another send, edit or regeneration from this thread.
 		void reconcileStream(capturedThreadId, revision);
-		const thread = threads.find((t) => t.id === capturedThreadId);
-		if (!thread?.title) {
-			refreshThreadTitle(capturedThreadId);
-		}
 	}
 
 	const callbacks: StreamCallbacks = {
@@ -894,14 +908,12 @@ function stopStreaming(): void {
 async function renameThread(threadId: string, title: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	const previous = threads.find((t) => t.id === threadId)?.title;
-	threads = threads.map((t) => (t.id === threadId ? { ...t, title } : t));
+	applyTitle(threadId, title);
 	try {
 		await api.patch<ThreadSummary>(`/api/threads/${threadId}`, { title });
 	} catch {
-		if (guard.isValid())
-			threads = threads.map((t) =>
-				t.id === threadId && t.title === title ? { ...t, title: previous ?? null } : t
-			);
+		if (guard.isValid() && threads.find((t) => t.id === threadId)?.title === title)
+			applyTitle(threadId, previous ?? null);
 	}
 }
 
@@ -1492,6 +1504,7 @@ function clearOnLogout(): void {
 		suggestionsUnsubscribe = null;
 	}
 	titleUpdateSubscribed = false;
+	titlesDuringLoad.clear();
 	for (const unsub of taskEventUnsubscribes) {
 		unsub();
 	}
