@@ -85,6 +85,12 @@ class ModelCatalogPostgresTest extends PostgresIntegrationTestBase {
         String path = "/api/models";
         String restore = path + "/" + first.getId() + "/restore";
         try {
+            mvc.perform(get(path).param("requireRoute", "true").header("Authorization", auth))
+                    .andExpect(header().string("X-Model-Setup", "connect"))
+                    .andExpect(jsonPath("$.length()").value(0));
+            mvc.perform(get(path).param("requireRoute", "true").header("Authorization", user))
+                    .andExpect(header().string("X-Model-Setup", "unroutable"))
+                    .andExpect(jsonPath("$.length()").value(0));
             first.setProviderConnectionId("7654321");
             models.save(first);
             mvc.perform(get(path).header("Authorization", user))

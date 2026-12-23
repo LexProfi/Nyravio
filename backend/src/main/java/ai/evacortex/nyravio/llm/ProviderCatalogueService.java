@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BiPredicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -75,17 +74,21 @@ public class ProviderCatalogueService implements ModelConnections {
 
     @Override
     @Transactional(readOnly = true)
-    public BiPredicate<String, String> availableBindings() {
+    public Routes availableBindings() {
         Map<String, ProviderConnection> enabled = new LinkedHashMap<>();
-        for (ProviderConnection connection : getCatalogue()) {
+        var catalogue = getCatalogue();
+        for (ProviderConnection connection : catalogue) {
             if (connection.enabled()) {
                 enabled.put(Integer.toString(connection.connectionIndex()), connection);
             }
         }
-        return (index, model) -> {
+        return new Routes(!catalogue.isEmpty(), !enabled.isEmpty(), (index, model) -> {
+            if (index == null) {
+                return enabled.values().stream().anyMatch(connection -> connection.allowsModel(model));
+            }
             ProviderConnection connection = enabled.get(index);
             return connection != null && connection.allowsModel(model);
-        };
+        });
     }
 
     @Transactional(readOnly = true)

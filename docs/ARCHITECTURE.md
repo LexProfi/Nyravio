@@ -258,7 +258,7 @@ complete snapshot. Logout invalidates pending work and clears session data.
 ### Model list API
 
 `GET /api/models` continues to require `READ_MODELS` and defaults to active
-records visible to the caller in the current tenant. Two optional boolean query
+records visible to the caller in the current tenant. Three optional boolean query
 parameters default to false.
 
 - `includeDeleted=true` includes soft-deleted records. The server requires
@@ -266,6 +266,20 @@ parameters default to false.
 - `excludeUnavailableBindings=true` filters out explicit bindings to missing
   or disabled connections and bindings whose allowlist excludes the base model. Unbound models retain automatic routing semantics.
   This filter checks configuration only and performs no network probes.
+- `requireRoute=true` returns only active registrations with a configured route.
+  An unbound model needs at least one enabled connection allowing its base ID.
+  An explicit binding must match that connection. This check uses a single
+  catalogue snapshot per page and does not contact providers. It cannot
+  predict outages or replace dispatch authorization.
+  For an empty page, `X-Model-Setup` distinguishes no visible models (`access`)
+  from visible registrations without a route (`unroutable`). Only administrators
+  receive setup hints for absent connections (`connect`), all disabled
+  connections (`disabled`) or missing registrations (`register`).
+
+The workspace uses the routed projection for the picker, composer and setup
+wizard. It evaluates empty-state hints only after reading all pages. Any
+usable row permits selection, even without a default. Registry administration
+continues to use the separate administrative projection.
 
 Use the same flags on subsequent requests with `after` set to the previous
 `X-Next-Cursor`. Follow `X-Has-More` even for an empty filtered page. The

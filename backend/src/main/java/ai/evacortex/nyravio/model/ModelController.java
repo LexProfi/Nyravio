@@ -14,11 +14,11 @@
  */
 package ai.evacortex.nyravio.model;
 
+import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import java.util.List;
-import java.util.function.BiPredicate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -69,6 +69,7 @@ public class ModelController {
             @RequestParam(required = false) Integer size,
             @RequestParam(defaultValue = "false") boolean includeDeleted,
             @RequestParam(defaultValue = "false") boolean excludeUnavailableBindings,
+            @RequestParam(defaultValue = "false") boolean requireRoute,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
@@ -81,15 +82,26 @@ public class ModelController {
                 claims.tenantId(), claims.subject(), claims.role(),
                 after, pageSize, includeDeleted);
         // Advance by the authorized page even if every binding on this page is disabled.
-        BiPredicate<String, String> available = excludeUnavailableBindings
-                && page.content().stream().anyMatch(model -> model.getProviderConnectionId() != null)
-                ? connections.availableBindings() : (index, model) -> true;
+        var routes = requireRoute || excludeUnavailableBindings ? connections.availableBindings() : null;
         List<ModelResponse> responses = page.content().stream()
-                .filter(model -> model.getProviderConnectionId() == null
-                        || available.test(model.getProviderConnectionId(), model.getBaseModelId()))
+                .filter(model -> !requireRoute || !model.isDeleted())
+                .filter(model -> routes == null || (!requireRoute && model.getProviderConnectionId() == null)
+                        || routes.test(model.getProviderConnectionId(),
+                                model.getBaseModelId() != null ? model.getBaseModelId() : model.getId()))
                 .map(ModelResponse::from)
                 .toList();
         HttpHeaders headers = new HttpHeaders();
+        if (requireRoute && responses.isEmpty()) {
+            boolean admin = claims.role() == Role.ADMIN || claims.role() == Role.SYSTEM_ADMIN;
+            // Only a caller's own visible registrations may affect the member hint.
+            String setup = page.content().isEmpty() ? "access" : "unroutable";
+            if (admin) {
+                if (!routes.configured()) setup = "connect";
+                else if (!routes.enabled()) setup = "disabled";
+                else if (page.content().isEmpty()) setup = "register";
+            }
+            headers.set("X-Model-Setup", setup);
+        }
         headers.set("X-Has-More", String.valueOf(page.hasMore()));
         if (page.nextCursor() != null) {
             headers.set("X-Next-Cursor", page.nextCursor());

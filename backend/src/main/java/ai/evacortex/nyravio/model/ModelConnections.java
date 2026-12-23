@@ -18,5 +18,11 @@ import java.util.function.BiPredicate;
 
 /** Tenant-local routing metadata without provider configuration or credentials. */
 public interface ModelConnections {
-    BiPredicate<String, String> availableBindings();
+    record Routes(boolean configured, boolean enabled, BiPredicate<String, String> accepts) {
+        public boolean test(String binding, String model) {
+            return accepts.test(binding, model);
+        }
+    }
+
+    Routes availableBindings();
 }
