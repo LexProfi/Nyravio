@@ -521,32 +521,26 @@ async function canvas(page: Page, name: string) {
 	await button(page, 'Close canvas').click();
 }
 
-test('fenced artifact leaves no empty XML message or text actions after reload', async ({
-	page
-}) => {
-	const reply = await plan({ text: '```xml\n' + artifact('Harbor') + '\n```' });
-	await send(page, reply.id);
-	await canvas(page, 'Harbor');
+async function expectArtifactOnly(page: Page) {
 	const row = page
 		.locator('.chat-message.assistant')
 		.filter({ has: page.locator('.artifact-ref-card') });
-	for (const reload of [false, true]) {
-		if (reload) await page.reload();
-		await expect(row).toHaveCount(1);
-		await expect(row.locator('.message-content')).toHaveCount(0);
-		await expect(row.getByLabel('Edit response')).toHaveCount(0);
-		await expect(row.getByLabel('Copy message')).toHaveCount(0);
-		await expect(row.locator('.message-actions')).toBeVisible();
-	}
-});
+	await expect(row).toHaveCount(1);
+	await expect(row.locator('.message-content')).toHaveCount(0);
+	await expect(row.getByLabel('Edit response')).toHaveCount(0);
+	await expect(row.getByLabel('Copy message')).toHaveCount(0);
+	await expect(row.locator('.message-actions')).toBeVisible();
+}
 
 test('equal model identifiers yield independent stored artifacts', async ({ page, email }) => {
 	const urls: string[] = [];
 	const names = ['Harbor', 'Forest'];
 	for (const name of names) {
-		const reply = await plan({ text: artifact(name) });
+		const text = name === 'Harbor' ? '```xml\n' + artifact(name) + '\n```' : artifact(name);
+		const reply = await plan({ text });
 		await send(page, reply.id);
 		await canvas(page, name);
+		await expectArtifactOnly(page);
 		urls.push(page.url());
 		await fresh(page);
 	}
@@ -556,6 +550,7 @@ test('equal model identifiers yield independent stored artifacts', async ({ page
 		await expect(page.locator('.artifact-ref-card')).toHaveCount(1);
 		await page.reload();
 		await expect(page.locator('.artifact-ref-card')).toHaveCount(1);
+		await expectArtifactOnly(page);
 		await openArtifact(page, names[i]);
 	}
 	expect(
