@@ -319,6 +319,11 @@ test('opening a historical document citation reloads access and clears a revoked
 
 	for (const width of [1366, 390]) {
 		await page.setViewportSize({ width, height: 844 });
+		if (width === 390) {
+			await expect(
+				page.getByRole('navigation').getByRole('button', { name: 'Chat', exact: true })
+			).toBeVisible();
+		}
 		const source = page.locator('.document-source');
 		const name = await source.locator('strong').boundingBox();
 		const close = await source.getByRole('button', { name: 'Close source' }).boundingBox();
