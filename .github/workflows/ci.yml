@@ -326,6 +326,7 @@ jobs:
       - name: Production conversation journeys
         run: |
           docker compose stop
+          bash scripts/ci/production-e2e.sh --setup-only
           bash scripts/ci/production-e2e.sh
       - name: Upload production test summary
         if: failure()

@@ -20,7 +20,9 @@ import type { Reporter, TestCase, TestResult, TestError } from '@playwright/test
 // Keep the failing source location and timings without recording request data.
 export default class ProductionSummary implements Reporter {
 	private file =
-		'test-results/production-' + (process.env.E2E_PROVIDER ? 'journeys' : 'security') + '.jsonl';
+		'test-results/production-' +
+		(process.env.E2E_SETUP ? 'setup' : process.env.E2E_PROVIDER ? 'journeys' : 'security') +
+		'.jsonl';
 	printsToStdio() {
 		return true;
 	}

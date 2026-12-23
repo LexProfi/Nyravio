@@ -30,12 +30,20 @@ const journeys = Boolean(process.env.E2E_PROVIDER);
 
 export default defineConfig({
 	reporter: process.env.CI ? [['./e2e/production/summary.ts']] : 'list',
-	outputDir: journeys ? 'test-results/journeys' : 'test-results/security',
+	outputDir: process.env.E2E_SETUP
+		? 'test-results/setup'
+		: journeys
+			? 'test-results/journeys'
+			: 'test-results/security',
 	use: { baseURL: PRODUCTION_URL, trace: 'off', video: 'off' },
 	// No webServer — targets an already-running Docker deployment.
 	testDir: 'e2e/production',
 	timeout: 120_000,
-	testIgnore: journeys ? 'browser-security.test.ts' : 'journeys.test.ts',
+	testMatch: journeys
+		? process.env.E2E_SETUP
+			? 'setup.test.ts'
+			: 'journeys.test.ts'
+		: 'browser-security.test.ts',
 	workers: 1,
 	retries: 0,
 	projects: [

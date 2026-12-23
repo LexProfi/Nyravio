@@ -12,21 +12,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
 import { expect, test as base, type Page } from '@playwright/test';
-
-function sql(query: string) {
-	return execFileSync(
-		'docker',
-		['exec', process.env.E2E_DB!, 'psql', '-U', 'e2e', '-At', '-v', 'ON_ERROR_STOP=1', '-c', query],
-		{ encoding: 'utf8' }
-	).trim();
-}
-
-function marker() {
-	return 'case' + randomBytes(8).toString('hex');
-}
+import { sql, marker, plan, type Call } from './provider.js';
 
 function account() {
 	const email = marker() + '@nyravio.test';
@@ -57,27 +44,6 @@ async function login(page: Page, email: string, first = true) {
 		await page.keyboard.press('Escape');
 	}
 	await expect(input(page)).toBeEditable();
-}
-
-type Step = {
-	text: string;
-	first?: string;
-	hold?: 'before' | 'stream';
-	status?: 429 | 503;
-	disconnect?: boolean;
-};
-type Call = { state: string; messages: { role: string; content: string }[] };
-// Keep browser cookies out of the provider control channel.
-async function plan(...steps: Step[]) {
-	const id = marker();
-	const url = process.env.E2E_PROVIDER + '/cases/' + id;
-	async function control(method: string, body?: string): Promise<Call[]> {
-		const response = await fetch(url, { method, body, signal: AbortSignal.timeout(5000) });
-		expect(response.status).toBe(200);
-		return response.json();
-	}
-	await control('PUT', JSON.stringify(steps));
-	return { id, calls: () => control('GET'), release: () => control('POST') };
 }
 
 async function send(page: Page, prompt: string) {

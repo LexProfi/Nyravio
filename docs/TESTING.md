@@ -10,6 +10,7 @@ Use Node 22, npm and Chromium. Run these commands from the repository root.
 
 - `cd frontend && npx playwright test` runs the fast UI suite. Its fixtures can control application API responses, timing, errors and pagination. This suite excludes `e2e/production`.
 - `cd frontend && npx playwright test --config=playwright.production.config.ts` runs the security and session tests against an already running **disposable** installation with no configured model provider. Set `PRODUCTION_URL`, `TEST_EMAIL` and `TEST_PASSWORD` for its administrator. The tests create data, open multiple tabs and revoke sessions.
+- `bash scripts/ci/production-e2e.sh --setup-only` starts with an empty database. The browser creates the first administrator, skips onboarding, configures the HTTP provider and default model in settings, checks streaming and persistence, and renames the model. A document handle verifies uninterrupted SPA navigation after setup.
 - `bash scripts/ci/production-e2e.sh` runs the conversation suite on a separate fresh installation. It exercises the static frontend served by Spring Boot, real login, session cookies, streaming HTTP, database migrations, PostgreSQL with pgvector and Tika. The only simulated service is the external model provider.
 
 ## Run the conversation suite
@@ -19,6 +20,7 @@ Use a local Docker daemon with Linux containers, Bash, OpenSSL, curl and Docker 
 ```sh
 POSTGRES_PASSWORD=build-only NYRAVIO_SIGNING_SECRET=build-only \
   docker compose --env-file /dev/null build
+bash scripts/ci/production-e2e.sh --setup-only
 bash scripts/ci/production-e2e.sh
 bash scripts/ci/production-e2e.sh --grep 'Stop disconnects'
 ```
@@ -27,11 +29,11 @@ The runner uses `nyravio:local`, `nyravio-tika:local` and `nyravio-pgvector:loca
 
 Each invocation creates a randomly named Docker network and containers with restart disabled. The database lives in tmpfs. Published ports bind to loopback. The runner waits for the services, calls the setup and admin APIs with generated credentials, configures a tenant-wide LOCAL model and disables automatic background prompts. The test provider is mounted read-only into its own container. It is excluded from the application build context. The runner removes the containers, anonymous volumes and network on exit.
 
-Every test gets a fresh browser context and a unique tenant member. There is no public signup, so the account fixture inserts a new user with the disposable setup user's password hash. Browser authentication still goes through the login form. Other SQL reads check committed state independently. Keep fixture SQL limited to test-generated constants. Do not point these tests at an existing user database.
+In the conversation suite each test gets a fresh browser context and a unique tenant member. There is no public signup, so the account fixture inserts a new user with the disposable setup user's password hash. Browser authentication still goes through the login form. Other SQL reads check committed state independently. Keep fixture SQL limited to test-generated constants. Do not point these tests at an existing user database.
 
 ## Script a response
 
-`scripts/ci/provider.mjs` implements `GET /v1/models` and `POST /v1/chat/completions`. Each test registers a bounded sequence with the `plan` helper in `frontend/e2e/production/journeys.test.ts`. Include the returned marker in the last user message. Retries and regenerations consume the next step for that marker. Unplanned calls fail. The control client uses a separate HTTP connection without browser cookies.
+`scripts/ci/provider.mjs` implements `GET /v1/models` and `POST /v1/chat/completions`. Each test registers a bounded sequence with the `plan` helper in `frontend/e2e/production/provider.ts`. Include the returned marker in the last user message. Retries and regenerations consume the next step for that marker. Unplanned calls fail. The control client uses a separate HTTP connection without browser cookies.
 
 ```ts
 const reply = await plan(
@@ -52,6 +54,6 @@ Prefer extending a related test. Drive the action through the UI, assert visible
 
 ## CI and failures
 
-The required `docker-smoke` job runs the setup, restart, security and session checks first. It then stops that installation and runs the conversation suite using the same built images. Both suites run Chromium with one worker, no retries and no video. Pull requests targeting main, main pushes and callers of the shared CI workflow use the same job.
+The required `docker-smoke` job runs the setup, restart, security and session checks first. It then stops that installation and runs the initial configuration and conversation suites on separate databases using the same built images. All three suites run Chromium with one worker, no retries and no video. Pull requests targeting main, main pushes and callers of the shared CI workflow use the same job.
 
 Check the failed step and the production summary artifact for the test name, source line and elapsed time. CI excludes traces, browser state, raw errors and network bodies from uploads because these may contain cookies or share links. Rerun locally without `CI` and use `--grep` to see the assertion details. For startup failures check image tags, Docker memory and service readiness. For a cancelled run interrupted by a host crash, identify its unique network and containers with `docker network ls` and `docker ps -a` before removing only that run's resources. Never publish raw session data.

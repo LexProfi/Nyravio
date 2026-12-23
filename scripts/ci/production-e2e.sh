@@ -58,6 +58,12 @@ run app -p 127.0.0.1::8080 -e SPRING_DATASOURCE_URL=jdbc:postgresql://db:5432/e2
 PRODUCTION_URL=$(endpoint app 8080)
 ready "$PRODUCTION_URL/health/ready"
 unset POSTGRES_PASSWORD SPRING_DATASOURCE_PASSWORD NYRAVIO_SIGNING_SECRET NYRAVIO_ADMIN_ENCRYPTION_KEY
+if [[ ${1:-} == --setup-only ]]; then
+    shift
+    cd frontend
+    E2E_SETUP=1 npx playwright test --config=playwright.production.config.ts "$@"
+    exit
+fi
 node scripts/ci/configure-e2e.mjs
 unset NYRAVIO_SETUP_TOKEN
 cd frontend
