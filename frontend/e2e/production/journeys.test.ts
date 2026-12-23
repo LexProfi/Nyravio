@@ -540,7 +540,15 @@ test('an artifact-only turn survives reload in the next provider context', async
 	await openArtifact(page, 'Bay');
 });
 
-async function administration(origin = process.env.PRODUCTION_URL!) {
+// Member sessions stay isolated. Reuse the worker's administrative session
+// so fast runs do not spend another login from the shared IP's rate limit.
+let adminSession: Awaited<ReturnType<typeof loginAdministrator>> | undefined;
+
+async function administration() {
+	return (adminSession ??= await loginAdministrator(process.env.PRODUCTION_URL!));
+}
+
+async function loginAdministrator(origin: string) {
 	const headers: Record<string, string> = {
 		'Content-Type': 'application/json',
 		'X-Requested-With': 'Nyravio'
@@ -670,6 +678,7 @@ base(
 		await denied();
 		await api('admin/llm-providers/' + beforeRestart, 'DELETE');
 		const app = process.env.E2E_APP!;
+		adminSession = undefined;
 		execFileSync('docker', ['restart', app]);
 		const origin =
 			'http://' + execFileSync('docker', ['port', app, '8080/tcp'], { encoding: 'utf8' }).trim();
@@ -683,7 +692,7 @@ base(
 				{ timeout: 150000 }
 			)
 			.toBe(true);
-		api = await administration(origin);
+		api = await loginAdministrator(origin);
 		const b = await create('alternate');
 		expect(b).toBeGreaterThan(beforeRestart);
 		await denied();
