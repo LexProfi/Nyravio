@@ -600,6 +600,39 @@ describe('model catalog revisions', () => {
 		expect(modelStore.loadError).toBe('Offline');
 		expect(modelStore.models).toHaveLength(2);
 	});
+	it('attributes history by authorized registration across rename, removal and restore', async () => {
+		const original = {
+			...mockModels[0],
+			id: 'original',
+			providerConnectionId: '7',
+			longDescription: null,
+			customSystemPrompt: null
+		};
+		const sibling = {
+			...original,
+			id: 'sibling',
+			displayName: 'Sibling',
+			providerConnectionId: '8'
+		};
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([original, sibling]));
+		await modelStore.loadModels();
+		modelStore.selectModel(sibling.id);
+		expect(modelStore.displayNameFor(original.id)).toBe(original.displayName);
+		expect(modelStore.displayNameFor(original.baseModelId)).toBeUndefined();
+		const renamed = { ...original, displayName: 'Renamed' };
+		modelStore.updateModel(renamed);
+		expect(modelStore.displayNameFor(original.id)).toBe('Renamed');
+		modelStore.removeModel(original.id);
+		expect(modelStore.displayNameFor(original.id)).toBeUndefined();
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([renamed, sibling]));
+		await modelStore.refreshModels();
+		expect(modelStore.displayNameFor(original.id)).toBe('Renamed');
+		modelStore.connectionDisabled(7);
+		expect(modelStore.displayNameFor(original.id)).toBeUndefined();
+		expect(modelStore.displayNameFor(sibling.id)).toBe('Sibling');
+		modelStore.clearOnLogout();
+		expect(modelStore.displayNameFor(sibling.id)).toBeUndefined();
+	});
 	it('never imports privileged fields or unseen models and drops unavailable selections', async () => {
 		const row = {
 			...mockModels[0],
