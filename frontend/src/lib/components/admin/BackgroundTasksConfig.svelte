@@ -93,7 +93,7 @@
 	);
 
 	function unavailable(value: string) {
-		return !!value && !modelStore.models.some((m) => (m.baseModelId ?? m.id) === value);
+		return !!value && !modelStore.models.some((m) => m.id === value || m.baseModelId === value);
 	}
 	const invalidSelection = $derived(unavailable(localTaskModel) || unavailable(externalTaskModel));
 	const isDirty = $derived(currentSnapshot !== serverSnapshot);
@@ -198,8 +198,8 @@
 					DEFAULTS.defaultMaxOutputTokens!
 				)
 			};
-			if (localTaskModel.trim()) value.localTaskModel = localTaskModel.trim();
-			if (externalTaskModel.trim()) value.externalTaskModel = externalTaskModel.trim();
+			value.localTaskModel = localTaskModel.trim();
+			value.externalTaskModel = externalTaskModel.trim();
 			if (titleGenerationPrompt.trim()) value.titleGenerationPrompt = titleGenerationPrompt.trim();
 			if (followUpGenerationPrompt.trim())
 				value.followUpGenerationPrompt = followUpGenerationPrompt.trim();
@@ -260,12 +260,15 @@
 				<div class="form-row">
 					<label class="form-label" for="bt-local-model">Local task model</label>
 					<select id="bt-local-model" class="form-input" bind:value={localTaskModel}>
+						{#if localTaskModel && !modelStore.models.some((m) => m.id === localTaskModel) && !unavailable(localTaskModel)}
+							<option value={localTaskModel}>{localTaskModel}</option>
+						{/if}
 						{#if unavailable(localTaskModel)}<option disabled value={localTaskModel}
 								>Unavailable model</option
 							>{/if}
 						<option value="">System default</option>
 						{#each modelStore.models as m (m.id)}
-							<option value={m.baseModelId ?? m.id}>
+							<option value={m.id}>
 								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
 							</option>
 						{/each}
@@ -278,12 +281,15 @@
 				<div class="form-row">
 					<label class="form-label" for="bt-external-model">External task model</label>
 					<select id="bt-external-model" class="form-input" bind:value={externalTaskModel}>
+						{#if externalTaskModel && !modelStore.models.some((m) => m.id === externalTaskModel) && !unavailable(externalTaskModel)}
+							<option value={externalTaskModel}>{externalTaskModel}</option>
+						{/if}
 						{#if unavailable(externalTaskModel)}<option disabled value={externalTaskModel}
 								>Unavailable model</option
 							>{/if}
 						<option value="">System default</option>
 						{#each modelStore.models as m (m.id)}
-							<option value={m.baseModelId ?? m.id}>
+							<option value={m.id}>
 								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
 							</option>
 						{/each}

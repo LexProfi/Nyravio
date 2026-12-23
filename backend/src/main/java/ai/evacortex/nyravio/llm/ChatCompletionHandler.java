@@ -281,14 +281,16 @@ public class ChatCompletionHandler {
 
                         // Title and suggestions are not part of the durability gate.
                         try {
-                            tenantExecutor.execute(() -> {
+                            String taskModel = accumulator.getResolvedModelId(modelId);
+                            var enrichmentContext = AsyncContextSnapshot.captureRequiringTenant();
+                            tenantExecutor.execute(enrichmentContext.wrap(() -> {
                                 try {
-                                    triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
-                                    triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
+                                    triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, taskModel);
+                                    triggerFollowUpSuggestions(chatId, tenantId, ownerId, taskModel);
                                 } catch (Exception e) {
                                     log.warn("Post-completion enrichment failed: {}", e.getMessage());
                                 }
-                            });
+                            }));
                         } catch (RuntimeException e) {
                             // Metadata enrichment is best-effort. Do not emit a
                             // false stream failure after the answer committed.

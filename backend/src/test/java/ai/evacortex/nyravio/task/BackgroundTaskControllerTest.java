@@ -94,7 +94,7 @@ class BackgroundTaskControllerTest {
     @Test
     void autocompleteReturns200() {
         when(backgroundTaskService.generateAutocomplete(
-                "Hello wor", TENANT_ID, null))
+                "Hello wor", TENANT_ID, OWNER_ID, null))
                 .thenReturn("ld, how are you?");
 
         ResponseEntity<AutocompleteResponse> response =
@@ -121,7 +121,7 @@ class BackgroundTaskControllerTest {
     @Test
     void autocompleteDisabledReturnsNullContinuation() {
         when(backgroundTaskService.generateAutocomplete(
-                eq("Hello"), eq(TENANT_ID), any()))
+                eq("Hello"), eq(TENANT_ID), eq(OWNER_ID), any()))
                 .thenReturn(null);
 
         ResponseEntity<AutocompleteResponse> response =
@@ -169,7 +169,7 @@ class BackgroundTaskControllerTest {
     @Test
     void imagePromptReturns200() {
         when(backgroundTaskService.generateImagePrompt(
-                "a cat sitting on a rainbow", TENANT_ID, null))
+                "a cat sitting on a rainbow", TENANT_ID, OWNER_ID, null, null))
                 .thenReturn("A fluffy cat perched on a vibrant rainbow");
 
         ResponseEntity<ImagePromptResponse> response =

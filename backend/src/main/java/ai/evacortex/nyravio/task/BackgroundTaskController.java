@@ -59,7 +59,7 @@ public class BackgroundTaskController {
         }
 
         String continuation = backgroundTaskService.generateAutocomplete(
-                body.input(), claims.tenantId(), null);
+                body.input(), claims.tenantId(), claims.subject(), null);
 
         return ResponseEntity.ok(new AutocompleteResponse(continuation));
     }
@@ -85,7 +85,7 @@ public class BackgroundTaskController {
         }
 
         String prompt = backgroundTaskService.generateImagePrompt(
-                body.description(), claims.tenantId(), null);
+                body.description(), claims.tenantId(), claims.subject(), null, null);
 
         return ResponseEntity.ok(new ImagePromptResponse(prompt));
     }

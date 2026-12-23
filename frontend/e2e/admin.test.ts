@@ -744,6 +744,38 @@ test.describe('Related admin catalogs', () => {
 		expect(reads).toBe(1);
 	});
 
+	test('task model selections distinguish registrations and can return to chat routing', async ({
+		page
+	}) => {
+		const models = ['a', 'b'].map((id) => ({
+			id,
+			displayName: 'Registration ' + id,
+			baseModelId: 'shared',
+			visibility: 'TENANT_WIDE',
+			capabilities: 'TEXT_INPUT',
+			origin: 'MANUAL'
+		}));
+		await page.route(/\/api\/models(\?|$)/, (route) => route.fulfill({ json: models }));
+		let value = { localTaskModel: 'shared', externalTaskModel: '' };
+		await page.route('**/api/admin/config/background-tasks**', (route) => {
+			if (route.request().method() === 'PUT') value = route.request().postDataJSON().value;
+			return route.fulfill({ json: { value } });
+		});
+		await goToAdminAndExpand(page, 'Background Tasks');
+		const local = page.locator('#bt-local-model');
+		await expect(local).toHaveValue('shared');
+		const save = page
+			.locator('.config-panel')
+			.filter({ has: local })
+			.getByText('Save changes', { exact: true });
+		for (const id of ['b', '']) {
+			await local.selectOption(id);
+			await save.click();
+			await expect.poll(() => value.localTaskModel).toBe(id);
+			await expect(local).toHaveValue(id);
+		}
+	});
+
 	test('renaming a model updates both open task selectors', async ({ page }) => {
 		const model = {
 			id: 'm',

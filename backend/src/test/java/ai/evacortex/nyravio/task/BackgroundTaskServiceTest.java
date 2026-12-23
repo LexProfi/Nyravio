@@ -33,10 +33,14 @@ import ai.evacortex.nyravio.chat.ThreadNotFoundException;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
+import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.identity.User;
+import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.StreamEvent;
+import ai.evacortex.nyravio.tenant.TenantContext;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -73,15 +77,26 @@ class BackgroundTaskServiceTest {
     private EventPublisher eventPublisher;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
+    @Mock private UserRepository users;
     private BackgroundTaskService service;
+
+    @org.junit.jupiter.api.AfterEach
+    void clearTenant() {
+        TenantContext.clear();
+    }
 
     @BeforeEach
     void setUp() {
+        TenantContext.set(TENANT_ID);
+        org.mockito.Mockito.lenient().when(users.findById(OWNER_ID)).thenReturn(Optional.of(
+                new User(TENANT_ID, "owner@example.test", "Owner", "hash", Role.USER)));
+        org.mockito.Mockito.lenient().when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(new ChatThread(TENANT_ID, OWNER_ID, null, null, CHAT_MODEL_ID, null));
         service = new BackgroundTaskService(
                 Runnable::run,
                 completionService, adminConfigService,
                 threadService, messageRepository,
-                objectMapper, eventPublisher);
+                objectMapper, eventPublisher, users);
     }
 
     @Test
@@ -96,6 +111,10 @@ class BackgroundTaskServiceTest {
                 THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         assertThat(title).isEqualTo("Kubernetes deployment guide");
+        var sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(sent.capture());
+        assertThat(sent.getValue().metadata()).isNotNull();
+        assertThat(sent.getValue().metadata().userId()).isEqualTo(OWNER_ID);
         verify(threadService).updateThread(
                 THREAD_ID, TENANT_ID, OWNER_ID,
                 "Kubernetes deployment guide", null, null, null, null);
@@ -635,7 +654,7 @@ class BackgroundTaskServiceTest {
 
         String emoji = service.generateEmojiReaction(
                 "I just deployed to production!",
-                TENANT_ID, CHAT_MODEL_ID);
+                TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         assertThat(emoji).isEqualTo("\uD83D\uDE80");
     }
@@ -672,7 +691,7 @@ class BackgroundTaskServiceTest {
     @Test
     void emojiReactionNullInputReturnsFallback() {
         String emoji = service.generateEmojiReaction(
-                null, TENANT_ID, CHAT_MODEL_ID);
+                null, TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
         verify(completionService, never()).complete(any());
@@ -681,7 +700,7 @@ class BackgroundTaskServiceTest {
     @Test
     void emojiReactionBlankInputReturnsFallback() {
         String emoji = service.generateEmojiReaction(
-                "  ", TENANT_ID, CHAT_MODEL_ID);
+                "  ", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
         verify(completionService, never()).complete(any());
@@ -693,7 +712,7 @@ class BackgroundTaskServiceTest {
                 .thenReturn(Optional.empty());
 
         String emoji = service.generateEmojiReaction(
-                "Hello world", TENANT_ID, null);
+                "Hello world", TENANT_ID, OWNER_ID, null, THREAD_ID);
 
         assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
         verify(completionService, never()).complete(any());
@@ -707,7 +726,7 @@ class BackgroundTaskServiceTest {
                         new RuntimeException("Provider unavailable")));
 
         String emoji = service.generateEmojiReaction(
-                "Hello world", TENANT_ID, CHAT_MODEL_ID);
+                "Hello world", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
     }
@@ -718,7 +737,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse("\uD83D\uDC4D");
 
         service.generateEmojiReaction(
-                "Test message", TENANT_ID, CHAT_MODEL_ID);
+                "Test message", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         ArgumentCaptor<ChatCompletionRequest> captor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
@@ -742,7 +761,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse("\uD83C\uDF89");
 
         service.generateEmojiReaction(
-                "Party time!", TENANT_ID, CHAT_MODEL_ID);
+                "Party time!", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         ArgumentCaptor<ChatCompletionRequest> captor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
@@ -757,7 +776,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse("not an emoji at all");
 
         String emoji = service.generateEmojiReaction(
-                "Test", TENANT_ID, CHAT_MODEL_ID);
+                "Test", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, THREAD_ID);
 
         assertThat(emoji).isEqualTo(BackgroundTaskService.FALLBACK_EMOJI);
     }
@@ -773,7 +792,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse(" and then we deploy it");
 
         String result = service.generateAutocomplete(
-                "First we build the app", TENANT_ID, CHAT_MODEL_ID);
+                "First we build the app", TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         assertThat(result).isEqualTo("and then we deploy it");
     }
@@ -783,7 +802,7 @@ class BackgroundTaskServiceTest {
         setupDefaultConfig();
 
         String result = service.generateAutocomplete(
-                "Hello", TENANT_ID, CHAT_MODEL_ID);
+                "Hello", TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         assertThat(result).isNull();
         verify(completionService, never()).complete(any());
@@ -797,7 +816,7 @@ class BackgroundTaskServiceTest {
                 .thenReturn(Optional.of(config));
 
         String result = service.generateAutocomplete(
-                null, TENANT_ID, CHAT_MODEL_ID);
+                null, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         assertThat(result).isNull();
         verify(completionService, never()).complete(any());
@@ -811,7 +830,7 @@ class BackgroundTaskServiceTest {
                 .thenReturn(Optional.of(config));
 
         String result = service.generateAutocomplete(
-                "Hello", TENANT_ID, null);
+                "Hello", TENANT_ID, OWNER_ID, null);
 
         assertThat(result).isNull();
         verify(completionService, never()).complete(any());
@@ -828,7 +847,7 @@ class BackgroundTaskServiceTest {
                         new RuntimeException("Provider unavailable")));
 
         String result = service.generateAutocomplete(
-                "Hello world", TENANT_ID, CHAT_MODEL_ID);
+                "Hello world", TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         assertThat(result).isNull();
     }
@@ -844,7 +863,7 @@ class BackgroundTaskServiceTest {
 
         service.generateAutocomplete(
                 "A very long input that exceeds the limit",
-                TENANT_ID, CHAT_MODEL_ID);
+                TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         ArgumentCaptor<ChatCompletionRequest> captor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
@@ -865,7 +884,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse(" continuation");
 
         service.generateAutocomplete(
-                longInput, TENANT_ID, CHAT_MODEL_ID);
+                longInput, TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         ArgumentCaptor<ChatCompletionRequest> captor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
@@ -883,7 +902,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse(" continuation");
 
         service.generateAutocomplete(
-                "Hello", TENANT_ID, CHAT_MODEL_ID);
+                "Hello", TENANT_ID, OWNER_ID, CHAT_MODEL_ID);
 
         ArgumentCaptor<ChatCompletionRequest> captor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);
@@ -904,7 +923,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse("A vibrant sunset over misty mountains");
 
         String result = service.generateImagePrompt(
-                "sunset over mountains", TENANT_ID, CHAT_MODEL_ID);
+                "sunset over mountains", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, null);
 
         assertThat(result)
                 .isEqualTo("A vibrant sunset over misty mountains");
@@ -913,7 +932,7 @@ class BackgroundTaskServiceTest {
     @Test
     void imagePromptNullInputReturnsNull() {
         String result = service.generateImagePrompt(
-                null, TENANT_ID, CHAT_MODEL_ID);
+                null, TENANT_ID, OWNER_ID, CHAT_MODEL_ID, null);
 
         assertThat(result).isNull();
         verify(completionService, never()).complete(any());
@@ -922,7 +941,7 @@ class BackgroundTaskServiceTest {
     @Test
     void imagePromptBlankInputReturnsNull() {
         String result = service.generateImagePrompt(
-                "  ", TENANT_ID, CHAT_MODEL_ID);
+                "  ", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, null);
 
         assertThat(result).isNull();
         verify(completionService, never()).complete(any());
@@ -934,7 +953,7 @@ class BackgroundTaskServiceTest {
                 .thenReturn(Optional.empty());
 
         String result = service.generateImagePrompt(
-                "A cat", TENANT_ID, null);
+                "A cat", TENANT_ID, OWNER_ID, null, null);
 
         assertThat(result).isNull();
         verify(completionService, never()).complete(any());
@@ -948,7 +967,7 @@ class BackgroundTaskServiceTest {
                         new RuntimeException("Provider unavailable")));
 
         String result = service.generateImagePrompt(
-                "A cat", TENANT_ID, CHAT_MODEL_ID);
+                "A cat", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, null);
 
         assertThat(result).isNull();
     }
@@ -959,7 +978,7 @@ class BackgroundTaskServiceTest {
         setupLlmResponse("optimized prompt");
 
         service.generateImagePrompt(
-                "A cat", TENANT_ID, CHAT_MODEL_ID);
+                "A cat", TENANT_ID, OWNER_ID, CHAT_MODEL_ID, null);
 
         ArgumentCaptor<ChatCompletionRequest> captor =
                 ArgumentCaptor.forClass(ChatCompletionRequest.class);

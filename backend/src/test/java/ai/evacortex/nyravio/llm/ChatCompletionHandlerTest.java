@@ -472,6 +472,8 @@ class ChatCompletionHandlerTest {
         verify(messageService).createMessage(eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
                 eq(MessageRole.ASSISTANT), eq("Response"), isNull(), isNull(), isNull(),
                 isNull(), any(), eq("registered-id"), eq("stop"), isNull());
+        verify(backgroundTaskService, timeout(2000))
+                .generateFollowUpSuggestions(CHAT_ID, TENANT_ID, OWNER_ID, "registered-id");
     }
 
     @Test
