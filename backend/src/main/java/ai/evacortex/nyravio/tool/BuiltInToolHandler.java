@@ -28,6 +28,11 @@ public interface BuiltInToolHandler {
 
     ToolExecutionType executionType();
 
+    default boolean availableFor(ai.evacortex.nyravio.llm.ChatCompletionRequest request,
+                                 ai.evacortex.nyravio.llm.ProviderRoute route) {
+        return isAvailable();
+    }
+
     default boolean isAvailable() { return true; }
 
     CompletableFuture<ToolCallResult> execute(

@@ -26,8 +26,11 @@ import org.springframework.stereotype.Service;
 final class FinalRequestValidationStage implements PipelineStage {
     private final ContextAssembler assembler;
 
-    FinalRequestValidationStage(ContextAssembler assembler) {
+    private final ai.evacortex.nyravio.skill.SkillDisclosure disclosure;
+
+    FinalRequestValidationStage(ContextAssembler assembler, ai.evacortex.nyravio.skill.SkillDisclosure disclosure) {
         this.assembler = assembler;
+        this.disclosure = disclosure;
     }
 
     @Override
@@ -48,7 +51,10 @@ final class FinalRequestValidationStage implements PipelineStage {
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
         var reconciled = ai.evacortex.nyravio.memory.MemoryToolInstructionStage.removeStaleInstructions(request);
-        return sanitize(assembler.ensureWithinBudget(sanitize(reconciled), route));
+        var sanitized = sanitize(reconciled);
+        int budget = assembler.inputBudget(sanitized, route);
+        var expanded = disclosure.render(sanitized, route, budget);
+        return sanitize(assembler.fitInput(expanded, budget));
     }
 
     private static ChatCompletionRequest sanitize(ChatCompletionRequest request) {

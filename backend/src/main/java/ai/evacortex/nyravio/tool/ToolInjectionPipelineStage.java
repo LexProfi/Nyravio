@@ -124,7 +124,9 @@ public class ToolInjectionPipelineStage implements PipelineStage {
 
     private List<ToolDefinition> discoverTools(ProviderRoute route, ChatCompletionRequest request,
                                                KnowledgeRetrievalMode mode, List<ToolDefinition> existing) {
-        List<ToolDefinition> builtIn = filterByWebSearchMode(registry.toolDefinitions());
+        List<ToolDefinition> builtIn = filterByWebSearchMode(registry.toolDefinitions())
+                .stream().filter(tool -> registry.handler(tool.name())
+                        .map(handler -> handler.availableFor(request, route)).orElse(true)).toList();
         boolean shared = existing == null || existing.stream().anyMatch(tool ->
                 ToolNameRouter.parse(tool.name()).isExternal() && !PersonalToolRegistry.isPersonalTool(tool.name()));
         boolean personal = existing == null || existing.stream().anyMatch(tool ->

@@ -84,10 +84,15 @@ final class DispatchAuthorizationStage implements PipelineStage {
         } else if (user != null || modelId != null || chatId != null || project != null) {
             throw new IllegalStateException("Model dispatch principal is unavailable");
         }
+        var tools = request.tools();
         Integer contextWindow = null;
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
             contextWindow = model.getContextWindow();
+            if ("true".equals(aux.get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS))
+                    && !CompletionService.supportsFunctionCalling(model.getCapabilities())) {
+                tools = java.util.List.of();
+            }
             if (route.connection() == null || !providers.getCatalogue().contains(route.connection())) {
                 throw new IllegalStateException("Provider configuration changed during execution");
             }
@@ -113,7 +118,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
         validatedAux.put(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW,
                 contextWindow == null ? "" : contextWindow.toString());
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
-                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), metadata, Map.copyOf(validatedAux));
     }
 }

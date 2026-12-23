@@ -49,7 +49,7 @@ class FinalRequestValidationStageTest {
                 new MessageEntry(LlmRole.USER, "Current question", null, null)),
                 true, null, 100, List.of(), null, null, null, null, Map.of());
         var pipeline = new PromptPipeline(List.of(new ContextEnginePipelineStage(props, assembler), late,
-                new FinalRequestValidationStage(assembler)));
+                new FinalRequestValidationStage(assembler, ai.evacortex.nyravio.skill.SkillFixture.disclosure())));
 
         var validated = pipeline.validateFinalRequest(request, route);
         assertThat(validated.messages()).extracting(MessageEntry::role)
@@ -73,7 +73,7 @@ class FinalRequestValidationStageTest {
                 new MessageEntry(LlmRole.USER, "Follow up", null, null)),
                 true, null, null, List.of(), null, null, null, null, Map.of());
 
-        var messages = new FinalRequestValidationStage(assembler)
+        var messages = new FinalRequestValidationStage(assembler, ai.evacortex.nyravio.skill.SkillFixture.disclosure())
                 .beforeModelDispatch(request, new ProviderRoute(null, "tenant", "request")).messages();
         assertThat(messages).extracting(MessageEntry::toolCallId).containsExactly(null, null, "call", null);
         assertThat(messages).extracting(MessageEntry::toolCalls).containsExactly(null, calls, null, null);

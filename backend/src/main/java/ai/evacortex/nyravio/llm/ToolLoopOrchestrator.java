@@ -605,7 +605,8 @@ public class ToolLoopOrchestrator {
                     LlmRole.TOOL, content,
                     result.toolCallId(), null,
                     result instanceof ToolCallResult.Success success
-                            ? success.richContent() : null, null,
+                            ? success.richContent() : null,
+                    result instanceof ToolCallResult.Success success ? success.serverTag() : null,
                     result instanceof ToolCallResult.Success success
                             ? success.evidence() : null));
         }

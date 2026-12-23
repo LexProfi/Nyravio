@@ -452,10 +452,7 @@ public class CompletionService {
         safeAux.put(PipelineRequestKeys.RESOLVED_MODEL_ID, model.getId());
         String capabilities = model.getCapabilities();
         if (capabilities != null && !capabilities.isBlank()) {
-            boolean supportsTools = java.util.Arrays.stream(capabilities.split(","))
-                    .map(String::trim)
-                    .anyMatch(capability -> capability.equalsIgnoreCase(ModelCapability.FUNCTION_CALLING.name())
-                            || capability.equalsIgnoreCase(ModelCapability.PARALLEL_FUNCTION_CALLING.name()));
+            boolean supportsTools = supportsFunctionCalling(capabilities);
             safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
                     Boolean.toString(supportsTools));
         }
@@ -495,6 +492,13 @@ public class CompletionService {
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(),
                 request.thinkingBudget(), null, request.metadata(), aux);
+    }
+
+    static boolean supportsFunctionCalling(String capabilities) {
+        return capabilities != null && java.util.Arrays.stream(capabilities.split(","))
+                    .map(String::trim)
+                    .anyMatch(capability -> capability.equalsIgnoreCase(ModelCapability.FUNCTION_CALLING.name())
+                            || capability.equalsIgnoreCase(ModelCapability.PARALLEL_FUNCTION_CALLING.name()));
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {

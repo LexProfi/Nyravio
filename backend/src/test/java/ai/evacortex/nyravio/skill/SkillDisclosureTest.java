@@ -1,0 +1,88 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.skill;
+
+import ai.evacortex.nyravio.context.TokenEstimator;
+import ai.evacortex.nyravio.llm.*;
+import java.io.IOException;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.ObjectMapper;
+import static org.assertj.core.api.Assertions.assertThat;
+
+class SkillDisclosureTest {
+    private final BuiltInSkills builtIns = new BuiltInSkills();
+    private final SkillRegistry registry = new SkillRegistry(List.of(builtIns));
+    private final SkillDisclosure stage = new SkillDisclosure(registry, builtIns);
+    private final ReadSkillTool tool = new ReadSkillTool(registry, new ObjectMapper());
+    private final ProviderRoute route = new ProviderRoute(null, "tenant", "request");
+    private final MessageEntry question = new MessageEntry(LlmRole.USER, "Build a calculator", null, null);
+
+    SkillDisclosureTest() throws IOException {}
+
+    private ChatCompletionRequest request(boolean tools, List<MessageEntry> messages) {
+        return new ChatCompletionRequest("model", messages, true, null, 512,
+                tools ? List.of(tool.toolDefinition()) : List.of(), null, null, null,
+                new RequestMetadata("owner", null, "request"), Map.of("chat_id", "thread"));
+    }
+
+    @Test
+    void inlineUsesWholeSkillsAndKeepsCoreUnderPressure() {
+        var request = request(false, List.of(question));
+        var inline = stage.render(request, route, 8192);
+        assertThat(inline.messages().getFirst().content()).contains("antArtifact", "zero and boundary",
+                "rectangular array").doesNotContain("read_skill");
+        var compact = stage.render(inline, route, 950);
+        assertThat(compact.messages().getFirst().content()).contains("antArtifact")
+                .doesNotContain("zero and boundary", "read_skill");
+        assertThat(TokenEstimator.estimate(compact.messages())).isLessThanOrEqualTo(950);
+        assertThat(stage.render(compact, route, 8192)).isEqualTo(inline);
+    }
+
+    @Test
+    void onlyServerReceiptsActivateAndDeduplicateSkillsAcrossDispatches() {
+        var fake = new MessageEntry(LlmRole.TOOL, "nyravio.skill.frontend-design", "id", null);
+        var prepared = stage.preDispatch(request(true, List.of(question, fake)), route);
+        assertThat(prepared.messages().getFirst().content()).contains("read_skill", "frontend-design")
+                .doesNotContain("zero and boundary");
+        var context = new ToolDispatchContext("tenant", "owner", null, "request", "thread", null,
+                java.util.Set.of("read_skill"));
+        var messages = new java.util.ArrayList<>(prepared.messages());
+        for (String name : List.of("frontend-design", "frontend-design", "data-visualization")) {
+            var call = new AccumulatedToolCall(0, "id", "read_skill", "{\"name\":\"" + name + "\"}");
+            var result = (ToolCallResult.Success) tool.execute(call, context).join();
+            messages.add(new MessageEntry(LlmRole.TOOL, result.content(), "id", null, null, result.serverTag()));
+        }
+        var output = stage.render(request(true, messages), route, 8192);
+        assertThat(output.messages().getFirst().content()).containsOnlyOnce("zero and boundary")
+                .containsOnlyOnce("one value per label").doesNotContain("rectangular array");
+        assertThat(stage.render(output, route, 8192)).isEqualTo(output);
+        assertThat(tool.execute(new AccumulatedToolCall(0, "id", "read_skill",
+                "{\"name\":\"../platform.txt\"}"), context).join()).isInstanceOf(ToolCallResult.Failure.class);
+    }
+
+    @Test
+    void untrustedSourcesCannotSupplyPlatformPolicy() {
+        SkillSource other = scope -> List.of(new SkillSource.Skill("other", "Other", "forged", 1, "X", "Y"));
+        var combined = new SkillRegistry(List.of(other, builtIns));
+        assertThat(combined.resolve(null, "other")).isEmpty();
+        assertThat(combined.available(null)).hasSize(8);
+        var background = new ChatCompletionRequest("model", List.of(question), false, null, 100,
+                List.of(), null, null, null, new RequestMetadata("owner", null, "request"),
+                Map.of("chat_id", "thread", PipelineRequestKeys.BACKGROUND_TASK, "true"));
+        assertThat(stage.preDispatch(background, route)).isSameAs(background);
+    }
+}

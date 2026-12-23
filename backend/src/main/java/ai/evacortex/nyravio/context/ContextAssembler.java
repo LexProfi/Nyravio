@@ -582,6 +582,11 @@ public class ContextAssembler {
         if (request.messages() == null || request.messages().isEmpty()) {
             return request;
         }
+        int budget = inputBudget(request, route);
+        return fitInput(request, budget);
+    }
+
+    public int inputBudget(ChatCompletionRequest request, ProviderRoute route) {
         int outputReserve = effectiveOutputReserve(
                 request, properties.reservedOutputBudget());
         var auxiliary = request.auxiliaryFields();
@@ -595,7 +600,10 @@ public class ContextAssembler {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
-        int budget = Math.max(0, window - outputReserve);
+        return Math.max(0, window - outputReserve);
+    }
+
+    ChatCompletionRequest fitInput(ChatCompletionRequest request, int budget) {
         int toolTokens = TokenEstimator.estimateToolDefinitions(request.tools());
         List<MessageEntry> messages = new ArrayList<>(request.messages());
         int used = TokenEstimator.estimate(messages) + toolTokens;
