@@ -79,12 +79,7 @@ test('wizard keeps its frame and navigation stable throughout changing steps', a
 			return frames;
 		};
 	});
-	for (const name of [
-		'Connect an AI provider',
-		'Choose your default model',
-		'Choose your theme',
-		'Key concepts'
-	]) {
+	for (const name of ['Connect an AI provider', 'Choose your theme', 'Key concepts']) {
 		await skip.click();
 		await expect(panel).toHaveAccessibleName(name);
 		await panel.evaluate(async (el) => {
@@ -107,6 +102,7 @@ test('wizard keeps its frame and navigation stable throughout changing steps', a
 		expect(frame.nav).toBeCloseTo(nav!.y, 0);
 		expect(frame.titleY).toBeCloseTo(header!.y, 0);
 		expect(frame.text).not.toContain('Register');
+		expect(frame.text).not.toContain('Choose your default model');
 	}
 	await panel.getByRole('button', { name: 'Back' }).click();
 	await expect(panel).toHaveAccessibleName('Choose your theme');
@@ -120,7 +116,6 @@ test('unconfigured onboarding offers a direct connection action without sending'
 	const panel = page.getByRole('dialog');
 	for (const [name, next] of [
 		['Get started', 'Connect an AI provider'],
-		['Skip', 'Choose your default model'],
 		['Skip', 'Choose your theme'],
 		['Skip', 'Key concepts'],
 		['Skip', '']
@@ -286,7 +281,11 @@ for (const ready of [false, true]) {
 		await page.goto('/');
 		const dialog = page.getByRole('dialog');
 		await dialog.getByRole('button', { name: 'Get started' }).click();
-		for (const name of ['Choose your default model', 'Choose your theme', 'Key concepts']) {
+		for (const name of [
+			...(ready ? ['Choose your default model'] : []),
+			'Choose your theme',
+			'Key concepts'
+		]) {
 			await expect(dialog).toHaveAccessibleName(name);
 			await dialog.getByRole('button', { name: 'Skip', exact: true }).click();
 		}
@@ -334,12 +333,7 @@ test('narrow wizard keeps the concepts action above navigation with reduced moti
 	await wizard(page);
 	const dialog = page.getByRole('dialog');
 	const skip = dialog.getByRole('button', { name: 'Skip', exact: true });
-	for (const name of [
-		'Connect an AI provider',
-		'Choose your default model',
-		'Choose your theme',
-		'Key concepts'
-	]) {
+	for (const name of ['Connect an AI provider', 'Choose your theme', 'Key concepts']) {
 		await skip.click();
 		await expect(dialog).toHaveAccessibleName(name);
 	}

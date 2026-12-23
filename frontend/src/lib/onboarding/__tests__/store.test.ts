@@ -20,7 +20,14 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 let mockThreads: { id: string; title: string }[] = [];
 let mockUserRole = 'SYSTEM_ADMIN';
 
-vi.mock('#lib/model/store.svelte.ts', () => ({ modelStore: { readiness: 'ready' } }));
+let readiness = 'ready';
+vi.mock('#lib/model/store.svelte.ts', () => ({
+	modelStore: {
+		get readiness() {
+			return readiness;
+		}
+	}
+}));
 vi.mock('#lib/chat/store.svelte.ts', () => ({
 	chatStore: {
 		get threads() {
@@ -58,12 +65,63 @@ const { onboardingStore } = await import('../store.svelte.ts');
 describe('onboardingStore', () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		readiness = 'ready';
 		mockThreads = [];
 		mockUserRole = 'SYSTEM_ADMIN';
 		localStorage.clear();
 		onboardingStore.clearOnLogout();
 	});
 
+	it.each(['connect', 'access', 'disabled', 'unroutable', 'register'])(
+		'skips an unavailable selector in both directions for %s',
+		(state) => {
+			readiness = state;
+			onboardingStore.restartOnboarding();
+			onboardingStore.skipStep();
+			onboardingStore.skipStep();
+			if (['register', 'unroutable'].includes(state)) {
+				expect(onboardingStore.currentStep).toBe('register-model');
+				onboardingStore.skipStep();
+			}
+			expect(onboardingStore.currentStep).toBe('theme');
+			const position = onboardingStore.progress.current;
+			onboardingStore.previousStep();
+			expect(onboardingStore.currentStep).not.toBe('model-selection');
+			expect(onboardingStore.progress.current).toBe(position - 1);
+			readiness = 'ready';
+			if (onboardingStore.currentStep === 'connect-provider') onboardingStore.nextStep();
+			onboardingStore.nextStep();
+			expect(onboardingStore.currentStep).toBe('model-selection');
+		}
+	);
+	it('retains the registration form until the first model becomes selectable', () => {
+		readiness = 'register';
+		onboardingStore.restartOnboarding();
+		onboardingStore.nextStep();
+		onboardingStore.nextStep();
+		readiness = 'loading';
+		expect(onboardingStore.currentStep).toBe('register-model');
+		readiness = 'ready';
+		onboardingStore.nextStep();
+		expect(onboardingStore.currentStep).toBe('model-selection');
+	});
+	it('keeps the pending slot until discovery settles and does not advance twice', () => {
+		mockUserRole = 'USER';
+		readiness = 'loading';
+		onboardingStore.restartOnboarding();
+		onboardingStore.nextStep();
+		expect(onboardingStore.currentStep).toBe('model-selection');
+		readiness = 'error';
+		expect(onboardingStore.currentStep).toBe('model-selection');
+		readiness = 'access';
+		expect(onboardingStore.currentStep).toBe('theme');
+		expect(onboardingStore.progress).toMatchObject({ current: 2, total: 4 });
+		onboardingStore.nextStep();
+		expect(onboardingStore.currentStep).toBe('key-concepts');
+		onboardingStore.previousStep();
+		onboardingStore.previousStep();
+		expect(onboardingStore.currentStep).toBe('welcome');
+	});
 	describe('initial state', () => {
 		it('isActive is false', () => {
 			expect(onboardingStore.isActive).toBe(false);

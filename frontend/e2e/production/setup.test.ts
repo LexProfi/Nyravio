@@ -38,12 +38,7 @@ test('first administrator configures a streaming model in one document', async (
 	const original = await page.evaluateHandle(() => document);
 	const wizard = page.getByRole('dialog');
 	await start.click();
-	for (const title of [
-		'Connect an AI provider',
-		'Choose your default model',
-		'Choose your theme',
-		'Key concepts'
-	]) {
+	for (const title of ['Connect an AI provider', 'Choose your theme', 'Key concepts']) {
 		await expect(wizard).toHaveAccessibleName(title);
 		await wizard.getByRole('button', { name: 'Skip', exact: true }).click();
 	}
@@ -93,11 +88,15 @@ test('first administrator configures a streaming model in one document', async (
 		timeout: 15000
 	});
 	await expect(button('Stop generating')).toBeVisible();
+	const attribution = page.getByLabel('Response model', { exact: true });
+	await expect(attribution).toHaveText('Browser model');
+	expect((await reply.calls()).map((c) => c.model)).toEqual(['test-model']);
 	await reply.release();
 	await expect(button('Stop generating')).toBeHidden({ timeout: 15000 });
 	await expect(
 		page.locator('.chat-message').filter({ hasText: 'Streaming confirmed' })
 	).toBeVisible();
+	await expect(attribution).toHaveText('Browser model');
 	expect(
 		sql(
 			`select m.content from chat_messages m join registered_models r on m.model_id=r.id where m.role='ASSISTANT' and r.display_name='Browser model'`

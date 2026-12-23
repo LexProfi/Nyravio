@@ -52,8 +52,17 @@ function isAdmin(): boolean {
 }
 
 function isStepApplicable(step: OnboardingStep): boolean {
-	if (step === 'register-model')
-		return isAdmin() && ['register', 'ready', 'unroutable'].includes(modelStore.readiness);
+	if (step === 'model-selection')
+		return ['loading', 'error', 'ready'].includes(modelStore.readiness);
+	if (step === 'register-model') {
+		// Keep the form mounted through the catalog refresh after the first registration.
+		const pending =
+			ONBOARDING_STEPS[currentStepIndex] === step &&
+			['loading', 'error'].includes(modelStore.readiness);
+		return (
+			isAdmin() && (pending || ['register', 'ready', 'unroutable'].includes(modelStore.readiness))
+		);
+	}
 	if (ADMIN_ONLY_STEPS.has(step)) {
 		return isAdmin();
 	}
@@ -65,7 +74,12 @@ function applicableSteps(): OnboardingStep[] {
 }
 
 function currentStep(): OnboardingStep {
-	return ONBOARDING_STEPS[currentStepIndex];
+	// An in-flight catalog can settle while the wizard is open. Project the
+	// cursor onto the next valid step without scheduling an extra navigation.
+	return (
+		ONBOARDING_STEPS.find((step, i) => i >= currentStepIndex && isStepApplicable(step)) ??
+		'first-conversation'
+	);
 }
 
 function isComplete(): boolean {
@@ -74,7 +88,7 @@ function isComplete(): boolean {
 
 function progress(): { current: number; total: number } {
 	const steps = applicableSteps();
-	const current = steps.indexOf(ONBOARDING_STEPS[currentStepIndex]);
+	const current = steps.indexOf(currentStep());
 	return { current: Math.max(current, 0) + 1, total: steps.length };
 }
 
@@ -102,7 +116,7 @@ function startWizard(): void {
 	} else {
 		currentStepIndex = 0;
 	}
-	skipToNextApplicable();
+	currentStepIndex = ONBOARDING_STEPS.indexOf(currentStep());
 	isActive = true;
 }
 
@@ -116,43 +130,25 @@ function findResumeIndex(): number {
 	return 0;
 }
 
-function skipToNextApplicable(): void {
-	while (
-		currentStepIndex < ONBOARDING_STEPS.length &&
-		!isStepApplicable(ONBOARDING_STEPS[currentStepIndex])
-	) {
-		currentStepIndex++;
-	}
-	if (currentStepIndex >= ONBOARDING_STEPS.length) {
-		completeOnboarding();
-	}
-}
-
-function skipToPrevApplicable(): void {
-	while (currentStepIndex > 0 && !isStepApplicable(ONBOARDING_STEPS[currentStepIndex])) {
-		currentStepIndex--;
-	}
-}
-
 function nextStep(): void {
-	if (currentStepIndex < ONBOARDING_STEPS.length - 1) {
-		currentStepIndex++;
-		skipToNextApplicable();
-		if (isActive) persistProgress();
-	} else {
+	const steps = applicableSteps();
+	const next = steps[steps.indexOf(currentStep()) + 1];
+	if (!next) {
 		completeOnboarding();
+		return;
 	}
+	currentStepIndex = ONBOARDING_STEPS.indexOf(next);
+	if (isActive) persistProgress();
 }
 
 function previousStep(): void {
-	if (currentStepIndex > 0) {
-		currentStepIndex--;
-		skipToPrevApplicable();
-	}
+	const steps = applicableSteps();
+	const previous = steps[steps.indexOf(currentStep()) - 1];
+	if (previous) currentStepIndex = ONBOARDING_STEPS.indexOf(previous);
 }
 
 function skipStep(): void {
-	const step = ONBOARDING_STEPS[currentStepIndex];
+	const step = currentStep();
 	skippedSteps = new Set([...skippedSteps, step]);
 	nextStep();
 }
@@ -219,7 +215,7 @@ function persistProgress(): void {
 	const data: OnboardingProgress = {
 		completedSteps: [...completedSteps],
 		skippedSteps: [...skippedSteps],
-		currentStep: ONBOARDING_STEPS[currentStepIndex],
+		currentStep: currentStep(),
 		completedAt,
 		dismissedAt
 	};
@@ -263,7 +259,7 @@ export const onboardingStore = {
 		return currentStep();
 	},
 	get currentStepIndex() {
-		return currentStepIndex;
+		return ONBOARDING_STEPS.indexOf(currentStep());
 	},
 	get isComplete() {
 		return isComplete();

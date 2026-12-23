@@ -30,7 +30,7 @@
 	}
 
 	function handleContinue() {
-		if (selectedId) {
+		if (selectedId && modelStore.models.some((model) => model.id === selectedId)) {
 			modelStore.selectModel(selectedId);
 			modelStore.setPersonalDefault(selectedId);
 			void preferencesStore.update({ personalDefaultModelId: selectedId });
@@ -40,7 +40,9 @@
 </script>
 
 <div class="model-step">
-	<h2 id="onboarding-title" class="step-title">Choose your default model</h2>
+	<h2 id="onboarding-title" class="step-title">
+		{modelStore.canGenerate ? 'Choose your default model' : modelStore.guidance.title}
+	</h2>
 	{#if !modelStore.canGenerate}
 		<SetupNotice />
 	{:else}
@@ -67,7 +69,11 @@
 	{/if}
 
 	<div class="step-action">
-		<Button variant="primary" size="md" onclick={handleContinue}>Continue</Button>
+		{#if modelStore.readiness === 'error'}
+			<Button variant="primary" size="md" onclick={() => modelStore.loadModels()}>Try again</Button>
+		{:else if modelStore.canGenerate}
+			<Button variant="primary" size="md" onclick={handleContinue}>Continue</Button>
+		{/if}
 	</div>
 </div>
 
