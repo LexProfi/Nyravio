@@ -10,6 +10,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Removing a provider now retires its numeric ID. Models bound to it stay unavailable until an administrator selects another connection, including after a restart or model restore.
+- Titles, suggestions, emoji, autocomplete and image prompts now use the initiating user's current access to registered models. Task settings distinguish registrations sharing a provider model name.
+
 - New and edited connections and groups appear in open model and permission forms. Editing a connection clears its old connectivity result.
 - Model selection, task settings and conversation labels follow registry changes. Models bound to disabled or missing connections leave the picker.
 - Administrators can find and restore deleted models after reopening settings, including the last model in a workspace.

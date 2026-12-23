@@ -246,8 +246,9 @@ The session model store owns the selection catalog. An edit to an already
 authorized model can update its display fields directly. New models, restores,
 visibility changes and binding changes require a selection catalog read.
 Deleting a model or disabling its connection immediately removes unavailable
-selections and pins. Messages retain their original model IDs. Task settings
-refer to base model names where present and mark unavailable options explicitly.
+selections and pins. Messages retain their original model IDs. New task
+selections store registered model IDs. Existing base names remain
+readable under the caller's model visibility policy.
 
 Readers of a list share the pending request. A write or refresh supersedes
 all pages of the pending snapshot. After the pending read settles the owner
@@ -272,3 +273,41 @@ cursor advances over the authorized rows before the connection filter.
 On `PATCH /api/models/{id}` an empty `providerConnectionId` removes the binding.
 Omitting it preserves the binding. Restoring a model can return 409 when its
 name is in use or the tenant is at its model limit.
+
+### Provider identity and dispatch
+
+The provider administration endpoints own the catalogue and its per-tenant
+high-water mark. Both keys are excluded from generic configuration access.
+All catalogue edits take the same PostgreSQL transaction advisory lock before
+reading the array. Allocation and replacement commit together. Deletion
+drops the encrypted credentials and preserves the highest allocated number.
+Existing installations initialize the counter on first create or delete using
+current connections, model references including deleted records, and retained
+provider audit IDs. No schema change or model rewrite is required.
+
+Keep both configuration entries together during backup and restore. Complete
+the upgrade on all writers before editing providers. Administrators should
+review historical bindings if an older version already reused an ID. An
+existing collision cannot be inferred reliably from the number alone.
+
+The decrypted catalogue cache is reusable only for a matching persisted
+snapshot. List filtering builds one binding map. Registered dispatch checks
+the selected connection again before sending, including tool continuations.
+A tenant with only deleted registrations still enforces model resolution.
+Missing explicit connections fail closed. Reassign a model with
+`PATCH /api/models/{id}` and a string `providerConnectionId`.
+
+### Background generation
+
+Title and suggestion jobs run after answer persistence. They use the verified
+conversation owner and tenant carried across the executor boundary. Emoji
+requests verify message ownership. Autocomplete and image prompts use the
+authenticated caller. Each request loads the current account and passes user,
+role, correlation ID and applicable conversation scope through the ordinary
+completion pipeline. The dispatch stage rechecks account status, tenant,
+model visibility and applicable thread and project access.
+
+Selection prefers the configured local task model, then the external task
+model, then the chat model. An inaccessible selection never triggers another
+provider attempt. Task failure preserves the main answer. A title may use the
+existing text fallback. Suggestions are delivered as a user-scoped event.
