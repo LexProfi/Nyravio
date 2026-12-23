@@ -47,6 +47,15 @@ const baseProps = {
 };
 
 describe('ThreadContextMenu', () => {
+	it('handles Escape on the focused item immediately after opening', async () => {
+		const onclose = vi.fn();
+		render(ThreadContextMenu, { ...baseProps, onclose });
+		const first = screen.getByRole('menuitem', { name: 'Rename' });
+		expect(document.activeElement).toBe(first);
+		await fireEvent.keyDown(first, { key: 'Escape' });
+		expect(onclose).toHaveBeenCalledOnce();
+	});
+
 	it('renders all menu items', () => {
 		render(ThreadContextMenu, baseProps);
 		expect(screen.getByText('Rename')).toBeTruthy();

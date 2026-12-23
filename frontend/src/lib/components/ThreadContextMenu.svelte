@@ -70,15 +70,14 @@
 	);
 
 	$effect(() => {
-		requestAnimationFrame(() => {
-			const firstItem = menuRef?.querySelector<HTMLElement>('[role="menuitem"]');
-			if (firstItem) {
-				firstItem.focus();
-				focusedIndex = 0;
-			} else {
-				menuRef?.focus();
-			}
-		});
+		// Escape must reach the menu as soon as its trigger reports it open.
+		const firstItem = menuRef?.querySelector<HTMLElement>('[role="menuitem"]');
+		if (firstItem) {
+			firstItem.focus();
+			focusedIndex = 0;
+		} else {
+			menuRef?.focus();
+		}
 	});
 
 	$effect(() => {
