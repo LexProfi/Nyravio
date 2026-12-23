@@ -55,6 +55,10 @@ cannot render Tomcat's included error page a second time.
 
 ## Prompt pipeline and tool dispatch
 
+Managed interactive requests pass through [skill disclosure](MODEL_TOOLS.md) after tool filtering. SkillSource supplies scoped manifests. SkillRegistry assigns trust on the server and rejects ambiguous names. Only packaged resources loaded at startup qualify as platform instructions. A successful built-in read returns an internal activation marker and a bounded receipt. Ordinary results remain tool data. Final validation rebuilds one platform block from retained activations and the actual tool set, spending spare input budget on details after accounting for schemas, messages and output reserve. Background requests bypass this stage.
+
+Workspace lookups recheck scope before execution and batch-check provenance on subsequent dispatch. Conversation search consent lives outside general settings imports. Result anchors expire with the execution. Artifact continuation requires a matching version.
+
 `PersonalMemoryService` checks recall policy and loads visible facts once.
 `MemoryRecallRanker` gives project facts precedence over global duplicates,
 combines lexical and version-checked semantic matches by reciprocal rank,

@@ -8,6 +8,14 @@ Use Node 22, npm and Chromium. Run these commands from the repository root.
 
 ## Choose the test boundary
 
+| Contract | Regression |
+| --- | --- |
+| Skill trust, fallback, activation and budget | SkillDisclosureTest |
+| Provider instruction order and tool transport | PlatformSerializationTest |
+| Scoped workspace reads, consent and retrieval | WorkspaceLookupPostgresTest |
+| Memory policy and consent control | MemoryOperationPolicyTest, ConversationSearchSetting.test.ts |
+| Two successive skills, Canvas output and background isolation | Production conversation suite |
+
 - `cd frontend && npx playwright test` runs the fast UI suite. Its fixtures can control application API responses, timing, errors and pagination. Chat tests hold the response stream and history request independently to check model attribution before and after reconciliation. This suite excludes `e2e/production`.
 - `cd frontend && npx playwright test --config=playwright.production.config.ts` runs the security and session tests against an already running **disposable** installation with no configured model provider. Set `PRODUCTION_URL`, `TEST_EMAIL` and `TEST_PASSWORD` for its administrator. The tests create data, open multiple tabs and revoke sessions.
 - `bash scripts/ci/production-e2e.sh --setup-only` starts with an empty database. The browser creates the first administrator, skips optional wizard steps, follows the connection action to provider settings, configures the HTTP provider and default model in settings, checks the model label during a held stream and matches the provider request with the saved registration, and renames the model. A document handle verifies uninterrupted SPA navigation after setup.

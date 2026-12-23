@@ -8,6 +8,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Added
+
+- Managed chats now include Canvas authoring instructions. Compatible models can request specialized guidance on demand. Other models receive guidance within their context budget.
+- Models can look up eligible personal memories and read current conversation artifacts. Search and bounded reading of other conversations require explicit consent in Settings → Tools and stay within the current project scope.
+
 ### Fixed
 
 - Assistant replies show the confirmed model during streaming and keep it while conversation history loads, including in single-model chats. Unavailable registrations use a neutral label.

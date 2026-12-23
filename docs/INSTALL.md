@@ -21,6 +21,8 @@ docker compose up -d --build
 
 The application will be available at `http://localhost:8080`.
 
+After setup, register a text model and review [model capabilities and workspace tools](MODEL_TOOLS.md). Conversation search starts disabled for each account.
+
 ## Prebuilt Application Image
 
 > **Note**: The 0.0.1-alpha application image is published in GHCR.
