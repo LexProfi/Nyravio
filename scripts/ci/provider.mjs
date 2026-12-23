@@ -17,7 +17,7 @@ function complete(res, body) {
   if (!["test-model", "task-model"].includes(model)) return res.writeHead(404).end();
   const step = plan?.steps.shift();
   if (!step) return res.writeHead(400).end();
-  const call = { model, messages, state: "open" };
+  const call = { model, messages, tools: (body.tools ?? []).map((t) => t.function.name), state: "open" };
   plan.calls.push(call);
   const timer = setTimeout(() => {
     call.state = "expired";
@@ -52,6 +52,14 @@ function complete(res, body) {
     );
   function finish() {
     if (step.disconnect) return res.destroy();
+    if (step.skill) {
+      chunk({ tool_calls: [{
+        index: 0, type: "function", id: "skill-" + plan.calls.length,
+        function: { name: "read_skill", arguments: JSON.stringify({ name: step.skill }) },
+      }] });
+      chunk({}, "tool_calls");
+      return res.end("data: [DONE]\n\n");
+    }
     chunk({ content: step.text });
     chunk({}, "stop");
     res.end("data: [DONE]\n\n");

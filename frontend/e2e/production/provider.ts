@@ -31,11 +31,17 @@ export function marker() {
 type Step = {
 	text: string;
 	first?: string;
+	skill?: string;
 	hold?: 'before' | 'stream';
 	status?: 429 | 503;
 	disconnect?: boolean;
 };
-export type Call = { model: string; state: string; messages: { role: string; content: string }[] };
+export type Call = {
+	tools: string[];
+	model: string;
+	state: string;
+	messages: { role: string; content: string }[];
+};
 // Keep browser cookies out of the provider control channel.
 export function plan(...steps: Step[]) {
 	return planAt(process.env.E2E_PROVIDER!, ...steps);

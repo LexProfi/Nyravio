@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, test as base, type Page } from '@playwright/test';
+import type { ArtifactType } from '../../src/lib/artifact/types.js';
 import { execFileSync } from 'node:child_process';
 import { sql, marker, plan, planAt, type Call } from './provider.js';
 
@@ -116,6 +117,13 @@ for (const hold of ['before', 'stream'] as const) {
 			).toBe('Second answer');
 		}
 	);
+}
+
+function systemText(call: Call) {
+	return call.messages
+		.filter((m) => m.role === 'system')
+		.map((m) => m.content)
+		.join('\n');
 }
 
 function history(call: Call) {
@@ -524,6 +532,26 @@ test('an artifact-only turn survives reload in the next provider context', async
 	const reply = await plan({ text: artifact('Bay') }, { text: 'Continued from artifact' });
 	await send(page, reply.id);
 	await canvas(page, 'Bay');
+	const initial = (await reply.calls())[0];
+	expect(systemText(initial)).toContain('antArtifact');
+	const formats: Record<ArtifactType, true> = {
+		code: true,
+		document: true,
+		diagram: true,
+		vector_graphic: true,
+		data_table: true,
+		formatted_document: true,
+		interactive_component: true,
+		chart: true,
+		image: true,
+		spreadsheet: true,
+		rich_document: true
+	};
+	for (const type of Object.keys(formats)) {
+		expect(systemText(initial)).toContain(`type="${type}"`);
+	}
+	expect(systemText(initial)).not.toContain('read_skill');
+	expect(initial.tools).not.toContain('read_skill');
 	await expect(page.getByLabel('Response model', { exact: true })).toHaveText('Browser model');
 	await page.reload();
 	await expect(page.getByLabel('Response model', { exact: true })).toHaveText('Browser model');
@@ -584,6 +612,44 @@ function registration(displayName: string, baseModelId: string, connection: numb
 	};
 }
 
+test('a tool-capable model loads two skills and persists only the resulting artifact', async ({
+	page
+}) => {
+	const api = await administration();
+	const definition = registration('Skill model', 'test-model', 0);
+	const model = await (
+		await api('models', 'POST', {
+			...definition,
+			capabilities: definition.capabilities + ',FUNCTION_CALLING'
+		})
+	).json();
+	try {
+		await page.reload();
+		await button(page, 'Select model').click();
+		await page.locator('#model-picker-options').getByText('Skill model', { exact: true }).click();
+		const reply = await plan(
+			{ text: '', skill: 'artifact-authoring' },
+			{ text: '', skill: 'code-authoring' },
+			{ text: artifact('Harbor') }
+		);
+		await send(page, reply.id);
+		await canvas(page, 'Harbor');
+		const calls = await reply.calls();
+		expect(calls).toHaveLength(3);
+		expect(calls[0].tools).toContain('read_skill');
+		expect(calls[0].tools).not.toContain('search_conversations');
+		expect(systemText(calls[0])).toContain('code-authoring');
+		expect(systemText(calls[0])).not.toContain('type="code"');
+		expect(systemText(calls[2]).match(/type="code"/g)).toHaveLength(1);
+		expect(calls[2].messages.filter((m) => m.role === 'tool')).toHaveLength(2);
+		await page.reload();
+		await openArtifact(page, 'Harbor');
+		await expect(page.locator('.chat-message')).toHaveCount(2);
+	} finally {
+		await api('models/' + model.id + '/delete', 'POST');
+	}
+});
+
 test('registered task model generates the persisted title and live suggestions', async ({
 	page,
 	email
@@ -613,6 +679,10 @@ test('registered task model generates the persisted title and live suggestions',
 			timeout: 20000
 		});
 		await expect(page.getByText('Provider title', { exact: true }).first()).toBeVisible();
+		for (const task of (await reply.calls()).slice(1)) {
+			expect(systemText(task)).not.toMatch(/antArtifact|read_skill/);
+			expect(task.tools).toEqual([]);
+		}
 		expect((await reply.calls()).map((c) => c.model)).toEqual([
 			'test-model',
 			'task-model',
