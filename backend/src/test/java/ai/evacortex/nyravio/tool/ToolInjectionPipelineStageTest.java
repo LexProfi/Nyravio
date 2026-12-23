@@ -242,6 +242,21 @@ class ToolInjectionPipelineStageTest {
     }
 
     @Test
+    void backgroundGenerationNeverReceivesInteractiveTools() {
+        var stg = stage(true, List.of(stubHandler("remember")));
+        var request = new ChatCompletionRequest(
+                "test-model", List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                false, null, null,
+                List.of(new ToolDefinition("caller", "Unapproved", "{}")),
+                null, null, null, null,
+                Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true", PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+
+        var prepared = stg.preDispatch(request, ROUTE);
+        assertThat(prepared.tools()).isEmpty();
+        assertThat(stg.beforeModelDispatch(prepared, ROUTE).tools()).isEmpty();
+    }
+
+    @Test
     void modelWithoutFunctionCallingReceivesNoTools() {
         var stg = stage(true, List.of(stubHandler("remember")));
         var request = new ChatCompletionRequest(

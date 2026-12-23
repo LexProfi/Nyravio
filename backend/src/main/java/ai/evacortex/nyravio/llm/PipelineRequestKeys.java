@@ -19,6 +19,7 @@ package ai.evacortex.nyravio.llm;
  * {@link ChatCompletionRequest#auxiliaryFields()}. These keys are not client options.
  */
 public final class PipelineRequestKeys {
+    public static final String BACKGROUND_TASK = "nyravio.background_task";
     public static final String THREAD_PROMPT = "nyravio.verified_thread_prompt";
     public static final String MODEL_PROMPT = "nyravio.resolved_model_prompt";
     public static final String RESOLVED_MODEL_ID = "nyravio.resolved_model_id";

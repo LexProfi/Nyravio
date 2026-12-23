@@ -224,6 +224,10 @@ public class ToolLoopOrchestrator {
         if (!accumulator.hasToolCalls()) {
             return Flux.empty();
         }
+        if (request.isBackgroundTask()) {
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.ERROR, "Background generation cannot invoke tools"));
+        }
         // A provider can take longer than the entire tool-loop deadline to
         // produce its function arguments. Never begin a new external action
         // after that deadline, even if the iteration started in time.

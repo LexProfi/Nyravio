@@ -140,6 +140,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     }
 
     private static boolean supportsTools(ChatCompletionRequest request) {
+        if (request.isBackgroundTask()) return false;
         return request.auxiliaryFields() == null
                 || !"false".equals(request.auxiliaryFields().get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
     }

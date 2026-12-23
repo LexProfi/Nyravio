@@ -28,6 +28,7 @@ import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.SamplingParameters;
 import ai.evacortex.nyravio.llm.StreamEvent;
@@ -341,7 +342,8 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                     modelId, messages, true,
                     new SamplingParameters(DEFAULT_TEMPERATURE, null, null, null, null, null),
                     maxOutputTokens, null, null, null, null, metadata,
-                    threadId == null ? Map.of() : Map.of("chat_id", threadId));
+                    threadId == null ? Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true")
+                            : Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true", "chat_id", threadId));
             return completionService.complete(request)
                     .ofType(StreamEvent.ContentDelta.class)
                     .map(StreamEvent.ContentDelta::text)

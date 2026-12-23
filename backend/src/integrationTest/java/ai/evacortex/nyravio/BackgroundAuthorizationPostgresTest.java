@@ -88,7 +88,9 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         endpoint = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         endpoint.createContext("/", exchange -> {
             try (exchange) {
-                var model = mapper.readTree(exchange.getRequestBody()).get("model").asString();
+                var request = mapper.readTree(exchange.getRequestBody());
+                if (request.hasNonNull("tools") && !request.get("tools").isEmpty()) calls.add("unexpected tools");
+                var model = request.get("model").asString();
                 calls.add(model);
                 String text = model.equals("chat") ? "{\"title\":\"From provider\"}" : "[\"Next?\"]";
                 String delta = mapper.writeValueAsString(Map.of("choices",
@@ -116,6 +118,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         var model = new RegisteredModel(tenant, other.getId(), name, name);
         model.setProviderConnectionId("0");
         model.setContextWindow(8192);
+        model.setCapabilities("TEXT_INPUT,TEXT_OUTPUT,FUNCTION_CALLING");
         return models.save(model);
     }
 

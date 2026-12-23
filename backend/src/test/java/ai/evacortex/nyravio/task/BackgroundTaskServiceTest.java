@@ -113,6 +113,7 @@ class BackgroundTaskServiceTest {
         assertThat(title).isEqualTo("Kubernetes deployment guide");
         var sent = ArgumentCaptor.forClass(ChatCompletionRequest.class);
         verify(completionService).complete(sent.capture());
+        assertThat(sent.getValue().isBackgroundTask()).isTrue();
         assertThat(sent.getValue().metadata()).isNotNull();
         assertThat(sent.getValue().metadata().userId()).isEqualTo(OWNER_ID);
         verify(threadService).updateThread(

@@ -29,4 +29,9 @@ public record ChatCompletionRequest(
         RoutingHints routingHints,
         RequestMetadata metadata,
         Map<String, String> auxiliaryFields
-) {}
+) {
+    /** Background text generation never authorizes an interactive action. */
+    public boolean isBackgroundTask() {
+        return auxiliaryFields != null && "true".equals(auxiliaryFields.get(PipelineRequestKeys.BACKGROUND_TASK));
+    }
+}

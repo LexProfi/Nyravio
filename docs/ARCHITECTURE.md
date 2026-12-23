@@ -304,7 +304,9 @@ conversation owner and tenant carried across the executor boundary. Emoji
 requests verify message ownership. Autocomplete and image prompts use the
 authenticated caller. Each request loads the current account and passes user,
 role, correlation ID and applicable conversation scope through the ordinary
-completion pipeline. The dispatch stage rechecks account status, tenant,
+completion pipeline. A server-only task marker suppresses interactive tool discovery and prevents
+unsolicited tool calls from starting another turn. The dispatch stage
+rechecks account status, tenant,
 model visibility and applicable thread and project access.
 
 Selection prefers the configured local task model, then the external task

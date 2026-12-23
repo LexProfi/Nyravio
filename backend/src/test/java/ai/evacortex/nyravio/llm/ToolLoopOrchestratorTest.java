@@ -412,6 +412,34 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void unsolicitedBackgroundToolCallsCannotExecuteSideEffects() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        var request = new ChatCompletionRequest("model", minimalRequest().messages(), true,
+                null, null, null, null, null, null, null,
+                java.util.Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true"));
+        List<StreamEvent> events = orchestrator.execute(request,
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ValidatedToolsEvent(Set.of()),
+                        new StreamEvent.ToolCallDelta(0, "single", "effect_a", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
     void invalidToolCallBatchProducesErrorWithoutExecutingSideEffects() {
         AtomicInteger executions = new AtomicInteger();
         ToolDispatcher dispatcher = (call, ctx) -> {
