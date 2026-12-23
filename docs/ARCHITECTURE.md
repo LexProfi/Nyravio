@@ -327,3 +327,19 @@ Selection prefers the configured local task model, then the external task
 model, then the chat model. An inaccessible selection never triggers another
 provider attempt. Task failure preserves the main answer. A title may use the
 existing text fallback. Suggestions are delivered as a user-scoped event.
+
+### Assistant model attribution
+
+The streaming completion envelope retains the requested `model`. After
+authorization and dispatch, a metadata chunk with empty `choices` carries
+the optional `resolved_model_id` of the registered model. This is the
+registration used for the saved answer. The provider receives its
+`baseModelId`, which can be shared by multiple registrations. Clients
+must not infer a registration from the requested or provider model.
+
+The chat store carries this ID from the current stream into its temporary
+answer until history supplies the persisted ID. The UI indexes display
+names by registration in the user's routable catalog. Renames update
+labels without changing history. Missing or inaccessible registrations
+use a neutral assistant label. Rendering history requires no per-message
+model requests.

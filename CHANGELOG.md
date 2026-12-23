@@ -10,6 +10,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Assistant replies show the confirmed model during streaming and keep it while conversation history loads, including in single-model chats. Unavailable registrations use a neutral label.
+- Onboarding skips default model selection when the workspace has no available models.
+
 - Onboarding keeps navigation in place as steps change. The wizard and chat now offer setup guidance when no model has a configured route. Administrators can jump directly to the relevant settings.
 - Conversation rows keep a single highlight across the title, time and actions. Escape closes the workspace switcher after a mouse click and restores keyboard focus.
 - Project owners can link a shared collection before creating any project collections.
