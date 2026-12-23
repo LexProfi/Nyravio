@@ -173,7 +173,7 @@ test.describe('Production browser security verification', () => {
 		await page.goto('/');
 
 		// Wait for the app to fully bootstrap — either the login page or main UI.
-		await expect(page.getByText(/sign in|how can i help/i).first()).toBeVisible({
+		await expect(page.getByText(/sign in|your workspace/i).first()).toBeVisible({
 			timeout: 30_000
 		});
 
@@ -192,7 +192,9 @@ test.describe('Production browser security verification', () => {
 
 		// After successful login, the app redirects to the main page.
 		// The refresh token is in an HttpOnly cookie — invisible to JS.
-		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(page.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		// Verify the app is authenticated: the sidebar should show the sign out button.
 		await expect(page.locator('button[aria-label="Sign out"]')).toBeVisible();
@@ -234,7 +236,9 @@ test.describe('Production browser security verification', () => {
 		const accessToken = loginBody.accessToken as string;
 		const csrfToken = loginBody.csrfToken as string;
 
-		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(page.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 		expect(accessToken).toBeTruthy();
 		expect(csrfToken).toBeTruthy();
 
@@ -281,7 +285,9 @@ test.describe('Production browser security verification', () => {
 		await page.getByLabel(/email/i).fill(TEST_EMAIL);
 		await page.locator('#password').fill(TEST_PASSWORD);
 		await page.getByRole('button', { name: /sign in/i }).click();
-		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(page.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		const signOutButton = page.locator('button[aria-label="Sign out"]');
 		await expect(signOutButton).toBeVisible({ timeout: 10_000 });
@@ -322,14 +328,18 @@ test.describe('Production browser security verification', () => {
 		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
 		await tab1.locator('#password').fill(TEST_PASSWORD);
 		await tab1.getByRole('button', { name: /sign in/i }).click();
-		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab1.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		// Tab 2 navigates after tab 1 is authenticated. It shares the same
 		// browser context (cookies, BroadcastChannel) and should bootstrap
 		// an authenticated session via the shared HttpOnly refresh cookie
 		// without requiring a separate login.
 		await tab2.goto('/');
-		await expect(tab2.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab2.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		expect(errors).toHaveLength(0);
 	});
@@ -344,11 +354,15 @@ test.describe('Production browser security verification', () => {
 		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
 		await tab1.locator('#password').fill(TEST_PASSWORD);
 		await tab1.getByRole('button', { name: /sign in/i }).click();
-		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab1.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		// Tab 2 authenticates via shared cookie
 		await tab2.goto('/');
-		await expect(tab2.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab2.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		// Tab 1 logs out — this clears the cookie, broadcasts logout intent,
 		// and advances the shared revision via localStorage.
@@ -383,7 +397,9 @@ test.describe('Production browser security verification', () => {
 		const accessToken = loginBody.accessToken as string;
 		const csrfToken = loginBody.csrfToken as string;
 
-		await expect(page.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(page.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 		expect(accessToken).toBeTruthy();
 
 		// Verify the token works before logout.
@@ -492,7 +508,9 @@ test.describe('Production browser security verification', () => {
 		await tab1.getByLabel(/email/i).fill(TEST_EMAIL);
 		await tab1.locator('#password').fill(TEST_PASSWORD);
 		await tab1.getByRole('button', { name: /sign in/i }).click();
-		await expect(tab1.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab1.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		// Open two fresh tabs simultaneously — both use the shared cookie
 		// to bootstrap an authenticated session. This exercises the
@@ -509,8 +527,12 @@ test.describe('Production browser security verification', () => {
 		await Promise.all([tab2.goto('/'), tab3.goto('/')]);
 
 		// Both tabs should authenticate successfully.
-		await expect(tab2.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
-		await expect(tab3.getByText(/how can i help/i)).toBeVisible({ timeout: 30_000 });
+		await expect(tab2.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
+		await expect(tab3.getByRole('region', { name: 'Message composer' })).toBeVisible({
+			timeout: 30_000
+		});
 
 		expect(errors).toHaveLength(0);
 	});
