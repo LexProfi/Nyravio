@@ -37,12 +37,12 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     public static final String TOOL_NAME = "web_search";
 
     static final String DESCRIPTION =
-            "Search current external sources when context falls short. Omit private details. Verify "
+            "Find current public evidence missing from context. Exclude private data. Check "
             + "results before citing and flag gaps.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"query":{"type":"string","minLength":1,\
-            "description":"Search query"}},"required":["query"]}""";
+            "description":"Focused public keywords"}},"required":["query"]}""";
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);

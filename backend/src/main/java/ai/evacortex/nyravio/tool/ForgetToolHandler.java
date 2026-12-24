@@ -38,12 +38,12 @@ public class ForgetToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "forget";
 
     static final String DESCRIPTION =
-            "Remove a precisely described fact on explicit request. Only forgotten confirms deletion. "
+            "Delete only on explicit request. Only forgotten confirms removal now. "
             + "If needs_clarification, ask which fact.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"description":{"type":"string","minLength":1,\
-            "description":"Description of the information to forget"}},\
+            "description":"Specific fact the user wants removed"}},\
             "required":["description"]}""";
 
     private static final ToolDefinition DEFINITION =

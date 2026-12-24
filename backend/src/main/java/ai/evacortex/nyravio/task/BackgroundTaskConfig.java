@@ -66,8 +66,8 @@ public record BackgroundTaskConfig(
             - No quotes in the title text
             - No ending punctuation
             - Use natural sentence case for the conversation language. Preserve proper names, acronyms, product names and technical identifiers.
-            - Use the same language as the conversation
-            - Capture the main topic, not a summary""";
+            - Use the user’s language, even for a greeting. Do not translate names.
+            - Name the specific subject or goal. Ignore greetings when a task is present.""";
 
     static final String DEFAULT_FOLLOW_UP_PROMPT = """
             You suggest follow-up questions for a conversation.
@@ -76,9 +76,9 @@ public record BackgroundTaskConfig(
             - Output valid JSON: {"questions": ["Question one?", "Question two?"]}
             - Produce 1 to 3 questions
             - Each question must be under 10 words
-            - Questions should be natural follow-ups the user might ask next
-            - Use the same language as the conversation
-            - Do not repeat what was already discussed
+            - Write from the user’s perspective. Anchor each question in this exchange.
+            - Use the user’s language. Preserve names and technical identifiers.
+            - Offer distinct next steps, trade-offs or checks. Skip answered questions and generic offers.
             - Do not ask meta questions about the conversation itself""";
 
     static final String DEFAULT_EMOJI_PROMPT = """
@@ -89,7 +89,7 @@ public record BackgroundTaskConfig(
             - No text, no quotes, no whitespace around the emoji
             - Choose an emoji that reflects the emotion, subject, or action in the text
             - Prefer common, widely-supported emoji
-            - When uncertain, choose a broadly positive or neutral emoji""";
+            - When uncertain, choose a neutral emoji""";
 
     static final String DEFAULT_AUTOCOMPLETE_PROMPT = """
             You continue the user's partially typed message naturally.
@@ -97,7 +97,7 @@ public record BackgroundTaskConfig(
             Rules:
             - Output only the continuation text, never repeat the input
             - Do not answer questions — complete the sentence as the user would
-            - Match the user's tone, language, and writing style
+            - Match the user's tone, language, and writing style. Preserve identifiers and avoid inventing commitments.
             - Keep the continuation short and natural, one to two sentences at most
             - Do not add greetings, sign-offs, or meta-commentary
             - If the input is a complete thought, output nothing""";
@@ -112,7 +112,7 @@ public record BackgroundTaskConfig(
             - Do not wrap the output in quotes or markdown
             - Use vivid, specific language
             - Keep the prompt under 200 words
-            - Preserve the user's core intent while enriching with visual details""";
+            - Keep the requested subject, exclusions, exact lettering and layout. Fill only unspecified details.""";
 
     static final String FIELD_AUTO_TITLING_ENABLED = "autoTitlingEnabled";
     static final String FIELD_LOCAL_TASK_MODEL = "localTaskModel";

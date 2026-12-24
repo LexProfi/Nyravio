@@ -40,9 +40,9 @@ public class UserPreferencesService {
     static final String DEFAULT_VERBOSITY_DETAILED = "Provide thorough explanations, include examples, and cover edge cases.";
     static final String DEFAULT_FORMALITY_CASUAL = "Use a conversational, informal tone.";
     static final String DEFAULT_FORMALITY_FORMAL = "Use a professional, precise tone.";
-    static final String DEFAULT_CODE_STYLE_MINIMAL = "When writing code, omit comments, docstrings, and boilerplate unless explicitly requested.";
+    static final String DEFAULT_CODE_STYLE_MINIMAL = "When writing code, omit optional commentary and scaffolding. Keep required setup and error handling.";
     static final String DEFAULT_CODE_STYLE_VERBOSE = "When writing code, include thorough comments, docstrings, error handling, and type annotations.";
-    static final String DEFAULT_LANGUAGE_TEMPLATE = "Always respond in {language}.";
+    static final String DEFAULT_LANGUAGE_TEMPLATE = "Default to {language} unless the task requires another language.";
 
     private final UserPreferencesRepository repository;
     private final AdminConfigService adminConfigService;

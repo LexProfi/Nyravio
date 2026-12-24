@@ -42,14 +42,14 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "search_knowledge";
 
     static final String DESCRIPTION =
-            "Find passages in authorized collections by topic. Attribute evidence to returned sources. "
+            "Find document evidence in permitted collections. Cite only supplied passages. "
             + "Flag gaps and distinguish assumptions.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"query":{"type":"string","minLength":1,\
-            "description":"Natural language search query"},\
+            "description":"Focused question about uploaded sources"},\
             "collection_id":{"type":"string",\
-            "description":"Optional collection identifier to restrict search"}},\
+            "description":"Known collection ID only, omit to search available sources"}},\
             "required":["query"]}""";
 
     private static final ToolDefinition DEFINITION =

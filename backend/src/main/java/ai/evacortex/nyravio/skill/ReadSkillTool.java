@@ -43,10 +43,10 @@ final class ReadSkillTool implements BuiltInToolHandler {
 
     @Override
     public ToolDefinition toolDefinition() {
-        return new ToolDefinition(NAME, "Load guidance by exact catalog name. Apply the delivered instructions."
+        return new ToolDefinition(NAME, "Load task guidance once. Apply full or compact instructions."
                 + " If unavailable, use the embedded contract without retrying.",
                 """
-                {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":64}},
+                {"type":"object","properties":{"name":{"type":"string","description":"Exact catalog name","minLength":1,"maxLength":64}},
                  "required":["name"],"additionalProperties":false}
                 """);
     }

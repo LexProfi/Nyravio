@@ -41,20 +41,20 @@ public class RememberToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "remember";
 
     static final String DESCRIPTION =
-            "Store a durable user statement when permitted. Avoid guesses, duplicates and transient "
-            + "details. Use supersedes for corrections. no_change means nothing was added.";
+            "Save one permitted personal fact. Avoid duplicates. Only stored or superseded confirms a change."
+            + " Do not retry no_change.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"fact":{"type":"string","minLength":1,"maxLength":2000,\
-            "description":"One declarative user fact"},\
+            "description":"One specific statement about the user"},\
             "category":{"type":"string","enum":["identity","profession",\
             "project","preference","relationship","location",\
             "technical_skill","communication_style","uncategorized"]},\
             "origin_hint":{"type":"string","enum":["direct","inferred"],\
-            "description":"Source of the fact"},\
+            "description":"direct for explicit statements, inferred for deductions"},\
             "relation":{"type":"object","properties":{\
             "type":{"type":"string","enum":["independent","equivalent","supersedes"]},\
-            "target":{"type":"string","description":"Prior fact text for matching"}},\
+            "target":{"type":"string","description":"Copy prior fact text for supersedes (correction) or equivalent (duplicate)"}},\
             "required":["type"]}},\
             "required":["fact"]}""";
 
