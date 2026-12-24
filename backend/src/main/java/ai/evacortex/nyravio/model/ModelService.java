@@ -77,7 +77,7 @@ public class ModelService {
         model.setLongDescription(request.longDescription());
         String binding = request.providerConnectionId();
         model.setProviderConnectionId(binding == null || binding.isBlank() ? null : binding);
-        model.setCustomSystemPrompt(request.customSystemPrompt());
+        model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         model.setParameterOverrides(request.parameterOverrides());
         model.setCapabilities(request.capabilities());
         model.setContextWindow(request.contextWindow());
@@ -213,8 +213,8 @@ public class ModelService {
             model.setProviderConnectionId(request.providerConnectionId().isBlank()
                     ? null : request.providerConnectionId());
         }
-        if (request.customSystemPrompt() != null) {
-            model.setCustomSystemPrompt(request.customSystemPrompt());
+        if (request.promptProfile() != null || request.customSystemPrompt() != null) {
+            model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         }
         if (request.parameterOverrides() != null) {
             model.setParameterOverrides(request.parameterOverrides());

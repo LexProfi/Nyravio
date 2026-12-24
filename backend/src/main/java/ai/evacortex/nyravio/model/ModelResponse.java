@@ -26,6 +26,7 @@ public record ModelResponse(
         String baseModelId,
         String providerConnectionId,
         String customSystemPrompt,
+        PromptProfile promptProfile,
         String parameterOverrides,
         String capabilities,
         Integer contextWindow,
@@ -50,6 +51,10 @@ public record ModelResponse(
         String updatedBy
 ) {
     public static ModelResponse from(RegisteredModel model) {
+        return from(model, true);
+    }
+
+    static ModelResponse from(RegisteredModel model, boolean disclosePrompt) {
         return new ModelResponse(
                 model.getId(),
                 model.getOwnerId(),
@@ -58,7 +63,8 @@ public record ModelResponse(
                 model.getLongDescription(),
                 model.getBaseModelId(),
                 model.getProviderConnectionId(),
-                model.getCustomSystemPrompt(),
+                disclosePrompt ? model.getCustomSystemPrompt() : null,
+                model.getPromptProfile(),
                 model.getParameterOverrides(),
                 model.getCapabilities(),
                 model.getContextWindow(),

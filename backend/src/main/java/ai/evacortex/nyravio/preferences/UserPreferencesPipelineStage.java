@@ -95,7 +95,9 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         appendLanguageDirective(styleFragments, prefs, adminConfig);
 
         String userInstructions = null;
-        if (!request.isBackgroundTask() && customInstructionsEnabled && !threadHasOverride) {
+        if (!request.isBackgroundTask() && customInstructionsEnabled && (!threadHasOverride
+                || request.auxiliaryFields() != null
+                && "true".equals(request.auxiliaryFields().get(SystemPromptProvider.INHERIT_CUSTOM)))) {
             String instructions = prefs.getCustomInstructions();
             if (instructions != null && !instructions.isBlank()) {
                 userInstructions = instructions;
@@ -225,6 +227,12 @@ public class UserPreferencesPipelineStage implements PipelineStage {
             return null;
         }
         return preferencesService.resolveTemplateFromConfig(adminConfig, path, defaultValue);
+    }
+
+    public static boolean includesCustomInstruction(List<MessageEntry> messages, String content) {
+        return messages.stream().anyMatch(message -> CUSTOM_INSTRUCTIONS_BLOCK_NAME.equals(message.name())
+                && message.content() != null && message.content().contains(
+                        CUSTOM_INSTRUCTIONS_BEGIN + "\n" + content + "\n" + CUSTOM_INSTRUCTIONS_END));
     }
 
     private Optional<UserPreferences> loadPreferences(String tenantId, String userId) {

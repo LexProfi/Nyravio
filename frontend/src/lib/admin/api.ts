@@ -46,7 +46,16 @@ const MODELS_BASE = '/api/models';
 const LLM_PROVIDERS_BASE = '/api/admin/llm-providers';
 const CONFIG_BASE = '/api/admin/config';
 
+export type PromptDefaults = {
+	background: import('./types.ts').BackgroundTasksConfig;
+	profiles: { id: string; label: string; text: string }[];
+	core: string;
+	behavior: string;
+};
 export const adminApi = {
+	promptDefaults(): Promise<PromptDefaults> {
+		return api.get<PromptDefaults>(`${CONFIG_BASE}/prompts/builtins`);
+	},
 	listFederationProviders(): Promise<FederationProviderResponse[]> {
 		return api.get<FederationProviderResponse[]>(FEDERATION_BASE);
 	},

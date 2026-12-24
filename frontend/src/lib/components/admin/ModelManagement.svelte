@@ -107,7 +107,12 @@
 		});
 	});
 
+	let builtins = $state<import('#lib/admin/api.ts').PromptDefaults>();
 	onMount(() => {
+		void adminApi
+			.promptDefaults?.()
+			.then((v) => (builtins = v))
+			.catch(() => toast.error('Cannot load prompt defaults'));
 		void catalogs.models.ensure();
 		void catalogs.providers.ensure();
 	});
@@ -140,6 +145,7 @@
 			expandedGroups.add('pricing');
 		expandedGroups.add('display');
 		if (
+			model.promptProfile ||
 			model.customSystemPrompt ||
 			model.parameterOverrides ||
 			model.longDescription ||
@@ -864,11 +870,38 @@
 							{#if expandedGroups.has('advanced')}
 								<div class="form-group-fields">
 									<div class="form-row">
+										<label class="form-label" for="m-profile">Model profile</label>
+										<select
+											class="form-select"
+											id="m-profile"
+											value={draft.promptProfile}
+											onchange={(e) => {
+												draft.promptProfile = e.currentTarget.value;
+												draft.customSystemPrompt = '';
+											}}
+										>
+											<option value="">Custom / inherit</option>
+											{#each builtins?.profiles ?? [] as profile}<option value={profile.id}
+													>{profile.label}</option
+												>{/each}
+										</select>
+										<p class="form-hint">
+											{draft.promptProfile
+												? 'Built-in · editing creates a custom copy'
+												: draft.customSystemPrompt
+													? 'Custom · select a profile to restore it'
+													: 'Inherited · platform behavior only'}
+										</p>
 										<label class="form-label" for="m-sys">Custom system prompt</label>
 										<textarea
 											id="m-sys"
 											class="form-textarea"
-											bind:value={draft.customSystemPrompt}
+											value={builtins?.profiles.find((p) => p.id === draft.promptProfile)?.text ??
+												draft.customSystemPrompt}
+											oninput={(e) => {
+												draft.promptProfile = '';
+												draft.customSystemPrompt = e.currentTarget.value;
+											}}
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">

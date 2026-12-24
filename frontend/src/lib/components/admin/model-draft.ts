@@ -26,6 +26,7 @@ export function modelDraft(model?: AdminModelResponse) {
 		shortDescription: model?.shortDescription ?? '',
 		iconBadge: model?.iconBadge ?? '',
 		providerConnectionId: model?.providerConnectionId ?? '',
+		promptProfile: model?.promptProfile ?? (model ? '' : 'GENERAL'),
 		customSystemPrompt: model?.customSystemPrompt ?? '',
 		parameterOverrides: model?.parameterOverrides ?? '',
 		contextWindow: model?.contextWindow?.toString() ?? '',
@@ -86,7 +87,8 @@ export function buildCreateRequest(
 	req.shortDescription = optStr(draft.shortDescription);
 	req.iconBadge = optStr(draft.iconBadge);
 	req.providerConnectionId = optStr(draft.providerConnectionId);
-	req.customSystemPrompt = optStr(draft.customSystemPrompt);
+	if (draft.promptProfile) req.promptProfile = draft.promptProfile;
+	else req.customSystemPrompt = optStr(draft.customSystemPrompt);
 	req.parameterOverrides = optStr(draft.parameterOverrides);
 	if (capabilities.size > 0) req.capabilities = [...capabilities].join(',');
 	req.contextWindow = optNum(draft.contextWindow);
@@ -108,6 +110,7 @@ export function buildUpdateRequest(
 ): AdminUpdateModelRequest {
 	const req: AdminUpdateModelRequest = buildCreateRequest(draft, capabilities);
 	req.providerConnectionId = draft.providerConnectionId.trim();
+	if (!draft.promptProfile) req.customSystemPrompt = draft.customSystemPrompt.trim();
 	req.pinned = draft.pinned;
 	req.displayOrder = parseInt(draft.displayOrder, 10) || 0;
 	req.locked = draft.locked;

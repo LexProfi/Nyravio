@@ -227,6 +227,12 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                 }
             }
 
+            if (fact.isPersistentPreference()
+                    && ai.evacortex.nyravio.preferences.UserPreferencesPipelineStage
+                        .includesCustomInstruction(request.messages(), fact.getContent())) {
+                newlyExcluded.add(factId);
+                continue;
+            }
             validFacts.add(fact);
         }
 

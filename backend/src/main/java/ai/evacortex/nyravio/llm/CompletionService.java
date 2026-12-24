@@ -462,7 +462,7 @@ public class CompletionService {
         }
         safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
                 Boolean.toString(supportsFunctionCalling(model.getCapabilities())));
-        safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
+        safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(ai.evacortex.nyravio.model.PromptProfile.resolve(model), ""));
         return new ChatCompletionRequest(
                 baseModelId,
                 request.messages(),

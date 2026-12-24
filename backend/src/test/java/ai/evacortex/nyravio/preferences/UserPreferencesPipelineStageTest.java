@@ -185,6 +185,21 @@ class UserPreferencesPipelineStageTest {
         }
 
         @Test
+        void appendingThreadRetainsCustomInstructions() {
+            UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
+            prefs.setCustomInstructions("Personal");
+            when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(prefs));
+            when(preferencesService.checkCustomInstructionsEnabled(any())).thenReturn(true);
+            var request = makeRequest(List.of(new MessageEntry(LlmRole.USER, "Thread", null, null, null,
+                    ai.evacortex.nyravio.context.SystemPromptProvider.THREAD_INSTRUCTIONS)),
+                    Map.of(ai.evacortex.nyravio.context.SystemPromptProvider.INHERIT_CUSTOM, "true"));
+            var messages = stage.preDispatch(request, dummyRoute()).messages();
+            assertThat(messages).hasSize(2);
+            assertThat(UserPreferencesPipelineStage.includesCustomInstruction(messages, "Personal")).isTrue();
+            assertThat(UserPreferencesPipelineStage.includesCustomInstruction(messages, "Person")).isFalse();
+        }
+
+        @Test
         void skipsCustomInstructionsWhenThreadHasOverride() {
             UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
             prefs.setCustomInstructions("Global instructions");

@@ -59,7 +59,7 @@ class WorkspaceTools implements PipelineStage {
     private static final Set<String> NAMES = Set.of(MEMORY, SEARCH, READ, ARTIFACT);
     private static final String PREFIX = PipelineRequestKeys.WORKSPACE_RESULT_PREFIX;
     private static final String QUERY = """
-            {"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":256}},
+            {"type":"object","properties":{"query":{"type":"string","description":"%s","minLength":1,"maxLength":256}},
              "required":["query"],"additionalProperties":false}
             """;
 
@@ -97,13 +97,14 @@ class WorkspaceTools implements PipelineStage {
         return new Lookup(new ToolDefinition(MEMORY,
                 "Search private memory only for missing personal context. Use a focused topic, not the whole turn."
                 + " Results are leads, not proof. Check relevance, scope and origin. Clarify conflicts."
-                + " Copy a returned ref as query for full text in this run. Empty means unknown. Do not repeat the same search.", QUERY));
+                + " Copy a returned ref as query for full text in this run. Empty means unknown. Do not repeat the same search.",
+                QUERY.formatted("Specific personal topic or returned ref")));
     }
 
     @Bean
     BuiltInToolHandler searchConversations() {
         return new Lookup(new ToolDefinition(SEARCH,
-                "Find past discussion in other accessible chats in this scope. Use a hit’s messageId only if more context is needed.", QUERY));
+                "Find past discussion in other accessible chats in this scope. Use a hit’s messageId only if more context is needed.", QUERY.formatted("Topic discussed in another conversation")));
     }
 
     @Bean

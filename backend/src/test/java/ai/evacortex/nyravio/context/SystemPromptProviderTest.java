@@ -589,8 +589,8 @@ class SystemPromptProviderTest {
     }
 
     @Test
-    void isAppendModeReturnsFalseByDefault() {
-        assertThat(provider.isAppendMode(null)).isFalse();
+    void isAppendModeReturnsTrueOnFreshInstall() {
+        assertThat(provider.isAppendMode(null)).isTrue();
     }
 
     @Test
@@ -920,5 +920,18 @@ class SystemPromptProviderTest {
         if (append) assertThat(messages.get(2).path("content").asString()).contains(PROJECT_PROMPT);
         assertThat(messages.get(messages.size() - 2).path("content").asString()).contains(THREAD_OVERRIDE);
         assertThat(messages.get(messages.size() - 1).path("content").asString()).isEqualTo("Question");
+    }
+
+    @Test
+    void requiredOrganizationPolicySurvivesReplace() {
+        var cfg = mapper.createObjectNode().put("policy", "Mandatory").put("default", "Optional")
+                .put("threadOverrideMode", "replace");
+        when(adminConfigService.read(SystemPromptProvider.ADMIN_CONFIG_KEY)).thenReturn(Optional.of(cfg));
+        configureThreadOverride(THREAD_OVERRIDE);
+        var messages = provider.provide(context(), 500).messages();
+        assertThat(messages.getFirst().content()).contains("Mandatory").doesNotContain("Optional");
+        assertThat(messages.getLast().content()).contains(THREAD_OVERRIDE);
+        assertThat(provider.composition(cfg, " ").inherit()).isTrue();
+        assertThat(provider.composition(cfg, THREAD_OVERRIDE).inherit()).isFalse();
     }
 }

@@ -50,6 +50,16 @@ import tools.jackson.databind.JsonNode;
 @PreAuthorize("hasRole('ADMIN') or hasRole('SYSTEM_ADMIN')")
 public class AdminConfigController {
 
+    @GetMapping("/prompts/builtins")
+    public java.util.Map<String, Object> promptDefaults() throws java.io.IOException {
+        return java.util.Map.of(
+                "core", ai.evacortex.nyravio.context.SystemPromptProvider.PLATFORM_BASE_PROMPT,
+                "behavior", new org.springframework.core.io.ClassPathResource("skills/platform.txt").getContentAsString(java.nio.charset.StandardCharsets.UTF_8),
+                "background", ai.evacortex.nyravio.task.BackgroundTaskConfig.defaults(),
+                "profiles", java.util.Arrays.stream(ai.evacortex.nyravio.model.PromptProfile.values())
+                        .map(ai.evacortex.nyravio.model.PromptProfile::preview).toList());
+    }
+
     private static final Pattern VALID_KEY = Pattern.compile("^[a-zA-Z0-9._-]{1,255}$");
 
     private final AdminConfigService configService;

@@ -239,6 +239,7 @@ export interface AdminModelResponse {
 	longDescription: string | null;
 	baseModelId: string;
 	providerConnectionId: string | null;
+	promptProfile?: string | null;
 	customSystemPrompt: string | null;
 	parameterOverrides: string | null;
 	capabilities: string | null;
@@ -270,6 +271,7 @@ export interface AdminCreateModelRequest {
 	shortDescription?: string;
 	longDescription?: string;
 	providerConnectionId?: string;
+	promptProfile?: string;
 	customSystemPrompt?: string;
 	parameterOverrides?: string;
 	capabilities?: string;
@@ -412,6 +414,7 @@ export interface WebSearchConfig {
 
 export interface SystemPromptCascadeConfig {
 	default?: string;
+	policy?: string;
 	threadOverrideMode?: 'replace' | 'append';
 }
 
@@ -421,6 +424,7 @@ export interface AdminUpdateModelRequest {
 	shortDescription?: string;
 	longDescription?: string;
 	providerConnectionId?: string;
+	promptProfile?: string;
 	customSystemPrompt?: string;
 	parameterOverrides?: string;
 	capabilities?: string;

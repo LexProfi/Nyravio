@@ -188,7 +188,7 @@ public record BackgroundTaskConfig(
         }
     }
 
-    static BackgroundTaskConfig defaults() {
+    public static BackgroundTaskConfig defaults() {
         return new BackgroundTaskConfig(
                 DEFAULT_AUTO_TITLING_ENABLED,
                 null,

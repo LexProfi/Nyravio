@@ -36,6 +36,10 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/models")
 public class ModelController {
 
+    private static ModelResponse visible(RegisteredModel model, TokenClaims claims) {
+        return ModelResponse.from(model, claims.role() == Role.ADMIN || claims.role() == Role.SYSTEM_ADMIN);
+    }
+
     private final ModelService modelService;
     private final ModelConnections connections;
 
@@ -56,7 +60,7 @@ public class ModelController {
         RegisteredModel model = modelService.createModel(
                 claims.tenantId(), claims.subject(), body);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ModelResponse.from(model));
+                .body(visible(model, claims));
     }
 
     private static final int DEFAULT_PAGE_SIZE = 50;
@@ -88,7 +92,7 @@ public class ModelController {
                 .filter(model -> routes == null || (!requireRoute && model.getProviderConnectionId() == null)
                         || routes.test(model.getProviderConnectionId(),
                                 model.getBaseModelId() != null ? model.getBaseModelId() : model.getId()))
-                .map(ModelResponse::from)
+                .map(model -> visible(model, claims))
                 .toList();
         HttpHeaders headers = new HttpHeaders();
         if (requireRoute && responses.isEmpty()) {
@@ -119,7 +123,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.getModel(
                 id, claims.tenantId(), claims.subject(), claims.role());
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     @PatchMapping("/{id}")
@@ -134,7 +138,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.updateModel(
                 id, claims.tenantId(), claims.subject(), body);
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     @PostMapping("/{id}/delete")
@@ -159,7 +163,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.restoreModel(
                 id, claims.tenantId(), claims.subject());
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     @PostMapping("/{id}/default")
@@ -172,7 +176,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.setDefaultModel(
                 id, claims.tenantId(), claims.subject());
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

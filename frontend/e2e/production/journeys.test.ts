@@ -682,10 +682,11 @@ async function verifySkillActivation(page: Page) {
 			{ text: '', skill: 'code-authoring' },
 			{ text: artifact('Harbor') }
 		);
-		const preference = reply.id + ' prefers compact tables';
+		const preference = 'Prefer compact tables for comparisons.';
 		await page.goto('/memory');
 		await button(page, 'Add fact').first().click();
 		await page.locator('#fact-content').fill(preference);
+		await page.getByRole('checkbox', { name: 'Always apply as a preference' }).check();
 		await page.locator('.form-actions button[type=submit]').click();
 		await expect(page.locator('.memory-card').filter({ hasText: preference })).toHaveCount(1);
 		await button(page, 'Back to conversations').click();
@@ -700,6 +701,7 @@ async function verifySkillActivation(page: Page) {
 		for (const call of calls) {
 			const data = call.messages.filter((m) => m.content?.includes(preference));
 			expect(data.map((m) => m.role)).toEqual(['user']);
+			expect(data[0].content).toContain('persistent preference');
 			expect(systemText(call)).not.toContain(preference);
 		}
 		expect(calls[0].tools).toContain('read_skill');
