@@ -305,6 +305,7 @@ test.describe('Admin settings — Model Management', () => {
 		expect((await post).postDataJSON()).toEqual({
 			displayName: 'New',
 			baseModelId: 'base',
+			promptProfile: 'GENERAL',
 			visibility: 'TENANT_WIDE'
 		});
 		await expect(add).toBeHidden();
@@ -426,7 +427,7 @@ test.describe('Admin — SystemPromptConfig radio buttons', () => {
 		await mockAdminEndpoints(page);
 	});
 
-	test('radio buttons render with Replace pre-selected by default', async ({ page }) => {
+	test('radio buttons render with Append pre-selected by default', async ({ page }) => {
 		await goToAdminAndExpand(page, 'System Prompt');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
 
@@ -435,15 +436,19 @@ test.describe('Admin — SystemPromptConfig radio buttons', () => {
 
 		await expect(replaceRadio).toBeVisible();
 		await expect(appendRadio).toBeVisible();
-		await expect(replaceRadio).toBeChecked();
-		await expect(appendRadio).not.toBeChecked();
+		await expect(appendRadio).toBeChecked();
+		await expect(replaceRadio).not.toBeChecked();
 	});
 
-	test('switching to Append does not cause blank screen', async ({ page }) => {
+	test('switching inherited legacy Replace to Append keeps the editor usable', async ({ page }) => {
+		await page.route('**/api/admin/config/llm.system-prompt', (route) =>
+			route.fulfill({ json: { configKey: 'llm.system-prompt', value: { default: 'Inherited' } } })
+		);
 		await goToAdminAndExpand(page, 'System Prompt');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
 
 		const appendRadio = page.locator('input[type="radio"][value="append"]');
+		await expect(page.locator('input[value="replace"]')).toBeChecked();
 		await appendRadio.click();
 
 		// Page must remain intact
