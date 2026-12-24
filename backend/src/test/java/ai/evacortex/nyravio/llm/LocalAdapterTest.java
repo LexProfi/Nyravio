@@ -146,6 +146,17 @@ class LocalAdapterTest {
     }
 
     @Test
+    void socketTimeoutRetainsItsTypeForTheDispatchWatchdog() {
+        var stream = new java.io.InputStream() {
+            @Override public int read() throws java.io.IOException {
+                throw new java.net.SocketTimeoutException();
+            }
+        };
+        StepVerifier.create(adapter.translateStream(testRoute(), stream))
+                .expectError(java.net.SocketTimeoutException.class).verify();
+    }
+
+    @Test
     void translateStreamContentDeltas() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":"

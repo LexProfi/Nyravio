@@ -14,6 +14,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Require a current scoped reference or an exact statement from the active memory block for tool deletion. Ambiguous descriptions leave memory unchanged.
 - Collapse duplicate evidence before selecting candidates and reuse the formatted prefix when budgeting facts.
 - Reject incomplete Canvas documents even after introductory text. Distinguish invalid history, orphan tool results, context overflow and provider failures in streaming responses.
+- Distinguish an idle local stream from a first-output timeout even when the socket deadline fires first.
 
 ### Memory and prompt configuration
 

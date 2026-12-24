@@ -532,3 +532,5 @@ incomplete tool exchanges, context limits and transport failures.
 The artifact parser rejects an otherwise successful stop inside an open
 artifact before the persistence accumulator can commit a partial turn.
 The first-output and idle watchdogs remain separate from tool authority.
+Local stream socket timeouts use the same progress state as the watchdog,
+so the error category is independent of which deadline fires first.

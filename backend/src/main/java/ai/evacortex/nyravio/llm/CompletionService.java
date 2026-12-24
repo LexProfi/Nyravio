@@ -384,6 +384,8 @@ public class CompletionService {
                 // Abort before the adapter closes its stream. A graceful HC5
                 // entity close can drain a chunked body awaiting the next token.
                 .doOnCancel(exchange::dispose)
+                .onErrorResume(java.net.SocketTimeoutException.class, ignored -> Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message())))
                 .timeout(watchdog.remaining(), watchdog::after, Flux.defer(() -> Flux.just(
                         new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message()))))
                 .doFinally(signal -> responseOwner.dispose());

@@ -247,6 +247,19 @@ class CompletionServiceTest {
     }
 
     @Test
+    void socketDeadlineWinningTheRaceUsesTheSameProgressAsTheWatchdog() {
+        var failure = reactor.core.publisher.Flux.<StreamEvent>error(
+                new java.net.SocketTimeoutException("private endpoint"));
+        var delta = new StreamEvent.ContentDelta("started");
+        StepVerifier.create(timedDispatch(() -> failure, 5, 30))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider first response timed out"))
+                .verifyComplete();
+        StepVerifier.create(timedDispatch(() -> failure.startWith(delta), 5, 30))
+                .expectNext(delta, new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider stream idle timeout"))
+                .verifyComplete();
+    }
+
+    @Test
     void firstOutputTimeoutIgnoresEmptyDeltasAndAllowsFreshRetry() {
         var attempts = new java.util.concurrent.atomic.AtomicInteger();
         var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
