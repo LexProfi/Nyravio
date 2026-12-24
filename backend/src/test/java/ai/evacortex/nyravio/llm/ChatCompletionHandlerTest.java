@@ -218,8 +218,9 @@ class ChatCompletionHandlerTest {
                 any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
-    @Test
-    void erroredProviderFinishDoesNotPersistPartialManagedAssistant() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = FinishReason.class, names = {"ERROR", "LIMIT_REACHED"})
+    void erroredProviderFinishDoesNotPersistPartialManagedAssistant(FinishReason reason) {
         String operationId = java.util.UUID.randomUUID().toString();
         ManagedConversationHistoryService history =
                 org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
@@ -234,7 +235,7 @@ class ChatCompletionHandlerTest {
 
         StepVerifier.create(handler.wrapWithPersistence(Flux.just(
                 new StreamEvent.ContentDelta("Partial"),
-                new StreamEvent.FinishEvent(FinishReason.ERROR, "provider failure")),
+                new StreamEvent.FinishEvent(reason, "provider failure")),
                 request, TENANT_ID, OWNER_ID))
                 .expectNextCount(2)
                 .verifyComplete();

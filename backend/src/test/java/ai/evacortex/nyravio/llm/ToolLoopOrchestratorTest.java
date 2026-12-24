@@ -56,6 +56,51 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void activeAnswerOutlivesToolWindow() {
+        var loop = defaultOrchestrator();
+        var delta = new StreamEvent.ContentDelta("<p>html</p>");
+        var finish = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        reactor.test.StepVerifier.withVirtualTime(() -> loop.execute(minimalRequest(), null, null,
+                        minimalContext(), (request, route, adapter) -> Flux.interval(Duration.ofSeconds(50))
+                                .take(3).map(i -> (StreamEvent) delta).concatWithValues(finish)))
+                .thenAwait(Duration.ofSeconds(151))
+                .expectNext(delta, delta, delta, finish)
+                .verifyComplete();
+    }
+
+    @Test
+    void sequentialToolsDoNotResetGenerationBudgetOrTruncateFinalText() {
+        var calls = new AtomicInteger();
+        var turns = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, context) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "ok"));
+        };
+        var loop = new ToolLoopOrchestrator(dispatcher, new ToolExecutionProperties(5, 5, 10, 120),
+                new CompletionProperties(0, 0, 0, 0, 0, 180));
+        var delta = new StreamEvent.ContentDelta("more");
+        reactor.test.StepVerifier.withVirtualTime(() -> loop.execute(minimalRequest(), null, null,
+                minimalContext(), (request, route, adapter) -> {
+                    int turn = turns.incrementAndGet();
+                    if (turn <= 2) {
+                        return Flux.<StreamEvent>just(new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                                new StreamEvent.ToolCallDelta(0, "call-" + turn, "fn", "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
+                                .delaySubscription(Duration.ofSeconds(10));
+                    }
+                    return Flux.interval(Duration.ofSeconds(45)).map(i -> delta);
+                }).filter(event -> event instanceof StreamEvent.ContentDelta
+                        || event instanceof StreamEvent.FinishEvent f && f.reason() != FinishReason.TOOL_CALL))
+                .thenAwait(Duration.ofSeconds(181))
+                .expectNext(delta, delta, delta,
+                        new StreamEvent.FinishEvent(FinishReason.LIMIT_REACHED, "Execution deadline exceeded"))
+                .expectComplete().verify(Duration.ofSeconds(5));
+        assertThat(calls).hasValue(2);
+        assertThat(turns).hasValue(3);
+    }
+
+    @Test
     void continuousProviderOutputCannotExtendExecutionDeadline() throws Exception {
         var cancelled = new java.util.concurrent.CountDownLatch(1);
         var loop = defaultOrchestrator();

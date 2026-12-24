@@ -235,7 +235,85 @@ class CompletionServiceTest {
     }
 
     @Test
-    void continuousOutputCannotExtendProviderCompletionTimeout() throws Exception {
+    void activeProviderOutlivesReadTimeout() {
+        var delta = new StreamEvent.ContentDelta("html");
+        var finish = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        StepVerifier.withVirtualTime(() -> timedDispatch(() -> reactor.core.publisher.Flux
+                        .interval(java.time.Duration.ofSeconds(50)).take(3)
+                        .map(i -> (StreamEvent) delta).concatWithValues(finish), 120, 60))
+                .thenAwait(java.time.Duration.ofSeconds(151))
+                .expectNext(delta, delta, delta, finish)
+                .expectComplete().verify(java.time.Duration.ofSeconds(5));
+    }
+
+    @Test
+    void firstOutputTimeoutIgnoresEmptyDeltasAndAllowsFreshRetry() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var empty = new StreamEvent.ContentDelta("");
+        var success = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        StepVerifier.withVirtualTime(() -> {
+            var dispatch = timedDispatch(() -> attempts.incrementAndGet() == 1
+                    ? reactor.core.publisher.Flux.just((StreamEvent) empty)
+                            .delayElements(java.time.Duration.ofSeconds(4))
+                            .concatWith(reactor.core.publisher.Flux.never())
+                            .doOnCancel(() -> cancelled.set(true))
+                    : reactor.core.publisher.Flux.just(success), 5, 30);
+            return dispatch.concatWith(dispatch);
+        }).thenAwait(java.time.Duration.ofSeconds(6))
+                .expectNext(empty, new StreamEvent.FinishEvent(FinishReason.ERROR,
+                        "Provider first response timed out"), success)
+                .expectComplete().verify(java.time.Duration.ofSeconds(5));
+        assertThat(cancelled).isTrue();
+        assertThat(attempts).hasValue(2);
+    }
+
+    @Test
+    void streamIdleDeadlineStartsWithReasoningAndResetsOnToolProgress() {
+        var reasoning = new StreamEvent.ThinkingDelta("thinking");
+        var tool = new StreamEvent.ToolCallDelta(0, "id", "lookup", "{");
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        StepVerifier.withVirtualTime(() -> timedDispatch(() -> reactor.core.publisher.Flux
+                        .<StreamEvent>just(reasoning, tool).delayElements(java.time.Duration.ofSeconds(4))
+                        .concatWith(reactor.core.publisher.Flux.never()).doOnCancel(() -> cancelled.set(true)),
+                        30, 5))
+                .thenAwait(java.time.Duration.ofSeconds(8)).expectNext(reasoning, tool)
+                .expectNoEvent(java.time.Duration.ofSeconds(4))
+                .thenAwait(java.time.Duration.ofSeconds(2))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider stream idle timeout"))
+                .expectComplete().verify(java.time.Duration.ofSeconds(5));
+        assertThat(cancelled).isTrue();
+    }
+
+    private reactor.core.publisher.Flux<StreamEvent> timedDispatch(
+            java.util.function.Supplier<reactor.core.publisher.Flux<StreamEvent>> output,
+            long read, long idle) {
+        var response = mock(java.net.http.HttpResponse.class);
+        when(response.body()).thenReturn(java.io.InputStream.nullInputStream());
+        when(response.statusCode()).thenReturn(200);
+        var http = mock(java.net.http.HttpClient.class);
+        try {
+            when(http.send(any(), any())).thenReturn(response);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        var adapter = new StubLlmAdapter() {
+            @Override public reactor.core.publisher.Flux<StreamEvent> translateStream(ProviderRoute route,
+                    java.io.InputStream stream) {
+                return output.get();
+            }
+        };
+        var service = new CompletionService(catalogueService, router, List.of(adapter), authenticator,
+                new PromptPipeline(List.of()), defaultOrchestrator(), null, null, null, http);
+        var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
+                "http://localhost:11434", null, AuthStrategy.NONE, true,
+                null, null, null, new ConnectionTimeouts(1L, read, idle)), "test-tenant", "timeout");
+        return service.dispatch(minimalRequest(), route, adapter)
+                .filter(e -> !(e instanceof StreamEvent.ValidatedToolsEvent || e instanceof StreamEvent.ValidatedAuxEvent));
+    }
+
+    @Test
+    void continuousOutputCannotExtendGenerationDeadlineOrLeakResponse() throws Exception {
         var cancelled = new java.util.concurrent.CountDownLatch(1);
         var closed = new java.util.concurrent.CountDownLatch(1);
         var body = new java.io.ByteArrayInputStream(new byte[0]) {
@@ -259,9 +337,12 @@ class CompletionServiceTest {
         var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
                 "http://localhost:11434", null, AuthStrategy.NONE, true,
                 null, null, null, new ConnectionTimeouts(1L, 1L, null)), "test-tenant", "timeout");
-        var events = service.dispatch(minimalRequest(), route, adapter).collectList().block(java.time.Duration.ofSeconds(5));
+        var events = defaultOrchestrator().execute(minimalRequest(), route, adapter,
+                new ToolDispatchContext("test-tenant", "user-1", null, "corr-1", null),
+                service::dispatch, new ToolLoopLimits(5, 5, 10, 1))
+                .collectList().block(java.time.Duration.ofSeconds(5));
         assertThat(events).anyMatch(event -> event instanceof StreamEvent.ContentDelta);
-        assertThat(events.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"));
+        assertThat(events.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.LIMIT_REACHED, "Execution deadline exceeded"));
         assertThat(cancelled.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         assertThat(closed.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
     }

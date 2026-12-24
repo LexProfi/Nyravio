@@ -96,9 +96,15 @@ public class SsrfSafeTransport implements AutoCloseable {
     public HttpResponse<InputStream> send(HttpRequest request, Duration timeout,
                                            boolean allowPrivateNetworks, Consumer<Runnable> onCancel)
             throws IOException {
+        return send(request, null, timeout, allowPrivateNetworks, onCancel);
+    }
+
+    public HttpResponse<InputStream> send(HttpRequest request, Duration connect, Duration timeout,
+                                           boolean allowPrivateNetworks, Consumer<Runnable> onCancel)
+            throws IOException {
         HttpUriRequestBase outbound = convertToHc5(request);
         onCancel.accept(outbound::cancel);
-        return execute(allowPrivateNetworks ? permissiveClient : strictClient, request, outbound, timeout);
+        return execute(allowPrivateNetworks ? permissiveClient : strictClient, request, outbound, connect, timeout);
     }
 
     /**
@@ -157,7 +163,7 @@ public class SsrfSafeTransport implements AutoCloseable {
         try {
             onCancel.accept(abort);
             var client = allowPrivateNetworks ? permissiveClient : strictClient;
-            return readBounded(execute(client, request, outbound, Duration.ofNanos(remaining)), maxBytes);
+            return readBounded(execute(client, request, outbound, null, Duration.ofNanos(remaining)), maxBytes);
         } finally {
             active.set(false);
             timer.cancel(false);
@@ -194,14 +200,22 @@ public class SsrfSafeTransport implements AutoCloseable {
         }
     }
 
+    // ConnectionConfig is shared by the pool. Only the request override
+    // can distinguish two provider registrations using the same route.
+    @SuppressWarnings("deprecation")
+    private static void applyConnectTimeout(RequestConfig.Builder config, Duration connect) {
+        config.setConnectTimeout(Timeout.ofMilliseconds(Math.max(1, connect.toMillis())));
+    }
+
     private HttpResponse<InputStream> execute(CloseableHttpClient client, HttpRequest request,
-                                               HttpUriRequestBase hcRequest, Duration timeout)
+                                               HttpUriRequestBase hcRequest, Duration connect, Duration timeout)
             throws IOException {
         long timeoutMs = Math.max(1, timeout.toMillis());
-        hcRequest.setConfig(RequestConfig.custom()
+        var config = RequestConfig.custom()
                 .setConnectionRequestTimeout(Timeout.ofMilliseconds(timeoutMs))
-                .setResponseTimeout(Timeout.ofMilliseconds(timeoutMs))
-                .build());
+                .setResponseTimeout(Timeout.ofMilliseconds(timeoutMs));
+        if (connect != null) applyConnectTimeout(config, connect);
+        hcRequest.setConfig(config.build());
 
         ClassicHttpResponse hcResponse;
         try {

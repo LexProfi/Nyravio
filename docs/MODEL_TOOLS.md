@@ -38,6 +38,32 @@ current execution. Only an actual search hit authorizes a particular message ID.
 When paging `read_artifact`, add the returned text length in Unicode code
 points to the offset and pass the same version. Restart on a version change.
 
+## Streaming time limits
+
+Provider settings apply to each model turn. Use positive seconds. Missing or
+nonpositive values use the defaults below.
+
+| Provider setting | What it limits | Default |
+| --- | --- | --- |
+| Connect | Establishing a new connection | `nyravio.completion.default-connect-timeout-seconds` (5) |
+| Read | Time from dispatch through the first nonempty model output, including connection and response headers | `nyravio.completion.default-read-timeout-seconds` (120) |
+| Stream | Silence after output starts | Effective Read setting |
+
+Text, reasoning and tool call fragments restart the idle timer. Empty deltas,
+validation metadata and SSE pings do not count. A follow-up model turn gets
+a fresh first-output timer. Increase Read for slow model loading and set
+Stream separately when stalled output should be detected sooner.
+
+The following budgets start once per request and never reset on a token or tool call.
+
+- `nyravio.completion.max-generation-seconds` bounds all model turns and tool work together. The default of 540 seconds leaves one minute before the default SSE cutoff. Operators who previously used Read as a hard duration limit can set this property explicitly.
+- `nyravio.tool-execution.wall-clock-timeout-seconds` (120) bounds tool eligibility, dispatch and approval from subscription. The model can finish existing text after this window closes. Late tool requests fail without starting a new action. Each call also has `nyravio.tool-execution.per-call-timeout-seconds` (30). Explicit agent deadlines still bound the whole agent run.
+- `nyravio.sse.stream-timeout-minutes` (10) caps the client stream independently. Keep this and any proxy deadline above the desired generation duration.
+
+Stop or timeout cancels the upstream exchange. A failed turn does not publish
+partial assistant text or artifacts. Retry starts a fresh attempt on the
+persisted user message.
+
 ## Context and output limits
 
 Register the context window actually served by the provider. A model's advertised training window may be larger. Nyravio uses the smaller of the registered window and the Context Engine total budget. The provider still controls its own runtime context size.

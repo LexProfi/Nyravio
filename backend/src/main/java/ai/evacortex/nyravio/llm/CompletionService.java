@@ -236,7 +236,13 @@ public class CompletionService {
         return Flux.defer(() -> {
             var responseOwner = reactor.core.Disposables.swap();
             var exchange = reactor.core.Disposables.swap();
-            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            ConnectionTimeouts overrides = route.connection().timeouts();
+            Duration readTimeout = timeout(overrides == null ? null : overrides.readSeconds(),
+                    completionProperties.defaultReadTimeoutSeconds());
+            Duration idle = timeout(overrides == null ? null : overrides.streamSeconds(), readTimeout.toSeconds());
+            Duration connect = timeout(overrides == null ? null : overrides.connectSeconds(),
+                    completionProperties.defaultConnectTimeoutSeconds());
+            var watchdog = new ProviderActivity(readTimeout, idle);
             return Mono.fromCallable(snapshot.wrap(() -> {
             try {
                 ChatCompletionRequest validated = pipeline.validateFinalRequest(evidence.exclude(request), route);
@@ -285,7 +291,6 @@ public class CompletionService {
                     endpointValidator.validate(url, allowPrivate);
                 }
 
-                Duration readTimeout = resolveReadTimeout(route.connection());
                 HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                         .uri(URI.create(url))
                         .timeout(readTimeout)
@@ -306,7 +311,8 @@ public class CompletionService {
                 HttpResponse<InputStream> response;
                 if (transport != null) {
                     response = transport.send(
-                            requestBuilder.build(), readTimeout, allowPrivate,
+                            requestBuilder.build(), connect,
+                            readTimeout.compareTo(idle) >= 0 ? readTimeout : idle, allowPrivate,
                             abort -> exchange.update(abort::run));
                 } else {
                     response = httpClient.send(
@@ -376,10 +382,8 @@ public class CompletionService {
                 // Abort before the adapter closes its stream. A graceful HC5
                 // entity close can drain a chunked body awaiting the next token.
                 .doOnCancel(exchange::dispose)
-                .doOnComplete(() -> completed.set(true))
-                .take(resolveReadTimeout(route.connection()))
-                .concatWith(Flux.defer(() -> completed.get() ? Flux.empty() : Flux.just(
-                        new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"))))
+                .timeout(watchdog.remaining(), watchdog::after, Flux.defer(() -> Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message()))))
                 .doFinally(signal -> responseOwner.dispose());
         });
     }
@@ -579,13 +583,53 @@ public class CompletionService {
         }
     }
 
-    private Duration resolveReadTimeout(ProviderConnection connection) {
-        ConnectionTimeouts timeouts = connection.timeouts();
-        if (timeouts != null && timeouts.readSeconds() != null
-                && timeouts.readSeconds() > 0) {
-            return Duration.ofSeconds(timeouts.readSeconds());
+    private static Duration timeout(Long seconds, long fallback) {
+        return Duration.ofSeconds(seconds != null && seconds > 0 ? seconds : fallback);
+    }
+
+    // One clock per provider turn. Validation metadata and empty deltas
+    // neither start the streaming phase nor buy more time for a stalled peer.
+    private static final class ProviderActivity {
+        private final Duration idle;
+        private final reactor.core.scheduler.Scheduler clock = Schedulers.parallel();
+        private long deadline;
+        private volatile boolean started;
+
+        ProviderActivity(Duration first, Duration idle) {
+            this.idle = idle;
+            deadline = now() + first.toMillis();
         }
-        return Duration.ofSeconds(completionProperties.defaultReadTimeoutSeconds());
+
+        private long now() {
+            return clock.now(java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        Mono<Long> remaining() {
+            return Mono.delay(Duration.ofMillis(Math.max(0, deadline - now())), clock);
+        }
+
+        Mono<Long> after(StreamEvent event) {
+            boolean progress = switch (event) {
+                case StreamEvent.ContentDelta delta -> present(delta.text());
+                case StreamEvent.ThinkingDelta delta -> present(delta.text());
+                case StreamEvent.ToolCallDelta delta -> present(delta.argumentFragment())
+                        || present(delta.name()) || present(delta.toolCallId());
+                default -> false;
+            };
+            if (progress) {
+                started = true;
+                deadline = now() + idle.toMillis();
+            }
+            return remaining();
+        }
+
+        private static boolean present(String text) {
+            return text != null && !text.isEmpty();
+        }
+
+        String message() {
+            return started ? "Provider stream idle timeout" : "Provider first response timed out";
+        }
     }
 
     private static void closeQuietly(InputStream stream) {

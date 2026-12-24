@@ -42,9 +42,17 @@ public class ToolLoopOrchestrator {
 
     private final ToolDispatcher dispatcher;
     private final ToolExecutionProperties properties;
+    private final long maxGenerationSeconds;
 
     public ToolLoopOrchestrator(ToolDispatcher dispatcher,
                                 ToolExecutionProperties properties) {
+        this(dispatcher, properties, new CompletionProperties(0, 0, 0, 0, 0));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ToolLoopOrchestrator(ToolDispatcher dispatcher, ToolExecutionProperties properties,
+                                CompletionProperties completion) {
+        this.maxGenerationSeconds = completion.maxGenerationSeconds();
         this.dispatcher = dispatcher;
         this.properties = properties;
         log.info("ToolLoopOrchestrator initialized "
@@ -103,9 +111,11 @@ public class ToolLoopOrchestrator {
                 return Flux.error(new IllegalStateException(
                         "Tool-loop execution is single-use"));
             }
-            // Start the wall-clock budget when the first subscriber arrives.
-            Instant deadline = Instant.now().plus(
-                    Duration.ofSeconds(wallClock));
+            // Both clocks start at subscription. Expiry of tool authority must
+            // prevent late side effects without truncating an active answer.
+            long generationSeconds = limits == null ? maxGenerationSeconds
+                    : Math.min(maxGenerationSeconds, wallClock);
+            Instant deadline = Instant.now().plusSeconds(Math.min(wallClock, generationSeconds));
 
             ExecutionControl control = new ExecutionControl(
                     deadline, properties.maxConcurrentCalls(),
@@ -117,12 +127,11 @@ public class ToolLoopOrchestrator {
                     .withExecutionControl(control);
 
             AtomicBoolean completed = new AtomicBoolean();
-            Duration remaining = Duration.between(Instant.now(), deadline);
             return executeIteration(request, route, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
                     maxIter, maxCalls, perCallTimeout, authSnapshot)
                     .doOnComplete(() -> completed.set(true))
-                    .take(remaining.isNegative() ? Duration.ZERO : remaining)
+                    .take(Duration.ofSeconds(generationSeconds))
                     .concatWith(Flux.defer(() -> {
                         if (completed.get()) return Flux.empty();
                         control.cancel();
@@ -286,16 +295,16 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline, snapshot)
+                withinToolWindow(dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline, snapshot), deadline)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
 
                     Flux<StreamEvent> resolveAndContinue =
-                            resolveApprovalsAsync(
+                            withinToolWindow(resolveApprovalsAsync(
                                     initialResults, perCallTimeout,
                                     iterationContext.executionControl(), deadline,
-                                    snapshot)
+                                    snapshot), deadline)
                             .flatMapMany(results -> {
                                 Flux<StreamEvent> resultEvents =
                                         emitToolResults(results);
@@ -349,7 +358,15 @@ public class ToolLoopOrchestrator {
                 .onErrorResume(ToolLoopDeadlineExceeded.class,
                         ignored -> Flux.just(new StreamEvent.FinishEvent(
                                 FinishReason.LIMIT_REACHED,
-                                "Wall-clock timeout exceeded before tool dispatch"))));
+                                "Tool execution deadline exceeded"))));
+    }
+
+    private static <T> Mono<T> withinToolWindow(Mono<T> work, Instant deadline) {
+        return Mono.defer(() -> {
+            Duration remaining = Duration.between(Instant.now(), deadline);
+            if (!remaining.isPositive()) return Mono.error(new ToolLoopDeadlineExceeded());
+            return work.timeout(remaining, Mono.error(new ToolLoopDeadlineExceeded()));
+        });
     }
 
     /** A typed deadline failure, distinct from an external tool failure. */

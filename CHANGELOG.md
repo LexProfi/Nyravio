@@ -15,6 +15,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Long chat answers can keep streaming past the tool deadline. Provider timeouts now distinguish the first output from a stalled stream. Use `nyravio.completion.max-generation-seconds` to cap the whole generation (540 seconds by default).
+
 - Keep one current Canvas instruction block across reasoning and tool continuations. Require confirmed tool support and retain usable tool combinations within the schema budget.
 - Isolate background task formats from chat prompts and retrieval. Clarify explicit memory outcomes and validate tool arguments before side effects.
 - Refine the seven built-in skills for revisions, document purpose, interface behavior and data fidelity.
