@@ -702,6 +702,14 @@ public class ContextAssembler {
                     used = TokenEstimator.estimate(messages) + toolTokens;
                     continue;
                 }
+                // Never split a structured result or lose its continuation cursor.
+                // Try other text first. The final guard rejects an oversized required turn.
+                String body = entry.content().strip();
+                if ((entry.name() != null && entry.name().startsWith(PipelineRequestKeys.WORKSPACE_RESULT_PREFIX))
+                        || (body.startsWith("{") && body.endsWith("}"))
+                        || (body.startsWith("[") && body.endsWith("]"))) {
+                    continue;
+                }
                 int cost = TokenEstimator.estimateMessage(entry);
                 int desired = Math.max(24, cost - (used - budget));
                 String shortened = ConversationHistoryCompressor.trimMessage(

@@ -280,4 +280,16 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         assertThat(artifacts.saveEdit(base, owner, "edited").getVersion()).isEqualTo(3);
         assertThat(artifacts.selectedContext(thread, tenant, key, "3")).contains("edited");
     }
+
+    @Test
+    void memorySearchMarksPartialFactsWithoutSplittingUnicode() {
+        var owner = user();
+        var current = chat(owner, "Memory");
+        var context = context(owner, current).withAllowedToolNames(Set.of("search_memory"));
+        String prefix = "coastal " + "x".repeat(591);
+        facts.save(new ai.evacortex.nyravio.memory.UserFact(
+                tenant, owner, prefix + "🌊 harbour", "preference", current, null, 1.0));
+        var result = (ToolCallResult.Success) run(context, "search_memory", "{\"query\":\"coastal\"}");
+        assertThat(result.content()).contains(prefix + "🌊…").doesNotContain("harbour");
+    }
 }

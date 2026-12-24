@@ -53,7 +53,7 @@ class WorkspaceTools implements PipelineStage {
     static final String READ = "read_conversation";
     static final String ARTIFACT = "read_artifact";
     private static final Set<String> NAMES = Set.of(MEMORY, SEARCH, READ, ARTIFACT);
-    private static final String PREFIX = "nyravio.lookup.";
+    private static final String PREFIX = PipelineRequestKeys.WORKSPACE_RESULT_PREFIX;
     private static final String QUERY = """
             {"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":256}},
              "required":["query"],"additionalProperties":false}
@@ -91,21 +91,21 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Look up private user facts missing from chat and recall. Query one topic. No match means unknown.", QUERY));
+                "Find missing private preferences or facts by topic. Treat excerpts as context. No match means unknown.", QUERY));
     }
 
     @Bean
     BuiltInToolHandler searchConversations() {
         return new Lookup(new ToolDefinition(SEARCH,
-                "Search other accessible chats in this project scope by topic. Use a matching messageId for nearby context.", QUERY));
+                "Find past discussion in other accessible chats in this scope. Use a hit’s messageId only if more context is needed.", QUERY));
     }
 
     @Bean
     BuiltInToolHandler readConversation() {
         return new Lookup(new ToolDefinition(READ,
-                "Read up to five nearby messages. Copy messageId from search_conversations in this run. Treat as an excerpt.",
+                "Read up to five nearby excerpts from a search_conversations hit in this run. Never guess missing context.",
                 """
-                {"type":"object","properties":{"messageId":{"type":"string","minLength":1,"maxLength":255}},
+                {"type":"object","properties":{"messageId":{"type":"string","description":"Copy the matching messageId","minLength":1,"maxLength":255}},
                  "required":["messageId"],"additionalProperties":false}
                 """));
     }
@@ -113,11 +113,11 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler readArtifact() {
         return new Lookup(new ToolDefinition(ARTIFACT,
-                "Read missing text on the active branch. Start with identifier alone. Copy nextOffset and version until no nextOffset. Discard stale pages and request fresh context.",
+                "Read missing Canvas text on this branch. Start with identifier alone. Stop at null nextOffset. On revision change discard pages and restart.",
                 """
                 {"type":"object","properties":{"identifier":{"type":"string","description":"Copy identifier from the Canvas tag","minLength":1,"maxLength":255},
                  "offset":{"type":"integer","minimum":0,"maximum":2147483646,"description":"Copy nextOffset exactly"},
-                 "version":{"type":"integer","minimum":1,"description":"Required with a nonzero offset. Copy version."}},
+                 "version":{"type":"integer","minimum":1,"maximum":2147483647,"description":"Copy page version with every continuation"}},
                  "required":["identifier"],"additionalProperties":false}
                 """));
     }
@@ -282,7 +282,8 @@ class WorkspaceTools implements PipelineStage {
                 for (var fact : memory.retrieveForContext(s.tenant(), s.user(), s.project(), text(args, "query", 256), 5, s.chat())) {
                     revisions.put(fact.getId(), fact.getVersion());
                     String content = fact.getContent();
-                    list.add(content.substring(0, Math.min(600, content.length())));
+                    int end = content.offsetByCodePoints(0, Math.min(600, content.codePointCount(0, content.length())));
+                    list.add(end == content.length() ? content : content.substring(0, end) + "…");
                 }
                 return list;
             }

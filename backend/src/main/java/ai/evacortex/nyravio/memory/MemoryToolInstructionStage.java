@@ -72,7 +72,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
     public ChatCompletionRequest preDispatch(ChatCompletionRequest request,
                                               ProviderRoute route) {
         if (!hasMemoryTools(request.tools())) {
-            return request;
+            return removeStaleInstructions(request);
         }
 
         String conversationId = extractChatId(request);
@@ -84,7 +84,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
 
         MemoryModuleConfig config = configResolver.resolve();
         List<MessageEntry> messages = MessageInsertion.insertAfterLastSystem(
-                request.messages(),
+                withoutInstructions(request),
                 new MessageEntry(LlmRole.DEVELOPER,
                         config.memoryToolInstruction(), null, null, null, INSTRUCTION_BLOCK, null,
                         MessageEntry.InstructionOrigin.MEMORY));
@@ -122,9 +122,13 @@ public class MemoryToolInstructionStage implements PipelineStage {
                         .containsAll(MEMORY_TOOL_NAMES))) {
             return request;
         }
-        var messages = request.messages().stream()
-                .filter(message -> message.origin() != MessageEntry.InstructionOrigin.MEMORY).toList();
+        var messages = withoutInstructions(request);
         return messages.size() == request.messages().size() ? request : rebuild(request, messages, request.tools());
+    }
+
+    private static List<MessageEntry> withoutInstructions(ChatCompletionRequest request) {
+        return request.messages().stream()
+                .filter(message -> message.origin() != MessageEntry.InstructionOrigin.MEMORY).toList();
     }
 
     static boolean hasMemoryTools(List<ToolDefinition> tools) {
