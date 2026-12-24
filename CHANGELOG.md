@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Memory recall now calibrates semantic matches, ranks scoped terms and skips encoding empty scopes. V91 tracks repair attempts and V92 supports optional single-value keys for manual facts.
+- Deletion confirmation identifies the selected fact and checks its revision. Automatic corrections require evidence from a dispatched fact or search reference.
+- Empty provider replies have a distinct error. The web client boot document and its security policy now share a startup snapshot. Restart after replacing the client.
+
 - Conversation rows show running work, pending approvals, unseen errors and unread replies. Migration V89 tracks the latest saved reply per thread and leaves existing history read.
 - Managed chats now include Canvas authoring instructions. Compatible models can request specialized guidance on demand. Other models receive guidance within their context budget.
 - Models can look up eligible personal memories and read current conversation artifacts. Search and bounded reading of other conversations require explicit consent in Settings → Tools and stay within the current project scope.

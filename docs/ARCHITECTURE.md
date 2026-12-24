@@ -443,17 +443,28 @@ An explicit module shutdown disables management as well.
 
 Recall reads active global facts and, where applicable, facts in the current
 project. Project grants are resolved per operation and checked again before
-dispatch. A short backward reference can add up to 256 code points from the
-preceding user turn to the memory query. This does not alter the knowledge
-search query. Empty turns do not trigger automatic recency fallback.
+dispatch. The current query and a bounded preceding user topic supply
+separate lexical signals. The earlier topic cannot displace a current hit.
+Neither signal changes knowledge search. Empty turns skip recency fallback.
 
-Lexical matching uses unique Unicode terms with technical punctuation.
-Semantic retrieval scans version-compatible binary vectors in batches. The
-same pass identifies missing rows. Only positive finite similarities at or
-above the configured floor participate in reciprocal rank fusion. A positive
-score alone does not guarantee relevance. Calibrate this floor with the
-deployed encoder. Exact retrieval still scans the authorized set. Selection
-is bounded by top K and then by the budget for whole facts.
+Candidate selection uses scoped term frequency, technical punctuation and
+coverage. Empty scopes skip encoding. The active database's embedding
+column type determines the physical search path. Exact similarity scans
+compatible versions. Both paths apply the same admission policy before
+reciprocal rank fusion. A positive administrator floor is inclusive. Zero
+enables automatic selection. With a batch size of at least 17, the first
+query can share a batch with 16 fixed multilingual examples. Unrelated
+pairs estimate the encoder background when most paired examples separate.
+Small uncalibrated sets accept only near copies on semantic evidence alone.
+Larger sets can also use relative score separation. Evaluate the tradeoff
+on local data before choosing a fixed floor.
+
+Among retrieved candidates an optional owner-provided singleValueKey on
+manual facts identifies mutually exclusive values. Project scope, user
+corrections and recency take precedence. Unresolved ties are omitted.
+Unkeyed claims remain independent. Selection respects top K and a budget
+for whole facts. A text relation must resolve to a unique dispatched
+version. Search references also require current authorization and version.
 
 The index executor uses two workers, 64 queued tasks and up to 32 identifiers
 per task. It inherits tenant context. Post-commit writes and up to five repairs
@@ -467,3 +478,15 @@ Storage quotas govern additions. Lowering one does not delete data or
 truncate export. Export materializes the entire authorized active set.
 Import remains bounded to 1,000 entries per request. Split larger exports
 into batches retaining the format version and tenant.
+
+V91 records repair attempts so failed rows rotate behind untried work.
+Progress requires subsequent retrieval and available worker capacity.
+V92 adds nullable single-value keys. Existing facts remain unkeyed.
+
+## Web client deployment
+
+The server snapshots the boot document with its CSP at startup. Deploy
+the complete client before restarting the backend. Retain old immutable
+chunks while older tabs are active. HTML responses must bypass caches.
+An empty provider response has its own error and does not create a saved
+assistant answer.
