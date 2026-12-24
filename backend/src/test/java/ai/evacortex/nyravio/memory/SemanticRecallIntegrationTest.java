@@ -88,6 +88,7 @@ class SemanticRecallIntegrationTest {
         vectorRepository = mock(MemoryFactVectorRepository.class);
         embeddingResolver = mock(EmbeddingAdapterResolver.class);
         adapter = mock(EmbeddingAdapter.class);
+        when(adapter.encode(anyString(), org.mockito.ArgumentMatchers.anyLong(), any())).thenCallRealMethod();
         factRepositoryForVector = mock(UserFactRepository.class);
         txManager = mock(PlatformTransactionManager.class);
         when(txManager.getTransaction(any()))
@@ -114,7 +115,7 @@ class SemanticRecallIntegrationTest {
 
         vectorService = new MemoryVectorService(
                 vectorRepository, embeddingResolver, factRepositoryForVector,
-                advisoryLockService, txManager, Runnable::run);
+                advisoryLockService, txManager, Runnable::run, java.time.Duration.ofSeconds(5));
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,

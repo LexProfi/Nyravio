@@ -60,6 +60,7 @@ public class MemoryVectorService {
     private final AdvisoryLockService advisoryLockService;
     private final TransactionTemplate requiresNewTx;
     private final Executor executor;
+    private final long queryTimeoutNanos;
     private record Job(String tenant, String owner, String id, int version, String space, int dimensions) {}
     private final Set<Job> pending = ConcurrentHashMap.newKeySet();
 
@@ -68,7 +69,11 @@ public class MemoryVectorService {
                                UserFactRepository factRepository,
                                AdvisoryLockService advisoryLockService,
                                PlatformTransactionManager txManager,
-                               @Qualifier("memoryIndexExecutor") Executor executor) {
+                               @Qualifier("memoryIndexExecutor") Executor executor,
+                               @org.springframework.beans.factory.annotation.Value(
+                                       "${nyravio.memory.query-timeout:5s}") java.time.Duration queryTimeout) {
+        if (!queryTimeout.isPositive()) throw new IllegalArgumentException("Memory query timeout must be positive");
+        this.queryTimeoutNanos = queryTimeout.toNanos();
         this.executor = executor;
         this.vectorRepository = vectorRepository;
         this.embeddingResolver = embeddingResolver;
@@ -327,11 +332,15 @@ public class MemoryVectorService {
     record QueryVector(String space, float[] values) {}
 
     QueryVector encodeQuery(String tenant, String query) {
+        long start = System.nanoTime();
         try {
             var adapter = embeddingResolver.resolve(tenant).orElse(null);
             if (adapter == null) return null;
             PromptPipeline.checkInterrupted();
-            var vector = adapter.encode(query);
+            // Bound the optional query independently of bulk indexing and its retry budget.
+            long deadline = start + queryTimeoutNanos;
+            var vector = adapter.encode(query, deadline, ignored -> {});
+            if (deadline - System.nanoTime() <= 0) return null;
             PromptPipeline.checkInterrupted();
             return VectorSerializer.isValid(vector, adapter.dimensions())
                     ? new QueryVector(space(adapter), vector) : null;
@@ -339,6 +348,8 @@ public class MemoryVectorService {
             PromptPipeline.preserveContextCancellation(failure);
             log.warn("Memory query encoding unavailable ({})", failure.getClass().getSimpleName());
             return null;
+        } finally {
+            log.debug("Memory query encoding durationMs={}", (System.nanoTime() - start) / 1_000_000);
         }
     }
 

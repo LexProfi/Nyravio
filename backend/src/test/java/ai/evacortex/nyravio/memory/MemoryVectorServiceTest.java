@@ -61,10 +61,11 @@ class MemoryVectorServiceTest {
         when(txManager.getTransaction(any()))
                 .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
         adapter = mock(EmbeddingAdapter.class);
+        when(adapter.encode(anyString(), org.mockito.ArgumentMatchers.anyLong(), any())).thenCallRealMethod();
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
         service = new MemoryVectorService(vectorRepository, embeddingResolver,
-                factRepository, advisoryLockService, txManager, Runnable::run);
+                factRepository, advisoryLockService, txManager, Runnable::run, java.time.Duration.ofSeconds(5));
     }
 
     private List<UserFact> recall() {
@@ -499,7 +500,7 @@ class MemoryVectorServiceTest {
     void repairIsDeferredDeduplicatedAndRechecksEncoderBeforeFetchingText() {
         var tasks = new java.util.ArrayList<Runnable>();
         var index = new MemoryVectorService(vectorRepository, embeddingResolver,
-                factRepository, advisoryLockService, txManager, tasks::add);
+                factRepository, advisoryLockService, txManager, tasks::add, java.time.Duration.ofSeconds(5));
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
         var facts = List.of(new UserFact(TENANT, "u", "private", "general", null, null, null));
         index.schedule(facts);
@@ -528,8 +529,13 @@ class MemoryVectorServiceTest {
     void queryNeverAddsExamplesOrDependsOnIndexBatchSize() {
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
         when(adapter.encode("topic")).thenReturn(new float[]{1, 0, 0});
+        long start = System.nanoTime();
         service.encodeQuery(TENANT, "topic");
         verify(adapter).encode("topic");
+        var deadline = org.mockito.ArgumentCaptor.forClass(Long.class);
+        verify(adapter).encode(org.mockito.ArgumentMatchers.eq("topic"), deadline.capture(), any());
+        assertThat(deadline.getValue() - start).isBetween(1L,
+                System.nanoTime() - start + java.time.Duration.ofSeconds(5).toNanos());
         verify(adapter, never()).encodeBatch(any());
     }
 }

@@ -95,13 +95,14 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         // A separate Spring test context would clean the shared PostgreSQL schema.
         // Apply the normal transaction advice to a local instance with a deterministic encoder.
         var adapters = mock(EmbeddingAdapterResolver.class);
-        var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager(), Runnable::run);
+        var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager(), Runnable::run, java.time.Duration.ofSeconds(5));
         var service = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
                 policy, grounding, ledger, index, candidates);
         memory = (PersonalMemoryService) beans.initializeBean(service, "memoryWithLocalEncoder");
         when(adapters.resolve(tenant)).thenReturn(Optional.of(encoder));
         when(encoder.modelId()).thenReturn("local");
         when(encoder.dimensions()).thenReturn(2);
+        when(encoder.encode(anyString(), org.mockito.ArgumentMatchers.anyLong(), any())).thenCallRealMethod();
         when(encoder.encode(anyString())).thenReturn(new float[]{1, 0});
         when(encoder.encodeBatch(anyList())).thenAnswer(call ->
                 Collections.nCopies(call.<List<String>>getArgument(0).size(), new float[]{1, 0}));
