@@ -71,7 +71,10 @@ public class MemoryConflictResolver {
         for (var fact : facts) {
             unique.merge(new Identity(fact.getSingleValueKey(), normalize(fact.getContent())), fact, (a, b) -> {
                 if (projectId != null && isConflicting(a, b)) return a.getId().equals(resolveConflict(a, b)) ? b : a;
-                return b.getLastModifiedBy() == ActorType.USER && a.getLastModifiedBy() != ActorType.USER ? b : a;
+                boolean aUser = a.getLastModifiedBy() == ActorType.USER;
+                boolean bUser = b.getLastModifiedBy() == ActorType.USER;
+                if (aUser != bUser) return aUser ? a : b;
+                return a.getId().compareTo(b.getId()) <= 0 ? a : b;
             });
         }
         // Compare all members with the strongest assertion. If another member
@@ -208,6 +211,6 @@ public class MemoryConflictResolver {
         if (content == null || content.isBlank()) {
             return "";
         }
-        return content.strip().toLowerCase(Locale.ROOT);
+        return java.text.Normalizer.normalize(content.strip(), java.text.Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
     }
 }

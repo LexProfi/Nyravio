@@ -346,7 +346,7 @@ public class PersonalMemoryService {
                                                       String description,
                                                       String operationId,
                                                       String conversationId) {
-        return forgetByDescription(tenantId, userId, projectId, description, operationId, conversationId, null);
+        return forgetByDescription(tenantId, userId, projectId, description, operationId, conversationId, null, Map.of());
     }
 
     private List<UserFact> currentTarget(MemoryReference reference) {
@@ -358,7 +358,7 @@ public class PersonalMemoryService {
     @Transactional
     public MemoryOperationResult forgetByDescription(String tenantId, String userId, String projectId,
                                                       String description, String operationId,
-                                                      String conversationId, MemoryReference reference) {
+                                                      String conversationId, MemoryReference reference, Map<String, Integer> dispatched) {
         if (reference != null && (operationId == null
                 || !reference.inScope(tenantId, userId, conversationId, projectId)
                 || !operationPolicy.checkToolRecall(tenantId, conversationId).allowed()
@@ -399,17 +399,24 @@ public class PersonalMemoryService {
             }
         }
 
+        if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return new MemoryOperationResult.PolicyDenied("Project unavailable");
+        }
         List<UserFact> matches;
         if (reference != null) {
             matches = currentTarget(reference);
         } else {
+            if (description.strip().regionMatches(true, 0, "mem:", 0, 4)) return new MemoryOperationResult.NotFound();
             var keywords = MemoryTerms.words(description);
             if (keywords.isEmpty()) return new MemoryOperationResult.NoMatches();
-            matches = filterAccessible(loadVisibleFacts(tenantId, userId, projectId), tenantId, userId).stream()
-                    .filter(f -> MemoryTerms.words(f.getContent()).containsAll(keywords)).toList();
+            matches = candidates != null && candidates.available()
+                    ? candidates.deletionCandidates(tenantId, userId, projectId, description)
+                    : filterAccessible(loadVisibleFacts(tenantId, userId, projectId), tenantId, userId).stream()
+                            .filter(f -> MemoryTerms.words(f.getContent()).containsAll(keywords)).limit(2).toList();
         }
 
         if (matches.isEmpty()) {
+            if (reference != null) return new MemoryOperationResult.NotFound();
             return new MemoryOperationResult.NoMatches();
         }
 
@@ -422,8 +429,19 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.NeedsClarification(candidates);
         }
 
-        // Single high-confidence match — forget it
         UserFact fact = matches.getFirst();
+        if (reference == null && !MemoryConflictResolver.normalize(description)
+                .equals(MemoryConflictResolver.normalize(fact.getContent()))) {
+            return new MemoryOperationResult.NeedsClarification(List.of());
+        }
+        if (operationId != null && reference == null) {
+            // Text copied from an exploratory result is not a mutation capability.
+            if (!Integer.valueOf(fact.getVersion()).equals(dispatched.get(fact.getId()))
+                    || !operationPolicy.checkAutoRecall(tenantId, conversationId).allowed()
+                    || MemoryConflictResolver.currentValues(repository, tenantId, userId, projectId, matches).isEmpty()) {
+                return new MemoryOperationResult.NeedsClarification(List.of());
+            }
+        }
         forgetSingleFact(fact, tenantId, userId, ActorType.ASSISTANT);
 
         // Record FORGOTTEN outcome for tool-dispatched operations
@@ -618,17 +636,22 @@ public class PersonalMemoryService {
 
     public List<UserFact> retrieveWithTopic(String tenantId, String userId, String projectId, String query,
                                              int topK, String conversationId, String topic) {
-        return retrieve(tenantId, userId, projectId, query, topK, conversationId, topic, RecallPolicy.Purpose.AUTOMATIC).facts();
+        return retrieve(tenantId, userId, projectId, query, topK, conversationId, topic, RecallPolicy.Purpose.AUTOMATIC, "").facts();
     }
 
     public RecallResult search(String tenant, String user, String project, String query, String chat) {
+        return search(tenant, user, project, query, chat, "");
+    }
+
+    public RecallResult search(String tenant, String user, String project, String query, String chat,
+                               String clarification) {
         if (query == null || query.isBlank()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
         // Limit excerpts per tool result independently of automatic context depth.
-        return retrieve(tenant, user, project, query, 5, chat, "", RecallPolicy.Purpose.SEARCH);
+        return retrieve(tenant, user, project, query, 5, chat, "", RecallPolicy.Purpose.SEARCH, clarification);
     }
 
     private RecallResult retrieve(String tenantId, String userId, String projectId, String query,
-                                    int topK, String conversationId, String topic, RecallPolicy.Purpose purpose) {
+                                    int topK, String conversationId, String topic, RecallPolicy.Purpose purpose, String clarification) {
         var decision = switch (purpose) {
             case AUTOMATIC -> operationPolicy.checkAutoRecall(tenantId, conversationId);
             case SEARCH -> operationPolicy.checkToolRecall(tenantId, conversationId);
@@ -636,7 +659,7 @@ public class PersonalMemoryService {
         if (!decision.allowed()) return RecallResult.empty(RecallResult.Status.UNAVAILABLE);
         var config = decision.configOr(configResolver::resolve);
         if (!config.enabled()) return RecallResult.empty(RecallResult.Status.UNAVAILABLE);
-        var policy = new RecallPolicy(purpose, config.minRelevanceScore());
+        var policy = new RecallPolicy(purpose, config.minRelevanceScore(), clarification);
         if (topK <= 0) return RecallResult.empty(RecallResult.Status.NO_MATCH);
         if (query != null && !query.isBlank() && candidates != null && candidates.available()) {
             var terms = new MemoryTerms.Query(query, topic).candidates();

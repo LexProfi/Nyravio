@@ -651,4 +651,49 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
             status.setRollbackOnly();
         });
     }
+
+    @Test
+    void deletionRequiresUniqueScopeAndCurrentDispatchProof() {
+        var statement = store("My workstation runs Linux");
+        var chat = source.getThreadId();
+        String key = UUID.randomUUID().toString();
+        assertThat(memory.forgetByDescription(tenant, user, null, "Linux", key, chat))
+                .isInstanceOf(NeedsClarification.class);
+        assertThat(memory.forgetByDescription(tenant, user, null, statement.getContent(), key, chat))
+                .isInstanceOf(NeedsClarification.class);
+        var proof = java.util.Map.of(statement.getId(), statement.getVersion());
+        assertThat(memory.forgetByDescription(tenant, user, null, statement.getContent(), key, chat, null, proof))
+                .isInstanceOf(Forgotten.class);
+        assertThat(active()).isEmpty();
+        store("A second workstation");
+        store("Third workstation");
+        assertThat(memory.forgetByDescription(tenant, user, null, "workstation"))
+                .isInstanceOf(NeedsClarification.class);
+        assertThat(active()).hasSize(2);
+    }
+
+    @Test
+    void duplicateSaturationCannotHideDistinctMatches() {
+        var project = projects.save(new Project(tenant, user, "Scope", null)).getId();
+        jdbc.update("""
+                insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
+                select ? || n, ?, ?, 'Résumé shared', 'general','ai',false,now(),now()
+                from generate_series(1, 40) n
+                """, UUID.randomUUID().toString(), tenant, user);
+        store("Résumé");
+        store("Résumé shared separate");
+        String chat = source.getThreadId();
+        transaction.executeWithoutResult(status -> {
+            for (String type : List.of("vector", "text")) {
+                if ("text".equals(type)) {
+                    jdbc.execute("alter table memory_fact_vectors alter column embedding type text using embedding::text");
+                }
+                var expected = fallback.retrieveForContext(tenant, user, project, "Résumé shared", 3, chat);
+                assertThat(expected).hasSize(3);
+                assertThat(memory.retrieveForContext(tenant, user, project, "Résumé shared", 3, chat))
+                        .extracting(UserFact::getId).containsExactlyElementsOf(expected.stream().map(UserFact::getId).toList());
+            }
+            status.setRollbackOnly();
+        });
+    }
 }

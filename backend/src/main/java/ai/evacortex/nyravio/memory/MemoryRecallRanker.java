@@ -60,14 +60,14 @@ final class MemoryRecallRanker {
         Set<String> keywords = MemoryTerms.query(query);
         if (keywords.isEmpty()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
 
-
         // Semantic scoring (graceful degradation if unavailable)
-        Map<String, Double> semanticScores = scoreSemantic(
+        var semanticScores = scoreSemantic(
                 tenantId, activeFacts, query, candidateLimit(topK), policy);
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
-        return fuse(activeFacts, keywords, query, semanticScores, lexical(activeFacts, new MemoryTerms.Query(query, topic).candidates()), topK, topic, policy);
+        return fuse(activeFacts, keywords, query, semanticScores.scores(), lexical(activeFacts, keywords),
+                topK, topic, policy).withEncoding(semanticScores.encoding());
     }
 
     static RecallResult fuse(List<UserFact> candidates, Set<String> terms, String query,
@@ -96,7 +96,16 @@ final class MemoryRecallRanker {
         // Relative rank can strengthen an independently supported match. It
         // cannot grant access to a fact or create a mutation reference.
         int before = eligible.size();
-        if (policy.floor() == 0) eligible.keySet().retainAll(lexical.keySet());
+        if (policy.floor() == 0) {
+            if (lexical.isEmpty() && !policy.clarification().isBlank()) {
+                var confirmed = candidates.stream().filter(f -> eligible.containsKey(f.getId()))
+                        .filter(f -> policy.corroborates(f, terms)).limit(2).toList();
+                if (confirmed.size() == 1) {
+                    return new RecallResult(RecallResult.Status.CORROBORATED, confirmed);
+                }
+            }
+            eligible.keySet().retainAll(lexical.keySet());
+        }
         return RecallResult.ranked(rankFusion(candidates, lexical, eligible, topK, corroborated),
                 before - eligible.size());
     }
@@ -144,17 +153,19 @@ final class MemoryRecallRanker {
         return evidence;
     }
 
-    private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
+    private record Semantic(Map<String, Double> scores, MemoryVectorService.Encoding encoding) {}
+
+    private Semantic scoreSemantic(String tenantId, List<UserFact> facts,
                                                String query, int maxResults,
                                                RecallPolicy policy) {
-        if (!policy.encode()) return Map.of();
+        if (!policy.encode()) return new Semantic(Map.of(), MemoryVectorService.Encoding.NOT_REQUIRED);
         PromptPipeline.checkInterrupted();
         List<String> factIds = facts.stream().sorted(java.util.Comparator.comparing(UserFact::repairOrder))
                 .map(UserFact::getId).toList();
         Map<String, Integer> versionMap = facts.stream()
                 .collect(Collectors.toMap(UserFact::getId, UserFact::getVersion));
         var search = vectorService.search(tenantId, factIds, versionMap, query, maxResults);
-        if (search == null) return Map.of();
+        if (search == null) return new Semantic(Map.of(), MemoryVectorService.Encoding.UNAVAILABLE);
         var results = search.hits();
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
@@ -168,7 +179,7 @@ final class MemoryRecallRanker {
                     .sorted(java.util.Comparator.comparing(UserFact::repairOrder))
                     .limit(5).toList());
         }
-        return scores;
+        return new Semantic(scores, search.encoding());
     }
 
     /**

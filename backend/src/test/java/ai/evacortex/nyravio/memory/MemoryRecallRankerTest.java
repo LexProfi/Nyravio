@@ -191,4 +191,24 @@ class MemoryRecallRankerTest {
         assertThat(tied.status()).isEqualTo(RecallResult.Status.AMBIGUOUS);
         assertThat(tied.facts()).isEmpty();
     }
+
+    @Test
+    void anIndependentClueCanCorroborateOnlyOneSemanticLeader() {
+        var a = fact("Camera OM-5", null);
+        var b = fact("Other OM-5", null);
+        var query = "equipment";
+        var terms = MemoryTerms.query(query);
+        var scores = Map.of(a.getId(), .5, b.getId(), .5);
+        var policy = new RecallPolicy(RecallPolicy.Purpose.SEARCH, 0, "OM-5");
+        var read = MemoryRecallRanker.fuse(List.of(a), terms, query, scores, Map.of(), 5, "", policy);
+        assertThat(read.status()).isEqualTo(RecallResult.Status.CORROBORATED);
+        assertThat(read.facts()).containsExactly(a);
+        assertThat(MemoryRecallRanker.fuse(List.of(a, b), terms, query, scores, Map.of(), 5, "", policy)
+                .status()).isEqualTo(RecallResult.Status.AMBIGUOUS);
+        for (String clue : List.of(query, "equipment OM-5", "different", "camera")) {
+            var invalid = new RecallPolicy(RecallPolicy.Purpose.SEARCH, 0, clue);
+            assertThat(MemoryRecallRanker.fuse(List.of(a), terms, query, scores, Map.of(), 5, "", invalid)
+                    .facts()).isEmpty();
+        }
+    }
 }

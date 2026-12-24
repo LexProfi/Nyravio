@@ -17,12 +17,27 @@ package ai.evacortex.nyravio.memory;
 import java.util.List;
 
 /** Evidence for disclosure, independent of the provenance of stored assertions. */
-public record RecallResult(Status status, List<UserFact> facts) {
-    public enum Status { SUPPORTED, POTENTIAL, AMBIGUOUS, NO_MATCH, UNAVAILABLE }
+public record RecallResult(Status status, List<UserFact> facts, MemoryVectorService.Encoding encoding) {
+    public enum Status { SUPPORTED, CORROBORATED, POTENTIAL, AMBIGUOUS, NO_MATCH, UNAVAILABLE }
+
+    public RecallResult(Status status, List<UserFact> facts) {
+        this(status, facts, MemoryVectorService.Encoding.NOT_REQUIRED);
+    }
+
+    RecallResult withEncoding(MemoryVectorService.Encoding outcome) {
+        return new RecallResult(status, facts, outcome);
+    }
+
+    public boolean degraded() {
+        return switch (encoding) {
+            case SUCCESS, NOT_REQUIRED -> false;
+            default -> true;
+        };
+    }
 
     public RecallResult {
         facts = List.copyOf(facts);
-        if ((status == Status.SUPPORTED) == facts.isEmpty()) {
+        if ((status == Status.SUPPORTED || status == Status.CORROBORATED) == facts.isEmpty()) {
             throw new IllegalArgumentException("Only supported results can disclose facts");
         }
     }

@@ -46,17 +46,28 @@ public final class MemoryCandidates {
                            AND lower(trim(other.content))<>lower(trim(f.content)))))))
             )
             """;
+    // Mirror uniqueCandidates before either channel's LIMIT. Keep the sort projection narrow.
+    private static final String REPRESENTATIVE = """
+            row_number() OVER (
+                PARTITION BY f.single_value_key, lower(normalize(trim(f.content), NFC))
+                ORDER BY (f.project_id IS NOT NULL) DESC, (f.last_modified_by='USER') DESC, f.id
+            )
+            """;
     private static final String LEXICAL = """
             WITH scope AS MATERIALIZED (
                 SELECT count(*) AS population FROM (SELECT 1 FROM user_facts f WHERE
             """ + SCOPE + """
                 LIMIT 8) visible
-            ), matches AS (
-                SELECT f.id, f.version, word, count(*) OVER (PARTITION BY word) AS frequency
-                FROM user_facts f CROSS JOIN LATERAL unnest(f.search_terms) word
-                WHERE
+            ), candidates AS (
+                SELECT f.id, f.version, f.search_terms,
+            """ + REPRESENTATIVE + """
+                    AS ordinal FROM user_facts f WHERE
             """ + SCOPE + """
                 AND (SELECT population FROM scope)>0 AND f.search_terms && ARRAY[:terms]::text[]
+            ), matches AS (
+                SELECT f.id, f.version, word, count(*) OVER (PARTITION BY word) AS frequency
+                FROM candidates f CROSS JOIN LATERAL unnest(f.search_terms) word
+                WHERE ordinal=1
                 AND word IN (:terms)
             )
             SELECT scope.population, pg_typeof((SELECT embedding FROM memory_fact_vectors LIMIT 0))::text,
@@ -82,15 +93,18 @@ public final class MemoryCandidates {
                               string_to_array(trim(both '[]' from cast(:query AS text)), ',')::float8[]) AS pair(x,y))
             """;
     private static final String DENSE = """
-            WITH scores AS MATERIALIZED (
-                SELECT f.id, f.version, coalesce(f.index_attempt_at,f.created_at) AS due,
+            WITH candidates AS (
+                SELECT f.id, f.version, f.tenant_id, coalesce(f.index_attempt_at,f.created_at) AS due,
+            """ + REPRESENTATIVE + """
+                    AS ordinal FROM user_facts f WHERE
+            """ + SCOPE + """
+            ), scores AS MATERIALIZED (
+                SELECT f.id, f.version, f.due,
                     (SELECT CASE WHEN v.tenant_id=f.tenant_id AND v.fact_version=f.version
                                       AND v.model_id=:space AND v.dimensions=:dimensions
                                       %s END
                      FROM memory_fact_vectors v WHERE v.fact_id=f.id) AS score
-                FROM user_facts f
-                WHERE
-            """ + SCOPE + """
+                FROM candidates f WHERE ordinal=1
             )
             (SELECT id,version,score
              FROM scores WHERE score BETWEEN -1 AND 1 ORDER BY score DESC,id LIMIT :cap)
@@ -112,6 +126,22 @@ public final class MemoryCandidates {
         // Driver-local information on the routed transaction connection.
         return Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)
                 db -> "PostgreSQL".equals(db.getMetaData().getDatabaseProductName())));
+    }
+
+    /** Two rows suffice to disprove uniqueness. Never page through the user's corpus. */
+    List<UserFact> deletionCandidates(String tenant, String owner, String project, String description) {
+        var parameters = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
+                .addValue("project", project, java.sql.Types.VARCHAR).addValue("description", description);
+        var ids = sql.queryForList("""
+                SELECT id FROM user_facts
+                WHERE tenant_id=:tenant AND user_id=:owner AND NOT forgotten
+                  AND (project_id IS NULL OR project_id=:project)
+                  AND search_terms @> memory_terms(:description)
+                ORDER BY id LIMIT 2
+                """, parameters, String.class);
+        if (ids.isEmpty()) return List.of();
+        return facts.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(ids, tenant, owner).stream()
+                .filter(f -> f.getProjectId() == null || f.getProjectId().equals(project)).toList();
     }
 
     private record Key(String id, int version) {
@@ -144,8 +174,9 @@ public final class MemoryCandidates {
         var semantic = new LinkedHashMap<Key, Double>();
         var repairs = new ArrayList<Key>();
         PromptPipeline.checkInterrupted();
-        var embedding = policy.encode() ? vectors.encodeQuery(tenant, MemoryTerms.bounded(query)) : null;
-        if (embedding != null) {
+        var embedding = policy.encode() ? vectors.encodeQuery(tenant, MemoryTerms.bounded(query))
+                : MemoryVectorService.QueryVector.skipped(MemoryVectorService.Encoding.NOT_REQUIRED);
+        if (embedding.outcome() == MemoryVectorService.Encoding.SUCCESS) {
             args.addValue("dimensions", embedding.values().length).addValue("space", embedding.space())
                     .addValue("query", VectorSerializer.toPgvectorLiteral(embedding.values()));
             String distance = switch (storage) {
@@ -166,12 +197,12 @@ public final class MemoryCandidates {
         policy.filter(semantic);
         org.slf4j.LoggerFactory.getLogger(MemoryCandidates.class).debug(
                 "Memory retrieval purpose={} lexical={} semantic={} encoded={}",
-                policy.purpose(), lexical.size(), semantic.size(), embedding != null);
+                policy.purpose(), lexical.size(), semantic.size(), embedding.outcome() == MemoryVectorService.Encoding.SUCCESS);
         var keys = new java.util.LinkedHashSet<>(lexical.keySet());
         keys.addAll(semantic.keySet());
         var ranked = Set.copyOf(keys);
         keys.addAll(repairs);
-        if (keys.isEmpty()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
+        if (keys.isEmpty()) return RecallResult.empty(RecallResult.Status.NO_MATCH).withEncoding(embedding.outcome());
         var current = new LinkedHashMap<String, UserFact>();
         for (var fact : facts.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
                 keys.stream().map(Key::id).distinct().toList(), tenant, owner)) {
@@ -195,6 +226,6 @@ public final class MemoryCandidates {
         }
         return MemoryRecallRanker.fuse(MemoryConflictResolver.uniqueCandidates(
                 MemoryConflictResolver.currentValues(facts, tenant, owner, project, selected), project),
-                MemoryTerms.query(query), MemoryTerms.bounded(query), scores, evidence, topK, topic, policy);
+                MemoryTerms.query(query), MemoryTerms.bounded(query), scores, evidence, topK, topic, policy).withEncoding(embedding.outcome());
     }
 }

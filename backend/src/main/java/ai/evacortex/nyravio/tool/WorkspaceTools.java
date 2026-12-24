@@ -95,10 +95,15 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Search missing personal context by focused topic. Check supported hits against scope and origin."
-                + " Potential or ambiguous means unverified: refine once or ask, never personalize or mutate from it."
-                + " No match or unavailable means unknown. Use a returned ref for full text in this run.",
-                QUERY.formatted("Specific personal topic or returned ref")));
+                "Search missing personal context by topic. Potential or ambiguous: repeat once with an independent "
+                + "clue from the user, otherwise ask. Never guess clues. Corroborated excerpts are read-only. "
+                + "Check origin separately. Only supported refs open full text in this run. No match or unavailable means unknown.",
+                """
+                {"type":"object","properties":{
+                  "query":{"type":"string","minLength":1,"maxLength":256,"description":"Focused topic or supported ref"},
+                  "clarification":{"type":"string","minLength":1,"maxLength":256,"description":"Additional known identifier or phrase absent from the topic. Never combine with ref."}
+                },"required":["query"],"additionalProperties":false}
+                """));
     }
 
     @Bean
@@ -184,6 +189,10 @@ class WorkspaceTools implements PipelineStage {
             String content = fact.getContent();
             if (!full && content.codePointCount(0, content.length()) > 600)
                 content = content.substring(0, content.offsetByCodePoints(0, 600)) + "…";
+            if (ref == null) {
+                return Map.of("match", "corroborated", "origin", fact.provenance(),
+                        "scope", fact.getProjectId() == null ? "global" : "project", "content", content);
+            }
             return Map.of("match", "supported", "ref", ref, "version", version, "origin", fact.provenance(),
                     "persistent", fact.isPersistentPreference(),
                     "scope", fact.getProjectId() == null ? "global" : "project", "content", content);
@@ -326,12 +335,14 @@ class WorkspaceTools implements PipelineStage {
                 revisions.put(id, page.version());
                 return page;
             }
-            if (args.size() != 1) throw revoked();
+            boolean clarify = MEMORY.equals(toolName()) && args.has("clarification");
+            if (args.size() != (clarify ? 2 : 1)) throw revoked();
             if (MEMORY.equals(toolName())) {
                 if (!policy.checkToolRecall(s.tenant(), s.chat()).allowed()) throw revoked();
                 String query = text(args, "query", 256);
                 var hit = context.memoryReference(query);
                 if (hit != null) {
+                    if (clarify) throw revoked();
                     var fact = facts.findByIdAndTenantIdAndUserId(hit.id(), s.tenant(), s.user())
                             .filter(hit::matches).orElseThrow();
                     if (MemoryConflictResolver.currentValues(facts, s.tenant(), s.user(), s.project(), List.of(fact)).isEmpty())
@@ -341,13 +352,17 @@ class WorkspaceTools implements PipelineStage {
                     return row.render(fact);
                 }
                 var list = new ArrayList<Map<String, Object>>();
-                var result = memory.search(s.tenant(), s.user(), s.project(), query, s.chat());
+                var result = clarify
+                        ? memory.search(s.tenant(), s.user(), s.project(), query, s.chat(), text(args, "clarification", 256))
+                        : memory.search(s.tenant(), s.user(), s.project(), query, s.chat());
                 if (result.facts().isEmpty()) {
+                    if (result.degraded()) return Map.of("match", "unavailable", "searched", "lexical");
                     return Map.of("match", result.status().name().toLowerCase(java.util.Locale.ROOT));
                 }
                 for (var fact : result.facts()) {
                     if (Objects.equals(context.dispatchedVersions().get(fact.getId()), fact.getVersion())) continue;
-                    String ref = context.executionControl().recordMemoryHit(new MemoryReference(
+                    boolean readOnly = result.status() == ai.evacortex.nyravio.memory.RecallResult.Status.CORROBORATED;
+                    String ref = readOnly ? null : context.executionControl().recordMemoryHit(new MemoryReference(
                             s.tenant(), s.user(), s.chat(), s.project(), fact.getId(), fact.getVersion(), fact.getProjectId()));
                     var row = new MemoryHit(fact.getId(), fact.getVersion(), ref, false);
                     memoryHits.add(row);

@@ -42,7 +42,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"description":{"type":"string","minLength":1,\
-            "description":"Precise deletion request or exact ref returned in this run"}},\
+            "description":"Exact statement from the current automatic memory block or supported ref from this run. A topic alone cannot delete a fact."}},\
             "required":["description"]}""";
 
     private static final ToolDefinition DEFINITION =
@@ -105,13 +105,17 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                     context.tenantId(), context.userId(),
                     context.executionId(), call.toolCallId());
 
-            var reference = context.memoryReference(descNode.asString());
-            MemoryOperationResult result = reference == null ? memoryService.forgetByDescription(
-                    context.tenantId(), context.userId(),
-                    context.projectId(), descNode.asString(), operationId,
-                    context.conversationId()) : memoryService.forgetByDescription(
-                    context.tenantId(), context.userId(), context.projectId(), descNode.asString(),
-                    operationId, context.conversationId(), reference);
+            String description = descNode.asString().strip();
+            ai.evacortex.nyravio.memory.MemoryReference reference;
+            try {
+                reference = context.memoryReference(description);
+            } catch (IllegalArgumentException expired) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:stale_reference"));
+            }
+            MemoryOperationResult result = memoryService.forgetByDescription(
+                    context.tenantId(), context.userId(), context.projectId(), description,
+                    operationId, context.conversationId(), reference, context.dispatchedVersions());
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));
@@ -144,8 +148,9 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             case MemoryOperationResult.InvalidInput ii ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "memory:invalid_input");
-            default ->
-                    new ToolCallResult.Success(call.toolCallId(), call.name(), "ok");
+            case MemoryOperationResult.NotFound nf ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:stale_reference");
+            default -> new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:unavailable");
         };
     }
 }
