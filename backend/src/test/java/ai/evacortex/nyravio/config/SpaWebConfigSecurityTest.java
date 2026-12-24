@@ -228,4 +228,22 @@ class SpaWebConfigSecurityTest {
             })).andExpect(status().isUnauthorized());
         }
     }
+
+    @Test
+    void shellAndCspRemainPairedWhileReplacementAssetsAreStaged() throws Exception {
+        Path index = tempFrontend.resolve("index.html");
+        String original = Files.readString(index);
+        try {
+            Files.writeString(index, "<script>replacement();</script>");
+            for (String path : java.util.List.of("/index.html", "/chat/example")) {
+                var response = mockMvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+                assertThat(response.getContentAsString()).isEqualTo(original);
+                assertThat(response.getHeader("Cache-Control")).contains("no-store");
+                assertThat(response.getHeader("Content-Security-Policy"))
+                        .contains(SpaWebConfig.computeScriptHashes(original).getFirst());
+            }
+        } finally {
+            Files.writeString(index, original);
+        }
+    }
 }
