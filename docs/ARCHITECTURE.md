@@ -65,7 +65,11 @@ Project, personal and conversation text retains the user role. The conversation
 dialog requests only the applicable static source labels with ownership,
 project and model checks. It never requests assembled messages.
 
-Model profiles store an identifier. Editing a preview stores custom text
+InstructionPlan applies the same inheritance decision to the source labels
+and to dispatch. Dynamic evidence and activated skills are outside this
+static summary. Each permission check uses its own configuration snapshot.
+Model profiles store an identifier. Built-in text is loaded once from
+classpath resources and belongs to the server. Editing a preview stores custom text
 instead. Clearing that text restores inherited behavior. Profiles specialize
 behavior separately from request templates in the prompt library. Background
 tasks use their own output contracts. The admin preview reads packaged
@@ -464,15 +468,17 @@ compatible versions. Both paths apply the same admission policy before
 reciprocal rank fusion. Manual preferences are versioned facts. Only the
 owner can opt in. Existing and imported records start unpinned. When
 automatic injection is enabled, project preferences precede global ones,
-then most recent updates and stable IDs. They consume the same whole-fact
-budget and top K as other context, without requiring a query or an encoder.
+then most recent updates and stable IDs. Whole preferences use the shared
+token budget first, without consuming automatic search depth. The page
+bound follows the token envelope and caps at 100. Ordinary matches may
+fill remaining space. Explicit tool search has a separate five-hit limit.
 They are defaults subordinate to the current request, never system rules.
 
 A positive administrator floor admits compatible semantic matches at or
 above that similarity in both modes. At zero, automatic recall uses lexical
-evidence alone. Deliberate search may additionally present the strongest
-positive semantic lead, including tied alternatives unless all scores are
-indistinguishable. A single positive similarity can still be unrelated.
+evidence alone. Deliberate search can use relative semantic rank to reinforce
+matches. An unsupported lead reveals neither content nor a mutation reference.
+A positive cosine alone cannot establish relevance, even for one fact.
 Evaluate a floor on representative pairs for the deployed encoder.
 Only current search text goes to the memory encoder. The optional lookup
 has a separate deadline (`nyravio.memory.query-timeout`, default `5s`).

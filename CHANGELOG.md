@@ -8,6 +8,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Memory and prompt configuration
+
+- Separate automatic search depth from pinned preferences within the shared token budget. Withhold personal text and references for unsupported semantic leads.
+- Share static instruction inheritance between conversation settings and dispatch. Refine the five built-in profiles and guidance for chat and standalone Canvas outputs. Existing custom text is preserved.
+
 ### Added
 
 - Mark global or project memory as a persistent preference. The current request takes precedence. Existing facts remain ordinary until explicitly selected.

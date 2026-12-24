@@ -156,7 +156,7 @@ instructions use calculated values and do not assume formula execution.
 | Tool | Scope |
 | --- | --- |
 | read_skill | A listed, server-provided skill by name |
-| search_memory | Up to five scoped leads, gated by memory and tool exposure independently of auto-injection. Pass an execution-local reference for full content. Verify relevance before use. |
+| search_memory | Up to five scoped hits with memory and tool access, independent of auto-injection. Only supported hits provide content, origin and an execution-local reference for full text. Potential and ambiguous signals withhold data. Refine the topic or clarify. No match, already in context and unavailable do not establish absence. |
 | remember, forget | Existing memory operations, subject to their own policies |
 | search_conversations | Up to five message matches in other non-archived chats owned by the caller in the same project scope |
 | read_conversation | Up to five messages around a returned message ID in this execution |
