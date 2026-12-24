@@ -51,7 +51,7 @@ public class WebSearchPipelineStage implements PipelineStage {
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
         try {
-            if (!isWebSearchFlagSet(request)) {
+            if (request.isBackgroundTask() || !isWebSearchFlagSet(request)) {
                 return request;
             }
 

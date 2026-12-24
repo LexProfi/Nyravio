@@ -87,6 +87,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
 
+        if (request.isBackgroundTask()) return withoutCallerToolDefinitions(request);
         KnowledgeRetrievalMode mode = resolveKnowledgeMode(route, request);
         var auxiliary = new java.util.HashMap<>(request.auxiliaryFields() == null
                 ? java.util.Map.<String, String>of() : request.auxiliaryFields());

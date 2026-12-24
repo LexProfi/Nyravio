@@ -91,11 +91,11 @@ public class UserPreferencesPipelineStage implements PipelineStage {
                 .anyMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
 
         List<String> styleFragments = new ArrayList<>();
-        appendStyleFragments(styleFragments, prefs, adminConfig);
+        if (!request.isBackgroundTask()) appendStyleFragments(styleFragments, prefs, adminConfig);
         appendLanguageDirective(styleFragments, prefs, adminConfig);
 
         String userInstructions = null;
-        if (customInstructionsEnabled && !threadHasOverride) {
+        if (!request.isBackgroundTask() && customInstructionsEnabled && !threadHasOverride) {
             String instructions = prefs.getCustomInstructions();
             if (instructions != null && !instructions.isBlank()) {
                 userInstructions = instructions;
@@ -108,7 +108,9 @@ public class UserPreferencesPipelineStage implements PipelineStage {
 
         List<MessageEntry> entries = new ArrayList<>(2);
         if (!styleFragments.isEmpty()) {
-            String combined = "Use these style preferences unless the conversation or current request specifies otherwise.\n\n"
+            String combined = (request.isBackgroundTask()
+                    ? "Language preference, subject to the task format and language rules.\n"
+                    : "Use these style preferences unless the conversation or current request specifies otherwise.\n\n")
                     + String.join("\n\n", styleFragments);
             entries.add(new MessageEntry(LlmRole.USER, combined, null, null,
                     null, STYLE_PREFERENCES_BLOCK_NAME));

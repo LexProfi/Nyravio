@@ -95,7 +95,10 @@ public class SystemPromptProvider implements PipelineStage {
                 0, 0, aux.get("chat_id"), null, aux.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         String model = aux.remove(PipelineRequestKeys.MODEL_PROMPT);
         String thread = aux.remove(PipelineRequestKeys.THREAD_PROMPT);
-        var instructions = resolve(context, model, thread).messages();
+        // Utility tasks supply their own operator-configured output contract.
+        var instructions = request.isBackgroundTask()
+                ? List.of(new MessageEntry(LlmRole.SYSTEM, PLATFORM_BASE_PROMPT, null, null, null, SYSTEM_INSTRUCTIONS))
+                : resolve(context, model, thread).messages();
         var messages = new ArrayList<>(instructions);
         if (request.messages() != null) {
             messages.addAll(request.messages());

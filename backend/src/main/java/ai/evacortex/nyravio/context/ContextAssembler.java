@@ -85,6 +85,7 @@ public class ContextAssembler {
         PromptPipeline.checkInterrupted();
         var prepared = prepare(request, route);
         request = prepared.request();
+        if (request.isBackgroundTask()) return request;
         AssemblyContext context = prepared.context();
 
         Map<ContentClass, List<MessageEntry>> classified =
@@ -581,6 +582,7 @@ public class ContextAssembler {
         PromptPipeline.checkInterrupted();
         var prepared = prepare(request, route);
         request = prepared.request();
+        if (request.isBackgroundTask()) return request;
         AssemblyContext context = prepared.context();
         int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
                 context.contextWindow() - context.reservedOutputTokens()

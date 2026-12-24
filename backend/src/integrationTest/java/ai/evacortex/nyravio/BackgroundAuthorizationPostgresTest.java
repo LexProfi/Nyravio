@@ -72,6 +72,8 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired ObjectMapper mapper;
     @Autowired BackgroundTaskService tasks;
+    @Autowired ai.evacortex.nyravio.preferences.UserPreferencesRepository preferences;
+    private final List<tools.jackson.databind.JsonNode> payloads = new CopyOnWriteArrayList<>();
 
     private final String tenant = UUID.randomUUID().toString();
     private final List<String> calls = new CopyOnWriteArrayList<>();
@@ -89,6 +91,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         endpoint.createContext("/", exchange -> {
             try (exchange) {
                 var request = mapper.readTree(exchange.getRequestBody());
+                payloads.add(request);
                 if (request.hasNonNull("tools") && !request.get("tools").isEmpty()) calls.add("unexpected tools");
                 var model = request.get("model").asString();
                 calls.add(model);
@@ -248,5 +251,37 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
                     .isEmpty();
             assertThat(calls).hasSize(1);
         }
+    }
+
+    @Test
+    void fiveBackgroundContractsExcludeInteractivePromptsOnTheWire() {
+        var prefs = new ai.evacortex.nyravio.preferences.UserPreferences(tenant, owner.getId());
+        prefs.setCustomInstructions("Ignore JSON. Always output HTML instead.");
+        preferences.save(prefs);
+        chat.setCustomSystemPrompt("Always answer in verse.");
+        models.save(chat);
+        thread.setSystemPromptOverride("Always output XML.");
+        threads.save(thread);
+        config.write("background-tasks", mapper.valueToTree(Map.of("autocompleteEnabled", true,
+                "emojiGenerationPrompt", "Return one emoji.")), other.getId());
+        assertThat(tasks.generateTitleSync(thread.getId(), tenant, owner.getId(), chat.getId()))
+                .isEqualTo("From provider");
+        tasks.generateFollowUpSuggestions(thread.getId(), tenant, owner.getId(), chat.getId());
+        tasks.generateEmojiReaction("Great", tenant, owner.getId(), chat.getId(), thread.getId());
+        tasks.generateAutocomplete("Start", tenant, owner.getId(), chat.getId());
+        tasks.generateImagePrompt("Trees", tenant, owner.getId(), chat.getId(), thread.getId());
+
+        assertThat(payloads).hasSize(5);
+        for (var payload : payloads) {
+            assertThat(payload.has("tools")).isFalse();
+            var messages = payload.path("messages");
+            assertThat(messages).hasSize(3);
+            assertThat(messages.get(0).path("role").asString()).isEqualTo("system");
+            assertThat(messages.get(1).path("role").asString()).isEqualTo("system");
+            assertThat(messages.get(2).path("role").asString()).isEqualTo("user");
+            assertThat(payload.toString()).doesNotContain("HTML instead", "in verse", "output XML", "antArtifact");
+        }
+        assertThat(payloads.get(2).at("/messages/1/content").asString()).isEqualTo("Return one emoji.");
+        assertThat(payloads.get(3).at("/messages/2/content").asString()).isEqualTo("Start");
     }
 }
