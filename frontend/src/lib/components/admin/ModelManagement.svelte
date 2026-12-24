@@ -881,8 +881,8 @@
 											}}
 										>
 											<option value="">Custom / inherit</option>
-											{#each builtins?.profiles ?? [] as profile}<option value={profile.id}
-													>{profile.label}</option
+											{#each builtins?.profiles ?? [] as profile (profile.id)}<option
+													value={profile.id}>{profile.label}</option
 												>{/each}
 										</select>
 										<p class="form-hint">
