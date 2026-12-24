@@ -567,3 +567,59 @@ test('receipts converge between tabs without marking an offscreen answer read', 
 	expect(first.reads).toEqual([]);
 	await other.close();
 });
+
+for (const width of [390, 1440]) {
+	test(
+		'pinned, recent and nested unread indicators share the navigation layout at ' + width + 'px',
+		async ({ page }) => {
+			await page.setViewportSize({ width, height: 900 });
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			await mockAuthenticatedApi(page);
+			const now = new Date().toISOString();
+			const content = ['pin', 'recent', 'nested'].map((id) => ({
+				id,
+				title: id + ' conversation with a long name',
+				updatedAt: now,
+				pinned: id === 'pin',
+				readRevision: 1,
+				unreadAnswerId: 'answer-' + id
+			}));
+			await page.route(/\/api\/threads(\?|$)/, (r) =>
+				r.fulfill({ json: { content, number: 0, totalPages: 1, totalElements: 3 } })
+			);
+			const root = { id: 'root', name: 'Regions', expanded: false };
+			const child = {
+				id: 'child',
+				name: 'Coast',
+				expanded: true,
+				parentFolderId: 'root',
+				items: JSON.stringify([{ type: 'conversation', id: 'nested' }])
+			};
+			await page.route('**/api/folders', (r) => r.fulfill({ json: [root, child] }));
+			await page.route('**/api/folders/root', (r) =>
+				r.fulfill({ json: { ...root, expanded: true } })
+			);
+			await page.goto('/');
+			if (width < 600) await page.getByRole('button', { name: 'Open navigation' }).click();
+			const folder = page.getByRole('button', { name: /Regions/ });
+			await expect(folder.locator('[data-activity=unread]')).toBeVisible();
+			const rows = page.locator('.conversation-item-wrapper');
+			await expect(rows).toHaveCount(2);
+			for (const row of await rows.all()) {
+				await expect(row.getByRole('img', { name: 'Unread response' })).toBeVisible();
+				await row.locator('.conversation-item').focus();
+				const [title, dot, time, menu] = await row
+					.locator('.conv-title,.dot,time,.kebab-button')
+					.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+				expect(title.right).toBeLessThanOrEqual(dot.left);
+				expect(dot.right).toBeLessThanOrEqual(time.left);
+				expect(time.right).toBeLessThanOrEqual(menu.left);
+			}
+			await folder.click();
+			await expect(page.locator('.folder-item [data-activity=unread]')).toBeVisible();
+			await expect(folder.locator('[data-activity]')).toHaveCount(0);
+			await page.locator('.group-header').first().click();
+			await expect(page.locator('.group-header [data-activity=unread]')).toBeVisible();
+		}
+	);
+}
