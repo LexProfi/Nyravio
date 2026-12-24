@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -584,7 +585,7 @@ public class PersonalMemoryService {
         Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
                 .and(UserFactSpecifications.accessibleProjects(
                         resolveAccessibleProjectIds(tenantId, userId)));
-        List<UserFact> accessibleFacts = repository.findAll(spec, FACT_LIMIT).getContent();
+        List<UserFact> accessibleFacts = repository.findAll(spec, Sort.by("createdAt", "id").descending());
 
         List<MemoryExportEntry> entries = accessibleFacts.stream()
                 .map(MemoryExportEntry::from)
@@ -627,7 +628,9 @@ public class PersonalMemoryService {
                 ? repository.findKeysByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, PageRequest.of(0, maxFacts))
                 : List.of();
         Set<ActiveFactKey> seen = new HashSet<>(active);
-        Map<String, Boolean> projectAccess = new LinkedHashMap<>();
+        var projectAccess = accessibleProjects(tenantId, userId, request.facts().stream()
+                .filter(java.util.Objects::nonNull).map(MemoryExportEntry::projectId)
+                .filter(java.util.Objects::nonNull).distinct().toList());
         int duplicates = 0;
         int unavailable = 0;
         int overQuota = 0;
@@ -645,8 +648,7 @@ public class PersonalMemoryService {
                 overQuota++;
                 continue;
             }
-            if (entry.projectId() != null && !projectAccess.computeIfAbsent(entry.projectId(),
-                    id -> projectAccessPolicy.canAccess(tenantId, userId, id))) {
+            if (entry.projectId() != null && !projectAccess.contains(entry.projectId())) {
                 unavailable++;
                 continue;
             }
@@ -1059,19 +1061,19 @@ public class PersonalMemoryService {
         return null;
     }
 
-    private static final Pageable FACT_LIMIT = PageRequest.of(0, MAX_FACTS_PER_USER);
+    private static final Pageable ALL_CANDIDATES = Pageable.unpaged(Sort.by("id"));
 
     private List<UserFact> loadVisibleFacts(String tenantId, String userId,
                                              String projectId) {
         List<UserFact> globalFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                        tenantId, userId, FACT_LIMIT);
+                        tenantId, userId, ALL_CANDIDATES);
         if (projectId == null) {
             return globalFacts;
         }
         List<UserFact> projectFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                        tenantId, userId, projectId, FACT_LIMIT);
+                        tenantId, userId, projectId, ALL_CANDIDATES);
         if (projectFacts.isEmpty()) {
             return globalFacts;
         }
@@ -1109,12 +1111,7 @@ public class PersonalMemoryService {
 
     private List<String> resolveAccessibleProjectIds(String tenantId, String userId) {
         List<String> projectIds = repository.findDistinctProjectIds(tenantId, userId);
-        if (projectIds.isEmpty()) {
-            return List.of();
-        }
-        return projectIds.stream()
-                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
-                .toList();
+        return List.copyOf(accessibleProjects(tenantId, userId, projectIds));
     }
 
     /**
@@ -1125,12 +1122,7 @@ public class PersonalMemoryService {
             String tenantId, String userId) {
         List<String> projectIds = repository.findDistinctProjectIdsIncludingForgotten(
                 tenantId, userId);
-        if (projectIds.isEmpty()) {
-            return List.of();
-        }
-        return projectIds.stream()
-                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
-                .toList();
+        return List.copyOf(accessibleProjects(tenantId, userId, projectIds));
     }
 
     /**
@@ -1158,10 +1150,21 @@ public class PersonalMemoryService {
 
     private List<UserFact> filterAccessible(List<UserFact> facts,
                                              String tenantId, String userId) {
-        return facts.stream()
-                .filter(f -> f.getProjectId() == null
-                        || projectAccessPolicy.canAccess(tenantId, userId, f.getProjectId()))
+        var allowed = accessibleProjects(tenantId, userId, facts.stream()
+                .map(UserFact::getProjectId).filter(java.util.Objects::nonNull).distinct().toList());
+        return facts.stream().filter(f -> f.getProjectId() == null || allowed.contains(f.getProjectId()))
                 .toList();
+    }
+
+    private Set<String> accessibleProjects(String tenantId, String userId, List<String> ids) {
+        if (ids.isEmpty()) return Set.of();
+        if (ids.size() == 1) {
+            String id = ids.getFirst();
+            return projectAccessPolicy.canAccess(tenantId, userId, id) ? Set.of(id) : Set.of();
+        }
+        var grants = ids.stream().map(id -> new ProjectAccessPolicy.ProjectGrant(id, userId)).toList();
+        return projectAccessPolicy.filterAccessible(tenantId, grants).stream()
+                .map(ProjectAccessPolicy.ProjectGrant::projectId).collect(Collectors.toSet());
     }
 
     record NormalizationResult(String category, String metadata) {}

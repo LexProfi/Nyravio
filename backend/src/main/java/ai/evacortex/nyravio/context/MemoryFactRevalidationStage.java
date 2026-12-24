@@ -155,6 +155,11 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         }
 
         List<UserFact> validFacts = new ArrayList<>();
+        // Only the request project can qualify. Recheck once on every dispatch.
+        String requestProjectId = meta.projectId();
+        boolean projectAllowed = requestProjectId != null
+                && currentFacts.stream().anyMatch(f -> requestProjectId.equals(f.getProjectId()))
+                && projectAccessPolicy.canAccess(route.tenantId(), requestUserId, requestProjectId);
         Set<String> newlyExcluded = new HashSet<>();
 
         for (Map.Entry<String, Integer> entry : expectedVersions.entrySet()) {
@@ -206,7 +211,6 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             // Project scope: project-scoped facts must match the current
             // request's project context and pass authorization
             if (fact.getProjectId() != null) {
-                String requestProjectId = meta != null ? meta.projectId() : null;
                 if (requestProjectId == null
                         || !fact.getProjectId().equals(requestProjectId)) {
                     log.debug("Revalidation: fact {} project scope mismatch "
@@ -215,9 +219,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                     newlyExcluded.add(factId);
                     continue;
                 }
-                if (!projectAccessPolicy.canAccess(
-                        route.tenantId(), requestUserId,
-                        fact.getProjectId())) {
+                if (!projectAllowed) {
                     log.debug("Revalidation: fact {} project access revoked", factId);
                     newlyExcluded.add(factId);
                     continue;
