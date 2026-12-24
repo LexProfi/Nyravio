@@ -122,7 +122,8 @@ final class MemoryRecallRanker {
             boolean named = words.stream().anyMatch(anchors::contains);
             if (words.size() == 1 && total > 1 && !named) {
                 String word = words.iterator().next();
-                named = MemoryTerms.anchors(fact.getContent()).contains(word);
+                named = MemoryTerms.anchors(fact.getContent()).contains(word)
+                        || (anchors.isEmpty() && rarity == 1 && MemoryTerms.isFieldHead(fact.getContent(), word));
                 // A hapax in a very small collection is weak evidence. Require a
                 // substantive term and no competing explicit identifier.
                 boolean rare = population >= 8 && rarity == 1 && anchors.isEmpty()

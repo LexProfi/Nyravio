@@ -39,6 +39,23 @@ public final class MemoryTerms {
         return words;
     }
 
+    // A compact label before a value separator provides subject evidence.
+    // Only its final word qualifies, so modifiers shared by unrelated fields
+    // cannot identify the field on their own.
+    static boolean isFieldHead(String content, String word) {
+        String normalized = Normalizer.normalize(content, Normalizer.Form.NFC);
+        var matcher = TERM.matcher(normalized);
+        for (int i = 0; i < 4 && matcher.find(); i++) {
+            int end = matcher.end();
+            String text = matcher.group();
+            while (end < normalized.length() && Character.isWhitespace(normalized.charAt(end))) end++;
+            if (end < normalized.length() && ":=—".indexOf(normalized.charAt(end)) >= 0) {
+                return end + 1 < normalized.length() && text.toLowerCase(Locale.ROOT).equals(word);
+            }
+        }
+        return false;
+    }
+
     static Set<String> anchors(String text) {
         var result = new HashSet<String>();
         var matcher = TERM.matcher(Normalizer.normalize(text, Normalizer.Form.NFC));

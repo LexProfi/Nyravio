@@ -34,6 +34,19 @@ class MemoryRecallRankerTest {
     private final MemoryRecallRanker ranker = new MemoryRecallRanker(vectors);
 
     @Test
+    void anExplicitFieldHeadIdentifiesTheSubjectEvenInSmallCollections() {
+        for (String separator : List.of(": ", " — ", " = ")) {
+            var entry = fact("Preferred editor" + separator + "a lightweight local application", null);
+            var other = fact("Preferred browser" + separator + "a different application", null);
+            var facts = List.of(entry, other);
+            assertThat(ranker.rank("t", facts, null, "Which editor should I install?", 5, 0))
+                    .containsExactly(entry);
+            assertThat(ranker.rank("t", facts, null, "Which preferred keyboard?", 5, 0)).isEmpty();
+            assertThat(ranker.rank("t", facts, null, "Which local database?", 5, 0)).isEmpty();
+        }
+    }
+
+    @Test
     void projectDuplicateWinsWithoutEmbeddingOrReorderingTheSource() {
         UserFact global = fact(" Coffee ", null);
         UserFact local = fact("coffee", "p");
