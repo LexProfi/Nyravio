@@ -13,11 +13,13 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { memoryOutcome } from '#lib/memory/outcome.ts';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 
 	let { toolCalls = [] }: { toolCalls?: ToolCallInfo[] } = $props();
 
 	interface StoredFact {
+		label: string;
 		fact: string;
 		category?: string;
 	}
@@ -25,13 +27,16 @@
 	const storedFacts: StoredFact[] = $derived.by(() => {
 		const facts: StoredFact[] = [];
 		for (const tc of toolCalls) {
-			if (tc.name === 'remember' && tc.status === 'completed') {
+			const label = memoryOutcome(tc)?.change;
+			if (label && tc.status === 'completed') {
 				try {
 					const args = JSON.parse(tc.arguments);
-					if (args.fact) {
+					const fact = tc.name === 'forget' ? args.description : args.fact;
+					if (typeof fact === 'string' && fact) {
 						facts.push({
-							fact: args.fact,
-							category: args.category
+							fact,
+							label,
+							category: typeof args.category === 'string' ? args.category : undefined
 						});
 					}
 				} catch {
@@ -55,7 +60,7 @@
 </script>
 
 {#if storedFacts.length > 0}
-	<div class="memory-stored-indicators" role="status" aria-label="Memory updates">
+	<div class="memory-stored-indicators" role="status" aria-live="off" aria-label="Memory updates">
 		{#each storedFacts as fact, i (i)}
 			<button
 				class="memory-stored-pill"
@@ -69,7 +74,7 @@
 						d="M8 1a2 2 0 0 1 2 2v1h1a2 2 0 0 1 2 2v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1V3a2 2 0 0 1 2-2zM6 12h4v1.5a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5V12zm-1-1h6a1 1 0 0 0 1-1H4a1 1 0 0 0 1 1z"
 					/>
 				</svg>
-				<span class="memory-label">Remembered</span>
+				<span class="memory-label">{fact.label}</span>
 				{#if expandedIndex === i}
 					<span class="memory-fact-full">{fact.fact}</span>
 				{:else}

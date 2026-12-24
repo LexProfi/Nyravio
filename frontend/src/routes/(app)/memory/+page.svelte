@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { observeMemory } from '#lib/memory/outcome.ts';
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -52,6 +53,10 @@
 	onMount(() => {
 		memoryStore.loadFacts();
 		memoryStore.loadStats();
+		return observeMemory(() => {
+			void memoryStore.loadFacts(memoryStore.currentPage);
+			void memoryStore.loadStats();
+		});
 	});
 
 	function handleSearch() {

@@ -27,6 +27,7 @@ import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { draftKey, removeDraft } from './draftStore.svelte.ts';
 import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 import { hydrateToolResults } from './hydration.ts';
+import { memoryChanged, memoryOutcome } from '#lib/memory/outcome.ts';
 import { mergeToolCallDelta } from './tool-call-deltas.ts';
 import { createArtifactStore } from '#lib/artifact/store.svelte.ts';
 import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
@@ -830,8 +831,11 @@ function responseCallbacks(run: Conversation, revision: number) {
 			const tc = run.streamingToolCalls.findLast((t) => t.id === toolCallId);
 			if (tc) {
 				run.pendingApprovals = run.pendingApprovals.filter((a) => a.toolCallId !== toolCallId);
+				if (tc.result === content && tc.completedAt !== undefined) return;
 				tc.result = content;
-				tc.status = 'completed';
+				const outcome = memoryOutcome(tc);
+				tc.status = outcome?.failure ? 'failed' : 'completed';
+				if (outcome?.change) memoryChanged();
 				tc.completedAt = Date.now();
 				run.streamingToolCalls = [...run.streamingToolCalls];
 			}

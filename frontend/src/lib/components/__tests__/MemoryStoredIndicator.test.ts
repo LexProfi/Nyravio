@@ -27,12 +27,21 @@ function makeToolCall(overrides: Partial<ToolCallInfo> = {}): ToolCallInfo {
 		status: 'completed',
 		startedAt: Date.now(),
 		completedAt: Date.now(),
-		result: 'ok',
+		result: 'stored',
 		...overrides
 	};
 }
 
 describe('MemoryStoredIndicator', () => {
+	it.each(['no_change', 'conservative_skip', 'ok', undefined])(
+		'requires a confirmed change (%s)',
+		(result) => {
+			const { container } = render(MemoryStoredIndicator, {
+				props: { toolCalls: [makeToolCall({ result })] }
+			});
+			expect(container.querySelector('.memory-stored-indicators')).toBeNull();
+		}
+	);
 	it('renders nothing when no tool calls', () => {
 		const { container } = render(MemoryStoredIndicator, { props: { toolCalls: [] } });
 		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
@@ -98,6 +107,23 @@ describe('MemoryStoredIndicator', () => {
 		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
 	});
 
+	it('distinguishes confirmed updates and deletions', () => {
+		render(MemoryStoredIndicator, {
+			props: {
+				toolCalls: [
+					makeToolCall({ result: 'superseded' }),
+					makeToolCall({
+						name: 'forget',
+						id: 'f',
+						arguments: '{"description":"old value"}',
+						result: 'forgotten'
+					})
+				]
+			}
+		});
+		expect(screen.getByText('Updated')).toBeTruthy();
+		expect(screen.getByText('Forgotten')).toBeTruthy();
+	});
 	it('has accessible role and label', () => {
 		const toolCalls: ToolCallInfo[] = [makeToolCall()];
 		render(MemoryStoredIndicator, { props: { toolCalls } });

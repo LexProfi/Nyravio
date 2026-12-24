@@ -299,3 +299,23 @@ it('keeps reused provider call IDs local to each turn', () => {
 	const answers = hydrateToolResults(messages).filter((m) => m.role === 'assistant');
 	expect(answers.map((m) => m.toolCalls?.[0].result)).toEqual(['First', 'Second']);
 });
+
+it.each([
+	['stored', 'completed'],
+	['no_change', 'completed'],
+	['Error: Memory storage limit reached', 'failed']
+])('hydrates the actual memory operation result %s', (content, status) => {
+	const messages = hydrateToolResults([
+		makeMsg({
+			role: 'assistant',
+			finishReason: 'tool_call',
+			toolCalls: TOOL_CALLS_JSON.replace(
+				'generate_image',
+				'remember'
+			) as unknown as ChatMessage['toolCalls']
+		}),
+		makeMsg({ role: 'tool', toolCallId: 'call_abc', content }),
+		makeMsg({ role: 'assistant', content: 'Done' })
+	]);
+	expect(messages[0].toolCalls).toMatchObject([{ name: 'remember', result: content, status }]);
+});

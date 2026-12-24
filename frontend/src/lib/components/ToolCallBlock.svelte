@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { memoryOutcome } from '#lib/memory/outcome.ts';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { GENERATE_IMAGE_TOOL, parseImageToolResult } from '#lib/imagegen/types.ts';
@@ -44,6 +45,7 @@
 	const detailId = $derived(`tool-detail-${toolCall.id ?? toolCall.index}`);
 	const isRunning = $derived(toolCall.status === 'running' || toolCall.status === 'pending');
 	const isAwaitingApproval = $derived(toolCall.status === 'awaiting_approval');
+	const outcome = $derived(memoryOutcome(toolCall));
 	const isFailed = $derived(toolCall.status === 'failed');
 	const isPersonalTool = $derived(toolCall.name.startsWith('personal::'));
 
@@ -143,7 +145,7 @@
 			{#if isAwaitingApproval}
 				Awaiting approval
 			{:else}
-				{toolCall.status}
+				{outcome?.failure ?? outcome?.label ?? toolCall.status}
 			{/if}
 		</span>
 

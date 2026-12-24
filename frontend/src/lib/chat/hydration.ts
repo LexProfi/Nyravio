@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { memoryOutcome } from '#lib/memory/outcome.ts';
 import type { ChatMessage, ToolCallInfo } from './types.ts';
 
 interface RawToolCall {
@@ -67,7 +68,12 @@ export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 					id: call.id,
 					name: call.function.name,
 					arguments: call.function.arguments,
-					status: hasResult ? 'completed' : 'failed',
+					status:
+						hasResult &&
+						!memoryOutcome({ name: call.function.name, result: toolResultMap.get(call.id) })
+							?.failure
+							? 'completed'
+							: 'failed',
 					startedAt: Date.parse(msg.createdAt),
 					completedAt: Date.parse(msg.createdAt),
 					result: toolResultMap.get(call.id),

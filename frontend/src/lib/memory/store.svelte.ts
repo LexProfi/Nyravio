@@ -43,11 +43,15 @@ let sortOption: SortOption = $state('createdAt,desc');
 const selectedIds = new SvelteSet<string>();
 
 // Plain counter (not $state) — staleness guard for in-flight operations.
+import { memoryChanged } from './outcome.ts';
 let generation = 0;
+let listRequest = 0;
+let statsRequest = 0;
 
-async function loadFacts(page = 0) {
+async function loadFacts(page = 0): Promise<void> {
 	const guard = authService.createSessionGuard();
 	const gen = generation;
+	const request = ++listRequest;
 	isLoading = true;
 	error = null;
 	try {
@@ -58,31 +62,34 @@ async function loadFacts(page = 0) {
 			category: categoryFilter || undefined,
 			sort: sortOption
 		});
-		if (!guard.isValid() || gen !== generation) return;
+		if (!guard.isValid() || gen !== generation || request !== listRequest) return;
+		if (page > 0 && result.totalPages <= page)
+			return await loadFacts(Math.max(0, result.totalPages - 1));
 		facts = result.content;
 		totalElements = result.totalElements;
 		totalPages = result.totalPages;
 		currentPage = result.number;
 	} catch {
-		if (!guard.isValid()) return;
+		if (!guard.isValid() || gen !== generation || request !== listRequest) return;
 		error = 'Failed to load memory facts.';
 	} finally {
-		if (guard.isValid()) isLoading = false;
+		if (guard.isValid() && request === listRequest) isLoading = false;
 	}
 }
 
 async function loadStats() {
 	const guard = authService.createSessionGuard();
 	const gen = generation;
+	const request = ++statsRequest;
 	isLoadingStats = true;
 	try {
 		const result = await memoryApi.getStats();
-		if (!guard.isValid() || gen !== generation) return;
+		if (!guard.isValid() || gen !== generation || request !== statsRequest) return;
 		stats = result;
 	} catch {
 		// stats are supplementary, don't block UX
 	} finally {
-		if (guard.isValid()) isLoadingStats = false;
+		if (guard.isValid() && request === statsRequest) isLoadingStats = false;
 	}
 }
 
@@ -94,6 +101,7 @@ async function createFact(req: CreateMemoryFactRequest): Promise<MemoryFact | nu
 		if (!guard.isValid()) return null;
 		await loadFacts(currentPage);
 		await loadStats();
+		if (guard.isValid()) memoryChanged(false);
 		return fact;
 	} catch {
 		throw new Error('Failed to create memory fact.');
@@ -106,11 +114,9 @@ async function updateFact(id: string, req: UpdateMemoryFactRequest): Promise<Mem
 	try {
 		const fact = await memoryApi.updateFact(id, req);
 		if (!guard.isValid()) return null;
-		const idx = facts.findIndex((f) => f.id === id);
-		if (idx !== -1) {
-			facts[idx] = fact;
-		}
+		await loadFacts(currentPage);
 		await loadStats();
+		if (guard.isValid()) memoryChanged(false);
 		return fact;
 	} catch {
 		throw new Error('Failed to update memory fact.');
@@ -126,8 +132,9 @@ async function deleteFact(id: string, version?: number): Promise<void> {
 		if (!guard.isValid()) return;
 		facts = facts.filter((f) => f.id !== id);
 		selectedIds.delete(id);
-		totalElements = Math.max(0, totalElements - 1);
+		await loadFacts(currentPage);
 		await loadStats();
+		if (guard.isValid()) memoryChanged(false);
 	} catch {
 		throw new Error('Failed to delete memory fact.');
 	}
@@ -146,6 +153,7 @@ async function batchDelete(): Promise<number> {
 		}
 		await loadFacts(currentPage);
 		await loadStats();
+		if (guard.isValid()) memoryChanged(false);
 		return result.forgotten;
 	} catch {
 		throw new Error('Failed to delete selected facts.');
@@ -168,6 +176,7 @@ async function importMemories(req: MemoryImportRequest): Promise<MemoryImportRes
 		if (!guard.isValid()) return result;
 		await loadFacts(0);
 		await loadStats();
+		if (guard.isValid()) memoryChanged(false);
 		return result;
 	} catch {
 		throw new Error('Failed to import memories.');
