@@ -570,7 +570,12 @@ public class PersonalMemoryService {
             return Page.empty();
         }
 
-        pageable = capPageSize(pageable);
+        var orders = pageable.getSort().stream()
+                .filter(order -> Set.of("createdAt", "updatedAt", "content", "category").contains(order.getProperty()))
+                .toList();
+        Sort sort = orders.isEmpty() ? Sort.by("createdAt").descending() : Sort.by(orders);
+        pageable = PageRequest.of(pageable.getPageNumber(), capPageSize(pageable).getPageSize(),
+                sort.and(Sort.by("id")));
 
         // Project access filtering applied consistently to all query paths
         Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId);

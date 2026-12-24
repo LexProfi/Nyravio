@@ -171,8 +171,8 @@
 						<span class="toggle-text">Auto-extraction per conversation</span>
 					</label>
 					<p class="form-hint">
-						Automatically extract and store facts from conversations by default. Users can override
-						this per conversation.
+						Enable saving and forgetting by default in new conversations. Users can change this per
+						conversation. Existing memories can still be recalled.
 					</p>
 				</div>
 			</div>
@@ -186,8 +186,7 @@
 						<span class="toggle-text">Auto-injection into context</span>
 					</label>
 					<p class="form-hint">
-						Automatically inject relevant personal facts into conversation context for personalized
-						responses.
+						Use relevant personal facts in replies. Turning this off also disables memory search.
 					</p>
 				</div>
 
@@ -197,7 +196,8 @@
 						<span class="toggle-text">Expose memory tools to AI</span>
 					</label>
 					<p class="form-hint">
-						Allow the AI to use memory-related tools (search, store, forget) within conversations.
+						Allow compatible models to search memory and request changes. Automatic recall is
+						separate.
 					</p>
 				</div>
 			</div>

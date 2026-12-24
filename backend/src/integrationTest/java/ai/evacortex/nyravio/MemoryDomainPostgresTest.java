@@ -656,6 +656,10 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
             assertThat(hits).extracting(UserFact::getContent).containsExactly("PostgreSQL");
             assertThat(memoryService.exportFacts(TENANT, USER).facts())
                     .filteredOn(f -> project.equals(f.projectId())).hasSize(510);
+            var oldest = org.springframework.data.domain.PageRequest.of(0, 2,
+                    org.springframework.data.domain.Sort.by("createdAt"));
+            assertThat(memoryService.listFacts(TENANT, USER, "Item ", null, oldest).getContent())
+                    .extracting(UserFact::getContent).containsExactly("Item 2", "Item 3");
         } finally {
             stats.setStatisticsEnabled(enabled);
             jdbc.update("delete from user_facts where project_id=?", project);
