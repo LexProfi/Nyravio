@@ -138,6 +138,6 @@ public final class ToolCallIntegrity {
             return message;
         }
         return new MessageEntry(message.role(), message.content(), callId, calls,
-                message.richToolContent(), message.name(), message.evidence());
+                message.richToolContent(), message.name(), message.evidence(), message.origin());
     }
 }

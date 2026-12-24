@@ -61,9 +61,14 @@ public final class SkillDisclosure implements PipelineStage {
                 .map(SkillRegistry.Entry::skill).toList();
         var messages = new ArrayList<MessageEntry>();
         var active = new LinkedHashSet<String>();
+        LlmRole role = LlmRole.SYSTEM;
         boolean repeated = false;
         for (var message : request.messages()) {
-            if (message.role() == LlmRole.SYSTEM && BLOCK.equals(message.name())) continue;
+            if (message.origin() == MessageEntry.InstructionOrigin.PLATFORM
+                    && (message.role() == LlmRole.SYSTEM || message.role() == LlmRole.DEVELOPER)) {
+                role = message.role();
+                continue;
+            }
             String name = activation(message);
             if (name != null) {
                 repeated |= !active.add(name);
@@ -88,7 +93,7 @@ public final class SkillDisclosure implements PipelineStage {
             }
             // Finish with the shared output contract so format advice never replaces it.
             full.append("\n\n").append(core.instructions()).append("\n\n").append(core.compact());
-            if (fits(full.toString(), room)) return withBlock(request, messages, full, tools);
+            if (fits(full.toString(), room)) return withBlock(request, role, messages, full, tools);
         }
         int catalogStart = instructions.length();
         if (discovery) instructions.append("\n\n").append(builtIns.discovery);
@@ -128,12 +133,13 @@ public final class SkillDisclosure implements PipelineStage {
                 for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
             }
         }
-        return withBlock(request, messages, instructions, tools);
+        return withBlock(request, role, messages, instructions, tools);
     }
 
-    private static ChatCompletionRequest withBlock(ChatCompletionRequest request, List<MessageEntry> messages,
+    private static ChatCompletionRequest withBlock(ChatCompletionRequest request, LlmRole role, List<MessageEntry> messages,
                                                     StringBuilder instructions, List<ToolDefinition> tools) {
-        messages.addFirst(new MessageEntry(LlmRole.SYSTEM, instructions.toString(), null, null, null, BLOCK));
+        messages.addFirst(new MessageEntry(role, instructions.toString(), null, null, null, BLOCK, null,
+                MessageEntry.InstructionOrigin.PLATFORM));
         return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());

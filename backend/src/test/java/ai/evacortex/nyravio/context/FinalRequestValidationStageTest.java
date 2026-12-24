@@ -79,4 +79,33 @@ class FinalRequestValidationStageTest {
         assertThat(messages).extracting(MessageEntry::toolCalls).containsExactly(null, calls, null, null);
         assertThat(ToolCallIntegrity.complete(messages.get(1), List.of(messages.get(2)))).isTrue();
     }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void reasoningDispatchReplacesOnlyTrustedPlatformInstructions(boolean enabled) {
+        var props = new ContextEngineProperties(enabled, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), List.of(), null);
+        var route = new ProviderRoute(null, "tenant", "request");
+        var disclosure = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        var pipeline = new PromptPipeline(List.of(disclosure, new ContextEnginePipelineStage(props, assembler),
+                new ReasoningModelAdaptationStage(), new FinalRequestValidationStage(assembler, disclosure)));
+        var request = new ChatCompletionRequest("o3", List.of(
+                new MessageEntry(LlmRole.SYSTEM, "Independent", null, null, null, "nyravio.platform"),
+                new MessageEntry(LlmRole.USER, "Question", null, null)),
+                false, null, 512, List.of(), null, null, null, new RequestMetadata("owner", null, "req"),
+                Map.of("chat_id", "thread"));
+        var prepared = pipeline.applyPreDispatch(request, route);
+        var first = pipeline.validateFinalRequest(prepared, route);
+        assertThat(first.messages()).extracting(MessageEntry::role)
+                .containsExactly(LlmRole.DEVELOPER, LlmRole.DEVELOPER, LlmRole.USER);
+        assertThat(first.messages().get(1).content()).isEqualTo("Independent");
+        assertThat(pipeline.validateFinalRequest(first, route)).isEqualTo(first);
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        var wire = mapper.readTree(new OpenAiAdapter(mapper).translateRequest(first, route));
+        assertThat(wire.at("/messages/0/role").asString()).isEqualTo("developer");
+        assertThat(wire.at("/messages/1/content").asString()).isEqualTo("Independent");
+        assertThat(TokenEstimator.estimate(first.messages())).isLessThanOrEqualTo(7680);
+    }
 }

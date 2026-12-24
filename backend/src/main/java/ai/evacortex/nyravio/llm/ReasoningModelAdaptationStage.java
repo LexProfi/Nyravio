@@ -87,13 +87,7 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
         List<MessageEntry> result = new ArrayList<>(messages.size());
         for (MessageEntry entry : messages) {
             if (entry.role() == LlmRole.SYSTEM) {
-                result.add(new MessageEntry(
-                        LlmRole.DEVELOPER,
-                        entry.content(),
-                        entry.toolCallId(),
-                        entry.toolCalls(),
-                        entry.richToolContent(),
-                        entry.name()));
+                result.add(entry.withRole(LlmRole.DEVELOPER));
             } else {
                 result.add(entry);
             }
@@ -106,6 +100,9 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
         Map<String, String> fields = request.auxiliaryFields() != null
                 ? new HashMap<>(request.auxiliaryFields())
                 : new HashMap<>();
+        if (request.messages() != null && request.messages().stream().anyMatch(m -> m.role() == LlmRole.SYSTEM)) {
+            fields.put(PipelineRequestKeys.ADAPTED_ROLES, "true");
+        }
         if (request.maxOutputTokens() != null) {
             fields.put(MAX_COMPLETION_TOKENS_KEY,
                     request.maxOutputTokens().toString());

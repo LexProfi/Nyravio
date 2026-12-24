@@ -60,7 +60,8 @@ public class OpenAiAdapter implements LlmAdapter {
             streamOptions.put("include_usage", true);
         }
 
-        buildMessages(root, request.messages());
+        buildMessages(root, request.messages(), request.auxiliaryFields() != null
+                && "true".equals(request.auxiliaryFields().get(PipelineRequestKeys.ADAPTED_ROLES)));
         applySamplingParameters(root, request);
         applyTools(root, request.tools());
 
@@ -248,14 +249,14 @@ public class OpenAiAdapter implements LlmAdapter {
     }
 
     private void buildMessages(ObjectNode root,
-                               List<MessageEntry> messages) {
+                               List<MessageEntry> messages, boolean adaptedRoles) {
         ArrayNode messagesArray = root.putArray("messages");
         if (messages == null) {
             return;
         }
         for (MessageEntry entry : messages) {
             ObjectNode msg = messagesArray.addObject();
-            msg.put("role", entry.role() == LlmRole.DEVELOPER
+            msg.put("role", entry.role() == LlmRole.DEVELOPER && !adaptedRoles
                     ? "system"
                     : entry.role().name().toLowerCase(Locale.ROOT));
             if (entry.role() == LlmRole.TOOL) {

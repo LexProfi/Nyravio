@@ -27,5 +27,7 @@ public final class PipelineRequestKeys {
     public static final String MODEL_SUPPORTS_TOOLS = "nyravio.model_supports_tools";
     public static final String DISPATCH_CONTEXT_WINDOW = "nyravio.dispatch_context_window";
 
+    static final String ADAPTED_ROLES = "reasoning.adapted_roles";
+
     private PipelineRequestKeys() {}
 }

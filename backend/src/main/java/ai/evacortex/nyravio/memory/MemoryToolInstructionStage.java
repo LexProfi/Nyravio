@@ -86,7 +86,8 @@ public class MemoryToolInstructionStage implements PipelineStage {
         List<MessageEntry> messages = MessageInsertion.insertAfterLastSystem(
                 request.messages(),
                 new MessageEntry(LlmRole.DEVELOPER,
-                        config.memoryToolInstruction(), null, null, null, INSTRUCTION_BLOCK));
+                        config.memoryToolInstruction(), null, null, null, INSTRUCTION_BLOCK, null,
+                        MessageEntry.InstructionOrigin.MEMORY));
 
         return rebuild(request, messages, request.tools());
     }
@@ -122,7 +123,7 @@ public class MemoryToolInstructionStage implements PipelineStage {
             return request;
         }
         var messages = request.messages().stream()
-                .filter(message -> !INSTRUCTION_BLOCK.equals(message.name())).toList();
+                .filter(message -> message.origin() != MessageEntry.InstructionOrigin.MEMORY).toList();
         return messages.size() == request.messages().size() ? request : rebuild(request, messages, request.tools());
     }
 

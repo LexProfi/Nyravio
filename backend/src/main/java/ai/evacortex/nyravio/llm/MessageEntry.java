@@ -21,8 +21,21 @@ public record MessageEntry(
         String toolCalls,
         RichToolOutput richToolContent,
         String name,
-        ai.evacortex.nyravio.corpus.DocumentEvidence evidence
+        ai.evacortex.nyravio.corpus.DocumentEvidence evidence,
+        @com.fasterxml.jackson.annotation.JsonIgnore InstructionOrigin origin
 ) {
+    public enum InstructionOrigin { PLATFORM, MEMORY }
+
+    public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
+                        RichToolOutput richToolContent, String name,
+                        ai.evacortex.nyravio.corpus.DocumentEvidence evidence) {
+        this(role, content, toolCallId, toolCalls, richToolContent, name, evidence, null);
+    }
+
+    public MessageEntry withRole(LlmRole target) {
+        return new MessageEntry(target, content, toolCallId, toolCalls, richToolContent, name, evidence, origin);
+    }
+
     public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
                         RichToolOutput richToolContent, String name) {
         this(role, content, toolCallId, toolCalls, richToolContent, name, null);
