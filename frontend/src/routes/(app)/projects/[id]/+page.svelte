@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConversationActivity from '#lib/components/ConversationActivity.svelte';
+
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -289,6 +291,9 @@
 													<span class="thread-title">
 														{thread.title || 'New conversation'}
 													</span>
+													<ConversationActivity
+														state={chatStore.activityFor?.(thread.id, thread)}
+													/>
 													<time
 														class="thread-time"
 														datetime={thread.updatedAt}

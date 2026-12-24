@@ -14,6 +14,8 @@
  */
 
 export interface ThreadSummary {
+	unreadAnswerId?: string | null;
+	readRevision?: number;
 	id: string;
 	projectId: string | null;
 	title: string | null;
@@ -182,6 +184,7 @@ export interface StreamChunk {
 	status?: { id: string; label: string; phase: string };
 	approval_required?: {
 		approval_id: string;
+		tool_call_id?: string;
 		tool_name: string;
 		tool_description: string | null;
 		arguments: string;
@@ -245,4 +248,14 @@ export function getThinkingDelta(chunk: StreamChunk): string | null {
 }
 
 export type ResponsePhase =
-	'idle' | 'waiting' | 'slow' | 'text' | 'thinking' | 'tools' | 'artifact' | 'task';
+	| 'idle'
+	| 'syncing'
+	| 'sync_failed'
+	| 'approval'
+	| 'waiting'
+	| 'slow'
+	| 'text'
+	| 'thinking'
+	| 'tools'
+	| 'artifact'
+	| 'task';

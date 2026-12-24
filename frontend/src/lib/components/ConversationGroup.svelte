@@ -13,16 +13,20 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConversationActivity from './ConversationActivity.svelte';
+	import type { ConversationActivity as Activity } from '#lib/chat/store.svelte.ts';
 	import { slide } from 'svelte/transition';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import type { Snippet } from 'svelte';
 
 	let {
 		label,
+		activity = null,
 		count,
 		children
 	}: {
 		label: string;
+		activity?: Activity;
 		count: number;
 		children?: Snippet;
 	} = $props();
@@ -67,6 +71,7 @@
 		</svg>
 		<span class="group-label">{label}</span>
 		<span class="group-count">{count}</span>
+		{#if collapsed}<ConversationActivity state={activity} />{/if}
 	</button>
 
 	{#if !collapsed && children}

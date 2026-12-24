@@ -21,6 +21,22 @@ async function workspace(page: Page) {
 	const turns: string[] = [];
 	const cancels: string[] = [];
 	const saved = new Map<string, string>();
+	const reads: string[] = [];
+	const summary = (id: string) => ({
+		id,
+		title: 'Conversation ' + id,
+		updatedAt: now,
+		readRevision: reads.includes(id) ? 2 : saved.has(id) ? 1 : 0,
+		unreadAnswerId: saved.has(id) && !reads.includes(id) ? 'm1' : null
+	});
+	await page.route(/\/api\/threads\/(alpha|beta|gamma)$/, (r) =>
+		r.fulfill({ json: summary(r.request().url().split('/').pop()!) })
+	);
+	await page.route('**/api/threads/*/read/*', (r) => {
+		const id = new URL(r.request().url()).pathname.split('/')[3];
+		reads.push(id);
+		return r.fulfill({ json: summary(id) });
+	});
 	const open = async (id: string) => {
 		await page.getByText('Conversation ' + id, { exact: true }).click();
 		await expect(page).toHaveURL(new RegExp('/chat/' + id + '$'));
@@ -28,13 +44,9 @@ async function workspace(page: Page) {
 	await page.route(/\/api\/threads(\?|$)/, (r) =>
 		r.fulfill({
 			json: {
-				content: ['alpha', 'beta'].map((id) => ({
-					id,
-					title: 'Conversation ' + id,
-					updatedAt: now
-				})),
+				content: ['alpha', 'beta', 'gamma'].map(summary),
 				totalPages: 1,
-				totalElements: 2,
+				totalElements: 3,
 				number: 0
 			}
 		})
@@ -115,7 +127,7 @@ async function workspace(page: Page) {
 	};
 	await page.goto('/');
 	await open('alpha');
-	return { turns, cancels, emit, send, open, saved };
+	return { turns, cancels, emit, send, open, saved, reads };
 }
 
 test('waiting, tool progress, streaming text and completion survive repeated navigation', async ({
@@ -190,8 +202,10 @@ test('same artifact handle in two simultaneous streams, manual close, stop and b
 	await expect(page.locator('body')).toHaveAttribute('data-abortedalpha', 'yes');
 	await emit('beta', { error: { message: 'Provider timed out', type: 'provider_error' } });
 	await expect(page.getByText('Provider timed out')).toHaveCount(0);
+	await expect(page.locator('[data-activity=error]')).toHaveCount(1);
 	await open('beta');
 	await expect(page.getByText('Provider timed out', { exact: true })).toBeVisible();
+	await expect(page.locator('[data-activity=error]')).toHaveCount(0);
 	expect(turns).toEqual(['alpha', 'beta']);
 	expect(cancels).toHaveLength(1);
 });
@@ -273,4 +287,283 @@ test('reopening an earlier artifact sends its handle and version after switching
 		active_artifact_id: 'handle0',
 		active_artifact_version: '3'
 	});
+});
+
+test('three independent turns complete out of order and only visible saved replies are read', async ({
+	page
+}) => {
+	const { open, send, saved, emit, reads, turns, cancels } = await workspace(page);
+	const activity = (id: string) =>
+		page
+			.locator('.conversation-item')
+			.filter({ hasText: 'Conversation ' + id })
+			.locator('[data-activity]');
+	const finish = async (id: string) => {
+		saved.set(id, 'Saved ' + id);
+		await emit(id, { choices: [{ index: 0, delta: { content: 'Draft ' + id } }] });
+		await emit(id, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+		await emit(id, '[DONE]');
+	};
+	for (const id of ['alpha', 'beta', 'gamma']) {
+		if (id !== 'alpha') await open(id);
+		await send(id);
+	}
+	await expect(page.locator('[data-activity=running]')).toHaveCount(3);
+	await finish('beta');
+	await expect(activity('beta')).toHaveAttribute('data-activity', 'unread');
+	await finish('alpha');
+	await expect(activity('alpha')).toHaveAttribute('data-activity', 'unread');
+	await expect(activity('gamma')).toHaveAttribute('data-activity', 'running');
+	await page.evaluate(
+		() =>
+			Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }) &&
+			undefined
+	);
+	await open('beta');
+	await expect(page.getByText('Saved beta')).toBeVisible();
+	await expect(activity('beta')).toHaveAttribute('data-activity', 'unread');
+	expect(reads).toEqual([]);
+	await page.evaluate(() => {
+		Reflect.deleteProperty(document, 'visibilityState');
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await expect(activity('beta')).toHaveCount(0);
+	expect(reads).toEqual(['beta']);
+	await finish('gamma');
+	await expect(activity('gamma')).toHaveAttribute('data-activity', 'unread');
+	await page.reload();
+	await expect(activity('alpha')).toHaveAttribute('data-activity', 'unread');
+	await open('alpha');
+	await expect(page.getByText('Saved alpha')).toHaveCount(1);
+	await expect(activity('alpha')).toHaveCount(0);
+	expect(reads).toEqual(['beta', 'alpha']);
+	expect(turns).toEqual(['alpha', 'beta', 'gamma']);
+	expect(cancels).toEqual([]);
+});
+
+test('DONE removes Stop before history resolves and failed synchronization can be retried without dispatch', async ({
+	page
+}) => {
+	const { send, saved, emit, cancels, turns } = await workspace(page);
+	await send('alpha');
+	const gate = Promise.withResolvers<void>();
+	await page.route(
+		'**/api/threads/alpha/messages?*',
+		async (r) => {
+			await gate.promise;
+			await r.abort();
+		},
+		{ times: 1 }
+	);
+	saved.set('alpha', 'Persisted');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: 'Finished' }, finish_reason: 'stop' }]
+	});
+	await emit('alpha', '[DONE]');
+	await expect(page.getByRole('button', { name: 'Stop generating' })).toHaveCount(0);
+	await expect(page.locator('[data-activity=running]')).toHaveCount(0);
+	await expect(page.getByLabel('Message input', { exact: true })).toBeDisabled();
+	gate.resolve();
+	const error = page.getByText(/Could not synchronize conversation history/);
+	await expect(error).toBeVisible();
+	await error.getByRole('button').click();
+	await expect(page.getByText('Persisted')).toBeVisible();
+	expect(turns).toEqual(['alpha']);
+	expect(cancels).toEqual([]);
+});
+
+test('a background artifact is read only when its persisted card is visible', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const { send, open, emit, reads, saved } = await workspace(page);
+	const item = {
+		id: 'row',
+		threadId: 'alpha',
+		messageId: 'm1',
+		artifactId: 'one',
+		type: 'code',
+		language: 'js',
+		version: 1,
+		title: 'Saved program',
+		createdAt: new Date().toISOString()
+	};
+	const cards = Promise.withResolvers<void>();
+	await page.route('**/api/threads/alpha/artifacts*', async (r) => {
+		await cards.promise;
+		await r.fulfill({ json: [item] });
+	});
+	await send('alpha');
+	await open('beta');
+	await emit('alpha', {
+		artifact: {
+			id: 'one',
+			type: 'code',
+			title: 'Program',
+			content_delta: '1+1',
+			version: 'complete'
+		}
+	});
+	saved.set('alpha', '');
+	await emit('alpha', { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await emit('alpha', '[DONE]');
+	await expect(page.locator('[data-activity=unread]')).toHaveCount(1);
+	expect(reads).toEqual([]);
+	cards.resolve();
+	await open('alpha');
+	await expect(page.getByRole('button', { name: 'Back to chat', exact: true })).toBeVisible();
+	await expect(page.locator('.artifact-ref-card')).toBeHidden();
+	expect(reads).toEqual([]);
+	await page.getByRole('button', { name: 'Close canvas', exact: true }).click();
+	await expect(
+		page.locator('.artifact-ref-card').filter({ hasText: 'Saved program' })
+	).toBeVisible();
+	await expect.poll(() => reads).toEqual(['alpha']);
+});
+
+test('switching siblings closes the old Canvas and submits the visible branch revision', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1800, height: 1000 });
+	const { open, send } = await workspace(page);
+	const now = new Date().toISOString();
+	let index = 1;
+	const current = () => ({
+		id: 'row' + index,
+		threadId: 'beta',
+		messageId: 'variant' + index,
+		artifactId: 'same',
+		type: 'code',
+		language: 'js',
+		version: index + 1,
+		title: 'Variant ' + index,
+		createdAt: now
+	});
+	await page.route('**/api/threads/beta/messages?*', (r) =>
+		r.fulfill({
+			json: {
+				content: [
+					{
+						id: current().messageId,
+						threadId: 'beta',
+						role: 'ASSISTANT',
+						content: 'Result',
+						siblingIds: ['variant0', 'variant1'],
+						createdAt: now
+					}
+				],
+				totalElements: 1,
+				totalPages: 1,
+				number: 0
+			}
+		})
+	);
+	await page.route('**/messages/variant0/activate', (r) => {
+		index = 0;
+		return r.fulfill({ status: 204 });
+	});
+	await page.route('**/api/threads/beta/artifacts*', (r) => r.fulfill({ json: [current()] }));
+	await page.route('**/api/artifacts/same', (r) =>
+		r.fulfill({ json: { ...current(), content: 'const choice=' + index } })
+	);
+	await open('beta');
+	const card = page.locator('.artifact-ref-card');
+	await card.click();
+	const close = page.getByRole('button', { name: 'Close canvas', exact: true });
+	await expect(close).toBeVisible();
+	await page.getByRole('button', { name: 'Previous response' }).click();
+	await expect(close).toHaveCount(0);
+	await expect(card).toContainText('Variant 0');
+	await card.click();
+	await expect(close).toBeVisible();
+	await open('alpha');
+	await open('beta');
+	await expect(card).toContainText('Variant 0');
+	const request = page.waitForRequest('**/api/v1/chat/completions');
+	await send('beta');
+	expect((await request).postDataJSON().auxiliary_fields).toMatchObject({
+		active_artifact_id: 'same',
+		active_artifact_version: '1'
+	});
+});
+
+test('receipts converge between tabs without marking an offscreen answer read', async ({
+	page,
+	context
+}) => {
+	const other = await context.newPage();
+	for (const tab of [page, other]) {
+		await tab.addInitScript(() => {
+			const original = window.fetch.bind(window);
+			window.fetch = async (input, init) => {
+				if (!String(input).includes('/api/events/stream') || init?.method === 'DELETE')
+					return original(input, init);
+				const stream = new ReadableStream<Uint8Array>({
+					start(controller) {
+						window.addEventListener('receipt', (event) => {
+							const data = JSON.stringify({
+								type: 'thread.read_state',
+								timestamp: new Date().toISOString(),
+								payload: (event as CustomEvent).detail
+							});
+							controller.enqueue(
+								new TextEncoder().encode('event: thread.read_state\ndata: ' + data + '\n\n')
+							);
+						});
+						document.documentElement.dataset.events = 'ready';
+					}
+				});
+				return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+			};
+		});
+	}
+	const first = await workspace(page);
+	const second = await workspace(other);
+	await first.open('beta');
+	await other.bringToFront();
+	for (const tab of [page, other])
+		await expect(tab.locator('html')).toHaveAttribute('data-events', 'ready');
+	const publish = async (readRevision: number, unreadAnswerId: string) => {
+		for (const tab of [page, other])
+			await tab.evaluate((detail) => window.dispatchEvent(new CustomEvent('receipt', { detail })), {
+				threadId: 'alpha',
+				readRevision,
+				unreadAnswerId
+			});
+	};
+	const question = Array.from({ length: 120 }, (_, i) => 'Paragraph ' + i).join('\n\n');
+	const now = new Date().toISOString();
+	await other.route('**/api/threads/alpha/messages?*', (r) =>
+		r.fulfill({
+			json: {
+				content: [
+					{ id: 'm1', role: 'ASSISTANT', content: 'New reply', threadId: 'alpha', createdAt: now },
+					{ id: 'm0', role: 'USER', content: question, threadId: 'alpha', createdAt: now }
+				],
+				totalPages: 1,
+				totalElements: 2,
+				number: 0
+			}
+		})
+	);
+	await second.open('beta');
+	await second.open('alpha');
+	// Reload a long history before receiving the notification.
+	await other.reload();
+	const list = other.locator('.message-list');
+	await expect(other.getByText('New reply', { exact: true })).toBeVisible();
+	await expect(other.locator('html')).toHaveAttribute('data-events', 'ready');
+	await list.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+	await expect(other.getByText('New reply', { exact: true })).not.toBeInViewport();
+	await publish(1, 'm1');
+	for (const tab of [page, other])
+		await expect(tab.locator('[data-activity=unread]')).toHaveCount(1);
+	await expect(other.locator('[data-unread=m1]')).not.toBeInViewport();
+	expect(second.reads).toEqual([]);
+	await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+	await expect.poll(() => second.reads).toEqual(['alpha']);
+	await publish(2, '');
+	await publish(1, 'm1');
+	for (const tab of [page, other])
+		await expect(tab.locator('[data-activity=unread]')).toHaveCount(0);
+	expect(first.reads).toEqual([]);
+	await other.close();
 });

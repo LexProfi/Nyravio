@@ -67,6 +67,7 @@ let canvasWidthRatio: number = $state(loadRatio());
 // One instance per conversation. Provider identifiers are only unique within a thread.
 export function createArtifactStore() {
 	let loadRevision = 0;
+	let generation = 0;
 	let dismissed = false;
 	const artifacts: SvelteMap<string, ArtifactSummary[]> = new SvelteMap();
 	const streamingArtifacts: SvelteMap<string, StreamingArtifact> = new SvelteMap();
@@ -87,20 +88,33 @@ export function createArtifactStore() {
 	let editOriginalContent: string | null = $state(null);
 
 	async function loadArtifacts(threadId: string): Promise<void> {
+		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		try {
 			const revision = ++loadRevision;
 			const result = await fetchThreadArtifacts(threadId);
 			if (revision !== loadRevision) return;
-			if (!guard.isValid()) return;
+			if (epoch !== generation || !guard.isValid()) return;
 			const previous = artifacts.get(threadId);
 			for (const item of result) {
 				const cached = previous?.find((entry) => entry.artifactId === item.artifactId);
 				if (cached && item.version !== cached.version) {
 					artifactContents.delete(item.artifactId);
+					artifactFiles.delete(item.artifactId);
+					if (activeArtifactId === item.artifactId) {
+						clearSelectedVersion();
+						stopDiff();
+					}
 					versionLists.delete(item.artifactId);
 				}
 			}
+			if (
+				activeArtifactId &&
+				!streamingArtifacts.has(activeArtifactId) &&
+				!result.some((a) => a.artifactId === activeArtifactId) &&
+				editingArtifactId === null
+			)
+				closeCanvas();
 			artifacts.set(threadId, result);
 		} catch {
 			// supplementary data, silently fail
@@ -144,7 +158,10 @@ export function createArtifactStore() {
 		}
 	}
 
-	function finalizeStreamingArtifacts(threadId: string): void {
+	function finalizeStreamingArtifacts(
+		threadId: string,
+		branchChanged = false
+	): Promise<void> | undefined {
 		// Move streaming artifacts to persisted list
 		const existing = artifacts.get(threadId) ?? [];
 		const newSummaries: ArtifactSummary[] = [];
@@ -163,16 +180,17 @@ export function createArtifactStore() {
 				});
 				artifactContents.set(art.artifactId, art.content);
 				versionLists.delete(art.artifactId);
+				versionLists.delete(art.artifactId);
 			}
 		}
 		if (newSummaries.length > 0) {
-			void loadArtifacts(threadId);
 			artifacts.set(threadId, [
 				...existing.filter((a) => !newSummaries.some((item) => item.artifactId === a.artifactId)),
 				...newSummaries
 			]);
 		}
 		discardStreamingArtifacts(threadId);
+		if (newSummaries.length || (branchChanged && existing.length)) return loadArtifacts(threadId);
 	}
 
 	function discardStreamingArtifacts(threadId: string): void {
@@ -248,10 +266,11 @@ export function createArtifactStore() {
 	async function loadArtifactContent(artifactId: string): Promise<string | null> {
 		const cached = artifactContents.get(artifactId);
 		if (cached !== undefined) return cached;
+		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		try {
 			const full = await fetchArtifact(artifactId);
-			if (!guard.isValid()) return null;
+			if (epoch !== generation || !guard.isValid()) return null;
 			artifactContents.set(artifactId, full.content ?? '');
 			if (full.files && full.files.length > 0) {
 				artifactFiles.set(artifactId, full.files);
@@ -305,10 +324,11 @@ export function createArtifactStore() {
 	}
 
 	async function loadVersions(artifactId: string): Promise<void> {
+		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		try {
 			const result = await fetchArtifactVersions(artifactId);
-			if (!guard.isValid()) return;
+			if (epoch !== generation || !guard.isValid()) return;
 			versionLists.set(artifactId, result);
 		} catch {
 			// Supplementary data, silently fail
@@ -316,6 +336,7 @@ export function createArtifactStore() {
 	}
 
 	async function selectVersion(artifactId: string, version: number): Promise<void> {
+		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		selectedVersion = version;
 		versionLoadFailed = false;
@@ -323,10 +344,15 @@ export function createArtifactStore() {
 		if (versionContents.has(key)) return;
 		try {
 			const full = await fetchArtifactVersion(artifactId, version);
-			if (!guard.isValid()) return;
+			if (epoch !== generation || !guard.isValid()) return;
 			versionContents.set(key, full.content ?? '');
 		} catch {
-			if (!guard.isValid() || activeArtifactId !== artifactId || selectedVersion !== version)
+			if (
+				epoch !== generation ||
+				!guard.isValid() ||
+				activeArtifactId !== artifactId ||
+				selectedVersion !== version
+			)
 				return;
 			versionLoadFailed = !versionContents.has(key);
 		}
@@ -359,6 +385,7 @@ export function createArtifactStore() {
 		baseVersion: number,
 		compareVersion: number
 	): Promise<void> {
+		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		diffBaseVersion = baseVersion;
 		diffCompareVersion = compareVersion;
@@ -370,7 +397,7 @@ export function createArtifactStore() {
 		if (!versionContents.has(baseKey)) {
 			loads.push(
 				fetchArtifactVersion(artifactId, baseVersion).then((full) => {
-					if (!guard.isValid()) return;
+					if (epoch !== generation || !guard.isValid()) return;
 					versionContents.set(baseKey, full.content ?? '');
 				})
 			);
@@ -378,7 +405,7 @@ export function createArtifactStore() {
 		if (!versionContents.has(compareKey)) {
 			loads.push(
 				fetchArtifactVersion(artifactId, compareVersion).then((full) => {
-					if (!guard.isValid()) return;
+					if (epoch !== generation || !guard.isValid()) return;
 					versionContents.set(compareKey, full.content ?? '');
 				})
 			);
@@ -387,7 +414,7 @@ export function createArtifactStore() {
 			try {
 				await Promise.all(loads);
 			} catch {
-				if (!guard.isValid()) return;
+				if (epoch !== generation || !guard.isValid()) return;
 				stopDiff();
 			}
 		}
@@ -442,6 +469,7 @@ export function createArtifactStore() {
 
 	async function saveEditedContent(artifactId: string, baseVersion: number): Promise<boolean> {
 		if (editedContent === null) return false;
+		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		const contentSnapshot = editedContent;
 		try {
@@ -450,7 +478,7 @@ export function createArtifactStore() {
 				contentSnapshot,
 				baseVersion
 			);
-			if (!guard.isValid()) return false;
+			if (epoch !== generation || !guard.isValid()) return false;
 			versionLists.delete(artifactId);
 			artifactContents.set(artifactId, contentSnapshot);
 			// Update version in artifact summaries
@@ -478,6 +506,7 @@ export function createArtifactStore() {
 	}
 
 	function clearOnLogout(): void {
+		generation++;
 		loadRevision++;
 		dismissed = false;
 		artifacts.clear();

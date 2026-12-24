@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { tick, onMount, untrack } from 'svelte';
@@ -71,7 +72,8 @@
 	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
 		const ids = chatStore.messages.find((m) => m.id === messageId)?.siblingIds;
 		const threadId = data.threadId;
-		if (!ids || chatStore.isStreaming || chatStore.isSwitchingBranch) return;
+		if (!ids || chatStore.isSynchronizing || chatStore.isStreaming || chatStore.isSwitchingBranch)
+			return;
 		const index = ids.indexOf(messageId);
 		const target = ids[index + (direction === 'previous' ? -1 : 1)];
 		if (index < 0 || !target) return;
@@ -284,6 +286,75 @@
 		};
 	});
 
+	// Observe only committed content, after restoring a search hit or scroll anchor.
+	$effect(() => {
+		const root = messageContainer,
+			id = data.threadId,
+			answer = chatStore.unreadAnswerId;
+		if (
+			!root ||
+			skipAnimation ||
+			chatStore.activeThreadId !== id ||
+			chatStore.isLoadingMessages ||
+			chatStore.isSwitchingBranch ||
+			chatStore.isSynchronizing ||
+			typeof IntersectionObserver === 'undefined'
+		)
+			return;
+		const error = chatStore.streamingError;
+		if (!answer && !error) return;
+		void chatStore.messages;
+		if (answer) void artifactStore.getArtifactsForMessage(id, answer);
+		const visible = new SvelteSet<Element>();
+		function check() {
+			if (
+				document.visibilityState !== 'visible' ||
+				!document.hasFocus() ||
+				chatStore.activeThreadId !== id
+			)
+				return;
+			const bounds = root!.getBoundingClientRect();
+			for (const row of visible) {
+				const rect = row.getBoundingClientRect();
+				const top = Math.max(0, bounds.top, rect.top),
+					bottom = Math.min(innerHeight, bounds.bottom, rect.bottom);
+				if (
+					bottom - top < Math.min(12, rect.height) ||
+					!row.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))
+				)
+					continue;
+				if (row.hasAttribute('data-unread')) {
+					if (answer && row.getAttribute('data-unread') === answer)
+						void chatStore.markVisible(id, answer);
+				} else if (error) chatStore.markErrorVisible(id);
+			}
+		}
+		const observer = new IntersectionObserver(
+			(entries) => {
+				for (const entry of entries) {
+					if (entry.isIntersecting) visible.add(entry.target);
+					else visible.delete(entry.target);
+				}
+				check();
+			},
+			{ root, threshold: [0, 0.01, 0.5] }
+		);
+		const frame = requestAnimationFrame(() =>
+			root
+				.querySelectorAll('[data-unread],.streaming-error-container')
+				.forEach((row) => observer.observe(row))
+		);
+		window.addEventListener('focus', check);
+		document.addEventListener('visibilitychange', check);
+		root.addEventListener('scrollend', check);
+		return () => {
+			cancelAnimationFrame(frame);
+			observer.disconnect();
+			window.removeEventListener('focus', check);
+			document.removeEventListener('visibilitychange', check);
+			root.removeEventListener('scrollend', check);
+		};
+	});
 	// Following is a scroll decision. A transient change in the height of an
 	// optimistic row must not turn it off during reconciliation.
 	function trackScroll() {
@@ -621,6 +692,13 @@
 							{/if}
 							<div
 								class="message-row message-row--chat"
+								data-unread={message.role === 'assistant' &&
+								!message.optimistic &&
+								message.id === chatStore.unreadAnswerId &&
+								(message.content?.trim() ||
+									artifactStore.getArtifactsForMessage(data.threadId, message.id).length)
+									? message.id
+									: undefined}
 								data-search-hit={message.id === searchHit ? message.id : undefined}
 								in:messageTransition={{ assistant: message.role === 'assistant' }}
 							>
@@ -681,6 +759,14 @@
 								/>
 							</div>
 						{/if}
+						{#if chatStore.synchronizationFailed}
+							<div role="alert">
+								Could not synchronize conversation history. <button
+									type="button"
+									onclick={() => chatStore.retrySync()}>Reload history</button
+								>
+							</div>
+						{/if}
 						{#if chatStore.streamingError}
 							<div class="streaming-error-container" in:messageTransition>
 								<StreamingError
@@ -731,6 +817,8 @@
 							oncanceledit={editMessageId ? cancelEdit : undefined}
 							isStreaming={chatStore.isStreaming}
 							disabled={chatStore.activeThreadId !== data.threadId ||
+								chatStore.isSynchronizing ||
+								chatStore.synchronizationFailed ||
 								chatStore.isLoadingMessages ||
 								chatStore.isSwitchingBranch}
 							prefill={prefill?.threadId === data.threadId ? prefill.content : ''}

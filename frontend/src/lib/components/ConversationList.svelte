@@ -238,6 +238,7 @@
 						{#each pinnedThreads as thread (thread.id)}
 							<div role="listitem">
 								<ConversationItem
+									activity={chatStore.activityFor?.(thread.id, thread)}
 									menuOpen={menuThread?.id === thread.id}
 									{thread}
 									active={thread.id === activeThreadId}
@@ -254,10 +255,17 @@
 			{/if}
 
 			{#each dateGroups as group (group.label)}
-				<ConversationGroup label={group.label} count={group.threads.length}>
+				<ConversationGroup
+					activity={chatStore.highestActivity?.(
+						group.threads.map((t) => chatStore.activityFor?.(t.id, t))
+					)}
+					label={group.label}
+					count={group.threads.length}
+				>
 					{#each group.threads as thread (thread.id)}
 						<div role="listitem">
 							<ConversationItem
+								activity={chatStore.activityFor?.(thread.id, thread)}
 								menuOpen={menuThread?.id === thread.id}
 								{thread}
 								active={thread.id === activeThreadId}

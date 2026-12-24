@@ -535,6 +535,7 @@ describe('conversation boundaries', () => {
 		stream.mock.calls[0][1].onContent('Partial');
 		stream.mock.calls[0][1].onError(new TypeError('Disconnected'));
 		await vi.waitFor(() => expect(chatStore.isStreaming).toBe(false));
+		await vi.waitFor(() => expect(chatStore.isSynchronizing).toBe(false));
 		const history = Promise.withResolvers<Response>();
 		fetchMock.mockReturnValueOnce(history.promise);
 		const next = chatStore.sendMessage('Next', 'active');
@@ -706,6 +707,7 @@ it('does not retry an uncommitted first turn after its project is archived', asy
 	fetchMock.mockResolvedValueOnce(new Response('{}', { status: 404 }));
 	stream.mock.calls[0][1].onError(new Error('Unavailable'));
 	await vi.waitFor(() => expect(chatStore.isStreaming).toBe(false));
+	await vi.waitFor(() => expect(chatStore.isSynchronizing).toBe(false));
 	expect(chatStore.unsentContent).toBe('Keep this');
 	fetchMock.mockResolvedValueOnce(mockFetchJson({ ...project, archived: true }));
 	await projectStore.archiveProject('bay');
@@ -786,4 +788,125 @@ it('keeps the original waiting clock and ignores superseded callbacks', async ()
 		vi.useRealTimers();
 		stream.mockRestore();
 	}
+});
+
+it('keeps the latest receipt across cache eviction, stale events and a late acknowledgement', async () => {
+	const { eventStore } = await import('../../events/store.svelte');
+	const subscribe = vi.spyOn(eventStore, 'subscribe');
+	const { chatStore } = await import('../store.svelte');
+	fetchMock.mockImplementation(() => Promise.resolve(mockFetchJson(mockPageResponse([]))));
+	await chatStore.loadThreads();
+	const receive = subscribe.mock.calls.find(([name]) => name === 'thread.read_state')![1];
+	const deliver = (readRevision: number, unreadAnswerId: string) =>
+		receive({
+			id: String(readRevision),
+			type: 'thread.read_state',
+			timestamp: new Date().toISOString(),
+			payload: { threadId: 'first', readRevision, unreadAnswerId }
+		});
+	await chatStore.setActiveThread('first');
+	deliver(1, 'a');
+	const ack = Promise.withResolvers<Response>();
+	fetchMock.mockReturnValueOnce(ack.promise);
+	const pending = chatStore.markVisible('first', 'a');
+	deliver(3, 'b');
+	ack.resolve(mockFetchJson({ readRevision: 2, unreadAnswerId: null }));
+	await pending;
+	deliver(2, '');
+	expect(chatStore.unreadAnswerId).toBe('b');
+	for (let i = 0; i < 26; i++) await chatStore.setActiveThread('other' + i);
+	expect(chatStore.activityFor('first')).toBe('unread');
+	deliver(4, '');
+	deliver(3, 'b');
+	expect(chatStore.activityFor('first')).toBeNull();
+	chatStore.clearOnLogout();
+	expect(chatStore.activityFor('first')).toBeNull();
+	subscribe.mockRestore();
+});
+
+it('routes decisions by call within the original stream and retains an unconfirmed decision', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const stream = vi
+		.spyOn(await import('../streaming'), 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	const submit = vi
+		.spyOn(await import('../../personalToolServers/approvalApi'), 'submitApprovalDecision')
+		.mockRejectedValueOnce(new Error('offline'))
+		.mockResolvedValue(undefined);
+	fetchMock.mockImplementation(() => Promise.resolve(mockFetchJson(mockPageResponse([]))));
+	await chatStore.setActiveThread('one');
+	await chatStore.sendMessage('do both', 'one');
+	const cb = stream.mock.calls[0][1];
+	for (const i of [0, 1]) {
+		cb.onToolCall?.(i, 'call' + i, 'same', '{}');
+		cb.onApprovalRequired?.({
+			toolCallId: 'call' + i,
+			approvalId: 'a' + i,
+			toolName: 'same',
+			toolDescription: null,
+			arguments: '{}',
+			serverName: 'server',
+			isPersonal: true
+		});
+	}
+	await chatStore.setActiveThread('two');
+	expect(chatStore.activityFor('one')).toBe('approval');
+	await chatStore.setActiveThread('one');
+	await chatStore.approveToolCall('a1');
+	expect(chatStore.pendingApprovals[1].decisionError).toBeTruthy();
+	expect(chatStore.streamingToolCalls.map((t) => t.status)).toEqual([
+		'awaiting_approval',
+		'awaiting_approval'
+	]);
+	await Promise.all([chatStore.approveToolCall('a1'), chatStore.approveToolCall('a1')]);
+	expect(submit).toHaveBeenCalledTimes(2);
+	expect(chatStore.streamingToolCalls.map((t) => t.status)).toEqual([
+		'awaiting_approval',
+		'running'
+	]);
+	await chatStore.cancelAllApprovals();
+	expect(chatStore.streamingToolCalls.map((t) => t.status)).toEqual(['failed', 'running']);
+	expect(chatStore.activityFor('one')).toBe('running');
+	chatStore.clearOnLogout();
+	cb.onContent('late');
+	expect(chatStore.activityFor('one')).toBeNull();
+	stream.mockRestore();
+	submit.mockRestore();
+});
+
+it('retains reasoning and one task step across navigation, then ignores late task events after Stop', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const stream = vi
+		.spyOn(await import('../streaming'), 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	fetchMock.mockImplementation(() => Promise.resolve(mockFetchJson(mockPageResponse([]))));
+	await chatStore.setActiveThread('one');
+	await chatStore.sendMessage('investigate', 'one');
+	const cb = stream.mock.calls[0][1];
+	cb.onThinking('progress');
+	await chatStore.setActiveThread('two');
+	expect(chatStore.streamingThinking).toBe('');
+	const task = { taskId: 'task', state: 'running' };
+	cb.onTaskStarted?.(task);
+	const step = { taskId: 'task', step: 1, type: 'execute', status: 'running' };
+	cb.onTaskStep?.(step);
+	cb.onTaskStarted?.(task);
+	cb.onTaskStep?.({ ...step, status: 'completed' });
+	cb.onTaskStateChange?.({ ...task, state: 'waiting_for_approval' });
+	expect(chatStore.activityFor('one')).toBe('approval');
+	await chatStore.setActiveThread('three');
+	await chatStore.setActiveThread('one');
+	expect(chatStore.streamingThinking).toBe('progress');
+	expect(chatStore.taskSteps).toHaveLength(1);
+	expect(chatStore.taskSteps[0].status).toBe('completed');
+	cb.onTaskStateChange?.(task);
+	expect(chatStore.activityFor('one')).toBe('running');
+	chatStore.stopStreaming();
+	cb.onTaskStarted?.(task);
+	cb.onTaskStep?.(step);
+	expect(chatStore.activityFor('one')).toBeNull();
+	expect(chatStore.taskSteps).toHaveLength(0);
+	expect(stream).toHaveBeenCalledTimes(1);
+	chatStore.clearOnLogout();
+	stream.mockRestore();
 });

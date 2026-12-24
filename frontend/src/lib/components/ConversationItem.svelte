@@ -13,12 +13,15 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConversationActivity from './ConversationActivity.svelte';
+	import type { ConversationActivity as Activity } from '#lib/chat/store.svelte.ts';
 	import type { ThreadSummary } from '#lib/chat/types.ts';
 	import { formatRelativeShort } from '#lib/chat/dateGroups.ts';
 	import { hapticPulse } from '#lib/utils/haptic.ts';
 
 	let {
 		thread,
+		activity = null,
 		active = false,
 		menuOpen = false,
 		editing = false,
@@ -28,6 +31,7 @@
 		oncanceledit
 	}: {
 		thread: ThreadSummary;
+		activity?: Activity;
 		active?: boolean;
 		menuOpen?: boolean;
 		editing?: boolean;
@@ -144,6 +148,7 @@
 				</svg>
 			{/if}
 			<span class="conv-title">{displayTitle}</span>
+			<span class="activity-slot"><ConversationActivity state={activity} /></span>
 			<time
 				class="conv-time"
 				datetime={thread.updatedAt}
@@ -243,6 +248,11 @@
 		opacity: 0.7;
 	}
 
+	.activity-slot {
+		display: grid;
+		place-items: center;
+		flex: 0 0 14px;
+	}
 	.conv-title {
 		flex: 1;
 		min-width: 0;

@@ -80,9 +80,28 @@ class Conversation {
 	readonly artifacts = createArtifactStore();
 	deferredThread: ThreadSummary | null = null;
 	streamRevision = 0;
+	readRevisionAtStart = 0;
 	streamingContent: string = $state('');
 	streamingThinking: string = $state('');
-	isStreaming: boolean = $state(false);
+	get running() {
+		return (
+			this.responsePhase !== 'idle' &&
+			this.responsePhase !== 'syncing' &&
+			this.responsePhase !== 'sync_failed'
+		);
+	}
+	get busy() {
+		return this.running || this.responsePhase === 'syncing';
+	}
+	get activity(): ConversationActivity {
+		if (this.pendingApprovals.length || this.activeTaskState === 'waiting_for_approval')
+			return 'approval';
+		if (this.running || (this.activeTaskState && !TERMINAL_TASK_STATES.has(this.activeTaskState)))
+			return 'running';
+		if (this.unseenError) return 'error';
+		return null;
+	}
+	unseenError = $state(false);
 	streamStoppedByUser: boolean = $state(false);
 	streamingToolCalls: ToolCallInfo[] = $state([]);
 	lastUsage: UsageInfo | null = $state(null);
@@ -129,7 +148,14 @@ const active = $derived((activeThreadId && conversations.get(activeThreadId)) ||
 function pruneConversations() {
 	for (const [id, entry] of conversations) {
 		if (conversations.size <= 24) break;
-		if (entry.isStreaming || id === activeThreadId || entry.pendingApprovals.length) continue;
+		if (
+			entry.busy ||
+			id === activeThreadId ||
+			entry.activity === 'approval' ||
+			entry.activity === 'running' ||
+			branchChanges.has(id)
+		)
+			continue;
 		entry.dispose();
 		conversations.delete(id);
 		messagesCache.delete(id);
@@ -145,7 +171,8 @@ function selectedArtifact(): Record<string, string> {
 	const id = canvas.activeArtifactId;
 	if (!id || canvas.canvasMode === 'hidden') return {};
 	const item = canvas.getCurrentThreadArtifacts(activeThreadId).find((a) => a.artifactId === id);
-	const version = canvas.selectedVersion ?? (item && 'version' in item ? item.version : null);
+	if (!item) return {};
+	const version = canvas.selectedVersion ?? ('version' in item ? item.version : null);
 	return {
 		active_artifact_id: id,
 		...(version ? { active_artifact_version: String(version) } : {})
@@ -172,6 +199,71 @@ function activeMessages(): ChatMessage[] {
 
 const TERMINAL_TASK_STATES = new Set(['completed', 'failed', 'cancelled']);
 
+export type ConversationActivity = 'approval' | 'running' | 'error' | 'unread' | null;
+type Receipt = { unreadAnswerId?: string | null; readRevision?: number };
+const receipts = new SvelteMap<string, Receipt>();
+const acknowledging = new SvelteMap<string, string>();
+function mergeReceipt(id: string, value: Receipt) {
+	if (
+		value.readRevision === undefined ||
+		(receipts.get(id)?.readRevision ?? -1) >= value.readRevision
+	)
+		return false;
+	receipts.set(id, {
+		readRevision: value.readRevision,
+		unreadAnswerId: value.unreadAnswerId || null
+	});
+	return true;
+}
+function highestActivity(states: ConversationActivity[]): ConversationActivity {
+	return (
+		(['approval', 'running', 'error', 'unread'] as const).find((s) => states.includes(s)) ?? null
+	);
+}
+function activityFor(id: string, snapshot?: Receipt): ConversationActivity {
+	const latest = receipts.get(id);
+	const receipt = (snapshot?.readRevision ?? -1) > (latest?.readRevision ?? -1) ? snapshot : latest;
+	return conversations.get(id)?.activity ?? (receipt?.unreadAnswerId ? 'unread' : null);
+}
+async function markVisible(id: string, answerId: string) {
+	if (
+		id !== activeThreadId ||
+		receipts.get(id)?.unreadAnswerId !== answerId ||
+		acknowledging.get(id) === answerId
+	)
+		return;
+	const guard = authService.createSessionGuard();
+	acknowledging.set(id, answerId);
+	try {
+		const response = await api.post<Receipt>(
+			`/api/threads/${encodeURIComponent(id)}/read/${encodeURIComponent(answerId)}`,
+			{}
+		);
+		if (guard.isValid() && receipts.has(id) && response) mergeReceipt(id, response);
+	} catch {
+		// Keep the marker. The next visibility transition can retry the same receipt.
+	} finally {
+		if (guard.isValid() && acknowledging.get(id) === answerId) acknowledging.delete(id);
+	}
+}
+async function retrySync() {
+	const run = active;
+	if (!activeThreadId || run.responsePhase !== 'sync_failed') return;
+	await reconcileStream(run, activeThreadId, run.streamRevision);
+}
+function beginTask(run: Conversation, taskId: string, state: string) {
+	if (!run.running || run.activeTaskId === taskId) return;
+	run.activeTaskId = taskId;
+	run.activeTaskState = state.toLowerCase();
+	run.taskSteps = [];
+}
+function recordStep(run: Conversation, event: TaskStepInfo) {
+	if (run.activeTaskId !== event.taskId) return;
+	const step = { ...event, type: event.type.toLowerCase(), status: event.status.toLowerCase() };
+	const i = run.taskSteps.findIndex((s) => s.step === event.step);
+	if (i < 0) run.taskSteps.push(step);
+	else run.taskSteps[i] = step;
+}
 function subscribeToTaskEvents(): void {
 	if (taskEventsSubscribed) return;
 	taskEventsSubscribed = true;
@@ -181,9 +273,7 @@ function subscribeToTaskEvents(): void {
 			const p = event.payload as { threadId: string; taskId: string; state: string; mode?: string };
 			const run = conversations.get(p.threadId);
 			if (!run) return;
-			run.activeTaskId = p.taskId;
-			run.activeTaskState = p.state.toLowerCase();
-			run.taskSteps = [];
+			beginTask(run, p.taskId, p.state);
 		})
 	);
 
@@ -199,17 +289,7 @@ function subscribeToTaskEvents(): void {
 			};
 			const run = Array.from(conversations.values()).find((c) => c.activeTaskId === p.taskId);
 			if (!run) return;
-			run.taskSteps = [
-				...run.taskSteps,
-				{
-					taskId: p.taskId,
-					step: p.step,
-					type: p.type.toLowerCase(),
-					status: p.status.toLowerCase(),
-					label: p.label,
-					durationMs: p.durationMs
-				}
-			];
+			recordStep(run, p);
 		})
 	);
 
@@ -217,11 +297,11 @@ function subscribeToTaskEvents(): void {
 		eventStore.subscribe('agent.task.state_changed', (event) => {
 			const p = event.payload as { taskId: string; state: string; reason?: string };
 			const run = Array.from(conversations.values()).find((c) => c.activeTaskId === p.taskId);
-			if (!run) return;
+			if (!run || TERMINAL_TASK_STATES.has(run.activeTaskState ?? '')) return;
 			const normalizedState = p.state.toLowerCase();
 			run.activeTaskState = normalizedState;
 			if (TERMINAL_TASK_STATES.has(normalizedState)) {
-				// Keep task visible briefly — UI will clear on next interaction
+				pruneConversations();
 			}
 		})
 	);
@@ -238,6 +318,39 @@ function applyTitle(threadId: string, title: string | null) {
 async function loadThreads(refresh = false): Promise<void> {
 	if (!titleUpdateSubscribed) {
 		titleUpdateSubscribed = true;
+		taskEventUnsubscribes.push(
+			eventStore.subscribe('system.gap', () => {
+				void loadThreads(true);
+			})
+		);
+		taskEventUnsubscribes.push(
+			eventStore.subscribe('thread.read_state', (event) => {
+				const state = event.payload as Receipt & { threadId: string };
+				const id = state.threadId;
+				if (
+					!isLoadingThreads &&
+					!conversations.has(id) &&
+					!receipts.has(id) &&
+					!threads.some((t) => t.id === id) &&
+					!projectStore.projectThreads.some((t) => t.id === id)
+				)
+					return;
+				if (!mergeReceipt(id, state)) return;
+				const run = conversations.get(id);
+				if (
+					!state.unreadAnswerId ||
+					run?.busy ||
+					!run ||
+					messagesCache.get(id)?.some((m) => m.id === state.unreadAnswerId)
+				)
+					return;
+				if (id !== activeThreadId) messagesCache.delete(id);
+				else if (!messageLoads.has(id)) {
+					void loadMessages(id, true, true);
+					void run.artifacts.loadArtifacts(id);
+				}
+			})
+		);
 		titleUpdateUnsubscribe = eventStore.subscribe('thread.title_updated', (event) => {
 			const { threadId, title } = event.payload as { threadId: string; title: string };
 			applyTitle(threadId, title);
@@ -274,10 +387,14 @@ async function loadThreads(refresh = false): Promise<void> {
 				if (current.has(item.id)) item.shareId = current.get(item.id);
 		}
 		for (const item of response.content) {
+			mergeReceipt(item.id, item);
 			const title = titlesDuringLoad.get(item.id);
 			if (title !== undefined) item.title = title;
 		}
 		threads = response.content;
+		const visible = new Set([...threads, ...projectStore.projectThreads].map((t) => t.id));
+		for (const id of receipts.keys())
+			if (!visible.has(id) && !conversations.has(id) && !acknowledging.has(id)) receipts.delete(id);
 		threadsPage = 0;
 		hasMoreThreads = response.number + 1 < response.totalPages;
 	} catch {
@@ -306,6 +423,7 @@ async function loadMoreThreads(): Promise<void> {
 		if (!guard.isValid() || controller.signal.aborted || gen !== threadsGeneration) return;
 		const existingIds = new Set(threads.map((t) => t.id));
 		const newThreads = response.content.filter((t) => !existingIds.has(t.id));
+		for (const t of newThreads) mergeReceipt(t.id, t);
 		threads = [...threads, ...newThreads];
 		threadsPage = nextPage;
 		hasMoreThreads = response.number + 1 < response.totalPages;
@@ -339,7 +457,7 @@ async function loadMessages(
 	force = false,
 	preserveHistory = false
 ): Promise<boolean> {
-	if (!preserveHistory && conversations.get(threadId)?.isStreaming) return true;
+	if (!preserveHistory && conversations.get(threadId)?.busy) return true;
 	if (!force && messagesCache.has(threadId) && !messageLoads.has(threadId)) return true;
 	const guard = authService.createSessionGuard();
 	const load = Symbol();
@@ -394,7 +512,7 @@ let pageRequest = 0;
 
 async function loadHistoryPage(threadId: string, around?: string): Promise<boolean> {
 	if (threadId !== activeThreadId) return false;
-	if (active.isStreaming && around) return false;
+	if (active.busy && around) return false;
 	if (around && activeMessages().some((m) => m.id === around)) {
 		pageRequest++;
 		isLoadingOlderMessages = false;
@@ -489,9 +607,13 @@ function beginNewConversation() {
 async function setActiveThread(threadId: string, refresh = false): Promise<boolean> {
 	changeConversation(threadId);
 	const revision = navigationRevision;
-	if (active.isStreaming) return true;
+	if (active.busy) return true;
+	if (active.responsePhase === 'sync_failed') refresh = true;
 	const loaded = await loadMessages(threadId, refresh);
 	if (loaded && revision === navigationRevision && active.deferredThread?.id !== threadId) {
+		if (active.responsePhase === 'sync_failed') active.setPhase('idle');
+		if (!threads.some((t) => t.id === threadId) && titleUpdateSubscribed)
+			void refreshThreadTitle(threadId);
 		active.artifacts.loadArtifacts(threadId);
 	}
 	return loaded;
@@ -516,6 +638,8 @@ async function refreshThreadTitle(threadId: string): Promise<void> {
 	const guard = authService.createSessionGuard();
 	try {
 		const thread = await api.get<ThreadSummary>(`/api/threads/${threadId}`);
+		if (!guard.isValid() || !thread || !conversations.has(threadId)) return;
+		mergeReceipt(threadId, thread);
 		if (guard.isValid() && thread.title && !threads.find((t) => t.id === threadId)?.title)
 			applyTitle(threadId, thread.title);
 	} catch {
@@ -536,8 +660,7 @@ async function startConversation(
 	systemComponent?: string,
 	webSearchEnabled?: boolean
 ): Promise<string | null> {
-	if (creatingConversation || active.isStreaming)
-		throw new Error('A conversation is already starting');
+	if (creatingConversation || active.busy) throw new Error('A conversation is already starting');
 	const revision = navigationRevision;
 	const ctx = projectStore.activeContext;
 	const guard = authService.createSessionGuard();
@@ -575,20 +698,19 @@ async function sendMessage(
 		requireActiveProject(active.deferredThread.projectId);
 	if (!targetThreadId || targetThreadId !== activeThreadId)
 		throw new Error('Conversation is no longer active');
-	if (active.isStreaming) throw new Error('A message is already being streamed');
+	if (active.busy) throw new Error('A message is already being streamed');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	// Reconciliation can fail while offline. A local placeholder must never
 	// be sent as the expected head of a persisted conversation.
-	if (messagesCache.get(targetThreadId)?.at(-1)?.optimistic) {
+	if (
+		active.responsePhase === 'sync_failed' ||
+		messagesCache.get(targetThreadId)?.at(-1)?.optimistic
+	) {
 		const revision = navigationRevision;
 		if (!(await loadMessages(targetThreadId, true))) {
 			throw new Error('Cannot continue until the conversation reloads');
 		}
-		if (
-			revision !== navigationRevision ||
-			active.isStreaming ||
-			branchChanges.has(targetThreadId)
-		) {
+		if (revision !== navigationRevision || active.busy || branchChanges.has(targetThreadId)) {
 			throw new Error('Conversation changed while loading history');
 		}
 	}
@@ -705,8 +827,9 @@ function responseCallbacks(run: Conversation, revision: number) {
 		},
 		onToolResult(toolCallId: string, content: string) {
 			if (revision !== run.streamRevision || !run.abortController) return;
-			const tc = run.streamingToolCalls.find((t) => t.id === toolCallId);
+			const tc = run.streamingToolCalls.findLast((t) => t.id === toolCallId);
 			if (tc) {
+				run.pendingApprovals = run.pendingApprovals.filter((a) => a.toolCallId !== toolCallId);
 				tc.result = content;
 				tc.status = 'completed';
 				tc.completedAt = Date.now();
@@ -722,23 +845,36 @@ function responseCallbacks(run: Conversation, revision: number) {
 	} satisfies Partial<StreamCallbacks>;
 }
 
-function releaseStream(run: Conversation) {
-	run.isStreaming = false;
+function releaseStream(run: Conversation, phase: ResponsePhase = 'idle') {
 	run.streamingModelId = null;
-	run.setPhase('idle');
+	run.setPhase(phase);
 	run.abortController = null;
 	run.activeManagedRequestId = null;
 	run.pendingApprovals = [];
 	pruneConversations();
 }
-async function reconcileStream(run: Conversation, threadId: string, revision: number) {
+async function reconcileStream(
+	run: Conversation,
+	threadId: string,
+	revision: number,
+	canvas?: Promise<void>
+) {
 	run.abortController = null;
-	run.setPhase('idle');
+	run.setPhase('syncing');
 	run.pendingApprovals = [];
 	const loaded = await loadMessages(threadId, true, true);
 	if (revision !== run.streamRevision) return;
-	if (loaded && !threads.find((t) => t.id === threadId)?.title) void refreshThreadTitle(threadId);
-	releaseStream(run);
+	if (
+		loaded &&
+		!run.streamingError &&
+		titleUpdateSubscribed &&
+		(!threads.find((t) => t.id === threadId)?.title ||
+			(receipts.get(threadId)?.readRevision ?? 0) <= run.readRevisionAtStart)
+	)
+		void refreshThreadTitle(threadId);
+	if (canvas) await canvas;
+	if (revision !== run.streamRevision) return;
+	releaseStream(run, loaded ? 'idle' : 'sync_failed');
 }
 function startStream(run: Conversation, capturedThreadId: string, request: CompletionRequest) {
 	const guard = authService.createSessionGuard();
@@ -749,10 +885,12 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.memoryRecalledCount = 0;
 	run.lastUsage = null;
 	run.streamingError = null;
+	run.unseenError = false;
 	run.streamStoppedByUser = false;
 	messageLoads.delete(capturedThreadId);
 	isLoadingMessages = false;
-	run.isStreaming = true;
+
+	run.readRevisionAtStart = receipts.get(capturedThreadId)?.readRevision ?? 0;
 	run.setPhase('waiting');
 	const revision = ++run.streamRevision;
 	run.abortController = new AbortController();
@@ -798,10 +936,13 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			run.activeTaskState = null;
 			run.taskSteps = [];
 		}
-		run.artifacts.finalizeStreamingArtifacts(capturedThreadId);
+		const canvas = run.artifacts.finalizeStreamingArtifacts(
+			capturedThreadId,
+			!!request.auxiliary_fields?.branch_action
+		);
 		// Replace temporary IDs with server-authored message IDs before accepting
 		// another send, edit or regeneration from this thread.
-		void reconcileStream(run, capturedThreadId, revision);
+		void reconcileStream(run, capturedThreadId, revision, canvas);
 	}
 
 	const callbacks: StreamCallbacks = {
@@ -810,16 +951,29 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			if (revision !== run.streamRevision || !run.abortController) return;
 			run.setPhase('tools');
 			run.lastAttemptHadToolActivity = true;
-			const approval: ApprovalRequest = {
-				approvalId: request.approvalId,
-				toolName: request.toolName,
-				toolDescription: request.toolDescription,
-				arguments: request.arguments,
-				serverName: request.serverName,
-				isPersonal: request.isPersonal
-			};
-			run.pendingApprovals = [...run.pendingApprovals, approval];
-			const tc = run.streamingToolCalls.find((t) => t.name === request.toolName);
+			if (run.pendingApprovals.some((a) => a.approvalId === request.approvalId)) return;
+			const candidates = run.streamingToolCalls.filter(
+				(t) => t.status === 'running' && t.name === request.toolName
+			);
+			const tc = request.toolCallId
+				? run.streamingToolCalls.findLast((t) => t.id === request.toolCallId)
+				: candidates.length === 1
+					? candidates[0]
+					: undefined;
+			const toolCallId = tc?.id ?? request.toolCallId ?? 'approval-' + request.approvalId;
+			if (!tc)
+				run.streamingToolCalls = [
+					...run.streamingToolCalls,
+					{
+						index: -1,
+						id: toolCallId,
+						name: request.toolName,
+						arguments: request.arguments,
+						status: 'awaiting_approval',
+						startedAt: Date.now()
+					}
+				];
+			run.pendingApprovals = [...run.pendingApprovals, { ...request, toolCallId }];
 			if (tc) {
 				tc.status = 'awaiting_approval';
 				run.streamingToolCalls = [...run.streamingToolCalls];
@@ -834,27 +988,16 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 		onTaskStarted(event) {
 			if (revision !== run.streamRevision || !run.abortController) return;
 			run.setPhase('task');
-			run.activeTaskId = event.taskId;
-			run.activeTaskState = event.state;
-			run.taskSteps = [];
+			beginTask(run, event.taskId, event.state);
 		},
 		onTaskStep(event) {
 			if (revision !== run.streamRevision || !run.abortController) return;
-			run.taskSteps = [
-				...run.taskSteps,
-				{
-					taskId: event.taskId,
-					step: event.step,
-					type: event.type,
-					status: event.status,
-					label: event.label,
-					durationMs: event.durationMs
-				}
-			];
+			recordStep(run, event);
 		},
 		onTaskStateChange(event) {
 			if (revision !== run.streamRevision || !run.abortController) return;
-			run.activeTaskState = event.state;
+			if (run.activeTaskId === event.taskId && !TERMINAL_TASK_STATES.has(run.activeTaskState ?? ''))
+				run.activeTaskState = event.state.toLowerCase();
 		},
 		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
 			if (revision !== run.streamRevision || !run.abortController) return;
@@ -872,6 +1015,9 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
 			finalized = true;
 			run.artifacts.discardStreamingArtifacts(capturedThreadId);
+			run.unseenError = true;
+			run.activeTaskState = null;
+			run.activeTaskId = null;
 			for (const tc of run.streamingToolCalls) {
 				if (tc.status !== 'completed') {
 					tc.status = 'failed';
@@ -887,6 +1033,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 				return;
 			}
 			if (error instanceof RateLimitError && run === active) {
+				run.unseenError = false;
 				errorStore.setRateLimit(error.retryAfterMs);
 				run.streamingContent = '';
 				run.streamingThinking = '';
@@ -1028,6 +1175,8 @@ function forgetThread(threadId: string, deleted: boolean) {
 	historyGaps.delete(threadId);
 	hasMoreMessages.delete(threadId);
 	scrollPositionStore.clear(threadId);
+	branchChanges.delete(threadId);
+	receipts.delete(threadId);
 	const removed = conversations.get(threadId);
 	if (removed) {
 		removed.dispose();
@@ -1212,13 +1361,21 @@ function recentThreads(): ThreadSummary[] {
 const branchChanges = new SvelteMap<string, symbol>();
 
 async function switchToBranch(threadId: string, targetMessageId: string): Promise<void> {
-	if (threadId !== activeThreadId || active.isStreaming || branchChanges.has(threadId)) return;
+	if (threadId !== activeThreadId || active.busy || branchChanges.has(threadId)) return;
+	const run = active;
+	if (run.artifacts.isDirty && !window.confirm('Discard unsaved changes?')) return;
 	const token = Symbol();
 	branchChanges.set(threadId, token);
 	try {
 		await api.post(
 			`/api/threads/${encodeURIComponent(threadId)}/messages/${encodeURIComponent(targetMessageId)}/activate`
 		);
+		if (branchChanges.get(threadId) !== token || conversations.get(threadId) !== run) return;
+		run.artifacts.clearOnLogout();
+		run.followUpSuggestions = [];
+		run.streamingError = null;
+		run.unseenError = false;
+		await run.artifacts.loadArtifacts(threadId);
 		if (branchChanges.get(threadId) !== token) return;
 		if (threadId !== activeThreadId) {
 			messagesCache.delete(threadId);
@@ -1228,11 +1385,20 @@ async function switchToBranch(threadId: string, targetMessageId: string): Promis
 		}
 	} finally {
 		if (branchChanges.get(threadId) === token) branchChanges.delete(threadId);
+		pruneConversations();
 	}
 }
 
+function prepareBranchChange() {
+	if (active.responsePhase === 'sync_failed')
+		throw new Error('Reload the conversation before editing');
+	if (active.artifacts.isDirty) {
+		if (!window.confirm('Discard unsaved changes?')) throw new Error('Unsaved changes retained');
+		active.artifacts.cancelEditing();
+	}
+}
 async function regenerateFrom(messageId: string): Promise<void> {
-	if (active.isStreaming) throw new Error('A message is already being streamed');
+	if (active.busy) throw new Error('A message is already being streamed');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	const threadId = activeThreadId;
 	if (!threadId) throw new Error('No active thread');
@@ -1246,6 +1412,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 	if (target.role !== 'assistant' && target.role !== 'user') {
 		throw new Error('Can only regenerate from user or assistant messages');
 	}
+	prepareBranchChange();
 	const expectedHeadId = messages.at(-1)?.id ?? null;
 	const truncated = messages.slice(0, target.role === 'user' ? targetIdx + 1 : targetIdx);
 	messagesCache.set(threadId, truncated);
@@ -1282,7 +1449,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 }
 
 async function editAndResend(messageId: string, newContent: string): Promise<string> {
-	if (active.isStreaming) throw new Error('A message is already being streamed');
+	if (active.busy) throw new Error('A message is already being streamed');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	const threadId = activeThreadId;
 	if (!threadId) throw new Error('No active thread');
@@ -1291,6 +1458,7 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 	const targetIdx = messages.findIndex((m) => m.id === messageId);
 	if (targetIdx < 0) throw new Error('Message not found');
 
+	prepareBranchChange();
 	const expectedHeadId = messages.at(-1)?.id ?? null;
 	const truncated = messages.slice(0, targetIdx);
 	messagesCache.set(threadId, truncated);
@@ -1308,11 +1476,12 @@ async function editAndResend(messageId: string, newContent: string): Promise<str
 
 function clearStreamingError(): void {
 	active.streamingError = null;
+	active.unseenError = false;
 }
 
 async function retryLastMessage(): Promise<string | void> {
 	const run = active;
-	if (run.isStreaming) return;
+	if (run.busy || run.responsePhase === 'sync_failed') return;
 	const revision = navigationRevision;
 	// Stream cancellation cannot undo an external MCP action that already ran.
 	// Block one-click replay after observed tool activity; the user must first
@@ -1391,6 +1560,8 @@ function clearOnLogout(): void {
 	navigationRevision++;
 	for (const run of conversations.values()) run.dispose();
 	conversations.clear();
+	receipts.clear();
+	acknowledging.clear();
 	empty.dispose();
 	creatingConversation = false;
 	isLoadingMessages = false;
@@ -1431,73 +1602,46 @@ function clearOnLogout(): void {
 	composerBridge.clearOnLogout();
 }
 
-async function approveToolCall(approvalId: string, trustLevelGrant?: TrustLevel): Promise<void> {
-	const run = active;
-	const revision = run.streamRevision;
+async function decide(
+	run: Conversation,
+	approvalId: string,
+	decision: 'APPROVED' | 'REJECTED' | 'CANCELLED',
+	trust?: TrustLevel
+) {
 	const approval = run.pendingApprovals.find((a) => a.approvalId === approvalId);
+	if (!approval || approval.submitting) return;
+	const revision = run.streamRevision;
+	approval.submitting = true;
+	approval.decisionError = undefined;
 	try {
-		await submitApprovalDecision(approvalId, 'APPROVED', trustLevelGrant);
+		await submitApprovalDecision(approvalId, decision, trust);
 	} catch {
-		run.pendingApprovals = run.pendingApprovals.filter((a) => a.approvalId !== approvalId);
+		if (revision === run.streamRevision) {
+			approval.submitting = false;
+			approval.decisionError = 'Decision not confirmed. Try again.';
+		}
 		return;
 	}
-	if (revision !== run.streamRevision) return;
+	if (revision !== run.streamRevision || !run.pendingApprovals.includes(approval)) return;
 	run.pendingApprovals = run.pendingApprovals.filter((a) => a.approvalId !== approvalId);
-	const toolName = approval?.toolName;
-	if (toolName) {
-		const tc = run.streamingToolCalls.find((t) => t.name === toolName);
-		if (tc) {
-			tc.status = 'running';
-			run.streamingToolCalls = [...run.streamingToolCalls];
-		}
+	const tc = run.streamingToolCalls.findLast((t) => t.id === approval.toolCallId);
+	if (!tc || tc.status !== 'awaiting_approval') return;
+	tc.status = decision === 'APPROVED' ? 'running' : 'failed';
+	if (decision !== 'APPROVED') {
+		tc.completedAt = Date.now();
+		tc.error = decision === 'REJECTED' ? 'Rejected by user' : 'Cancelled by user';
 	}
 }
-
-async function rejectToolCall(approvalId: string): Promise<void> {
+function approveToolCall(id: string, trust?: TrustLevel) {
+	return decide(active, id, 'APPROVED', trust);
+}
+function rejectToolCall(id: string) {
+	return decide(active, id, 'REJECTED');
+}
+async function cancelAllApprovals() {
 	const run = active;
-	const revision = run.streamRevision;
-	const approval = run.pendingApprovals.find((a) => a.approvalId === approvalId);
-	try {
-		await submitApprovalDecision(approvalId, 'REJECTED');
-	} catch {
-		// Best effort — still clean up the approval UI
-	}
-	if (revision !== run.streamRevision) return;
-	run.pendingApprovals = run.pendingApprovals.filter((a) => a.approvalId !== approvalId);
-	if (approval) {
-		const tc = run.streamingToolCalls.find((t) => t.name === approval.toolName);
-		if (tc) {
-			tc.status = 'failed';
-			tc.completedAt = Date.now();
-			tc.error = 'Rejected by user';
-			run.streamingToolCalls = [...run.streamingToolCalls];
-		}
-	}
+	await Promise.all(run.pendingApprovals.map((a) => decide(run, a.approvalId, 'CANCELLED')));
 }
-
-async function cancelAllApprovals(): Promise<void> {
-	const run = active;
-	const revision = run.streamRevision;
-	const current = [...run.pendingApprovals];
-	run.pendingApprovals = [];
-	for (const approval of current) {
-		if (revision !== run.streamRevision) return;
-		try {
-			await submitApprovalDecision(approval.approvalId, 'CANCELLED');
-		} catch {
-			// best-effort cancellation
-		}
-		if (revision !== run.streamRevision) return;
-		const tc = run.streamingToolCalls.find((t) => t.name === approval.toolName);
-		if (tc) {
-			tc.status = 'failed';
-			tc.completedAt = Date.now();
-			tc.error = 'Cancelled by user';
-		}
-	}
-	run.streamingToolCalls = [...run.streamingToolCalls];
-}
-
 async function cancelAgentTask(): Promise<void> {
 	const run = active;
 	const revision = run.streamRevision;
@@ -1515,6 +1659,16 @@ async function cancelAgentTask(): Promise<void> {
 registerSessionStore(clearOnLogout);
 
 export const chatStore = {
+	highestActivity,
+	activityFor,
+	markVisible,
+	retrySync,
+	get unreadAnswerId() {
+		return activeThreadId ? receipts.get(activeThreadId)?.unreadAnswerId : null;
+	},
+	markErrorVisible(id: string) {
+		if (activeThreadId === id) active.unseenError = false;
+	},
 	get artifacts() {
 		return active.artifacts;
 	},
@@ -1537,7 +1691,7 @@ export const chatStore = {
 		return active.streamingToolCalls;
 	},
 	get hasLiveStream() {
-		return active.isStreaming && active.abortController !== null;
+		return active.running;
 	},
 	get streamingModelId(): string | null {
 		return active.streamingModelId;
@@ -1551,7 +1705,7 @@ export const chatStore = {
 	// Only recover input if reconciliation found no committed user turn.
 	get unsentContent() {
 		if (
-			active.isStreaming ||
+			active.busy ||
 			active.streamingError?.phase !== 'pre-stream' ||
 			active.lastSentThreadId !== activeThreadId ||
 			active.lastRegenerateMessageId ||
@@ -1566,8 +1720,14 @@ export const chatStore = {
 	get streamingError(): StreamingErrorInfo | null {
 		return active.streamingError;
 	},
+	get isSynchronizing() {
+		return active.responsePhase === 'syncing';
+	},
+	get synchronizationFailed() {
+		return active.responsePhase === 'sync_failed';
+	},
 	get isStreaming() {
-		return active.isStreaming;
+		return active.running;
 	},
 	get isLoadingThreads() {
 		return isLoadingThreads;
@@ -1624,7 +1784,7 @@ export const chatStore = {
 		return active.followUpSuggestions;
 	},
 	get responsePhase() {
-		return active.responsePhase;
+		return active.pendingApprovals.length ? 'approval' : active.responsePhase;
 	},
 	get streamStoppedByUser(): boolean {
 		return active.streamStoppedByUser;

@@ -406,10 +406,16 @@
 
 	{#if toolCalls.length > 0}
 		<div class="tool-calls-stack">
-			{#each toolCalls as tc (tc.index)}
+			{#each toolCalls as tc, index (index + ':' + tc.id)}
 				<ToolCallBlock
 					toolCall={tc}
-					approval={pendingApprovals.find((a) => a.toolName === tc.name)}
+					approval={pendingApprovals.find((a) =>
+						a.toolCallId
+							? a.toolCallId === tc.id
+							: a.toolName === tc.name &&
+								toolCalls.filter((t) => t.name === tc.name).length === 1 &&
+								pendingApprovals.filter((t) => t.toolName === tc.name).length === 1
+					)}
 					{onapprove}
 					{onreject}
 					{oncancelall}
