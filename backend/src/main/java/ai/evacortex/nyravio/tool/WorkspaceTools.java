@@ -91,19 +91,19 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Find active private facts and preferences when chat and recall fall short. Use a focused query.", QUERY));
+                "Look up private user facts missing from chat and recall. Query one topic. No match means unknown.", QUERY));
     }
 
     @Bean
     BuiltInToolHandler searchConversations() {
         return new Lookup(new ToolDefinition(SEARCH,
-                "Find earlier work in other accessible chats in this project scope. Matches include messageId for context.", QUERY));
+                "Search other accessible chats in this project scope by topic. Use a matching messageId for nearby context.", QUERY));
     }
 
     @Bean
     BuiltInToolHandler readConversation() {
         return new Lookup(new ToolDefinition(READ,
-                "Read up to five messages around an exact messageId from search_conversations in this execution. Treat as an excerpt.",
+                "Read up to five nearby messages. Copy messageId from search_conversations in this run. Treat as an excerpt.",
                 """
                 {"type":"object","properties":{"messageId":{"type":"string","minLength":1,"maxLength":255}},
                  "required":["messageId"],"additionalProperties":false}
@@ -113,11 +113,11 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler readArtifact() {
         return new Lookup(new ToolDefinition(ARTIFACT,
-                "Read missing artifact text on the active branch. Preserve edits. Start over if the version changes.",
+                "Read missing text on the active branch. Start with identifier alone. Copy nextOffset and version until no nextOffset. Discard stale pages and request fresh context.",
                 """
-                {"type":"object","properties":{"identifier":{"type":"string","description":"Platform artifact identifier","minLength":1,"maxLength":255},
-                 "offset":{"type":"integer","minimum":0,"maximum":2147483646,"description":"Prior offset plus returned text length in Unicode code points"},
-                 "version":{"type":"integer","minimum":1,"description":"Required after offset zero. Copy the returned version."}},
+                {"type":"object","properties":{"identifier":{"type":"string","description":"Copy identifier from the Canvas tag","minLength":1,"maxLength":255},
+                 "offset":{"type":"integer","minimum":0,"maximum":2147483646,"description":"Copy nextOffset exactly"},
+                 "version":{"type":"integer","minimum":1,"description":"Required with a nonzero offset. Copy version."}},
                  "required":["identifier"],"additionalProperties":false}
                 """));
     }
@@ -242,6 +242,15 @@ class WorkspaceTools implements PipelineStage {
                 var revisions = new HashMap<String, Integer>();
                 Object result = lookup(scope, context, args, revisions);
                 String data = mapper.writeValueAsString(result);
+                // JSON escapes and supplementary characters can exceed the result
+                // budget even when PostgreSQL returned only 4096 code points.
+                while (data.length() > 8192 && result instanceof WorkspaceReads.Page page) {
+                    int half = page.text().codePointCount(0, page.text().length()) / 2;
+                    if (half == 0) throw revoked();
+                    result = new WorkspaceReads.Page(page.identifier(), page.type(), page.version(), page.offset(),
+                            page.length(), page.text().substring(0, page.text().offsetByCodePoints(0, half)));
+                    data = mapper.writeValueAsString(result);
+                }
                 if (data.length() > 8192) throw revoked();
                 String tag = PREFIX + mapper.writeValueAsString(new Provenance(toolName(), revisions));
                 return CompletableFuture.completedFuture(new ToolCallResult.Success(call.toolCallId(), toolName(),

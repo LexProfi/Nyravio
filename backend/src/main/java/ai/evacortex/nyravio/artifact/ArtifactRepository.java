@@ -61,6 +61,22 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
     List<String> anchors(@Param("threadId") String threadId, @Param("tenantId") String tenantId,
                          @Param("ids") Collection<String> ids);
 
+    interface Selection extends Excerpt {
+        int getVersion();
+    }
+
+    @Query("""
+            select a.modelIdentifier as identifier, a.type as type, a.version as version,
+                case when lower(a.type) = 'image' then null else substring(a.content, 1, 8193) end as body
+            from Artifact a join ChatMessage m on m.id = a.messageId and m.threadId = a.threadId
+                and m.tenantId = a.tenantId
+            where a.threadId = :thread and a.tenantId = :tenant and a.artifactId = :handle
+              and m.truncated = false and m.role = ai.evacortex.nyravio.chat.MessageRole.ASSISTANT
+            order by a.version desc
+            """)
+    List<Selection> selected(@Param("thread") String thread, @Param("tenant") String tenant,
+                             @Param("handle") String handle, Pageable page);
+
     interface Excerpt {
         String getIdentifier();
         String getType();

@@ -130,6 +130,52 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         assertThat(run(context, "read_conversation", read)).isInstanceOf(ToolCallResult.Failure.class);
     }
 
+    @Autowired ai.evacortex.nyravio.llm.ManagedConversationHistoryService history;
+
+    @Test
+    void reopenedCanvasUsesEditedBodyAndModelIdentifierInsteadOfNewerChart() {
+        String owner = user(), thread = chat(owner, "Workspace");
+        message(thread, "Create page");
+        String page = message(thread, "Page ready");
+        message(thread, "Plot sales");
+        String chart = message(thread, "Chart ready");
+        jdbc.update("update chat_messages set role='ASSISTANT' where id in (?,?)", page, chart);
+        String handle = id();
+        var base = artifacts.saveGenerated(thread, tenant, owner, page, handle, "page", "document",
+                "Page", "html", "<main>before</main>");
+        artifacts.saveEdit(base, owner, "<main>edited</main>");
+        artifacts.saveArtifact(thread, tenant, owner, chart, id(), "chart", "Sales", "json", "chart-body");
+        assertThatThrownBy(() -> artifacts.selectedContext(thread, tenant, handle, "1"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> artifacts.selectedContext(thread, id(), handle, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> artifacts.selectedContext(chat(owner, "Other"), tenant, handle, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        var prepared = history.prepareTurn(thread, tenant, owner, "Change the open page", id(),
+                null, null, chart, List.of(), handle, "2");
+        var selected = prepared.messages().get(prepared.messages().size() - 2);
+        assertThat(selected.role()).isEqualTo(LlmRole.ASSISTANT);
+        assertThat(selected.content()).contains("version 2", "identifier=\"page\"", "<main>edited</main>")
+                .doesNotContain(handle, "before", "chart-body");
+        jdbc.update("update chat_messages set truncated=true where id=?", page);
+        assertThatThrownBy(() -> artifacts.selectedContext(thread, tenant, handle, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void artifactOffsetsCountUnicodeAndEndWithoutAnotherPage() {
+        String owner = user(), thread = chat(owner, "Pages"), key = id();
+        artifacts.saveArtifact(thread, tenant, owner, message(thread, "Create"), key,
+                "code", "Example", "js", "a".repeat(4095) + "🌱tail");
+        var scope = context(owner, thread);
+        String args = "{\"identifier\":\"" + key + "\"";
+        assertThat(((ToolCallResult.Success) run(scope, "read_artifact", args + "}")).content())
+                .contains("\"nextOffset\":4096", "🌱").doesNotContain("tail");
+        assertThat(((ToolCallResult.Success) run(scope, "read_artifact",
+                args + ",\"offset\":4096,\"version\":1}")).content())
+                .contains("\"text\":\"tail\"").doesNotContain("\"nextOffset\":4100");
+    }
+
     @Test
     void artifactReadsFollowTheActiveBranchAndRejectStalePageVersions() {
         String owner = user(), current = chat(owner, "Current"), anchor = message(current, "Create");

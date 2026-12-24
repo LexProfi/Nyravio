@@ -176,6 +176,13 @@ public final class SkillDisclosure implements PipelineStage {
     }
 
     private static String latestArtifact(List<MessageEntry> messages) {
+        for (var message : messages) {
+            if (message.origin() != MessageEntry.InstructionOrigin.CANVAS) continue;
+            String text = message.content();
+            int start = text.indexOf("<antArtifact ");
+            int end = text.indexOf('>', start);
+            if (start >= 0 && end > start) return text.substring(start, end);
+        }
         for (var message : messages.reversed()) {
             if (message.role() != LlmRole.ASSISTANT || message.content() == null) continue;
             String text = message.content();

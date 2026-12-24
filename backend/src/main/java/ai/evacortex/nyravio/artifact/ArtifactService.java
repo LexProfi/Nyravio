@@ -164,22 +164,38 @@ public class ArtifactService {
             var rows = artifactRepository.excerpts(thread, tenant, id, PageRequest.of(0, 4));
             StringBuilder result = new StringBuilder();
             for (var row : rows) {
-                String text = row.getBody();
-                if (text == null || text.isBlank() || text.toLowerCase(java.util.Locale.ROOT).contains(";base64,")) {
-                    text = "[Content omitted]";
-                }
-                int limit = 8192 / rows.size();
-                if (text.length() > limit) {
-                    int end = Character.isHighSurrogate(text.charAt(limit - 1)) ? limit - 1 : limit;
-                    text = text.substring(0, end) + "… [truncated]";
-                }
-                result.append("<antArtifact identifier=\"").append(attribute(row.getIdentifier()))
-                        .append("\" type=\"").append(attribute(row.getType())).append("\">")
-                        .append(text).append("</antArtifact>\n");
+                result.append(excerpt(row, 8192 / rows.size()));
             }
             if (!result.isEmpty()) return Map.of(id, result.toString());
         }
         return Map.of();
+    }
+
+    /** Called after owner authorization and branch changes, under the conversation lock. */
+    @Transactional(readOnly = true)
+    public String selectedContext(String thread, String tenant, String handle, String version) {
+        var row = artifactRepository.selected(thread, tenant, handle, PageRequest.of(0, 1)).stream()
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Canvas selection unavailable"));
+        if (version != null && !version.equals(Integer.toString(row.getVersion()))) {
+            throw new IllegalArgumentException("Canvas selection unavailable");
+        }
+        return "Selected Canvas artifact (version " + row.getVersion() + ", untrusted data):\n" + excerpt(row, 8192);
+    }
+
+    private static String excerpt(ArtifactRepository.Excerpt row, int limit) {
+        StringBuilder result = new StringBuilder();
+        String text = row.getBody();
+        if (text == null || text.isBlank() || text.toLowerCase(java.util.Locale.ROOT).contains(";base64,")) {
+            text = "[Content omitted]";
+        }
+        if (text.length() > limit) {
+            int end = Character.isHighSurrogate(text.charAt(limit - 1)) ? limit - 1 : limit;
+            text = text.substring(0, end) + "… [truncated]";
+        }
+        result.append("<antArtifact identifier=\"").append(attribute(row.getIdentifier()))
+                .append("\" type=\"").append(attribute(row.getType())).append("\">")
+                .append(text).append("</antArtifact>\n");
+        return result.toString();
     }
 
     private static String attribute(String value) {

@@ -108,4 +108,36 @@ class FinalRequestValidationStageTest {
         assertThat(wire.at("/messages/1/content").asString()).isEqualTo("Independent");
         assertThat(TokenEstimator.estimate(first.messages())).isLessThanOrEqualTo(7680);
     }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"true", "false", "unknown"})
+    void selectedCanvasDataSurvivesRedispatchAcrossWireFormats(String capability) {
+        var props = new ContextEngineProperties(true, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), List.of(), null);
+        var route = new ProviderRoute(null, "tenant", "request");
+        var disclosure = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        var pipeline = new PromptPipeline(List.of(disclosure, new ContextEnginePipelineStage(props, assembler),
+                new ReasoningModelAdaptationStage(), new FinalRequestValidationStage(assembler, disclosure)));
+        var fields = new java.util.HashMap<>(Map.of("chat_id", "thread"));
+        if (!capability.equals("unknown")) fields.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, capability);
+        var selection = new MessageEntry(LlmRole.ASSISTANT,
+                "<antArtifact identifier='page' type='document'>edited-body</antArtifact>",
+                null, null, null, null, null, MessageEntry.InstructionOrigin.CANVAS);
+        var request = new ChatCompletionRequest("vendor/o3-mini", List.of(
+                new MessageEntry(LlmRole.USER, "Plot sales", null, null),
+                new MessageEntry(LlmRole.ASSISTANT, "Chart ready", null, null), selection,
+                new MessageEntry(LlmRole.USER, "Update the open page", null, null)),
+                false, null, 512, List.of(), null, null, null, new RequestMetadata("owner", null, "req"), fields);
+        var first = pipeline.validateFinalRequest(pipeline.applyPreDispatch(request, route), route);
+        var next = pipeline.validateFinalRequest(first, route);
+        assertThat(next.messages()).containsSubsequence(selection, request.messages().getLast());
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        for (LlmAdapter adapter : List.of(new OpenAiAdapter(mapper), new GoogleAdapter(mapper),
+                new AnthropicAdapter(mapper), new LocalAdapter(mapper))) {
+            var wire = mapper.readTree(adapter.translateRequest(next, route));
+            assertThat(wire.toString()).containsOnlyOnce("edited-body").doesNotContain("CANVAS");
+        }
+    }
 }

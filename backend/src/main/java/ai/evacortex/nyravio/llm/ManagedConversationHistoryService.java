@@ -159,6 +159,15 @@ public class ManagedConversationHistoryService {
                                     String content, String requestId, String action,
                                     String targetMessageId, String expectedHeadId,
                                     List<String> fileIds) {
+        return prepareTurn(threadId, tenantId, ownerId, content, requestId, action, targetMessageId,
+                expectedHeadId, fileIds, null, null);
+    }
+
+    @Transactional
+    public PreparedTurn prepareTurn(String threadId, String tenantId, String ownerId,
+                                    String content, String requestId, String action,
+                                    String targetMessageId, String expectedHeadId, List<String> fileIds,
+                                    String selectedArtifact, String selectedVersion) {
         if (requestId == null) {
             throw new IllegalArgumentException("A canonical UUID request_id is required");
         }
@@ -385,7 +394,9 @@ public class ManagedConversationHistoryService {
                 start++;
             }
         }
-        var context = restoreArtifacts(threadId, tenantId, live.subList(start, live.size()));
+        var context = selectedArtifact == null
+                ? restoreArtifacts(threadId, tenantId, live.subList(start, live.size()))
+                : java.util.Map.<String, String>of();
         for (int i = start; i < live.size(); i++) {
             ChatMessage msg = live.get(i);
             if (msg.getRole() == MessageRole.SYSTEM) {
@@ -394,6 +405,13 @@ public class ManagedConversationHistoryService {
                 continue;
             }
             result.add(entry(msg, context));
+        }
+        if (selectedArtifact != null) {
+            // Place selected data next to the current question, without promoting it to policy
+            // or repeatedly injecting an older version from the conversation history.
+            String selected = artifacts.selectedContext(threadId, tenantId, selectedArtifact, selectedVersion);
+            result.add(result.size() - 1, new MessageEntry(LlmRole.ASSISTANT, selected, null, null,
+                    null, null, null, MessageEntry.InstructionOrigin.CANVAS));
         }
         String userMsgId = persistedUser != null ? persistedUser.getId() : null;
         // assistantParentId: the message the assistant response should be a

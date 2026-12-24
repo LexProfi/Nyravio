@@ -25,7 +25,13 @@ import org.springframework.stereotype.Repository;
 class WorkspaceReads {
     record Scope(String tenant, String user, String project, String chat) {}
     record Fragment(String messageId, String title, String date, String role, String text, int revision) {}
-    record Page(String identifier, String type, int version, int offset, int length, String text) {}
+    record Page(String identifier, String type, int version, int offset, int length, String text) {
+        @com.fasterxml.jackson.annotation.JsonProperty("nextOffset")
+        public Integer nextOffset() {
+            int next = offset + text.codePointCount(0, text.length());
+            return next < length ? next : null;
+        }
+    }
 
     private static final String VISIBLE = """
             from chat_messages m join chat_threads t on t.id = m.thread_id and m.tenant_id = t.tenant_id

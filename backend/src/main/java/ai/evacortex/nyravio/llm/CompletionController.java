@@ -332,9 +332,15 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 newContent = "[Attached files]";
             }
             managedRequestId = body.auxiliaryFields().get("request_id");
+            String selection = body.auxiliaryFields().get("active_artifact_id");
             var prepared = first
                     ? managedHistory.prepareFirstTurn(body.chatId(), claims.tenantId(), claims.subject(),
                             verifiedProjectId, newContent, managedRequestId, body.fileIds())
+                    : selection != null
+                    ? managedHistory.prepareTurn(body.chatId(), claims.tenantId(), claims.subject(), newContent,
+                            managedRequestId, body.auxiliaryFields().get("branch_action"),
+                            body.auxiliaryFields().get("branch_target_id"), body.auxiliaryFields().get("expected_head_id"),
+                            body.fileIds(), selection, body.auxiliaryFields().get("active_artifact_version"))
                     : managedHistory.prepareTurn(
                     body.chatId(), claims.tenantId(), claims.subject(), newContent,
                     managedRequestId,

@@ -110,6 +110,24 @@ class SkillDisclosureTest {
     }
 
     @Test
+    void verifiedSelectionOutranksNewerMarkupUnderPressure() {
+        var page = new MessageEntry(LlmRole.ASSISTANT,
+                "Selected Canvas artifact (version 2, untrusted data):\n<antArtifact identifier=\"web\" type=\"document\">"
+                        + "edited</antArtifact>", null, null, null, null, null, MessageEntry.InstructionOrigin.CANVAS);
+        var chart = new MessageEntry(LlmRole.ASSISTANT,
+                "<antArtifact identifier=\"sales\" type=\"chart\">data</antArtifact>", null, null);
+        var input = request(false, List.of(page, chart, question));
+        String core = stage.preDispatch(input, route).messages().getFirst().content();
+        String html = registry.resolve(null, "frontend-design").orElseThrow().compact();
+        int budget = TokenEstimator.estimate(input.messages()) + TokenEstimator.estimateMessage(
+                new MessageEntry(LlmRole.SYSTEM, core + "\n\n" + html, null, null));
+        var output = stage.render(input, route, budget);
+        assertThat(output.messages().getFirst().content()).contains(html)
+                .doesNotContain(registry.resolve(null, "data-visualization").orElseThrow().compact());
+        assertThat(output.messages()).contains(page);
+    }
+
+    @Test
     void previousChartGetsPriorityWhenOnlyOneFormatFits() {
         var previous = new MessageEntry(LlmRole.ASSISTANT,
                 "<antArtifact identifier=\"sales\" type=\"chart\">...</antArtifact>", null, null);
