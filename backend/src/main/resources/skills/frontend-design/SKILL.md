@@ -4,7 +4,7 @@ title: Interfaces
 description: HTML pages (document) and apps (interactive_component).
 version: 5
 ---
-Use type="document" for static pages or type="interactive_component" for apps, language="html". Start directly with <!doctype html> and end with </html>. Inline CSS and app JS. No libraries, remote assets, storage, network or parent access. Make the primary task work at narrow widths.
+Use type="document" for static pages or type="interactive_component" for apps, language="html". Inside the artifact, include <!doctype html> through </html>. Inline CSS and app JS. No libraries, remote assets, storage, network or parent access. Make the primary task work at narrow widths.
 
 Choose a visual idea from the audience, subject and purpose. Let it shape the first screen: a reading sequence, a dominant image or a working surface with the main action in reach. Draw subject-specific details with inline SVG or canvas. Omit filler metrics, decorative gradients, repeated cards, generic navigation and nested panels.
 
