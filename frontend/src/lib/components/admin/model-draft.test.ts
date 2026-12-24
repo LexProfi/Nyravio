@@ -32,6 +32,7 @@ it('omits empty optionals, hidden groups and edit-only flags from the create pay
 	expect(JSON.parse(JSON.stringify(buildCreateRequest(draft, new Set())))).toEqual({
 		displayName: 'Chat',
 		baseModelId: 'model',
+		promptProfile: 'GENERAL',
 		visibility: 'TENANT_WIDE'
 	});
 });
@@ -63,4 +64,17 @@ it('accepts blank or valid JSON without allowing malformed input', () => {
 	expect(isValidJsonOrEmpty('  ')).toBe(true);
 	expect(isValidJsonOrEmpty(' {"x":1} ')).toBe(true);
 	expect(isValidJsonOrEmpty('{')).toBe(false);
+});
+
+it('keeps edited prompt text separate from a selected built-in profile', () => {
+	const draft = modelDraft();
+	draft.promptProfile = '';
+	draft.customSystemPrompt = 'Keep diagrams concise.';
+	const request = buildUpdateRequest(draft, new Set());
+	expect(request.promptProfile).toBeUndefined();
+	expect(request.customSystemPrompt).toBe('Keep diagrams concise.');
+	draft.promptProfile = 'RESEARCH';
+	const restored = buildUpdateRequest(draft, new Set());
+	expect(restored.promptProfile).toBe('RESEARCH');
+	expect(restored.customSystemPrompt).toBeUndefined();
 });
