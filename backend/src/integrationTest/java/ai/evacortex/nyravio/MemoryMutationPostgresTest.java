@@ -496,4 +496,20 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
                 .isEmpty();
     }
+
+    @Test
+    void failedBatchYieldsToOlderUnattemptedWorkOnNextRecall() {
+        jdbc.update("""
+                insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
+                select ? || n, ?, ?, 'item ' || n,'general','ai',false,now(),now()
+                from generate_series(1, 10) n
+                """, UUID.randomUUID().toString(), tenant, user);
+        when(encoder.encodeBatch(anyList())).thenThrow(new IllegalStateException("unavailable"));
+        for (int expected : List.of(5, 10)) {
+            memory.retrieveForContext(tenant, user, null, "item", 3, source.getThreadId());
+            assertThat(jdbc.queryForObject("select count(*) from user_facts where tenant_id=? "
+                    + "and index_attempt_at is not null", Integer.class, tenant)).isEqualTo(expected);
+        }
+        assertThat(vectors.findAllByTenantId(tenant)).isEmpty();
+    }
 }

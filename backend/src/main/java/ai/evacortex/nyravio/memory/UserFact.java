@@ -76,6 +76,13 @@ public class UserFact {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "index_attempt_at", insertable = false, updatable = false)
+    private Instant indexAttemptAt;
+
+    Instant repairOrder() {
+        return indexAttemptAt == null ? createdAt : indexAttemptAt;
+    }
+
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 

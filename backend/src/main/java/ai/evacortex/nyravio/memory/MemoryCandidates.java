@@ -54,7 +54,7 @@ public final class MemoryCandidates {
     // CASE checks the encoder and shape before invoking the distance operator.
     private static final String DENSE = """
             WITH scores AS MATERIALIZED (
-                SELECT f.id, f.version,
+                SELECT f.id, f.version, coalesce(f.index_attempt_at,f.created_at) AS due,
                     (SELECT CASE WHEN v.tenant_id=f.tenant_id AND v.fact_version=f.version
                                       AND v.model_id=:space AND v.dimensions=:dimensions
                                       AND vector_dims(v.embedding)=:dimensions
@@ -67,7 +67,7 @@ public final class MemoryCandidates {
             (SELECT id,version,score,count(*) OVER (),avg(score) OVER (),stddev_pop(score) OVER ()
              FROM scores WHERE score BETWEEN -1 AND 1 ORDER BY score DESC,id LIMIT :cap)
             UNION ALL
-            (SELECT id,version,NULL,0,NULL,NULL FROM scores WHERE score IS NULL ORDER BY random() LIMIT 5)
+            (SELECT id,version,NULL,0,NULL,NULL FROM scores WHERE score IS NULL ORDER BY due,id LIMIT 5)
             """;
 
     private final NamedParameterJdbcTemplate sql;

@@ -167,10 +167,19 @@ public class MemoryVectorService {
         }).filter(java.util.Objects::nonNull).toList();
         PromptPipeline.checkInterrupted();
         if (valid.isEmpty()) return;
-        if (valid.size() == 1 && valid.getFirst().getExtractionMethod() != ExtractionMethod.IMPORT) {
-            encodeAndStore(valid.getFirst(), adapter, true);
-        } else {
-            indexBatch(valid, adapter);
+        try {
+            if (valid.size() == 1 && valid.getFirst().getExtractionMethod() != ExtractionMethod.IMPORT) {
+                encodeAndStore(valid.getFirst(), adapter, true);
+            } else {
+                indexBatch(valid, adapter);
+            }
+        } finally {
+            // Advance completed attempts, including failed batches. Queued or
+            // interrupted work retains its place and never starts a transaction here.
+            if (!Thread.currentThread().isInterrupted()) {
+                requiresNewTx.executeWithoutResult(status -> factRepository.markIndexAttempt(
+                        first.tenant(), first.owner(), valid.stream().map(UserFact::getId).toList()));
+            }
         }
     }
 

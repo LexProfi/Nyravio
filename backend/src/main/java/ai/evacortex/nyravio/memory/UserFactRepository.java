@@ -32,6 +32,12 @@ public interface UserFactRepository
         extends JpaRepository<UserFact, String>,
                 JpaSpecificationExecutor<UserFact> {
 
+    @Modifying
+    @Query("update UserFact f set f.indexAttemptAt = instant where f.tenantId = :tenant "
+            + "and f.userId = :owner and f.id in :ids and f.forgotten = false")
+    void markIndexAttempt(@Param("tenant") String tenant, @Param("owner") String owner,
+                          @Param("ids") List<String> ids);
+
     record ActiveFactKey(String projectId, String content) {
         public ActiveFactKey {
             content = content.strip().toLowerCase(Locale.ROOT);

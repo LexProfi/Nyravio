@@ -104,7 +104,8 @@ final class MemoryRecallRanker {
                                                String query, int maxResults,
                                                double minRelevance) {
         PromptPipeline.checkInterrupted();
-        List<String> factIds = facts.stream().map(UserFact::getId).toList();
+        List<String> factIds = facts.stream().sorted(java.util.Comparator.comparing(UserFact::repairOrder))
+                .map(UserFact::getId).toList();
         Map<String, Integer> versionMap = facts.stream()
                 .collect(Collectors.toMap(UserFact::getId, UserFact::getVersion));
         var search = vectorService.search(tenantId, factIds, versionMap, query, maxResults);
@@ -120,7 +121,9 @@ final class MemoryRecallRanker {
         PromptPipeline.checkInterrupted();
         if (!search.missing().isEmpty()) {
             var missing = Set.copyOf(search.missing());
-            vectorService.schedule(facts.stream().filter(f -> missing.contains(f.getId())).toList());
+            vectorService.schedule(facts.stream().filter(f -> missing.contains(f.getId()))
+                    .sorted(java.util.Comparator.comparing(UserFact::repairOrder))
+                    .limit(5).toList());
         }
         return scores;
     }
