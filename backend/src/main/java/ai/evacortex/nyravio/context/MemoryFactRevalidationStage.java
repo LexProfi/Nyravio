@@ -59,7 +59,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             LoggerFactory.getLogger(MemoryFactRevalidationStage.class);
 
     static final int PRIORITY = 95;
-    static final String FACT_IDS_AUX_KEY = "nyravio.memory_fact_ids";
+    static final String FACT_IDS_AUX_KEY = ai.evacortex.nyravio.llm.ToolDispatchContext.DispatchedFacts.IDS;
     static final String EXCLUDED_FACT_IDS_AUX_KEY = "nyravio.memory_excluded_fact_ids";
     static final String MEMORY_COUNT_AUX_KEY = "nyravio.memory_facts_count";
 
@@ -376,26 +376,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         return result;
     }
 
-    public static Map<String, Integer> dispatchedVersions(ChatCompletionRequest request) {
-        if (request.auxiliaryFields() == null || findMemoryMessageIndex(request.messages()) < 0) return Map.of();
-        return parseFactIds(request.auxiliaryFields().get(FACT_IDS_AUX_KEY));
-    }
-
     static Map<String, Integer> parseFactIds(String raw) {
-        Map<String, Integer> result = new HashMap<>();
-        if (raw == null || raw.isBlank()) {
-            return result;
-        }
-        for (String entry : raw.split(",")) {
-            String[] parts = entry.split(":", 2);
-            if (parts.length == 2) {
-                try {
-                    result.put(parts[0], Integer.parseInt(parts[1]));
-                } catch (NumberFormatException e) {
-                    result.put(parts[0], -1);
-                }
-            }
-        }
-        return result;
+        return ai.evacortex.nyravio.llm.ToolDispatchContext.DispatchedFacts.parseFactIds(raw);
     }
 }

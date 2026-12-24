@@ -340,7 +340,7 @@ public class CompletionService {
                 }
 
                 evidence.record(validated);
-                facts.record(ai.evacortex.nyravio.context.MemoryFactRevalidationStage.dispatchedVersions(validated));
+                facts.record(validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
                 Flux<StreamEvent> stream = LlmAdapter.normalizeTurn(adapter.translateStream(route, responseBody));

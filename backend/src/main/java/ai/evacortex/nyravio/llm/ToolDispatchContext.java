@@ -37,8 +37,32 @@ public record ToolDispatchContext(
     public static final class DispatchedFacts {
         private volatile Map<String, Integer> versions = Map.of();
 
-        void record(Map<String, Integer> snapshot) {
-            versions = Map.copyOf(snapshot);
+        public static final String IDS = "nyravio.memory_fact_ids";
+        public static final String BLOCK = "nyravio.memory_facts";
+
+        void record(ChatCompletionRequest request) {
+            var aux = request.auxiliaryFields();
+            versions = aux != null && aux.containsKey(IDS)
+                    && request.messages().stream().anyMatch(m -> BLOCK.equals(m.name()))
+                    ? Map.copyOf(parseFactIds(aux.get(IDS))) : Map.of();
+        }
+
+        public static Map<String, Integer> parseFactIds(String raw) {
+            Map<String, Integer> result = new java.util.HashMap<>();
+            if (raw == null || raw.isBlank()) {
+                return result;
+            }
+            for (String entry : raw.split(",")) {
+                String[] parts = entry.split(":", 2);
+                if (parts.length == 2) {
+                    try {
+                        result.put(parts[0], Integer.parseInt(parts[1]));
+                    } catch (NumberFormatException e) {
+                        result.put(parts[0], -1);
+                    }
+                }
+            }
+            return result;
         }
 
         public Map<String, Integer> versions() {
