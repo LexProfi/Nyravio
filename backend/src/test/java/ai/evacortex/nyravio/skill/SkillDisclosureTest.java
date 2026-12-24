@@ -41,6 +41,19 @@ class SkillDisclosureTest {
     }
 
     @Test
+    void ordinaryTurnsReuseTheSamePrefixWithoutActivatingSpecialties() {
+        var other = new MessageEntry(LlmRole.USER, "Explain queues", null, null);
+        for (boolean tools : List.of(true, false)) {
+            var first = stage.render(request(tools, List.of(question)), route, 8192);
+            var next = stage.render(request(tools, List.of(other)), route, 8192);
+            assertThat(next.messages()).containsExactly(first.messages().getFirst(), other);
+            assertThat(next.tools()).isEqualTo(first.tools());
+            assertThat(next.messages().getFirst().content()).containsOnlyOnce(builtIns.platform);
+            assertThat(next.messages().getFirst().content().contains(builtIns.discovery)).isEqualTo(tools);
+        }
+    }
+
+    @Test
     void inlineUsesWholeSkillsAndKeepsCoreUnderPressure() {
         var request = request(false, List.of(question));
         var inline = stage.render(request, route, 8192);

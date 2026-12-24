@@ -16,6 +16,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Rebuilding a model request keeps one memory instruction. Personal fact excerpts preserve Unicode and indicate when shortened.
+- Default guidance distinguishes user statements from guesses and source-backed answers from outside knowledge. Tool descriptions clarify correction and continuation arguments.
+- Canvas guidance covers responsive controls, calculations, technical documents and visual composition. Default suggestions focus on unanswered next steps.
+
 - Completing a stream ends Stop immediately. History synchronization can be retried without resending the prompt.
 - Canvas and version history follow the active response branch. Repeated calls of one tool use separate approvals, including when a decision fails to reach the server.
 - Default titles preserve acronyms and proper names. Canvas guidance distinguishes standalone Markdown deliverables from short answers and refines visual composition.

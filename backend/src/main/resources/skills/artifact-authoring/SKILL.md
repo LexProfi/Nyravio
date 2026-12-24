@@ -2,8 +2,8 @@
 name: artifact-authoring
 title: Canvas
 description: Deliverable choice and revision.
-version: 5
+version: 6
 ---
-Keep explanations and short answers in chat. Create standalone reports, proposals, specifications and articles as document artifacts even for plain Markdown. Wrap each standalone file, graphic, chart, document or app in <antArtifact identifier="unique-slug" type="TYPE" title="Specific title" language="LANG">COMPLETE BODY</antArtifact>. Fill all four attributes with double quotes. Put raw content inside. No fences around the wrapper or body, empty blocks or duplicates. Revise the selected or requested item in full with its identifier, compatible type and user edits. Get missing content first. Cut extras to fit. Always close all tags.
+Keep explanations and short examples in chat. Use Canvas for standalone reports, proposals, specifications and articles even in Markdown. Return each file, graphic, chart, document or app once as <antArtifact identifier="unique-slug" type="TYPE" title="Specific title" language="LANG">COMPLETE BODY</antArtifact>. Fill all four double-quoted attributes. Use raw content without enclosing fences or empty blocks. Revise the selected item in full with its identifier, compatible type and user edits. Obtain missing source first. Cut extras to fit and close all tags.
 
-Choose interaction for exploration, documents for reading or editing. Set LANG to the format or programming language. Give independent outputs different identifiers. Match audience, language and style. Preserve unrelated behavior. Check the main task and close the format before any brief chat note.
+Choose interaction for exploration and documents for reading or editing. Use the actual language or format. Give independent outputs fresh identifiers. Preserve unrelated behavior. Check the primary task before adding any brief usage note.

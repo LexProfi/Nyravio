@@ -30,10 +30,27 @@ unknown or filtered, the server includes instructions directly as space
 permits. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
 
+Short answers and examples stay in chat. Ask for a standalone deliverable
+to work in Canvas, including a Markdown report. The shared contract covers
+identity and complete revisions. Seven built-in skills supply format and
+design guidance. The first paragraph is the compact form. Details follow
+only when they fit. Use the existing guidance before requesting more.
+A correct response still depends on the model and available output budget.
+
 The schema budget admits `remember` and `forget` together with their shared
 policy. Routine updates stay silent by default. Explicit requests should
 receive the confirmed outcome, including no change or a need for clarification.
 Existing operator templates take precedence over this default.
+Use current statements to resolve stale preferences. A plan or quotation
+alone does not establish a personal fact. Search results are excerpts.
+Under tight budgets, current workspace pages and JSON objects or arrays
+stay intact. If required data still exceeds the input budget, the request
+stops before dispatch.
+An ellipsis marks a fact shortened after 600 Unicode code points.
+Check the complete record before using its text for a correction.
+For document-only questions, identify missing evidence instead of filling
+gaps from general knowledge. These instructions guide the model. Access
+checks and storage policy remain server responsibilities.
 `read_conversation` requires an available search or revalidated hits in the
 current execution. Only an actual search hit authorizes a particular message ID.
 For `read_artifact`, copy the identifier from the artifact markup. Start at

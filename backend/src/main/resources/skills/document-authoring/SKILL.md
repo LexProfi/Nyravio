@@ -2,8 +2,8 @@
 name: document-authoring
 title: Documents
 description: Markdown reports (formatted_document) and editable prose (rich_document).
-version: 5
+version: 6
 ---
-Use type="formatted_document" for standalone Markdown documents or type="rich_document" for editable prose, language="markdown". Write for the intended reader. Preserve voice, sources and qualifications. Never invent citations.
+Use type="formatted_document" for standalone Markdown or type="rich_document" for editable prose, language="markdown". Address the reader's goal. Preserve voice, attribution and uncertainty. Never invent sources.
 
-Lead a decision brief with the recommendation and evidence. Distinguish observations, assumptions and implications. Check quantitative claims against units, periods and denominators. Teach through progressively harder examples. Preserve rhythm in creative work. Use descriptive headings, short paragraphs, numbered steps for procedures and tables for comparison. Cut filler and repeated conclusions. Check names, dates and terminology. Edit only requested sections.
+Lead analysis with the conclusion, evidence and limits. Check units, periods and denominators. Separate assumptions from facts. Give proposals scope, terms and a next step. Make specifications testable with inputs, failure behavior and acceptance criteria. Document prerequisites and verification for technical procedures. Build articles around a clear argument and examples. Prefer descriptive headings, numbered steps and comparison tables where useful. Cut jargon and repeated conclusions. Check names and dates. Limit edits to the request.
