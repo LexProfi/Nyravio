@@ -38,11 +38,9 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
     @Override
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
-        String resolvedModelId = request.auxiliaryFields() != null
-                ? request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID)
-                : null;
-        if (!isReasoningModel(request.modelIdentifier())
-                && !isReasoningModel(resolvedModelId)) {
+        // CompletionService has resolved aliases to the provider's model ID.
+        // A local registration name is not a wire protocol capability.
+        if (!isReasoningModel(request.modelIdentifier())) {
             return request;
         }
 
@@ -70,9 +68,9 @@ public class ReasoningModelAdaptationStage implements PipelineStage {
         if (modelIdentifier == null) {
             return false;
         }
-        String lower = modelIdentifier.toLowerCase(Locale.ROOT);
+        String lower = modelIdentifier.substring(modelIdentifier.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
         for (String prefix : REASONING_PREFIXES) {
-            if (lower.startsWith(prefix)) {
+            if (lower.equals(prefix) || lower.startsWith(prefix + "-") || lower.startsWith(prefix + ":")) {
                 return true;
             }
         }

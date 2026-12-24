@@ -26,6 +26,14 @@ class ReasoningModelAdaptationStageTest {
             new ReasoningModelAdaptationStage();
 
     @Test
+    void qualifiedProviderNameUsesReasoningRolesButUnrelatedPrefixesDoNot() {
+        var qualified = minimalRequest("gateway/openai/o3-mini");
+        assertThat(stage.preDispatch(qualified, testRoute())).isNotSameAs(qualified);
+        var standard = minimalRequest("o3d-renderer");
+        assertThat(stage.preDispatch(standard, testRoute())).isSameAs(standard);
+    }
+
+    @Test
     void priorityRunsAfterContextAssembly() {
         assertThat(stage.priority()).isEqualTo(95);
     }
