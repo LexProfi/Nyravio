@@ -408,3 +408,38 @@ and `readRevision`. Owner-targeted `thread.read_state` events use the same
 monotonic revision, with an empty ID for a cleared marker. Older snapshots
 and events cannot overwrite newer receipts. This is a latest-answer marker,
 not a count of unseen messages. Errors and live work remain session-local.
+
+## Personal memory retrieval
+
+The memory policy resolves the module, automatic injection, tool exposure and
+conversation extraction settings independently. Turning off extraction stops
+tool writes. It leaves eligible reads intact. Suspended configuration denies
+automatic operations and new data while preserving access to existing facts.
+An explicit module shutdown disables management as well.
+
+Recall reads active global facts and, where applicable, facts in the current
+project. Project grants are resolved per operation and checked again before
+dispatch. A short backward reference can add up to 256 code points from the
+preceding user turn to the memory query. This does not alter the knowledge
+search query. Empty turns do not trigger automatic recency fallback.
+
+Lexical matching uses unique Unicode terms with technical punctuation.
+Semantic retrieval scans version-compatible binary vectors in batches. The
+same pass identifies missing rows. Only positive finite similarities at or
+above the configured floor participate in reciprocal rank fusion. A positive
+score alone does not guarantee relevance. Calibrate this floor with the
+deployed encoder. Exact retrieval still scans the authorized set. Selection
+is bounded by top K and then by the budget for whole facts.
+
+The index executor uses two workers, 64 queued tasks and up to 32 identifiers
+per task. It inherits tenant context. Post-commit writes and up to five repairs
+per lookup share admission and in-flight deduplication. An overloaded or
+offline encoder leaves lexical retrieval available. Workers verify live rows
+before encoding, then recheck active state, version and encoder under the
+publication lock. Configure a distinct encoder space revision for changes
+that reuse the same model name and dimensionality.
+
+Storage quotas govern additions. Lowering one does not delete data or
+truncate export. Export materializes the entire authorized active set.
+Import remains bounded to 1,000 entries per request. Split larger exports
+into batches retaining the format version and tenant.

@@ -47,7 +47,18 @@ Under tight budgets, current workspace pages and JSON objects or arrays
 stay intact. If required data still exceeds the input budget, the request
 stops before dispatch.
 An ellipsis marks a fact shortened after 600 Unicode code points.
-Check the complete record before using its text for a correction.
+Each search hit includes a scope, version and opaque ref. Pass that ref as the
+query to read the complete record during the same execution. Use the ref as
+the supersedes target for a same-scope correction or as the forget description
+after an explicit deletion request. Expired or stale references cannot be
+used to change a replacement fact. Search again if necessary. Previous exact
+text targets and descriptions remain supported.
+
+A direct origin hint requires a matching first-person statement. Attribution
+is conservative and does not prove semantic truth. Inferred claims are
+marked as unconfirmed during recall. Only stored, superseded and forgotten
+confirm mutations. No change, skipped, ambiguous or denied operations do not.
+Forgetting removes a fact from memory. Original messages remain in history.
 For document-only questions, identify missing evidence instead of filling
 gaps from general knowledge. These instructions guide the model. Access
 checks and storage policy remain server responsibilities.
