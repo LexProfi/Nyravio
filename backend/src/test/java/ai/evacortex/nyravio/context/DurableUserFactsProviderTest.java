@@ -135,8 +135,8 @@ class DurableUserFactsProviderTest {
         assertThat(content).contains(DurableUserFactsProvider.FACTS_BEGIN);
         assertThat(content).contains(DurableUserFactsProvider.FACTS_END);
         assertThat(content).contains(DEFAULT_OPENING);
-        assertThat(content).contains("- Likes Java");
-        assertThat(content).contains("- Lives in Berlin");
+        assertThat(content).contains("- [unknown, unconfirmed] Likes Java");
+        assertThat(content).contains("- [unknown, unconfirmed] Lives in Berlin");
     }
 
     @Test
@@ -292,8 +292,8 @@ class DurableUserFactsProviderTest {
         assertThat(block.included()).isTrue();
         assertThat(block.itemCount()).isEqualTo(2);
         String content = block.messages().getFirst().content();
-        assertThat(content).contains("- global");
-        assertThat(content).contains("- project");
+        assertThat(content).contains("- [unknown, unconfirmed] global");
+        assertThat(content).contains("- [unknown, unconfirmed] project");
     }
 
     @Test
