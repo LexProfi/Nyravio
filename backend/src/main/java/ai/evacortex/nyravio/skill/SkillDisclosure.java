@@ -121,6 +121,14 @@ public final class SkillDisclosure implements PipelineStage {
                 delivered.put(skill.name(), "Compact.");
             }
         }
+        // Release the schema and catalog before allocating detail. A retry of final
+        // validation must not upgrade a compact receipt just because that space is now free.
+        if (budget > 0 && discovery && !delivered.keySet().containsAll(active)) {
+            tools = withoutDiscovery(tools);
+            instructions.delete(catalogStart, catalogEnd);
+            for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
+            room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+        }
         for (var skill : candidates) {
             if (delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
                 delivered.put(skill.name(), "Loaded.");
@@ -130,13 +138,6 @@ public final class SkillDisclosure implements PipelineStage {
             String name = activation(message);
             return name != null && delivered.containsKey(name) ? receipt(message, delivered.get(name)) : message;
         });
-        if (budget > 0 && tools != null && (repeated || !delivered.keySet().containsAll(active))) {
-            tools = withoutDiscovery(tools);
-            if (discovery) {
-                instructions.delete(catalogStart, catalogEnd);
-                for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
-            }
-        }
         return withBlock(request, role, messages, instructions, tools);
     }
 

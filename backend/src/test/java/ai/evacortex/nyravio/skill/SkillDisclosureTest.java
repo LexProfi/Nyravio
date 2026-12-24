@@ -163,4 +163,20 @@ class SkillDisclosureTest {
             assertThat(stage.render(compact, route, budget)).isEqualTo(compact);
         }
     }
+
+    @Test
+    void partialActivationReusesFreedCatalogRoomOnTheSameDispatch() {
+        var core = new MessageEntry(LlmRole.TOOL, "Pending", "a", null, null,
+                ReadSkillTool.ACTIVATION + "artifact-authoring");
+        var design = new MessageEntry(LlmRole.TOOL, "Pending", "b", null, null,
+                ReadSkillTool.ACTIVATION + "frontend-design");
+        var input = request(true, List.of(question, core, design));
+        int budget = TokenEstimator.estimate(stage.preDispatch(input, route).messages())
+                + TokenEstimator.estimateToolDefinitions(input.tools()) + 24;
+        var output = stage.render(input, route, budget);
+        assertThat(output.tools()).isEmpty();
+        assertThat(output.messages().getLast().content()).contains("Unavailable");
+        assertThat(stage.render(output, route, budget)).isEqualTo(output);
+        assertThat(TokenEstimator.estimate(output.messages())).isLessThanOrEqualTo(budget);
+    }
 }
