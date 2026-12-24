@@ -54,7 +54,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
             "description":"direct for explicit statements, inferred for deductions"},\
             "relation":{"type":"object","properties":{\
             "type":{"type":"string","enum":["independent","equivalent","supersedes"]},\
-            "target":{"type":"string","description":"Copy prior fact text for supersedes (correction) or equivalent (duplicate)"}},\
+            "target":{"type":"string","description":"For supersedes copy a same-scope ref from this run or the exact prior text"}},\
             "required":["type"]}},\
             "required":["fact"]}""";
 
@@ -195,7 +195,9 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     relation, relationTarget,
                     operationId);
 
-            MemoryOperationResult result = memoryService.storeFact(command);
+            var reference = context.memoryReference(relationTarget);
+            MemoryOperationResult result = reference == null ? memoryService.storeFact(command)
+                    : memoryService.storeFact(command, reference);
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));

@@ -110,6 +110,18 @@ public class PersonalMemoryService {
      */
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command) {
+        return storeFact(command, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult storeFact(StoreFactCommand command, MemoryReference reference) {
+        if (reference != null && (!(command instanceof StoreFactCommand.ToolRemember tool)
+                || tool.relation() != FactRelation.SUPERSEDES
+                || !reference.inScope(tool.tenantId(), tool.userId(), tool.conversationId(), tool.projectId())
+                || !java.util.Objects.equals(reference.factProject(), tool.projectId())
+                || !operationPolicy.checkToolRecall(tool.tenantId(), tool.conversationId()).allowed())) {
+            return new MemoryOperationResult.PolicyDenied("Reference unavailable in this scope");
+        }
         MemoryOperationResult validation = validateStoreInput(command);
         if (validation != null) {
             return validation;
@@ -171,7 +183,7 @@ public class PersonalMemoryService {
 
         // Handle relation-based operations
         if (command instanceof StoreFactCommand.ToolRemember tool && tool.relation() != null) {
-            return handleRelation(tool, maxFacts);
+            return handleRelation(tool, maxFacts, reference);
         }
 
         // Deduplication: check for content-identical active facts in the same scope
@@ -277,6 +289,24 @@ public class PersonalMemoryService {
                                                       String description,
                                                       String operationId,
                                                       String conversationId) {
+        return forgetByDescription(tenantId, userId, projectId, description, operationId, conversationId, null);
+    }
+
+    private List<UserFact> currentTarget(MemoryReference reference) {
+        return repository.findByIdAndTenantIdAndUserId(reference.id(), reference.tenant(), reference.user())
+                .filter(reference::matches).stream().toList();
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByDescription(String tenantId, String userId, String projectId,
+                                                      String description, String operationId,
+                                                      String conversationId, MemoryReference reference) {
+        if (reference != null && (operationId == null
+                || !reference.inScope(tenantId, userId, conversationId, projectId)
+                || !operationPolicy.checkToolRecall(tenantId, conversationId).allowed()
+                || projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId))) {
+            return new MemoryOperationResult.PolicyDenied("Reference unavailable in this scope");
+        }
         // Defense-in-depth: tool path checks auto-extraction (strict),
         // manual path checks manual-forget (lenient, allows SUSPENDED)
         if (operationId != null) {
@@ -311,13 +341,15 @@ public class PersonalMemoryService {
             }
         }
 
-        List<UserFact> activeFacts = filterAccessible(
-                loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
-
-        var keywords = MemoryTerms.words(description);
-        if (keywords.isEmpty()) return new MemoryOperationResult.NoMatches();
-        List<UserFact> matches = activeFacts.stream()
-                .filter(f -> MemoryTerms.words(f.getContent()).containsAll(keywords)).toList();
+        List<UserFact> matches;
+        if (reference != null) {
+            matches = currentTarget(reference);
+        } else {
+            var keywords = MemoryTerms.words(description);
+            if (keywords.isEmpty()) return new MemoryOperationResult.NoMatches();
+            matches = filterAccessible(loadVisibleFacts(tenantId, userId, projectId), tenantId, userId).stream()
+                    .filter(f -> MemoryTerms.words(f.getContent()).containsAll(keywords)).toList();
+        }
 
         if (matches.isEmpty()) {
             return new MemoryOperationResult.NoMatches();
@@ -812,7 +844,7 @@ public class PersonalMemoryService {
     // ---- Internal ----
 
     private MemoryOperationResult handleRelation(StoreFactCommand.ToolRemember command,
-                                                  int maxFacts) {
+                                                  int maxFacts, MemoryReference reference) {
         return switch (command.relation()) {
             case INDEPENDENT -> {
                 // Exact deduplication applies regardless of relation
@@ -859,9 +891,11 @@ public class PersonalMemoryService {
                     }
                 }
 
-                List<UserFact> targets = repository.findActiveByContentAndScope(
-                        command.tenantId(), command.userId(),
-                        command.relationTarget(), command.projectId());
+                List<UserFact> targets = reference == null
+                        ? repository.findActiveByContentAndScope(command.tenantId(), command.userId(),
+                                command.relationTarget(), command.projectId())
+                        : currentTarget(reference);
+                if (targets.size() > 1) yield new MemoryOperationResult.ConservativeSkip();
                 if (targets.isEmpty()) {
                     yield new MemoryOperationResult.NotFound();
                 }

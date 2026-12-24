@@ -26,6 +26,7 @@ import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
+import ai.evacortex.nyravio.memory.MemoryReference;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import ai.evacortex.nyravio.memory.UserFactRepository;
@@ -91,7 +92,7 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Find missing private preferences or facts by topic. Treat excerpts as context. No match means unknown.", QUERY));
+                "Find missing private facts by topic. Copy a returned ref as query for full text in this run. Empty means unknown.", QUERY));
     }
 
     @Bean
@@ -278,12 +279,25 @@ class WorkspaceTools implements PipelineStage {
             if (args.size() != 1) throw revoked();
             if (MEMORY.equals(toolName())) {
                 if (!policy.checkToolRecall(s.tenant(), s.chat()).allowed()) throw revoked();
-                var list = new ArrayList<String>();
-                for (var fact : memory.retrieveForContext(s.tenant(), s.user(), s.project(), text(args, "query", 256), 5, s.chat())) {
+                String query = text(args, "query", 256);
+                var hit = context.memoryReference(query);
+                if (hit != null) {
+                    var fact = facts.findByIdAndTenantIdAndUserId(hit.id(), s.tenant(), s.user())
+                            .filter(hit::matches).orElseThrow();
+                    revisions.put(fact.getId(), fact.getVersion());
+                    return Map.of("ref", query, "version", fact.getVersion(), "content", fact.getContent(),
+                            "scope", fact.getProjectId() == null ? "global" : "project");
+                }
+                var list = new ArrayList<Map<String, Object>>();
+                for (var fact : memory.retrieveForContext(s.tenant(), s.user(), s.project(), query, 5, s.chat())) {
                     revisions.put(fact.getId(), fact.getVersion());
                     String content = fact.getContent();
                     int end = content.offsetByCodePoints(0, Math.min(600, content.codePointCount(0, content.length())));
-                    list.add(end == content.length() ? content : content.substring(0, end) + "…");
+                    String ref = context.executionControl().recordMemoryHit(new MemoryReference(
+                            s.tenant(), s.user(), s.chat(), s.project(), fact.getId(), fact.getVersion(), fact.getProjectId()));
+                    list.add(Map.of("ref", ref, "version", fact.getVersion(),
+                            "scope", fact.getProjectId() == null ? "global" : "project",
+                            "content", end == content.length() ? content : content.substring(0, end) + "…"));
                 }
                 return list;
             }

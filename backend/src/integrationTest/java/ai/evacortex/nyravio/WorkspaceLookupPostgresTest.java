@@ -287,9 +287,19 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         var current = chat(owner, "Memory");
         var context = context(owner, current).withAllowedToolNames(Set.of("search_memory"));
         String prefix = "coastal " + "x".repeat(591);
-        facts.save(new ai.evacortex.nyravio.memory.UserFact(
+        var original = facts.save(new ai.evacortex.nyravio.memory.UserFact(
                 tenant, owner, prefix + "🌊 harbour", "preference", current, null, 1.0));
         var result = (ToolCallResult.Success) run(context, "search_memory", "{\"query\":\"coastal\"}");
         assertThat(result.content()).contains(prefix + "🌊…").doesNotContain("harbour");
+        var matcher = java.util.regex.Pattern.compile("mem:[a-f0-9-]{36}").matcher(result.content());
+        assertThat(matcher.find()).isTrue();
+        String args = "{\"query\":\"" + matcher.group() + "\"}";
+        assertThat(((ToolCallResult.Success) run(context, "search_memory", args)).content())
+                .contains("harbour", "global");
+        var another = context(owner, current).withAllowedToolNames(Set.of("search_memory"));
+        assertThat(run(another, "search_memory", args)).isInstanceOf(ToolCallResult.Failure.class);
+        original.setForgotten(true);
+        facts.save(original);
+        assertThat(run(context, "search_memory", args)).isInstanceOf(ToolCallResult.Failure.class);
     }
 }

@@ -43,7 +43,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"description":{"type":"string","minLength":1,\
-            "description":"Specific fact the user wants removed"}},\
+            "description":"Precise deletion request or exact ref returned in this run"}},\
             "required":["description"]}""";
 
     private static final ToolDefinition DEFINITION =
@@ -106,10 +106,13 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                     context.tenantId(), context.userId(),
                     context.executionId(), call.toolCallId());
 
-            MemoryOperationResult result = memoryService.forgetByDescription(
+            var reference = context.memoryReference(descNode.asString());
+            MemoryOperationResult result = reference == null ? memoryService.forgetByDescription(
                     context.tenantId(), context.userId(),
                     context.projectId(), descNode.asString(), operationId,
-                    context.conversationId());
+                    context.conversationId()) : memoryService.forgetByDescription(
+                    context.tenantId(), context.userId(), context.projectId(), descNode.asString(),
+                    operationId, context.conversationId(), reference);
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));

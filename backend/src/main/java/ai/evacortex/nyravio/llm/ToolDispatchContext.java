@@ -110,6 +110,15 @@ public record ToolDispatchContext(
                 preparedUserMessageRevision, resolvedModelId);
     }
 
+    public ai.evacortex.nyravio.memory.MemoryReference memoryReference(String value) {
+        if (value == null || !value.startsWith("mem:")) return null;
+        var hit = executionControl == null ? null : executionControl.memoryHit(value);
+        if (hit == null || !hit.inScope(tenantId, userId, conversationId, projectId)) {
+            throw new IllegalArgumentException("Unknown or expired memory reference");
+        }
+        return hit;
+    }
+
     public ToolDispatchContext withExecutionId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
