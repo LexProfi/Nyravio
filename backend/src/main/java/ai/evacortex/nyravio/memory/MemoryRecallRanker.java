@@ -105,7 +105,9 @@ final class MemoryRecallRanker {
         if (threshold > 0) return score >= threshold;
         boolean calibrated = background > 0 && background < 1;
         if (calibrated && score <= background) return false;
-        if (count < 8 || sd == 0) return calibrated || score >= 1 - 1e-6;
+        // Without calibration preserve the legacy near-copy allowance (at most
+        // one percent residual energy), without shrinking it for wider spaces.
+        if (count < 8 || sd == 0) return calibrated || 1 - score * score <= 0.01;
         // The leading candidate itself can dominate the variance. Compare with
         // the remaining scores and tighten the margin for larger searches.
         double delta = (score - mean) * count / (count - 1);
