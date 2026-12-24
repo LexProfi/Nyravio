@@ -106,7 +106,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Memory extraction denied: " + policy.reason()));
+                                "memory:policy_denied"));
             }
 
             JsonNode args = objectMapper.readTree(call.arguments());
@@ -220,19 +220,19 @@ public class RememberToolHandler implements BuiltInToolHandler {
             case MemoryOperationResult.ConservativeSkip cs ->
                     new ToolCallResult.Success(call.toolCallId(), call.name(), "conservative_skip");
             case MemoryOperationResult.NotFound nf ->
-                    new ToolCallResult.Failure(call.toolCallId(), call.name(), "Target changed or unavailable");
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:stale_reference");
             case MemoryOperationResult.QuotaExceeded qe ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Memory storage limit reached");
+                            "memory:quota_exceeded");
             case MemoryOperationResult.UserCorrectionProtected ucp ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "Cannot override user-corrected fact");
             case MemoryOperationResult.PolicyDenied pd ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Operation denied: " + pd.reason());
+                            "memory:policy_denied");
             case MemoryOperationResult.InvalidInput ii ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Invalid input: " + ii.reason());
+                            "memory:invalid_input");
             case MemoryOperationResult.GroundingFailed gf ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "Grounding failed: " + gf.reason());

@@ -23,7 +23,6 @@ import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -89,7 +88,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Memory operation denied: " + policy.reason()));
+                                "memory:policy_denied"));
             }
 
             JsonNode args = objectMapper.readTree(call.arguments());
@@ -137,19 +136,14 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             case MemoryOperationResult.NoMatches nm ->
                     new ToolCallResult.Success(call.toolCallId(), call.name(),
                             "no_matches");
-            case MemoryOperationResult.NeedsClarification nc -> {
-                String candidateList = nc.candidates().stream()
-                        .map(MemoryOperationResult.FactSummary::content)
-                        .collect(Collectors.joining("; "));
-                yield new ToolCallResult.Success(call.toolCallId(), call.name(),
-                        "needs_clarification: " + candidateList);
-            }
+            case MemoryOperationResult.NeedsClarification nc ->
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "needs_clarification");
             case MemoryOperationResult.PolicyDenied pd ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Operation denied: " + pd.reason());
+                            "memory:policy_denied");
             case MemoryOperationResult.InvalidInput ii ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Invalid input: " + ii.reason());
+                            "memory:invalid_input");
             default ->
                     new ToolCallResult.Success(call.toolCallId(), call.name(), "ok");
         };

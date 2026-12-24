@@ -172,7 +172,7 @@ class RememberToolHandlerTest {
 
         assertThat(result).isInstanceOf(ToolCallResult.Failure.class);
         assertThat(((ToolCallResult.Failure) result).errorMessage())
-                .contains("limit");
+                .isEqualTo("memory:quota_exceeded");
     }
 
     @Test
