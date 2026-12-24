@@ -28,6 +28,10 @@ import reactor.core.publisher.Sinks;
 @Service
 public class PromptPipeline {
 
+    public static final class BudgetExceeded extends IllegalArgumentException {
+        public BudgetExceeded(String message) { super(message); }
+    }
+
     private static final Logger log =
             LoggerFactory.getLogger(PromptPipeline.class);
 
@@ -68,6 +72,7 @@ public class PromptPipeline {
                 current = result;
             } catch (Exception e) {
                 preserveCancellation(e);
+                if (e instanceof BudgetExceeded exceeded) throw exceeded;
                 if (cat.isFailClosed()) {
                     if (e instanceof IllegalStateException state) {
                         throw state;
@@ -108,6 +113,7 @@ public class PromptPipeline {
                 current = next;
             } catch (Exception e) {
                 preserveCancellation(e);
+                if (e instanceof BudgetExceeded exceeded) throw exceeded;
                 if (cat.isFailClosed()) {
                     if (e instanceof IllegalStateException state) {
                         throw state;
@@ -197,13 +203,9 @@ public class PromptPipeline {
     /**
      * Synchronous context providers and embedding adapters may wrap the caller's
      * cancellation. A local deadline can cancel an inner operation independently.
-     * Parallel retrieval branches resolve their own failures before this boundary.
+     * @return true for a local deadline, after checking for caller cancellation
      */
-    public static void preserveContextCancellation(Exception failure) {
-        if (failure.getCause() == null) {
-            preserveCancellation(failure);
-            return;
-        }
+    public static boolean preserveContextCancellation(Exception failure) {
         checkInterrupted();
         var seen = new java.util.IdentityHashMap<Throwable, Boolean>();
         for (Throwable cause = failure; cause instanceof Exception nested
@@ -211,10 +213,11 @@ public class PromptPipeline {
             if (cause instanceof java.util.concurrent.TimeoutException
                     || cause instanceof java.net.SocketTimeoutException
                     || cause instanceof java.net.http.HttpTimeoutException) {
-                return;
+                return true;
             }
             preserveCancellation(nested);
         }
+        return false;
     }
 
     public static void checkInterrupted() {

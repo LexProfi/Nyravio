@@ -694,4 +694,13 @@ class ArtifactDetectionOperatorTest {
         operator.apply(rawInput).toIterable().forEach(result::add);
         return result;
     }
+
+    @Test
+    void introductionCannotTurnAnUnclosedDocumentIntoASuccess() {
+        var input = Flux.<StreamEvent>just(
+                delta("Here. <antArtifact identifier=\"draft\" type=\"document\" title=\"Draft\"># Partial"),
+                new StreamEvent.FinishEvent(ai.evacortex.nyravio.llm.FinishReason.STOP, null));
+        var terminal = operator.apply(input).ofType(StreamEvent.FinishEvent.class).single().block();
+        assertThat(terminal).isEqualTo(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INCOMPLETE_ARTIFACT));
+    }
 }

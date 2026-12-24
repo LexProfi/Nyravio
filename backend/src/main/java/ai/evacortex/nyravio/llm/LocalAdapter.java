@@ -115,10 +115,9 @@ public class LocalAdapter implements LlmAdapter {
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("Stream read error from LOCAL provider");
-                    sink.next(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR,
-                            "Stream interrupted"));
+                    log.warn("Local stream interrupted [correlationId={}, type={}]",
+                            route.correlationId(), e.getClass().getSimpleName());
+                    sink.next(new StreamEvent.FinishEvent(FinishReason.ERROR, "Stream interrupted"));
                 }
             }
             sink.complete();

@@ -45,8 +45,20 @@ public sealed interface StreamEvent {
                        Integer reasoningTokens, Integer cacheReadTokens,
                        Integer cacheWriteTokens) implements StreamEvent {}
 
-    record FinishEvent(FinishReason reason, String errorDetail)
-            implements StreamEvent {}
+    enum Failure {
+        INVALID_INPUT, INVALID_HISTORY, HISTORY_CHANGED, INVALID_TOOL_SEQUENCE,
+        CONTEXT_LIMIT, PROVIDER_UNAVAILABLE, STREAM_INTERRUPTED, INCOMPLETE_ARTIFACT, INTERNAL
+    }
+
+    record FinishEvent(FinishReason reason, String errorDetail, Failure failure) implements StreamEvent {
+        public FinishEvent(FinishReason reason, String errorDetail) {
+            this(reason, errorDetail, null);
+        }
+
+        public static FinishEvent failed(Failure failure) {
+            return new FinishEvent(FinishReason.ERROR, null, failure);
+        }
+    }
 
     record ApprovalRequired(String approvalId, String toolName,
                             String toolDescription, String arguments,

@@ -49,6 +49,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ManagedConversationHistoryService {
 
+    static final class HistoryChanged extends IllegalStateException {
+        HistoryChanged(String detail) { super(detail); }
+    }
+
     private final ExecutionControl.Cancellations cancellations = new ExecutionControl.Cancellations();
 
     public reactor.core.publisher.Mono<Void> cancellationSignal(String id, String tenant, String owner, Duration checkInterval) {
@@ -184,13 +188,13 @@ public class ManagedConversationHistoryService {
         ChatThread thread = threadRepository.lockOwned(threadId, tenantId, ownerId)
                 .orElseThrow(() -> new IllegalArgumentException("Thread not found or forbidden"));
         if (operations.existsById(requestId)) {
-            throw new IllegalStateException("Duplicate request_id; refresh conversation before retry");
+            throw new HistoryChanged("Duplicate request_id; refresh conversation before retry");
         }
         var active = operations.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
                 threadId, "IN_PROGRESS");
         if (active.isPresent()) {
             if (active.get().getUpdatedAt().isAfter(Instant.now().minus(ABANDONED_REQUEST_AGE))) {
-                throw new IllegalStateException("A generation is already active in this conversation");
+                throw new HistoryChanged("A generation is already active in this conversation");
             }
             // A process crash may leave an interrupted branch active in the DB.
             // Restore its predecessor before admitting another request.
@@ -243,7 +247,7 @@ public class ManagedConversationHistoryService {
             actualHead = live.getLast().getId();
         }
         if (!java.util.Objects.equals(expectedHeadId, actualHead)) {
-            throw new IllegalStateException("Conversation changed; reload it before sending");
+            throw new HistoryChanged("Conversation changed; reload it before sending");
         }
         boolean regenerate = "regenerate".equals(action);
         boolean edit = "edit".equals(action);

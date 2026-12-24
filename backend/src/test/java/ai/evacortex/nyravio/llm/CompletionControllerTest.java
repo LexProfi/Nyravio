@@ -459,4 +459,16 @@ class CompletionControllerTest {
         assertContainsError(events.getFirst(), "The provider returned an empty response. Please retry.");
         assertThat(events.getLast().data()).isEqualTo("[DONE]");
     }
+
+    @Test
+    void orphanToolResultFailsBeforeProviderRouting() {
+        var service = mock(CompletionService.class);
+        var request = new SseCompletionRequest("model",
+                List.of(new SseCompletionRequest.SseMessage("tool", "private", "missing", null, null)),
+                true, null, null, null, null, null, null, null, null, null, null, null);
+        StepVerifier.create(controllerWith(service).complete(request, requestWithClaims()))
+                .assertNext(sse -> assertThat(sse.data()).contains("invalid_tool_sequence").doesNotContain("private"))
+                .assertNext(sse -> assertThat(sse.data()).isEqualTo("[DONE]")).verifyComplete();
+        org.mockito.Mockito.verifyNoInteractions(service);
+    }
 }

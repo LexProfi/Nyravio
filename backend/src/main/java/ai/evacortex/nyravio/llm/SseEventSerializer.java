@@ -96,11 +96,16 @@ public class SseEventSerializer {
     }
 
     public String serializeError(String message) {
+        return serializeError(message, null);
+    }
+
+    String serializeError(String message, StreamEvent.Failure failure) {
         ObjectNode root = objectMapper.createObjectNode();
         ObjectNode error = root.putObject("error");
         error.put("message", message != null ? message : "An unexpected error occurred");
         error.put("type", "provider_error");
-        error.putNull("code");
+        if (failure == null) error.putNull("code");
+        else error.put("code", failure.name().toLowerCase(java.util.Locale.ROOT));
         return root.toString();
     }
 
@@ -247,7 +252,20 @@ public class SseEventSerializer {
             // Only locally generated, bounded messages from extractProviderErrorDetail()
             // are safe to expose. Arbitrary provider diagnostic strings must never
             // be reflected to the client.
+            if (finish.failure() != null) {
+                String message = switch (finish.failure()) {
+                    case INCOMPLETE_ARTIFACT -> "The artifact was incomplete and was not saved. Please retry.";
+                    case STREAM_INTERRUPTED -> "The response stream ended unexpectedly. Please retry.";
+                    case CONTEXT_LIMIT -> "Required content exceeds the context window. Shorten the request.";
+                    case PROVIDER_UNAVAILABLE -> "Model provider is currently unavailable";
+                    default -> "Completion failed";
+                };
+                return serializeError(message, finish.failure());
+            }
             String detail = finish.errorDetail();
+            if ("Stream interrupted".equals(detail) || "Invalid or incomplete provider response".equals(detail)) {
+                return serializeError("The response stream ended unexpectedly. Please retry.", StreamEvent.Failure.STREAM_INTERRUPTED);
+            }
             if ("Provider first response timed out".equals(detail)) {
                 return serializeError("Timed out waiting for the model to respond");
             }

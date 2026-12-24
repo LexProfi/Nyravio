@@ -351,6 +351,8 @@ public class CompletionService {
                         stream.doFinally(signal -> closeQuietly(responseBody)));
             } catch (java.util.concurrent.CancellationException e) {
                 throw e;
+            } catch (PromptPipeline.BudgetExceeded exceeded) {
+                return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.CONTEXT_LIMIT));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -375,9 +377,7 @@ public class CompletionService {
                 log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
                         route.connection().connectionIndex());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Model provider is currently unavailable"));
+                return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.PROVIDER_UNAVAILABLE));
             }
         })).<StreamEvent>flatMapMany(flux -> flux)
                 .subscribeOn(Schedulers.boundedElastic())

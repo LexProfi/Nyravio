@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
+import ai.evacortex.nyravio.llm.StreamEvent.Failure;
 import ai.evacortex.nyravio.error.NyravioException;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.chat.ThreadService;
@@ -118,11 +119,23 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         }
 
         if (body.model() == null || body.model().isBlank()) {
-            return errorStream("Model identifier is required");
+            return errorStream("Model identifier is required", Failure.INVALID_INPUT);
         }
 
         if (body.messages() == null || body.messages().isEmpty()) {
-            return errorStream("Messages list is required");
+            return errorStream("Messages list is required", Failure.INVALID_INPUT);
+        }
+
+        if (body.messages().stream().anyMatch(m -> m == null || m.role() == null || m.role().isBlank())
+                || body.maxTokens() != null && body.maxTokens() <= 0) {
+            return errorStream("Invalid completion input", Failure.INVALID_INPUT);
+        }
+        if (body.messages().stream().anyMatch(m -> m.toolCalls() != null || m.toolCallId() != null
+                || "tool".equalsIgnoreCase(m.role()))) {
+            var supplied = body.messages().stream().map(this::mapMessage).toList();
+            if (!ToolCallIntegrity.sanitize(supplied).equals(supplied)) {
+                return errorStream("Tool calls and results must form complete pairs", Failure.INVALID_TOOL_SEQUENCE);
+            }
         }
 
         String correlationId = (String) request.getAttribute(
@@ -135,6 +148,17 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         try {
             internalRequest = mapRequest(body, claims, correlationId);
             events = completionService.complete(internalRequest);
+        } catch (PromptPipeline.BudgetExceeded exceeded) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
+            return errorStream("Required content exceeds the context window", Failure.CONTEXT_LIMIT);
+        } catch (ManagedConversationHistoryService.HistoryChanged changed) {
+            return errorStream("Conversation changed. Reload the conversation before retrying.", Failure.HISTORY_CHANGED);
+        } catch (IllegalArgumentException invalid) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
+            if (internalRequest == null && body.chatId() != null) {
+                return errorStream("Invalid conversation history or turn parameters", Failure.INVALID_HISTORY);
+            }
+            return errorStream("Invalid completion input", Failure.INVALID_INPUT);
         } catch (NyravioException e) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.warn("Completion request rejected [correlationId={}]",
@@ -144,14 +168,16 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                     : e instanceof NoProviderConfiguredException
                             ? "No configured model provider"
                             : "Completion request rejected";
-            return errorStream(safeDetail);
+            return errorStream(safeDetail, e instanceof NoProviderConfiguredException
+                    || e instanceof ProviderUnavailableException || e instanceof NoAdapterConfiguredException
+                    ? Failure.PROVIDER_UNAVAILABLE : Failure.INVALID_INPUT);
         } catch (Exception e) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.error("Unexpected completion error [correlationId={}]",
                     correlationId);
             // Do not expose internal database, provider or credential details
             // through the public SSE endpoint. Correlate with server logs.
-            return errorStream("Completion failed. Reference: " + correlationId);
+            return errorStream("Completion failed. Reference: " + correlationId, Failure.INTERNAL);
         }
 
         try {
@@ -267,8 +293,12 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
     }
 
     private Flux<ServerSentEvent<String>> errorStream(String message) {
+        return errorStream(message, null);
+    }
+
+    private Flux<ServerSentEvent<String>> errorStream(String message, Failure failure) {
         return Flux.just(
-                sseData(serializer.serializeError(message)),
+                sseData(serializer.serializeError(message, failure)),
                 sseData("[DONE]"));
     }
 

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.artifact;
 
+import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.StreamEvent;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -115,7 +116,15 @@ public class ArtifactDetectionOperator {
                               StreamEvent event,
                               FluxSink<StreamEvent> sink) {
         if (!(event instanceof StreamEvent.ContentDelta cd)) {
-            if (event instanceof StreamEvent.FinishEvent) st.fence.finish(sink);
+            if (event instanceof StreamEvent.FinishEvent finish) {
+                st.fence.finish(sink);
+                if (finish.reason() == FinishReason.STOP
+                        && (st.state == State.IN_ARTIFACT || st.state == State.CLOSE_TAG_BUFFER)) {
+                    // Prose preceding an unfinished artifact must not commit the turn.
+                    sink.next(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INCOMPLETE_ARTIFACT));
+                    return;
+                }
+            }
             sink.next(event);
             return;
         }

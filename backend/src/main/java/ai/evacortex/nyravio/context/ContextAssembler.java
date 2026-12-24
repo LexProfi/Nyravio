@@ -740,7 +740,7 @@ public class ContextAssembler {
             }
         }
         if (used > budget) {
-            throw new IllegalArgumentException(
+            throw new ai.evacortex.nyravio.llm.PromptPipeline.BudgetExceeded(
                     "Prompt exceeds the model context budget after retaining required content");
         }
         Map<String, String> aux = request.auxiliaryFields();
