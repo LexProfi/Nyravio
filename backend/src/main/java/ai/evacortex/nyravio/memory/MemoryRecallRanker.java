@@ -43,6 +43,7 @@ final class MemoryRecallRanker {
         }
 
         // Lexical scoring
+        query = MemoryTerms.bounded(query);
         Set<String> keywords = MemoryTerms.query(query);
         if (keywords.isEmpty()) return List.of();
 
@@ -53,12 +54,19 @@ final class MemoryRecallRanker {
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
-        return fuse(activeFacts, keywords, query, semanticScores, topK);
+        return fuse(activeFacts, keywords, query, semanticScores, lexical(activeFacts, keywords), topK);
     }
 
     static List<UserFact> fuse(List<UserFact> candidates, Set<String> terms, String query,
-                               Map<String, Double> semantic, int topK) {
-        var lexical = scoreLexical(candidates, terms, MemoryTerms.anchors(query));
+                               Map<String, Double> semantic, Map<String, Match> matches, int topK) {
+        var anchors = MemoryTerms.anchors(query);
+        var lexical = new LinkedHashMap<String, Double>();
+        for (var fact : candidates) {
+            var match = matches.get(fact.getId());
+            if (match == null) continue;
+            double score = match.score(terms.size(), anchors, fact);
+            if (score > 0) lexical.put(fact.getId(), score);
+        }
         var eligible = new LinkedHashMap<String, Double>();
         for (var fact : candidates) {
             Double score = semantic.get(fact.getId());
@@ -67,37 +75,58 @@ final class MemoryRecallRanker {
         return rankFusion(candidates, lexical, eligible, topK);
     }
 
-    // A configured floor takes precedence. Otherwise compare to the other scores,
-    // with a dimension-dependent noise floor and a multiple-comparisons penalty.
-    static boolean admit(double score, double threshold, int count, double mean, double sd, int dimensions) {
+    // Positive administrator floors have absolute (inclusive) cosine semantics.
+    // The automatic path uses observed off-topic pairs in this encoder space.
+    // Only a substantial corpus supplies a second, relative noise check.
+    static boolean admit(double score, double threshold, int count, double mean, double sd, double background) {
         if (!Double.isFinite(score) || score <= 0 || count < 1) return false;
         if (threshold > 0) return score >= threshold;
-        if (count == 1) {
-            // No background distribution. Require a small angular residual even for wide encoders.
-            // In a singleton corpus only near-duplicates qualify without calibration.
-            // Cap unexplained energy at 1% or one isotropic component, whichever is smaller.
-            return 1 - score * score <= Math.min(0.01, 1.0 / dimensions);
-        }
+        boolean calibrated = background > 0 && background < 1;
+        if (calibrated && score <= background) return false;
+        if (count < 8 || sd == 0) return calibrated || score >= 1 - 1e-6;
+        // The leading candidate itself can dominate the variance. Compare with
+        // the remaining scores and tighten the margin for larger searches.
         double delta = (score - mean) * count / (count - 1);
         double variance = Math.max(0, (count * sd * sd - delta * (score - mean)) / (count - 1));
-        double noise = Math.max(Math.sqrt(variance), 1 / Math.sqrt(dimensions));
-        return delta > noise * Math.sqrt(2 * Math.log(count / 0.05));
+        return delta > Math.sqrt(variance * 2 * Math.log(count / 0.05));
     }
 
-    private static Map<String, Double> scoreLexical(List<UserFact> facts, Set<String> keywords, Set<String> anchors) {
-        Map<String, Double> scores = new LinkedHashMap<>();
-        for (UserFact fact : facts) {
-            PromptPipeline.checkInterrupted();
-            Set<String> words = MemoryTerms.query(fact.getContent());
-            int size = words.size();
-            words.retainAll(keywords);
-            if (words.isEmpty()) continue;
-            boolean anchored = words.stream().anyMatch(anchors::contains);
-            if (words.size() == 1 && keywords.size() > 1 && !anchored
-                    && size > 1) continue;
-            scores.put(fact.getId(), (words.size() + (anchored ? 0.5 : 0)) / keywords.size());
+    /** Corpus evidence from the same scoped population as the candidate selection. */
+    record Match(Set<String> words, double rarity, int population) {
+        double score(int total, Set<String> anchors, UserFact fact) {
+            if (words.isEmpty()) return 0;
+            boolean named = words.stream().anyMatch(anchors::contains);
+            if (words.size() == 1 && total > 1 && !named) {
+                String word = words.iterator().next();
+                named = MemoryTerms.anchors(fact.getContent()).contains(word);
+                // A hapax in a very small collection is weak evidence. Require a
+                // substantive term and no competing explicit identifier.
+                boolean rare = population >= 8 && rarity == 1 && anchors.isEmpty()
+                        && word.codePointCount(0, word.length()) >= 4;
+                if (!named) {
+                    int size = MemoryTerms.query(fact.getContent()).size();
+                    if (size > 1 && (!rare || size > 3)) return 0;
+                }
+            }
+            return (words.size() + rarity / words.size() + (named ? 0.5 : 0)) / total;
         }
-        return scores;
+    }
+
+    private static Map<String, Match> lexical(List<UserFact> facts, Set<String> terms) {
+        var frequency = new java.util.HashMap<String, Integer>();
+        var hits = new LinkedHashMap<String, Set<String>>();
+        for (var fact : facts) {
+            PromptPipeline.checkInterrupted();
+            var words = MemoryTerms.query(fact.getContent());
+            words.retainAll(terms);
+            if (words.isEmpty()) continue;
+            hits.put(fact.getId(), words);
+            for (var word : words) frequency.merge(word, 1, Integer::sum);
+        }
+        var evidence = new LinkedHashMap<String, Match>();
+        hits.forEach((id, words) -> evidence.put(id, new Match(words,
+                words.stream().mapToDouble(w -> 1.0 / frequency.get(w)).sum(), facts.size())));
+        return evidence;
     }
 
     private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
@@ -114,7 +143,7 @@ final class MemoryRecallRanker {
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
             if (admit(scored.similarity(), minRelevance, search.count(), search.mean(),
-                    search.deviation(), search.dimensions())) {
+                    search.deviation(), search.background())) {
                 scores.put(scored.factId(), scored.similarity());
             }
         }
@@ -162,7 +191,7 @@ final class MemoryRecallRanker {
 
     private static void addRanks(Map<String, Double> combined, Map<String, Double> scores) {
         List<String> ranked = scores.entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
                 .map(Map.Entry::getKey)
                 .toList();
         for (int i = 0; i < ranked.size(); i++) {

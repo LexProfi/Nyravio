@@ -138,6 +138,10 @@ public class EmbeddingAdapterResolver {
         return embeddingProperties.dimensions();
     }
 
+    public int batchSize() {
+        return embeddingProperties.batchSize();
+    }
+
     private EncoderConfig resolveEncoder(String tenantId) {
         var override = adminConfigRepository.findByTenantIdAndConfigKey(tenantId, CONFIG_KEY);
         if (override.isEmpty()) {

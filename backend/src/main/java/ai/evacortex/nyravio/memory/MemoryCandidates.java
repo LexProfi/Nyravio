@@ -14,10 +14,8 @@
  */
 package ai.evacortex.nyravio.memory;
 
-import ai.evacortex.nyravio.common.MetadataDataSourceProvider;
 import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.llm.PromptPipeline;
-import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -36,29 +34,46 @@ public final class MemoryCandidates {
             AND (f.project_id IS NULL OR f.project_id=:project)
             """;
     private static final String LEXICAL = """
-            WITH matches AS (
+            WITH scope AS MATERIALIZED (
+                SELECT count(*) AS population FROM (SELECT 1 FROM user_facts f WHERE
+            """ + SCOPE + """
+                LIMIT 8) visible
+            ), matches AS (
                 SELECT f.id, f.version, word, count(*) OVER (PARTITION BY word) AS frequency
                 FROM user_facts f CROSS JOIN LATERAL unnest(f.search_terms) word
                 WHERE
             """ + SCOPE + """
-                AND f.search_terms && ARRAY[:terms]::text[]
+                AND (SELECT population FROM scope)>0 AND f.search_terms && ARRAY[:terms]::text[]
                 AND word IN (:terms)
             )
-            SELECT id, version, count(*) AS coverage, sum(1.0 / frequency) AS rarity
+            SELECT scope.population, pg_typeof((SELECT embedding FROM memory_fact_vectors LIMIT 0))::text,
+                   candidate.id, candidate.version, candidate.words, candidate.rarity
+            FROM scope LEFT JOIN LATERAL (
+            SELECT id, version, array_agg(word) AS words, count(*) AS coverage, sum(1.0 / frequency) AS rarity
             FROM matches GROUP BY id, version
             ORDER BY coverage DESC, rarity DESC, id LIMIT :cap
+            ) candidate ON true
             """;
 
     // The primary key gives at most one vector per fact. A correlated projection
     // avoids repeated tenant-wide joins before ANALYZE catches up with an import.
     // CASE checks the encoder and shape before invoking the distance operator.
+    // Both storage formats produce the same scoped score stream. TEXT is the
+    // original vector literal and remains TEXT if an extension is installed later.
+    private static final String NATIVE = " AND vector_dims(v.embedding)=:dimensions "
+            + "THEN 1 - (v.embedding <=> cast(:query AS vector))";
+    private static final String PORTABLE = """
+            THEN (SELECT CASE WHEN count(*)=:dimensions AND count(x)=count(y)
+                    THEN sum(x*y)/nullif(sqrt(sum(x*x)*sum(y*y)),0) END
+                  FROM unnest(string_to_array(trim(both '[]' from v.embedding), ',')::float8[],
+                              string_to_array(trim(both '[]' from cast(:query AS text)), ',')::float8[]) AS pair(x,y))
+            """;
     private static final String DENSE = """
             WITH scores AS MATERIALIZED (
                 SELECT f.id, f.version, coalesce(f.index_attempt_at,f.created_at) AS due,
                     (SELECT CASE WHEN v.tenant_id=f.tenant_id AND v.fact_version=f.version
                                       AND v.model_id=:space AND v.dimensions=:dimensions
-                                      AND vector_dims(v.embedding)=:dimensions
-                                 THEN 1 - (v.embedding <=> cast(:query AS vector)) END
+                                      %s END
                      FROM memory_fact_vectors v WHERE v.fact_id=f.id) AS score
                 FROM user_facts f
                 WHERE
@@ -72,20 +87,18 @@ public final class MemoryCandidates {
 
     private final NamedParameterJdbcTemplate sql;
     private final UserFactRepository facts;
-    private final boolean nativeIndex;
+    private final JdbcTemplate jdbc;
 
-    MemoryCandidates(JdbcTemplate jdbc, UserFactRepository facts, MetadataDataSourceProvider metadata)
-            throws SQLException {
+    MemoryCandidates(JdbcTemplate jdbc, UserFactRepository facts) {
+        this.jdbc = jdbc;
         this.sql = new NamedParameterJdbcTemplate(jdbc);
         this.facts = facts;
-        try (var db = metadata.get().getConnection(); var stmt = db.createStatement()) {
-            nativeIndex = "PostgreSQL".equals(db.getMetaData().getDatabaseProductName())
-                    && stmt.executeQuery("SELECT 1 FROM pg_extension WHERE extname='vector'").next();
-        }
     }
 
     boolean available() {
-        return nativeIndex;
+        // Driver-local information on the routed transaction connection.
+        return Boolean.TRUE.equals(jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Boolean>)
+                db -> "PostgreSQL".equals(db.getMetaData().getDatabaseProductName())));
     }
 
     private record Key(String id, int version) {
@@ -99,29 +112,44 @@ public final class MemoryCandidates {
         var args = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
                 .addValue("project", project, java.sql.Types.VARCHAR).addValue("terms", terms)
                 .addValue("cap", Math.max(32, topK * 4));
-        var lexical = sql.query(LEXICAL, args, (rs, n) -> new Key(rs.getString(1), rs.getInt(2)));
-        if (lexical.isEmpty() && !Boolean.TRUE.equals(sql.queryForObject(
-                "SELECT EXISTS(SELECT 1 FROM user_facts f WHERE " + SCOPE + ")", args, Boolean.class)))
-            return List.of();
+        var lexical = new LinkedHashMap<Key, MemoryRecallRanker.Match>();
+        String storage = sql.query(LEXICAL, args, rs -> {
+            if (!rs.next() || rs.getInt(1) == 0) return null;
+            String type = rs.getString(2);
+            do {
+                if (rs.getString(3) != null) {
+                    var words = (String[]) rs.getArray(5).getArray();
+                    lexical.put(new Key(rs.getString(3), rs.getInt(4)),
+                            new MemoryRecallRanker.Match(Set.of(words), rs.getDouble(6), rs.getInt(1)));
+                }
+            } while (rs.next());
+            return type;
+        });
+        if (storage == null) return List.of();
         var semantic = new LinkedHashMap<Key, Double>();
         var repairs = new ArrayList<Key>();
         PromptPipeline.checkInterrupted();
-        var embedding = vectors.encodeQuery(tenant, query);
+        var embedding = vectors.encodeQuery(tenant, MemoryTerms.bounded(query), threshold == 0);
         if (embedding != null) {
             args.addValue("dimensions", embedding.values().length).addValue("space", embedding.space())
                     .addValue("query", VectorSerializer.toPgvectorLiteral(embedding.values()));
-            sql.query(DENSE, args, rs -> {
+            String distance = switch (storage) {
+                case "vector" -> NATIVE;
+                case "text" -> PORTABLE;
+                default -> throw new IllegalStateException("Unsupported memory embedding storage");
+            };
+            sql.query(DENSE.formatted(distance), args, rs -> {
                 double score = rs.getDouble(3);
                 if (rs.wasNull()) {
                     repairs.add(new Key(rs.getString(1), rs.getInt(2)));
                 } else if (MemoryRecallRanker.admit(score, threshold, rs.getInt(4), rs.getDouble(5),
-                        rs.getDouble(6), embedding.values().length)) {
+                        rs.getDouble(6), embedding.background())) {
                     semantic.put(new Key(rs.getString(1), rs.getInt(2)), score);
                 }
             });
         }
         PromptPipeline.checkInterrupted();
-        var keys = new java.util.LinkedHashSet<>(lexical);
+        var keys = new java.util.LinkedHashSet<>(lexical.keySet());
         keys.addAll(semantic.keySet());
         var ranked = Set.copyOf(keys);
         keys.addAll(repairs);
@@ -138,12 +166,16 @@ public final class MemoryCandidates {
         semantic.forEach((key, score) -> {
             if (key.matches(current.get(key.id()))) scores.put(key.id(), score);
         });
+        var evidence = new LinkedHashMap<String, MemoryRecallRanker.Match>();
+        lexical.forEach((key, match) -> {
+            if (key.matches(current.get(key.id()))) evidence.put(key.id(), match);
+        });
         var selected = new ArrayList<UserFact>();
         for (var key : keys) {
             var fact = current.get(key.id());
             if (key.matches(fact) && ranked.contains(key)) selected.add(fact);
         }
         return MemoryRecallRanker.fuse(MemoryConflictResolver.uniqueCandidates(selected, project),
-                terms, query, scores, topK);
+                terms, MemoryTerms.bounded(query), scores, evidence, topK);
     }
 }

@@ -62,9 +62,19 @@ public final class MemoryTerms {
         return longWords <= 2 && (terms.size() > 1 || text.endsWith("."));
     }
 
+    /** Bound search parameters only. The prompt always retains the original turn. */
+    public static String bounded(String input) {
+        if (input.length() <= 2048) return input;
+        int end = 2048;
+        while (end > 0 && !Character.isWhitespace(input.charAt(end))) end--;
+        return input.substring(0, end);
+    }
+
     static Set<String> query(String input) {
-        var words = words(input);
+        var words = words(bounded(input));
         words.removeAll(COMMON);
+        if (words.size() > 64) return words.stream().sorted().limit(64)
+                .collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
         return words;
     }
 }

@@ -320,24 +320,27 @@ public class MemoryVectorService {
         return search(tenantId, factIds, expectedVersions, queryText, maxResults).hits();
     }
 
-    record Search(List<ScoredFactId> hits, List<String> missing, int count, double mean, double deviation, int dimensions) {
+    record Search(List<ScoredFactId> hits, List<String> missing, int count, double mean, double deviation, double background) {
         Search(List<ScoredFactId> hits, List<String> missing) {
             this(hits, missing, hits.size(), 0, 0, 1);
         }
         static final Search EMPTY = new Search(List.of(), List.of());
     }
 
-    record QueryVector(String space, float[] values) {}
+    record QueryVector(String space, float[] values, double background) {}
 
-    QueryVector encodeQuery(String tenant, String query) {
+    private final MemoryCalibration calibration = new MemoryCalibration();
+
+    QueryVector encodeQuery(String tenant, String query, boolean automatic) {
         try {
             var adapter = embeddingResolver.resolve(tenant).orElse(null);
             if (adapter == null) return null;
             PromptPipeline.checkInterrupted();
-            var vector = adapter.encode(query);
+            var sample = calibration.encode(adapter, query, automatic ? embeddingResolver.batchSize() : 0);
+            var vector = sample.vector();
             PromptPipeline.checkInterrupted();
             return VectorSerializer.isValid(vector, adapter.dimensions())
-                    ? new QueryVector(space(adapter), vector) : null;
+                    ? new QueryVector(space(adapter), vector, sample.background()) : null;
         } catch (RuntimeException failure) {
             PromptPipeline.preserveContextCancellation(failure);
             log.warn("Memory query encoding unavailable ({})", failure.getClass().getSimpleName());
@@ -348,7 +351,7 @@ public class MemoryVectorService {
     Search search(String tenantId, List<String> factIds, Map<String, Integer> versions, String query, int limit) {
         try {
             if (factIds.isEmpty() || limit <= 0) return Search.EMPTY;
-            var encoded = encodeQuery(tenantId, query);
+            var encoded = encodeQuery(tenantId, query, true);
             if (encoded == null) return Search.EMPTY;
             var vector = encoded.values();
             String space = encoded.space();
@@ -378,7 +381,7 @@ public class MemoryVectorService {
             double mean = results.stream().mapToDouble(ScoredFactId::similarity).average().orElse(0);
             double variance = results.stream().mapToDouble(r -> Math.pow(r.similarity() - mean, 2)).average().orElse(0);
             return new Search(List.copyOf(results.subList(0, Math.min(limit, results.size()))),
-                    missing.stream().limit(5).toList(), results.size(), mean, Math.sqrt(variance), vector.length);
+                    missing.stream().limit(5).toList(), results.size(), mean, Math.sqrt(variance), encoded.background());
         } catch (RuntimeException failure) {
             PromptPipeline.preserveContextCancellation(failure);
             log.warn("Semantic recall unavailable ({})", failure.getClass().getSimpleName());

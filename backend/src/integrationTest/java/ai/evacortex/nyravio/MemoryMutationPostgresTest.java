@@ -512,4 +512,31 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         }
         assertThat(vectors.findAllByTenantId(tenant)).isEmpty();
     }
+
+    @Test
+    void routedTextColumnWithInstalledExtensionAndNativeVectorsReturnTheSameFacts() {
+        var target = store("Résumé C++");
+        configure("{\"minRelevanceScore\":0.92}");
+        when(encoder.encode("profile")).thenReturn(new float[]{1, 0});
+        transaction.executeWithoutResult(status -> {
+            for (String type : List.of("vector", "text")) {
+                if ("text".equals(type)) {
+                    jdbc.execute("alter table memory_fact_vectors alter column embedding type text using embedding::text");
+                }
+                assertThat(memory.retrieveForContext(tenant, user, null, "profile", 3, source.getThreadId()))
+                        .extracting(UserFact::getId).containsExactly(target.getId());
+                when(encoder.encode("Résumé")).thenReturn(new float[]{0, 1});
+                assertThat(memory.retrieveForContext(tenant, user, null, "Résumé", 3, source.getThreadId()))
+                        .extracting(UserFact::getId).containsExactly(target.getId());
+            }
+            status.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void noVisibleFactsSkipEmbeddingEvenWhenAnotherUserHasMemory() {
+        facts.save(new UserFact(tenant, addUser("other"), "Private note", "general", null, null, null));
+        assertThat(memory.retrieveForContext(tenant, user, null, "note", 5, source.getThreadId())).isEmpty();
+        verify(encoder, never()).encode(anyString());
+    }
 }
