@@ -15,6 +15,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Context assembly accounts for registered output limits, small windows and reasoning budgets while retaining explicit reserve settings.
+- Ready attachments can start a conversation without text and survive a reload.
+- Background tasks discard unsuccessful completions and distinguish timeouts in diagnostics.
+
 - Artifact-only replies omit the surrounding Markdown fence and empty text actions. Waiting, reasoning, tool use and Canvas generation share one response status. The streaming caret follows visible text.
 - Conversations receive a local title when the first message is saved. Background title generation preserves that title if it fails and respects manual renames. Migration V88 records title ownership and protects existing names.
 

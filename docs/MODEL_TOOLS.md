@@ -22,6 +22,14 @@ unknown or filtered, the server includes instructions directly as space
 permits. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
 
+## Context and output limits
+
+Register the context window actually served by the provider. A model's advertised training window may be larger. Nyravio uses the smaller of the registered window and the Context Engine total budget. The provider still controls its own runtime context size.
+
+A positive model output ceiling bounds explicit requests, including background calls. Without a requested length, a registered ceiling up to half the effective window is used directly. For a larger ceiling or a missing ceiling, automatic planning reserves one quarter of the window up to 4096 tokens. The smaller fallback is also sent to the provider on small windows. With no registered ceiling and the full default reserve, provider defaults still apply. A separate thinking budget counts once, including after reasoning adaptation.
+
+An explicit positive `nyravio.context-engine.reserved-output-budget` sets a minimum reservation. Omit it for automatic sizing. If the configured floor consumes the entire window, generation cannot proceed. For example, a 4096-token window and 768-token registered ceiling leave 3328 tokens for the prompt, tools and history in automatic mode without thinking.
+
 ## Conversation titles
 
 Saving the first user message gives the conversation a local name of up to 56 grapheme clusters within the database limit. Whitespace and common Markdown markers are normalized. An attachment-only turn uses the attachment placeholder. This works even when the first response fails.
@@ -29,6 +37,10 @@ Saving the first user message gives the conversation a local name of up to 56 gr
 With auto-titling enabled in **Admin → Background Tasks**, an eligible model can refine the name after an exchange. A failed or invalid result leaves the local name intact. An automatic attempt is claimed once per conversation. Renaming a conversation prevents a pending result from replacing the chosen name, including when you enter the same text. Other background tasks have independent switches.
 
 Back up the database before upgrading. Flyway V88 adds title origin to chat threads. Existing nonempty titles are treated as manually chosen because their authorship is unknown.
+
+A ready attachment can be sent without typing. The server uses `[Attached files]` as the initial message and title, stores the file reference and passes the extracted text as untrusted data. Pending uploads must finish first. Empty submissions without ready files stay disabled.
+
+If suggestions are missing, check **Admin → Background Tasks → Sync timeout**. Each task has its own deadline, initially five seconds. A slow provider can exceed it even after streaming the first tokens. Only complete, successful results should be used. Adjust the timeout for the measured latency of the chosen task model.
 
 ## Canvas
 
