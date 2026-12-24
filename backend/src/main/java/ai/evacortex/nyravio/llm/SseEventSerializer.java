@@ -248,6 +248,12 @@ public class SseEventSerializer {
             // are safe to expose. Arbitrary provider diagnostic strings must never
             // be reflected to the client.
             String detail = finish.errorDetail();
+            if ("Provider first response timed out".equals(detail)) {
+                return serializeError("Timed out waiting for the model to respond");
+            }
+            if ("Provider stream idle timeout".equals(detail)) {
+                return serializeError("The model stopped sending data and the response timed out");
+            }
             if (detail != null && SAFE_ERROR_DETAIL.matcher(detail).matches()) {
                 return serializeError(detail);
             }
@@ -270,6 +276,8 @@ public class SseEventSerializer {
             // Only locally generated, bounded limit labels are safe to expose.
             // Provider/tool error strings must never be reflected to the client.
             if (detail.matches("Iteration limit reached \\(\\d{1,6}\\)( before tool dispatch)?")) {
+                root.put("limit_detail", detail);
+            } else if (detail.equals("Execution deadline exceeded") || detail.equals("Tool execution deadline exceeded")) {
                 root.put("limit_detail", detail);
             } else if (detail.startsWith("Wall-clock timeout exceeded")) {
                 root.put("limit_detail", "Wall-clock timeout exceeded");

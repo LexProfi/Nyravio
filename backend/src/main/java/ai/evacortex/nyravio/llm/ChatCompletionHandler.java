@@ -186,7 +186,8 @@ public class ChatCompletionHandler {
                 .concatWith(Mono.fromRunnable(persistenceContext.wrap(() -> {
                     accumulator.finishArtifacts();
                     FinishReason finalReason = accumulator.getFinishReason();
-                        if (finalReason == FinishReason.ERROR
+                        if (finalReason == FinishReason.LENGTH
+                                || finalReason == FinishReason.ERROR
                                 || finalReason == FinishReason.LIMIT_REACHED
                                 || finalReason == FinishReason.CONTENT_FILTER
                                 || finalReason == null

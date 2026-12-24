@@ -31,6 +31,18 @@ class SseEventSerializerTest {
     private static final long CREATED_AT = 1700000000L;
 
     @Test
+    void firstOutputAndIdleTimeoutsAreDistinctAndDoNotReflectProviderData() {
+        for (String detail : List.of("Provider first response timed out", "Provider stream idle timeout")) {
+            String json = serializer.serialize(new StreamEvent.FinishEvent(FinishReason.ERROR, detail),
+                    COMPLETION_ID, MODEL, CREATED_AT);
+            assertThat(json).contains(detail.contains("first") ? "waiting for the model" : "stopped sending data");
+            String unsafe = serializer.serialize(new StreamEvent.FinishEvent(FinishReason.ERROR, detail + " token"),
+                    COMPLETION_ID, MODEL, CREATED_AT);
+            assertThat(unsafe).doesNotContain("token").contains("Model provider response failed");
+        }
+    }
+
+    @Test
     void exposesOnlyTheValidatedRegistrationAlongsideTheRequestedModel() {
         var request = new ChatCompletionRequest("shared-base", List.of(), true,
                 null, null, null, null, null, null, null,

@@ -186,7 +186,8 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                             if (finish.reason() != FinishReason.TOOL_CALL) {
                                 terminalFinishReceived.set(true);
                             }
-                            if (finish.reason() == FinishReason.ERROR
+                            if (finish.reason() == FinishReason.LENGTH
+                                    || finish.reason() == FinishReason.ERROR
                                     || finish.reason() == FinishReason.LIMIT_REACHED
                                     || finish.reason() == FinishReason.CONTENT_FILTER) {
                                 providerFailed.set(true);

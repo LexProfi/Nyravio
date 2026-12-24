@@ -219,7 +219,7 @@ class ChatCompletionHandlerTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(value = FinishReason.class, names = {"ERROR", "LIMIT_REACHED"})
+    @org.junit.jupiter.params.provider.EnumSource(value = FinishReason.class, names = {"ERROR", "LIMIT_REACHED", "LENGTH"})
     void erroredProviderFinishDoesNotPersistPartialManagedAssistant(FinishReason reason) {
         String operationId = java.util.UUID.randomUUID().toString();
         ManagedConversationHistoryService history =

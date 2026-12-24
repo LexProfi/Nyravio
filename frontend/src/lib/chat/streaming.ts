@@ -206,6 +206,14 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		// The server deliberately does not persist managed responses on these
 		// terminal outcomes. Treating them as success would finalize a ghost
 		// assistant message in the browser that disappears after DB reload.
+		if (choice.finish_reason === 'length') {
+			callbacks.onError(
+				new Error(
+					'The model reached its output token limit. Request a shorter result or increase the output limit.'
+				)
+			);
+			return false;
+		}
 		if (choice.finish_reason === 'limit_reached') {
 			callbacks.onError(
 				new Error(chunk.limit_detail || 'The tool execution or response limit was reached')

@@ -207,6 +207,14 @@ describe('dispatchChunk', () => {
 		expect(cb.errors[0].message).toBe('Server error');
 	});
 
+	it('distinguishes an exhausted output budget from a broken connection', () => {
+		const cb = makeCallbacks();
+		expect(dispatchChunk({ choices: [{ delta: {}, index: 0, finish_reason: 'length' }] }, cb)).toBe(
+			false
+		);
+		expect(cb.finishReasons).toEqual([]);
+		expect(cb.errors[0].message).toContain('output token limit');
+	});
 	it('treats provider content filtering as a failed generation', () => {
 		const cb = makeCallbacks();
 		const result = dispatchChunk(
