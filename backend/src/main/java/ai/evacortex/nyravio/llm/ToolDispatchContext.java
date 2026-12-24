@@ -75,7 +75,7 @@ public record ToolDispatchContext(
                                java.util.Set<String> allowedToolNames, ExecutionControl executionControl,
                                String executionId, String messageId, Integer revision, String model) {
         this(tenantId, userId, projectId, correlationId, conversationId, counters, allowedToolNames,
-                executionControl, executionId, messageId, revision, model, new DispatchedFacts());
+                executionControl, executionId, messageId, revision, model, null);
     }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId, String correlationId,
@@ -154,6 +154,10 @@ public record ToolDispatchContext(
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, control, executionId, preparedUserMessageId,
                 preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
+    }
+
+    public Map<String, Integer> dispatchedVersions() {
+        return dispatchedFacts == null ? Map.of() : dispatchedFacts.versions();
     }
 
     public ai.evacortex.nyravio.memory.MemoryReference memoryReference(String value) {

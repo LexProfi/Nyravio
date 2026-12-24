@@ -561,7 +561,8 @@ public class CompletionService {
                         : route.correlationId(),
                 preparedMessageId,
                 preparedMessageRevision,
-                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID));
+                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID),
+                new ToolDispatchContext.DispatchedFacts());
     }
 
     /** Headers that custom provider configuration must never override. */

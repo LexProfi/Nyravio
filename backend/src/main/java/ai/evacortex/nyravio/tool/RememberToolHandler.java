@@ -195,7 +195,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
 
             var reference = context.memoryReference(relationTarget);
             MemoryOperationResult result = relation == FactRelation.SUPERSEDES || relation == FactRelation.EQUIVALENT
-                    ? memoryService.storeFact(command, reference, context.dispatchedFacts().versions())
+                    ? memoryService.storeFact(command, reference, context.dispatchedVersions())
                     : memoryService.storeFact(command);
 
             return CompletableFuture.completedFuture(
