@@ -225,7 +225,7 @@ public class ContextAssembler {
             if (text == null || text.isBlank() || text.codePoints().noneMatch(Character::isLetter)) return query == null ? "" : query;
             if (query == null) {
                 query = text;
-                if (text.length() > 160 || !FOLLOW_UP.matcher(text).find()) return text;
+                if (!ai.evacortex.nyravio.memory.MemoryTerms.needsTopic(text)) return text;
             } else {
                 return query + "\n" + text.substring(0, text.offsetByCodePoints(0,
                         Math.min(256, text.codePointCount(0, text.length()))));
@@ -233,9 +233,6 @@ public class ContextAssembler {
         }
         return query == null ? "" : query;
     }
-
-    private static final java.util.regex.Pattern FOLLOW_UP = java.util.regex.Pattern.compile(
-            "(?iu)\\b(?:that one|as before|we discussed|discussed earlier|как прежде|как раньше|обсуждали|тот же|ту же)\\b");
 
     private String extractLastUserMessage(List<MessageEntry> messages) {
         if (messages == null) {

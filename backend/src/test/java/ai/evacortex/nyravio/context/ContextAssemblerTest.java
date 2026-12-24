@@ -2911,6 +2911,13 @@ class ContextAssemblerTest {
                 new MessageEntry(LlmRole.SYSTEM, "hidden", null, null), user("As before, please"));
         assertThat(ContextAssembler.recallQuery(history)).isEqualTo("As before, please\nPlan a migration");
         assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("PostgreSQL")))).isEqualTo("PostgreSQL");
+        for (String follow : List.of("Продолжай.", "С учётом моего опыта.", "А какой вариант лучше подходит мне?",
+                "Давай применим это к моей ситуации.", "На ту, которую мы обсуждали раньше.", "Which one suits me?")) {
+            assertThat(ContextAssembler.recallQuery(List.of(user("Career profile"), user(follow))))
+                    .isEqualTo(follow + "\nCareer profile");
+        }
+        assertThat(ContextAssembler.recallQuery(List.of(user("Career profile"), user("Настроить C++"))))
+                .isEqualTo("Настроить C++");
         assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("")))).isEmpty();
         assertThat(ContextAssembler.recallQuery(List.of(user("2 + 2?")))).isEmpty();
     }
