@@ -538,4 +538,17 @@ class MemoryVectorServiceTest {
                 System.nanoTime() - start + java.time.Duration.ofSeconds(5).toNanos());
         verify(adapter, never()).encodeBatch(any());
     }
+
+    @Test
+    void queryEncodingPreservesFailureReasons() {
+        assertThat(service.encodeQuery(TENANT, "text").outcome())
+                .isEqualTo(MemoryVectorService.Encoding.NOT_CONFIGURED);
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("text")).thenReturn(new float[0])
+                .thenThrow(new EmbeddingException("timeout", new java.net.SocketTimeoutException()))
+                .thenThrow(new EmbeddingException("offline"));
+        assertThat(service.encodeQuery(TENANT, "text").outcome()).isEqualTo(MemoryVectorService.Encoding.INVALID);
+        assertThat(service.encodeQuery(TENANT, "text").outcome()).isEqualTo(MemoryVectorService.Encoding.TIMEOUT);
+        assertThat(service.encodeQuery(TENANT, "text").outcome()).isEqualTo(MemoryVectorService.Encoding.UNAVAILABLE);
+    }
 }

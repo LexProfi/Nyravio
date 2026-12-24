@@ -325,41 +325,58 @@ public class MemoryVectorService {
         return search(tenantId, factIds, expectedVersions, queryText, maxResults).hits();
     }
 
-    record Search(List<ScoredFactId> hits, List<String> missing) {
-        static final Search EMPTY = new Search(List.of(), List.of());
+    record Search(List<ScoredFactId> hits, List<String> missing, Encoding encoding) {
+        Search(List<ScoredFactId> hits, List<String> missing) {
+            this(hits, missing, Encoding.SUCCESS);
+        }
+
+        static final Search EMPTY = new Search(List.of(), List.of(), Encoding.NOT_REQUIRED);
     }
 
-    record QueryVector(String space, float[] values) {}
+    record QueryVector(Encoding outcome, String space, float[] values) {
+        static QueryVector skipped(Encoding outcome) {
+            return new QueryVector(outcome, null, null);
+        }
+    }
 
-    private enum Encoding { UNAVAILABLE, TIMEOUT, INVALID, SUCCESS, CANCELLED }
+    public enum Encoding { NOT_REQUIRED, NOT_CONFIGURED, UNAVAILABLE, TIMEOUT, INVALID, SUCCESS, CANCELLED }
 
     QueryVector encodeQuery(String tenant, String query) {
         long start = System.nanoTime();
         var outcome = Encoding.UNAVAILABLE;
         try {
+            PromptPipeline.checkInterrupted();
             var adapter = embeddingResolver.resolve(tenant).orElse(null);
-            if (adapter == null) return null;
+            if (adapter == null) {
+                outcome = Encoding.NOT_CONFIGURED;
+                return QueryVector.skipped(outcome);
+            }
             PromptPipeline.checkInterrupted();
             // Bound the optional query independently of bulk indexing and its retry budget.
             long deadline = start + queryTimeoutNanos;
             var vector = adapter.encode(query, deadline, ignored -> {});
             if (deadline - System.nanoTime() <= 0) {
                 outcome = Encoding.TIMEOUT;
-                return null;
+                return QueryVector.skipped(outcome);
             }
             PromptPipeline.checkInterrupted();
             if (!VectorSerializer.isValid(vector, adapter.dimensions())) {
                 outcome = Encoding.INVALID;
-                return null;
+                return QueryVector.skipped(outcome);
             }
             outcome = Encoding.SUCCESS;
-            return new QueryVector(space(adapter), vector);
+            return new QueryVector(outcome, space(adapter), vector);
+        } catch (ai.evacortex.nyravio.embedding.EmbeddingException.InvalidResponse
+                 | tools.jackson.core.JacksonException malformed) {
+            outcome = Encoding.INVALID;
+            return QueryVector.skipped(outcome);
         } catch (RuntimeException failure) {
             outcome = Encoding.CANCELLED;
-            PromptPipeline.preserveContextCancellation(failure);
-            outcome = System.nanoTime() - start >= queryTimeoutNanos ? Encoding.TIMEOUT : Encoding.UNAVAILABLE;
+            boolean timedOut = PromptPipeline.preserveContextCancellation(failure);
+            outcome = timedOut || System.nanoTime() - start >= queryTimeoutNanos
+                    ? Encoding.TIMEOUT : Encoding.UNAVAILABLE;
             log.warn("Memory query encoding unavailable ({})", failure.getClass().getSimpleName());
-            return null;
+            return QueryVector.skipped(outcome);
         } finally {
             log.debug("Memory query encoding outcome={} durationMs={}", outcome, (System.nanoTime() - start) / 1_000_000);
         }
@@ -369,7 +386,9 @@ public class MemoryVectorService {
         try {
             if (factIds.isEmpty() || limit <= 0) return Search.EMPTY;
             var encoded = encodeQuery(tenantId, query);
-            if (encoded == null) return Search.EMPTY;
+            if (encoded.outcome() != Encoding.SUCCESS) {
+                return new Search(List.of(), List.of(), encoded.outcome());
+            }
             var vector = encoded.values();
             String space = encoded.space();
             var missing = new LinkedHashSet<>(factIds);
@@ -400,7 +419,7 @@ public class MemoryVectorService {
         } catch (RuntimeException failure) {
             PromptPipeline.preserveContextCancellation(failure);
             log.warn("Semantic recall unavailable ({})", failure.getClass().getSimpleName());
-            return Search.EMPTY;
+            return new Search(List.of(), List.of(), Encoding.UNAVAILABLE);
         }
     }
 
