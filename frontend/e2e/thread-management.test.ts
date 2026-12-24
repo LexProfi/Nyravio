@@ -484,8 +484,13 @@ test('archiving a project returns new chats to the personal workspace', async ({
 	await expect(page).toHaveURL('/');
 	await expect(page.locator('.switcher-trigger')).toContainText('Nyravio');
 	await page.reload();
-	await page.getByRole('button', { name: 'New chat', exact: true }).click();
+	await expect(page.getByRole('heading', { name: 'How can I help you?' })).toBeVisible();
 	const input = page.getByLabel('Message input');
+	// Same-route navigation replaces the composer and invalidates an outstanding thread start.
+	const previous = await input.evaluateHandle((element) => element);
+	await page.getByRole('button', { name: 'New chat', exact: true }).click();
+	await page.waitForFunction((element) => !element.isConnected, previous);
+	await previous.dispose();
 	await input.fill('Personal after archive');
 	const request = page.waitForRequest('**/api/threads');
 	await input.press('Enter');
