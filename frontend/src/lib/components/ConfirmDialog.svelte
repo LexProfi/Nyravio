@@ -23,6 +23,7 @@
 		open,
 		title,
 		message,
+		busy = false,
 		confirmLabel = 'Confirm',
 		variant = 'destructive',
 		onconfirm,
@@ -31,6 +32,7 @@
 		open: boolean;
 		title: string;
 		message: string;
+		busy?: boolean;
 		confirmLabel?: string;
 		variant?: 'destructive' | 'primary';
 		onconfirm: () => void;
@@ -103,8 +105,8 @@
 		<h2 id="confirm-dialog-title" class="confirm-title">{title}</h2>
 		<p class="confirm-message">{message}</p>
 		<div class="confirm-actions">
-			<Button variant="secondary" size="sm" onclick={oncancel}>Cancel</Button>
-			<Button {variant} size="sm" onclick={onconfirm}>{confirmLabel}</Button>
+			<Button variant="secondary" size="sm" disabled={busy} onclick={oncancel}>Cancel</Button>
+			<Button {variant} size="sm" disabled={busy} onclick={onconfirm}>{confirmLabel}</Button>
 		</div>
 	</div>
 {/if}
@@ -143,6 +145,10 @@
 	}
 
 	.confirm-message {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+		max-height: 45vh;
+		overflow-y: auto;
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		line-height: var(--leading-relaxed);

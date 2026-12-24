@@ -14,7 +14,7 @@
  -->
 <script lang="ts">
 	import { observeMemory } from '#lib/memory/outcome.ts';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
@@ -31,6 +31,8 @@
 	let formContent = $state('');
 	let formCategory = $state('');
 	let saving = $state(false);
+	let deleting = $state(false);
+	let searchField: HTMLInputElement;
 	let deleteTarget: MemoryFact | null = $state(null);
 	let showBatchDeleteConfirm = $state(false);
 	let searchInput = $state('');
@@ -131,21 +133,28 @@
 	}
 
 	function handleDeleteRequest(fact: MemoryFact) {
-		deleteTarget = fact;
+		deleteTarget = { ...fact };
 	}
 
 	async function confirmDelete() {
-		if (!deleteTarget) return;
+		if (!deleteTarget || deleting) return;
+		deleting = true;
 		try {
 			await memoryStore.deleteFact(deleteTarget.id, deleteTarget.version);
-			toast.success('Fact forgotten');
+			toast.success('Fact is no longer in memory');
 		} catch {
-			toast.error('Failed to forget fact');
+			toast.error('Could not confirm deletion. Check the latest fact before trying again.');
+			await memoryStore.loadFacts(memoryStore.currentPage);
+		} finally {
+			deleting = false;
+			deleteTarget = null;
+			await tick();
+			searchField?.focus();
 		}
-		deleteTarget = null;
 	}
 
 	function cancelDelete() {
+		if (deleting) return;
 		deleteTarget = null;
 	}
 
@@ -352,6 +361,7 @@
 			</svg>
 			<input
 				type="text"
+				bind:this={searchField}
 				class="memory-search-input"
 				placeholder="Search facts..."
 				bind:value={searchInput}
@@ -700,7 +710,15 @@
 <ConfirmDialog
 	open={deleteTarget !== null}
 	title="Forget this fact"
-	message="This fact will be removed from your memory. The AI will no longer reference it."
+	message={deleteTarget
+		? [
+				deleteTarget.projectId ? 'Project' : 'Global',
+				categoryLabel(deleteTarget.category || 'uncategorized')
+			].join(' · ') +
+			'\n' +
+			deleteTarget.content
+		: ''}
+	busy={deleting}
 	confirmLabel="Forget"
 	variant="destructive"
 	onconfirm={confirmDelete}

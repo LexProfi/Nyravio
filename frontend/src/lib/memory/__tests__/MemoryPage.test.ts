@@ -279,6 +279,10 @@ describe('Memory Page', () => {
 		const forgetBtn = screen.getByLabelText('Forget fact');
 		await fireEvent.click(forgetBtn);
 		expect(screen.getByText('Forget this fact')).toBeTruthy();
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog.textContent).toContain('Deletable fact');
+		expect(dialog.textContent).toContain('Global');
+		expect(dialog.textContent).not.toContain('f1');
 	});
 
 	it('renders pagination when multiple pages', async () => {
