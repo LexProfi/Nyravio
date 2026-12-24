@@ -14,7 +14,7 @@
  */
 
 import { afterEach, expect, it, vi } from 'vitest';
-import { artifactStore as store } from '../store.svelte.ts';
+import { createArtifactStore } from '../store.svelte.ts';
 
 vi.mock('../api.ts', () => ({
 	fetchThreadArtifacts: vi.fn(async () => []),
@@ -27,6 +27,7 @@ vi.mock('#lib/auth/service.svelte.ts', () => ({
 	authService: { createSessionGuard: () => ({ isValid: () => true }) }
 }));
 
+const store = createArtifactStore();
 afterEach(() => store.clearOnLogout());
 
 function emit(id: string, contentDelta?: string, version?: 'complete') {

@@ -576,7 +576,7 @@ describe('conversation boundaries', () => {
 			expect(stream.mock.calls[0][0].auxiliary_fields).not.toHaveProperty('expected_head_id');
 			const signal = stream.mock.calls[0][2];
 			await chatStore.setActiveThread('published');
-			expect(signal.aborted).toBe(true);
+			expect(signal.aborted).toBe(false);
 			expect(chatStore.messages.map((m) => m.id)).toEqual(['old-head']);
 			await expect(chatStore.sendMessage('stale', 'private')).rejects.toThrow();
 			stream.mockRestore();
@@ -755,4 +755,35 @@ it('keeps an incoming title when an older conversation list finishes later', asy
 	await load;
 	expect(chatStore.threads[0].title).toBe('Saved question');
 	subscribe.mockRestore();
+});
+
+it('keeps the original waiting clock and ignores superseded callbacks', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const stream = vi
+		.spyOn(await import('../streaming'), 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+	vi.useFakeTimers();
+	try {
+		await chatStore.setActiveThread('clock');
+		await chatStore.sendMessage('first', 'clock');
+		const cb = stream.mock.calls[0][1];
+		cb.onModelResolved?.('registered');
+		vi.advanceTimersByTime(25000);
+		await chatStore.setActiveThread('other');
+		expect(chatStore.responsePhase).toBe('idle');
+		vi.advanceTimersByTime(5001);
+		await chatStore.setActiveThread('clock');
+		expect(chatStore.responsePhase).toBe('slow');
+		expect(chatStore.streamingModelId).toBe('registered');
+		chatStore.stopStreaming();
+		cb.onContent('late');
+		expect(chatStore.streamingContent).toBe('');
+		expect(chatStore.responsePhase).toBe('idle');
+		expect(stream).toHaveBeenCalledTimes(1);
+	} finally {
+		chatStore.clearOnLogout();
+		vi.useRealTimers();
+		stream.mockRestore();
+	}
 });

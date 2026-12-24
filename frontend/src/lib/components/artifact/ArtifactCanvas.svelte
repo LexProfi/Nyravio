@@ -14,7 +14,8 @@
  -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { artifactStore } from '#lib/artifact/store.svelte.ts';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
+	const artifactStore = $derived(chatStore.artifacts);
 	import type { ArtifactSummary, StreamingArtifact } from '#lib/artifact/store.svelte.ts';
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';

@@ -26,7 +26,8 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
-	import { artifactStore } from '#lib/artifact/store.svelte.ts';
+
+	const artifactStore = $derived(chatStore.artifacts);
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
@@ -778,7 +779,10 @@
 					</button>
 				</div>
 			{/if}
-			<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
+			{#key data.threadId}<ArtifactCanvas
+					streamActive={chatStore.isStreaming}
+					threadId={data.threadId}
+				/>{/key}
 		</div>
 	{/if}
 </div>
