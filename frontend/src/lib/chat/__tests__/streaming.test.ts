@@ -366,6 +366,17 @@ describe('dispatchChunk', () => {
 		expect(toolResults[0].content).toContain('"success"');
 	});
 
+	it('delivers a failed tool result without inferring status from its text', () => {
+		const cb = makeCallbacks();
+		const statuses: (boolean | undefined)[] = [];
+		cb.onToolResult = (_id, _content, failed) => statuses.push(failed);
+		dispatchChunk(
+			{ tool_result: { tool_call_id: 'lookup', content: 'unavailable', failed: true } },
+			cb
+		);
+		expect(statuses).toEqual([true]);
+	});
+
 	it('ignores tool_result when onToolResult callback is not provided', () => {
 		const cb = makeCallbacks();
 

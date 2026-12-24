@@ -826,7 +826,7 @@ function responseCallbacks(run: Conversation, revision: number) {
 			run.lastAttemptHadToolActivity = true;
 			run.streamingToolCalls = mergeToolCallDelta(run.streamingToolCalls, index, id, name, args);
 		},
-		onToolResult(toolCallId: string, content: string) {
+		onToolResult(toolCallId: string, content: string, failed = false) {
 			if (revision !== run.streamRevision || !run.abortController) return;
 			const tc = run.streamingToolCalls.findLast((t) => t.id === toolCallId);
 			if (tc) {
@@ -834,8 +834,8 @@ function responseCallbacks(run: Conversation, revision: number) {
 				if (tc.result === content && tc.completedAt !== undefined) return;
 				tc.result = content;
 				const outcome = memoryOutcome(tc);
-				tc.status = outcome?.failure ? 'failed' : 'completed';
-				if (outcome?.change) memoryChanged();
+				tc.status = failed || outcome?.failure ? 'failed' : 'completed';
+				if (tc.status === 'completed' && outcome?.change) memoryChanged();
 				tc.completedAt = Date.now();
 				run.streamingToolCalls = [...run.streamingToolCalls];
 			}

@@ -378,13 +378,13 @@ public class ChatCompletionHandler {
                         null, modelId, FINISH_REASON_TOOL_CALL, null);
                 currentParent = toolCallMsg.getId();
 
-                for (ToolHistoryCollector.ToolResultEntry result
+                for (StreamEvent.ToolResultEvent result
                         : iteration.results()) {
                     ChatMessage toolResultMsg = messageService.createMessage(
                             chatId, tenantId, ownerId, MessageRole.TOOL,
                             result.content(), null, null,
                             result.toolCallId(), currentParent, null,
-                            null, null, null);
+                            null, result.finishReason(), null);
                     currentParent = toolResultMsg.getId();
                 }
             } catch (Exception e) {

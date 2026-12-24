@@ -216,6 +216,7 @@ export interface StreamChunk {
 		duration_ms?: number;
 	};
 	tool_result?: {
+		failed?: boolean;
 		tool_call_id: string;
 		content: string;
 	};

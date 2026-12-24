@@ -155,6 +155,26 @@ describe('hydrateToolResults', () => {
 		expect(result[1].toolCalls![1].result).toBe('image_url');
 	});
 
+	it('keeps a rejected search failed after reload regardless of its text', () => {
+		const messages = [
+			makeMsg({
+				role: 'assistant',
+				toolCalls: JSON.stringify([
+					{ id: 'lookup', function: { name: 'search_memory', arguments: '{}' } }
+				]) as unknown as ChatMessage['toolCalls'],
+				finishReason: 'tool_call'
+			}),
+			makeMsg({
+				role: 'tool',
+				toolCallId: 'lookup',
+				content: 'unavailable',
+				finishReason: 'error'
+			}),
+			makeMsg({ role: 'assistant', content: 'Answer' })
+		];
+		expect(hydrateToolResults(messages)[0].toolCalls?.[0].status).toBe('failed');
+	});
+
 	it('handles missing tool result gracefully', () => {
 		const messages: ChatMessage[] = [
 			makeMsg({ role: 'user', content: 'Do it' }),

@@ -15,6 +15,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Collapse duplicate evidence before selecting candidates and reuse the formatted prefix when budgeting facts.
 - Reject incomplete Canvas documents even after introductory text. Distinguish invalid history, orphan tool results, context overflow and provider failures in streaming responses.
 - Distinguish an idle local stream from a first-output timeout even when the socket deadline fires first.
+- Keep failed and denied tool calls marked as failed during streaming and after reloading the conversation.
 
 ### Memory and prompt configuration
 

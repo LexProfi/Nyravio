@@ -28,8 +28,16 @@ public sealed interface StreamEvent {
     record ToolCallDelta(int index, String toolCallId, String name,
                          String argumentFragment) implements StreamEvent {}
 
-    record ToolResultEvent(String toolCallId, String content)
-            implements StreamEvent {}
+    record ToolResultEvent(String toolCallId, String content, boolean failed)
+            implements StreamEvent {
+        public ToolResultEvent(String toolCallId, String content) {
+            this(toolCallId, content, false);
+        }
+
+        public String finishReason() {
+            return failed ? "error" : null;
+        }
+    }
 
     record CitationEvent(String sourceType, String label, String locator,
                          String excerpt) implements StreamEvent {}

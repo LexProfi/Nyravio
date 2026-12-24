@@ -557,7 +557,8 @@ public class ToolLoopOrchestrator {
                                 "Tool approval pending";
                     };
                     events.add(new StreamEvent.ToolResultEvent(
-                            result.toolCallId(), content));
+                            result.toolCallId(), content,
+                            result instanceof ToolCallResult.Failure || result instanceof ToolCallResult.Denied));
                     return events;
                 });
     }

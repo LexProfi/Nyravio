@@ -68,7 +68,7 @@ export interface StreamCallbacks {
 		totalSteps?: number;
 		totalDurationMs?: number;
 	}): void;
-	onToolResult?(toolCallId: string, content: string): void;
+	onToolResult?(toolCallId: string, content: string, failed?: boolean): void;
 	onMemoryEvent?(event: MemoryEventInfo): void;
 }
 
@@ -164,7 +164,11 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	}
 
 	if (chunk.tool_result && callbacks.onToolResult) {
-		callbacks.onToolResult(chunk.tool_result.tool_call_id, chunk.tool_result.content);
+		callbacks.onToolResult(
+			chunk.tool_result.tool_call_id,
+			chunk.tool_result.content,
+			chunk.tool_result.failed
+		);
 		return true;
 	}
 

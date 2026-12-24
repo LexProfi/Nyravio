@@ -288,6 +288,14 @@ class SseEventSerializerTest {
     }
 
     @Test
+    void toolFailureIsExplicitRegardlessOfResultText() throws Exception {
+        var event = new StreamEvent.ToolResultEvent("call", "unavailable", true);
+        var json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        assertThat(objectMapper.readTree(json).get("tool_result").get("failed").asBoolean()).isTrue();
+        assertThat(event.finishReason()).isEqualTo("error");
+    }
+
+    @Test
     void serializesApprovalRequired() throws Exception {
         StreamEvent event = new StreamEvent.ApprovalRequired(
                 "apr-1", "run_sql", "Execute SQL query", "{\"query\":\"SELECT 1\"}",

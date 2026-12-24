@@ -54,30 +54,30 @@ export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 		if (msg.role === 'assistant' && msg.finishReason === 'tool_call' && msg.toolCalls != null) {
 			// Providers may reuse call IDs in later turns. Results belong only
 			// to the contiguous tool messages following this assistant call.
-			const toolResultMap = new Map<string, string>();
+			const toolResultMap = new Map<string, ChatMessage>();
 			for (let next = position + 1; messages[next]?.role === 'tool'; next++) {
 				const tool = messages[next];
-				if (tool.toolCallId) toolResultMap.set(tool.toolCallId, tool.content);
+				if (tool.toolCallId) toolResultMap.set(tool.toolCallId, tool);
 			}
 			const rawCalls = parseToolCallsJson(msg.toolCalls);
 			for (let i = 0; i < rawCalls.length; i++) {
 				const call = rawCalls[i];
-				const hasResult = toolResultMap.has(call.id);
+				const tool = toolResultMap.get(call.id);
 				pendingToolCalls.push({
 					index: pendingToolCalls.length,
 					id: call.id,
 					name: call.function.name,
 					arguments: call.function.arguments,
 					status:
-						hasResult &&
-						!memoryOutcome({ name: call.function.name, result: toolResultMap.get(call.id) })
-							?.failure
+						tool &&
+						tool.finishReason !== 'error' &&
+						!memoryOutcome({ name: call.function.name, result: tool?.content })?.failure
 							? 'completed'
 							: 'failed',
 					startedAt: Date.parse(msg.createdAt),
 					completedAt: Date.parse(msg.createdAt),
-					result: toolResultMap.get(call.id),
-					error: hasResult ? undefined : 'Result not available'
+					result: tool?.content,
+					error: tool ? undefined : 'Result not available'
 				});
 			}
 			continue;

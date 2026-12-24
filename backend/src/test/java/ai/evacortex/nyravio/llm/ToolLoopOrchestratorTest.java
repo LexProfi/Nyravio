@@ -953,7 +953,7 @@ class ToolLoopOrchestratorTest {
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
-                && tre.content().contains("Error: tool not found"));
+                && tre.failed() && tre.content().contains("Error: tool not found"));
     }
 
     @Test

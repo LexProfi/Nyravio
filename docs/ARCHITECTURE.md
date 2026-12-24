@@ -534,3 +534,8 @@ artifact before the persistence accumulator can commit a partial turn.
 The first-output and idle watchdogs remain separate from tool authority.
 Local stream socket timeouts use the same progress state as the watchdog,
 so the error category is independent of which deadline fires first.
+
+Tool failure and denial set the optional `tool_result.failed` flag on SSE
+and use the existing `error` finish reason on the tool message. The result
+remains paired with its call. Its text need not encode the execution status.
+Earlier records retain their existing interpretation.

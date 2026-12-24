@@ -171,6 +171,7 @@ public class SseEventSerializer {
         ObjectNode toolResult = root.putObject("tool_result");
         toolResult.put("tool_call_id", result.toolCallId());
         toolResult.put("content", result.content());
+        if (result.failed()) toolResult.put("failed", true);
         return root.toString();
     }
 
