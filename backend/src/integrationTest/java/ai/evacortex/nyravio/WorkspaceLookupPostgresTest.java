@@ -18,11 +18,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import ai.evacortex.nyravio.artifact.ArtifactService;
+import ai.evacortex.nyravio.event.EventLogRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.llm.*;
 import ai.evacortex.nyravio.preferences.ConversationSearchConsent;
+import ai.evacortex.nyravio.tenant.Tenant;
+import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tool.BuiltInToolRegistry;
 import java.time.Instant;
 import java.util.List;
@@ -40,10 +43,18 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ConversationSearchConsent consent;
     @Autowired ArtifactService artifacts;
     @Autowired List<PipelineStage> stages;
-    private final String tenant = "test-tenant";
+    @Autowired TenantRepository tenants;
+    @Autowired EventLogRepository eventLog;
+
+    // Event buffers can outlive a clean migration in another Spring test context.
+    // Each fixture needs its own tenant sequence, including committed receipts.
+    private final String tenant = UUID.randomUUID().toString();
 
     @org.junit.jupiter.api.BeforeEach
-    void bindTenant() { ai.evacortex.nyravio.tenant.TenantContext.set(tenant); }
+    void bindTenant() {
+        ai.evacortex.nyravio.tenant.TenantContext.set(tenant);
+        tenants.save(new Tenant(tenant, "Workspace"));
+    }
 
     @org.junit.jupiter.api.AfterEach
     void clearTenant() { ai.evacortex.nyravio.tenant.TenantContext.clear(); }
@@ -245,6 +256,13 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         assertThat(read.readRevision()).isEqualTo(before.getReadRevision() + 1);
         assertThat(threads.acknowledge(thread, tenant, owner, two.getId())).isEqualTo(read);
         assertThat(threads.getThread(thread, tenant, owner).getUpdatedAt()).isEqualTo(before.getUpdatedAt());
+        assertThat(eventLog.findAfterSequence(tenant, 0))
+                .filteredOn(event -> "thread.read_state".equals(event.getEventType()))
+                .hasSize(3)
+                .allSatisfy(event -> {
+                    assertThat(event.getTargetId()).isEqualTo(owner);
+                    assertThat(event.getPayload()).contains(thread, "readRevision");
+                });
     }
 
     @Test
