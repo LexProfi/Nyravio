@@ -36,7 +36,8 @@ class SkillDisclosureTest {
     private ChatCompletionRequest request(boolean tools, List<MessageEntry> messages) {
         return new ChatCompletionRequest("model", messages, true, null, 512,
                 tools ? List.of(tool.toolDefinition()) : List.of(), null, null, null,
-                new RequestMetadata("owner", null, "request"), Map.of("chat_id", "thread"));
+                new RequestMetadata("owner", null, "request"), Map.of("chat_id", "thread",
+                        PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, Boolean.toString(tools)));
     }
 
     @Test
@@ -98,6 +99,7 @@ class SkillDisclosureTest {
         var unavailable = stage.render(input, route, minimum);
         assertThat(unavailable.messages().getLast().content()).contains("Unavailable");
         assertThat(unavailable.tools()).doesNotContain(tool.toolDefinition());
+        assertThat(stage.render(unavailable, route, minimum)).isEqualTo(unavailable);
         assertThat(unavailable.messages().getFirst().content()).contains(builtIns.platform, "antArtifact");
         int budget = minimum + TokenEstimator.estimate(skill.compact()) + 8;
         var compact = stage.render(input, route, budget);

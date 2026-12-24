@@ -97,7 +97,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
                 request.modelIdentifier(), request.messages(), request.streaming(), request.samplingParameters(),
                 request.maxOutputTokens(), request.tools(), request.responseFormat(), request.thinkingBudget(),
                 request.routingHints(), request.metadata(), java.util.Collections.unmodifiableMap(auxiliary));
-        if (!properties.enabled() || !supportsTools(request)) {
+        if (!properties.enabled() || !request.supportsTools()) {
             return withoutCallerToolDefinitions(request);
         }
 
@@ -114,7 +114,7 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         if (existing == null || existing.isEmpty()) {
             return request;
         }
-        if (!properties.enabled() || !supportsTools(request)) {
+        if (!properties.enabled() || !request.supportsTools()) {
             return withoutCallerToolDefinitions(request);
         }
         boolean hasKnowledge = existing.stream().anyMatch(tool -> SearchKnowledgeToolHandler.TOOL_NAME.equals(tool.name()));
@@ -140,12 +140,6 @@ public class ToolInjectionPipelineStage implements PipelineStage {
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), List.copyOf(tools), request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
-    }
-
-    private static boolean supportsTools(ChatCompletionRequest request) {
-        if (request.isBackgroundTask()) return false;
-        return request.auxiliaryFields() == null
-                || !"false".equals(request.auxiliaryFields().get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
     }
 
     private KnowledgeRetrievalMode resolveKnowledgeMode(ProviderRoute route, ChatCompletionRequest request) {

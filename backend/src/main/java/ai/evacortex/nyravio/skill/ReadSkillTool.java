@@ -16,7 +16,6 @@ package ai.evacortex.nyravio.skill;
 
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
-import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
@@ -54,7 +53,7 @@ final class ReadSkillTool implements BuiltInToolHandler {
     @Override
     public boolean availableFor(ChatCompletionRequest request, ProviderRoute route) {
         return SkillDisclosure.interactive(request) && route.connection() != null
-                && "true".equals(request.auxiliaryFields().get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
+                && request.supportsTools();
     }
 
     @Override

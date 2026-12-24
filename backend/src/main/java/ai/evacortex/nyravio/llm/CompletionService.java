@@ -454,12 +454,8 @@ public class CompletionService {
         if (model.getMaxOutputTokens() != null && model.getMaxOutputTokens() > 0) {
             safeAux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, model.getMaxOutputTokens().toString());
         }
-        String capabilities = model.getCapabilities();
-        if (capabilities != null && !capabilities.isBlank()) {
-            boolean supportsTools = supportsFunctionCalling(capabilities);
-            safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
-                    Boolean.toString(supportsTools));
-        }
+        safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
+                Boolean.toString(supportsFunctionCalling(model.getCapabilities())));
         safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
         return new ChatCompletionRequest(
                 baseModelId,

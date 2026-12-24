@@ -279,4 +279,18 @@ class ToolBudgetEnforcerTest {
 
         assertThat(result.totalTokens()).isEqualTo(expected);
     }
+
+    @Test
+    void dependentToolsCannotConsumeBudgetWithoutTheirPrerequisites() {
+        var read = new ToolDefinition("read_conversation", "Read", "{}");
+        var search = new ToolDefinition("search_conversations", "Find".repeat(100), "{}");
+        var remember = new ToolDefinition("remember", "Store", "{}");
+        var forget = new ToolDefinition("forget", "Remove", "{}");
+        int limit = TokenEstimator.estimateToolDefinition(read);
+        assertThat(ToolBudgetEnforcer.enforce(List.of(read, search), limit).includedTools()).isEmpty();
+        assertThat(ToolBudgetEnforcer.enforce(List.of(read), limit, true).includedTools()).containsExactly(read);
+        assertThat(ToolBudgetEnforcer.enforce(List.of(read, search), 2048).includedTools())
+                .containsExactly(search, read);
+        assertThat(ToolBudgetEnforcer.enforce(List.of(remember, forget), limit).includedTools()).isEmpty();
+    }
 }

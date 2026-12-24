@@ -30,11 +30,7 @@ import ai.evacortex.nyravio.group.GroupRepository;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
-import ai.evacortex.nyravio.llm.AuthStrategy;
-import ai.evacortex.nyravio.llm.CompletionService;
-import ai.evacortex.nyravio.llm.ProviderCatalogueEditor;
-import ai.evacortex.nyravio.llm.ProviderConnectionRequest;
-import ai.evacortex.nyravio.llm.ProviderType;
+import ai.evacortex.nyravio.llm.*;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.ModelVisibility;
 import ai.evacortex.nyravio.model.RegisteredModel;
@@ -57,6 +53,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.ObjectMapper;
 
+@org.springframework.test.context.TestPropertySource(properties = "nyravio.tool-injection.enabled=true")
 class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired TenantRepository tenants;
     @Autowired UserRepository users;
@@ -283,5 +280,87 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         }
         assertThat(payloads.get(2).at("/messages/1/content").asString()).isEqualTo("Return one emoji.");
         assertThat(payloads.get(3).at("/messages/2/content").asString()).isEqualTo("Start");
+    }
+
+    @Autowired PromptPipeline pipeline;
+    @Autowired ProviderCatalogueService catalogue;
+    @Autowired ai.evacortex.nyravio.tool.BuiltInToolRegistry registry;
+
+    @Test
+    void registrationCapabilityControlsActualHttpSchemasEvenWithCallerHints() {
+        for (String capability : List.of("FUNCTION_CALLING", "TEXT_OUTPUT", "", "PARALLEL_FUNCTION_CALLING")) {
+            chat.setCapabilities(capability);
+            models.save(chat);
+            var request = new ChatCompletionRequest(chat.getId(),
+                    List.of(new MessageEntry(LlmRole.USER, "Write a program", null, null)),
+                    true, null, 512, null, null, null, null, new RequestMetadata(owner.getId(), null, "req", Role.USER),
+                    Map.of("chat_id", thread.getId(), PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+            completions.complete(request).blockLast(java.time.Duration.ofSeconds(15));
+            var payload = payloads.getLast();
+            boolean supports = capability.endsWith("FUNCTION_CALLING");
+            assertThat(payload.has("tools")).isEqualTo(supports);
+            assertThat(payload.at("/messages/0/content").asString().contains("read_skill")).isEqualTo(supports);
+        }
+        assertThat(payloads).hasSize(4);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void redispatchPreservesPolicyAndVerifiedSkillsAcrossWireFormats(boolean reasoning) {
+        String base = reasoning ? "o3" : "chat";
+        chat.setBaseModelId(base);
+        models.save(chat);
+        var route = new ProviderRoute(catalogue.getCatalogue().getFirst(), tenant, "req");
+        var metadata = new RequestMetadata(owner.getId(), null, "req", Role.USER);
+        var request = new ChatCompletionRequest(base, List.of(new MessageEntry(LlmRole.USER, "Write a program", null, null)),
+                false, null, 512, null, null, null, null, metadata, Map.of("chat_id", thread.getId(),
+                PipelineRequestKeys.RESOLVED_MODEL_ID, chat.getId(), PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true",
+                PipelineRequestKeys.MODEL_PROMPT, "Use concise explanations."));
+        var first = pipeline.validateFinalRequest(pipeline.applyPreDispatch(request, route), route);
+        assertThat(first.tools()).extracting(ToolDefinition::name).contains("read_skill");
+        var call = new AccumulatedToolCall(0, "c", "read_skill", "{\"name\":\"code-authoring\"}");
+        var context = new ToolDispatchContext(tenant, owner.getId(), null, "req", thread.getId(), null,
+                java.util.Set.of("read_skill"));
+        var result = (ToolCallResult.Success) registry.handler(call.name()).orElseThrow().execute(call, context).join();
+        var messages = new java.util.ArrayList<>(first.messages());
+        messages.add(new MessageEntry(LlmRole.ASSISTANT, null, null, mapper.writeValueAsString(List.of(Map.of(
+                "id", "c", "type", "function", "function", Map.of("name", call.name(), "arguments", call.arguments()))))));
+        messages.add(new MessageEntry(LlmRole.TOOL, result.content(), "c", null, null, result.serverTag()));
+        var next = pipeline.validateFinalRequest(new ChatCompletionRequest(base, messages, false, null,
+                first.maxOutputTokens(), first.tools(), null, null, null, metadata, first.auxiliaryFields()), route);
+        assertThat(next.messages().getLast().content()).isEqualTo("Loaded.");
+        assertThat(pipeline.validateFinalRequest(next, route)).isEqualTo(next);
+        for (var turn : List.of(first, next)) {
+            var policy = turn.messages().stream().filter(m -> m.role() == LlmRole.SYSTEM || m.role() == LlmRole.DEVELOPER)
+                    .map(MessageEntry::content).collect(java.util.stream.Collectors.joining("\n\n"));
+            assertThat(policy).containsOnlyOnce("<antArtifact ").containsOnlyOnce("Use concise explanations.");
+            assertThat(policy.contains("type=\"code\"")).isEqualTo(turn == next);
+            for (var adapter : List.<LlmAdapter>of(new OpenAiAdapter(mapper), new LocalAdapter(mapper),
+                    new AnthropicAdapter(mapper), new GoogleAdapter(mapper))) {
+                var wire = mapper.readTree(adapter.translateRequest(turn, route));
+                var schemas = wire.path("tools");
+                if (adapter instanceof GoogleAdapter) {
+                    assertThat(wire.at("/systemInstruction/parts/0/text").asString()).isEqualTo(policy);
+                    schemas = schemas.at("/0/functionDeclarations");
+                } else if (adapter instanceof AnthropicAdapter) {
+                    assertThat(wire.path("system").asString()).isEqualTo(policy);
+                } else {
+                    assertThat(wire.at("/messages/0/role").asString())
+                            .isEqualTo(reasoning && adapter instanceof OpenAiAdapter ? "developer" : "system");
+                    assertThat(wire.at("/messages/0/content").asString()).isEqualTo(turn.messages().getFirst().content());
+                }
+                var names = new java.util.ArrayList<String>();
+                for (var schema : schemas) names.add(schema.path("function").isObject()
+                        ? schema.at("/function/name").asString() : schema.path("name").asString());
+                assertThat(names).containsExactlyElementsOf(turn.tools().stream().map(ToolDefinition::name).toList());
+                assertThat(wire.toString()).containsOnlyOnce("<antArtifact ").doesNotContain("nyravio.skill.");
+            }
+        }
+        chat.setCapabilities("TEXT_OUTPUT");
+        models.save(chat);
+        var revoked = pipeline.validateFinalRequest(first, route);
+        assertThat(revoked.tools()).isEmpty();
+        assertThat(revoked.supportsTools()).isFalse();
+        assertThat(new LocalAdapter(mapper).translateRequest(revoked, route)).doesNotContain("read_skill");
     }
 }

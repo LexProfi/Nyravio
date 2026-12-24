@@ -141,9 +141,8 @@ class WorkspaceTools implements PipelineStage {
         if (prior.isEmpty() && tools.stream().noneMatch(t -> NAMES.contains(t.name()))) return request;
         var aux = request.auxiliaryFields();
         var meta = request.metadata();
-        boolean eligible = !request.isBackgroundTask() && meta != null && meta.userId() != null
-                && aux != null && aux.get("chat_id") != null
-                && "true".equals(aux.get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
+        boolean eligible = request.supportsTools() && meta != null && meta.userId() != null
+                && aux != null && aux.get("chat_id") != null;
         Scope scope = eligible ? new Scope(route.tenantId(), meta.userId(), meta.projectId(), aux.get("chat_id")) : null;
         boolean history = eligible && tools.stream().anyMatch(t -> SEARCH.equals(t.name()) || READ.equals(t.name()))
                 && consent.allowed(scope.tenant(), scope.user());
@@ -155,21 +154,29 @@ class WorkspaceTools implements PipelineStage {
             case ARTIFACT -> eligible;
             default -> true;
         }).toList();
-        if (!prior.isEmpty()) revalidate(scope, allowed, prior);
-        if (allowed.size() == tools.size()) return request;
+        boolean verifiedHit = !prior.isEmpty() && revalidate(scope, allowed, prior);
+        if (allowed.size() == tools.size() && !verifiedHit
+                && (aux == null || !aux.containsKey(PipelineRequestKeys.CONVERSATION_HIT))) return request;
+        var verified = new HashMap<String, String>(aux == null ? Map.of() : aux);
+        if (verifiedHit) verified.put(PipelineRequestKeys.CONVERSATION_HIT, "true");
+        else verified.remove(PipelineRequestKeys.CONVERSATION_HIT);
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), allowed, request.responseFormat(),
-                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+                request.thinkingBudget(), request.routingHints(), request.metadata(), Map.copyOf(verified));
     }
 
     record Provenance(String tool, Map<String, Integer> revisions) {}
 
     // Recheck in batches, including results of earlier iterations still in the prompt.
-    private void revalidate(Scope scope, List<ToolDefinition> allowed, List<String> tags) {
+    private boolean revalidate(Scope scope, List<ToolDefinition> allowed, List<String> tags) {
         Map<String, Integer> memoryIds = new HashMap<>(), messages = new HashMap<>(), artifacts = new HashMap<>();
+        boolean verifiedHit = false;
         for (String tag : tags) {
             var source = mapper.readValue(tag.substring(PREFIX.length()), Provenance.class);
-            if (allowed.stream().noneMatch(t -> t.name().equals(source.tool()))) throw revoked();
+            boolean history = SEARCH.equals(source.tool()) || READ.equals(source.tool());
+            if (allowed.stream().noneMatch(t -> t.name().equals(source.tool())
+                    || history && READ.equals(t.name()))) throw revoked();
+            verifiedHit |= history && !source.revisions().isEmpty();
             var target = switch (source.tool()) {
                 case MEMORY -> memoryIds;
                 case SEARCH, READ -> messages;
@@ -198,6 +205,7 @@ class WorkspaceTools implements PipelineStage {
             }
         }
         if (!memoryIds.isEmpty() || !messages.isEmpty() || !artifacts.isEmpty()) throw revoked();
+        return verifiedHit;
     }
 
     private static IllegalStateException revoked() {

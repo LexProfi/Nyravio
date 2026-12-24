@@ -30,6 +30,12 @@ public record ChatCompletionRequest(
         RequestMetadata metadata,
         Map<String, String> auxiliaryFields
 ) {
+    /** Only the resolved registration can opt in. Raw routes and unknown capabilities use text. */
+    public boolean supportsTools() {
+        return !isBackgroundTask() && auxiliaryFields != null
+                && "true".equals(auxiliaryFields.get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
+    }
+
     /** Background text generation never authorizes an interactive action. */
     public boolean isBackgroundTask() {
         return auxiliaryFields != null && "true".equals(auxiliaryFields.get(PipelineRequestKeys.BACKGROUND_TASK));

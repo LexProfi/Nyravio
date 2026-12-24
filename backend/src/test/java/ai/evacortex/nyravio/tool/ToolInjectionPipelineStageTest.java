@@ -85,7 +85,7 @@ class ToolInjectionPipelineStageTest {
                 List.of(new MessageEntry(LlmRole.USER,
                         "Hello", null, null)),
                 false, null, null,
-                tools, null, null, null, null, Map.of());
+                tools, null, null, null, null, Map.of(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
     }
 
     private static ExternalToolRegistry emptyExternalRegistry() {
@@ -192,7 +192,7 @@ class ToolInjectionPipelineStageTest {
                 List.of(new MessageEntry(LlmRole.USER,
                         "Hello", null, null)),
                 false, null, null,
-                null, null, null, null, null, Map.of());
+                null, null, null, null, null, Map.of(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
@@ -387,7 +387,7 @@ class ToolInjectionPipelineStageTest {
                 List.of(new MessageEntry(LlmRole.USER,
                         "Hello", null, null)),
                 false, null, null,
-                null, null, null, null, null, Map.of());
+                null, null, null, null, null, Map.of(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
@@ -688,5 +688,15 @@ class ToolInjectionPipelineStageTest {
         stg.preDispatch(request, ROUTE);
 
         verify(resolver).resolve("test-tenant", "test-model", null);
+    }
+
+    @Test
+    void unknownCapabilityDoesNotAuthorizeBuiltInsOrCallerDefinitions() {
+        var input = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.USER, "Hello", null, null)),
+                false, null, null, List.of(new ToolDefinition("caller", "Caller", "{}")),
+                null, null, null, null, Map.of());
+        var injection = stage(true, List.of(stubHandler("lookup")));
+        assertThat(injection.preDispatch(input, ROUTE).tools()).isEmpty();
+        assertThat(injection.beforeModelDispatch(input, ROUTE).tools()).isEmpty();
     }
 }

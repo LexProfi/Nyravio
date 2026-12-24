@@ -60,6 +60,9 @@ final class FinalRequestValidationStage implements PipelineStage {
     private static ChatCompletionRequest sanitize(ChatCompletionRequest request) {
         var messages = request.messages() == null ? List.<ai.evacortex.nyravio.llm.MessageEntry>of()
                 : ToolCallIntegrity.sanitize(request.messages());
+        // Exclusion diagnostics are internal. Only admitted schemas belong on the wire.
+        if (!messages.isEmpty()) messages.removeIf(message -> message.origin()
+                == ai.evacortex.nyravio.llm.MessageEntry.InstructionOrigin.TOOL_EXCLUSIONS);
         if (messages.isEmpty()) {
             throw new IllegalStateException("Model dispatch contains no valid messages");
         }

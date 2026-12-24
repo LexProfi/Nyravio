@@ -24,7 +24,7 @@ public record MessageEntry(
         ai.evacortex.nyravio.corpus.DocumentEvidence evidence,
         @com.fasterxml.jackson.annotation.JsonIgnore InstructionOrigin origin
 ) {
-    public enum InstructionOrigin { PLATFORM, MEMORY }
+    public enum InstructionOrigin { PLATFORM, MEMORY, TOOL_EXCLUSIONS }
 
     public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
                         RichToolOutput richToolContent, String name,

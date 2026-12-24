@@ -84,7 +84,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
         } else if (user != null || modelId != null || chatId != null || project != null) {
             throw new IllegalStateException("Model dispatch principal is unavailable");
         }
-        var tools = request.tools();
+        boolean supportsTools = false;
         Integer contextWindow = null;
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
@@ -99,10 +99,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
                     throw new IllegalStateException("Model output limit changed during execution");
                 }
             }
-            if ("true".equals(aux.get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS))
-                    && !CompletionService.supportsFunctionCalling(model.getCapabilities())) {
-                tools = java.util.List.of();
-            }
+            supportsTools = request.supportsTools() && CompletionService.supportsFunctionCalling(model.getCapabilities());
             if (route.connection() == null || !providers.getCatalogue().contains(route.connection())) {
                 throw new IllegalStateException("Provider configuration changed during execution");
             }
@@ -125,10 +122,11 @@ final class DispatchAuthorizationStage implements PipelineStage {
             throw new IllegalStateException("Project access is unavailable");
         }
         var validatedAux = new java.util.HashMap<>(aux);
+        validatedAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, Boolean.toString(supportsTools));
         validatedAux.put(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW,
                 contextWindow == null ? "" : contextWindow.toString());
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
-                request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
+                request.samplingParameters(), request.maxOutputTokens(), supportsTools ? request.tools() : java.util.List.of(), request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), metadata, Map.copyOf(validatedAux));
     }
 }

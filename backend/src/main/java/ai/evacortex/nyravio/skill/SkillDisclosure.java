@@ -31,6 +31,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 public final class SkillDisclosure implements PipelineStage {
+    private static final String UNAVAILABLE = "Unavailable. Do not retry.";
     static final String BLOCK = "nyravio.platform";
     private final SkillRegistry registry;
     private final BuiltInSkills builtIns;
@@ -61,6 +62,7 @@ public final class SkillDisclosure implements PipelineStage {
                 .map(SkillRegistry.Entry::skill).toList();
         var messages = new ArrayList<MessageEntry>();
         var active = new LinkedHashSet<String>();
+        var unavailable = new LinkedHashSet<String>();
         LlmRole role = LlmRole.SYSTEM;
         boolean repeated = false;
         for (var message : request.messages()) {
@@ -73,12 +75,14 @@ public final class SkillDisclosure implements PipelineStage {
             if (name != null) {
                 repeated |= !active.add(name);
                 // Reserve the longest outcome before deciding which guidance fits.
-                message = receipt(message, "Unavailable. Do not retry.");
+                if (UNAVAILABLE.equals(message.content())) unavailable.add(name);
+                message = receipt(message, UNAVAILABLE);
             }
             messages.add(message);
         }
-        var tools = request.tools();
+        List<ToolDefinition> tools = request.supportsTools() ? request.tools() : List.of();
         boolean discovery = !repeated && tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
+        if (repeated && tools != null) tools = withoutDiscovery(tools);
         var core = skills.stream().filter(s -> s.name().equals("artifact-authoring")).findFirst().orElseThrow();
         StringBuilder instructions = new StringBuilder(builtIns.platform).append("\n\n").append(core.compact());
         int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
@@ -108,7 +112,7 @@ public final class SkillDisclosure implements PipelineStage {
         delivered.put(core.name(), "Compact.");
         String previous = latestArtifact(messages);
         var candidates = skills.stream()
-                .filter(s -> inline || active.contains(s.name()))
+                .filter(s -> inline || active.contains(s.name()) && !unavailable.contains(s.name()))
                 .sorted(Comparator.comparing(s -> !matchesArtifact(s, previous)))
                 .toList();
         // Cover all applicable formats before spending spare capacity on refinements.
@@ -127,13 +131,17 @@ public final class SkillDisclosure implements PipelineStage {
             return name != null && delivered.containsKey(name) ? receipt(message, delivered.get(name)) : message;
         });
         if (budget > 0 && tools != null && (repeated || !delivered.keySet().containsAll(active))) {
-            tools = tools.stream().filter(t -> !ReadSkillTool.NAME.equals(t.name())).toList();
+            tools = withoutDiscovery(tools);
             if (discovery) {
                 instructions.delete(catalogStart, catalogEnd);
                 for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
             }
         }
         return withBlock(request, role, messages, instructions, tools);
+    }
+
+    private static List<ToolDefinition> withoutDiscovery(List<ToolDefinition> tools) {
+        return tools.stream().filter(t -> !ReadSkillTool.NAME.equals(t.name())).toList();
     }
 
     private static ChatCompletionRequest withBlock(ChatCompletionRequest request, LlmRole role, List<MessageEntry> messages,

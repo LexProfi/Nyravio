@@ -119,6 +119,11 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
                 null, null, null, new RequestMetadata(owner, null, id()),
                 Map.of("chat_id", current, PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
         var route = new ProviderRoute(null, tenant, id());
+        var searchOnly = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.TOOL,
+                found.content(), found.toolCallId(), null, null, found.serverTag())), true, null, null,
+                request.tools(), null, null, null, request.metadata(), request.auxiliaryFields());
+        var validated = stage.beforeModelDispatch(searchOnly, route);
+        assertThat(validated.auxiliaryFields()).containsEntry(PipelineRequestKeys.CONVERSATION_HIT, "true");
         stage.beforeModelDispatch(request, route);
         consent.update(tenant, owner, false);
         assertThatThrownBy(() -> stage.beforeModelDispatch(request, route)).isInstanceOf(IllegalStateException.class);
