@@ -42,8 +42,8 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "search_knowledge";
 
     static final String DESCRIPTION =
-            "Find passages in authorized collections for source-backed answers. Cite retrieved evidence and "
-            + "distinguish assumptions. Flag partial or missing evidence.";
+            "Find passages in authorized collections by topic. Attribute evidence to returned sources. "
+            + "Flag gaps and distinguish assumptions.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"query":{"type":"string","minLength":1,\

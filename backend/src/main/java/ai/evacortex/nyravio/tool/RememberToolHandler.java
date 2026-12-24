@@ -41,9 +41,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "remember";
 
     static final String DESCRIPTION =
-            "Store a durable user fact or preference when permitted. Prefer explicit statements. Avoid "
-            + "duplicates, guesses and transient details. Use supersedes for corrections. Check for "
-            + "no_change.";
+            "Store a durable user statement when permitted. Avoid guesses, duplicates and transient "
+            + "details. Use supersedes for corrections. no_change means nothing was added.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"fact":{"type":"string","minLength":1,"maxLength":2000,\

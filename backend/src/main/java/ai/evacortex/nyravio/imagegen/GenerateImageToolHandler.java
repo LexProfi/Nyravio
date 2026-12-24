@@ -39,8 +39,8 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "generate_image";
 
     static final String DESCRIPTION =
-            "Generate raster images on explicit request. Use only returned URLs. Choose Canvas for editable "
-            + "vectors, charts or diagrams.";
+            "Generate raster images on explicit request. Describe subject, composition and style. Use only "
+            + "returned URLs. Prefer Canvas for editable vectors.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"prompt":{"type":"string","minLength":1,\

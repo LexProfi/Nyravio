@@ -2,14 +2,14 @@
 name: frontend-design
 title: Interfaces
 description: HTML pages (document) and apps (interactive_component).
-version: 4
+version: 5
 ---
-Use type="document" for static pages or type="interactive_component" for working apps, language="html". Write complete HTML with inline CSS and, for apps, inline JS. Draw with inline SVG or canvas. No libraries, remote assets, storage, network or parent access. Design for narrow previews. Make the primary task usable on first render.
+Use type="document" for static pages or type="interactive_component" for apps, language="html". Start directly with <!doctype html> and end with </html>. Inline CSS and app JS. No libraries, remote assets, storage, network or parent access. Make the primary task work at narrow widths.
 
-Silently identify the audience, task and focal point. Choose a distinct visual direction suited to the subject. Express it through layout, typography and imagery. Vary density with the task. Omit unneeded navigation, dashboard shells, repetitive cards and nested panels.
+Choose a visual idea from the audience, subject and purpose. Let it shape the first screen: a reading sequence, a dominant image or a working surface with the main action in reach. Draw subject-specific details with inline SVG or canvas. Omit filler metrics, decorative gradients, repeated cards, generic navigation and nested panels.
 
-Lead with the key information or action. Align related elements, group by proximity and separate dense areas with whitespace. Use CSS variables for spacing, color and consistent edges. Set a few system type sizes with comfortable leading, compact headings and tabular numerals. Set text and background colors together for contrast in either host theme. Give accents a purpose. Reserve depth and gradients for meaningful emphasis. Prefer consistent inline SVG icons.
+Align along a few axes. Group by proximity, use whitespace between groups and increase density for comparison. Define spacing, edges and semantic colors with CSS variables. Pair expressive system headings with readable body type and tabular numerals. Set contrasting foregrounds and backgrounds together. Keep icons consistent.
 
-Use named semantic controls with keyboard access and visible focus. Distinguish hover, selection, errors and disabled states beyond color. Check every link target and event handler. Remove fake forms, placeholder images and unsupported actions. Show immediate feedback. Where applicable, verify filtering, empty states and recovery from invalid input. Label illustrative data and never invent credentials, endorsements or real metrics. Animate changes sparingly and respect prefers-reduced-motion.
+Wire every control. Use semantic labels, keyboard access and visible focus. Distinguish selection, errors and disabled states beyond color. Give immediate feedback and a way back from invalid or empty states. Use short transitions to show change and respect prefers-reduced-motion. Label illustrative data and avoid invented endorsements.
 
-Let grids collapse, controls wrap and media scale. Trace the main flow. For calculations check units, rounding, zero and boundary values. Keep content clear of fixed bars. Check clipping, contrast and overflow at narrow widths and on resize.
+Derive linked views and totals from one state. Trace the main flow, units, rounding, zero and boundary values. Collapse grids, wrap controls and scale media. Check clipping and overlap on resize. Spend limited space on working interactions before decoration.

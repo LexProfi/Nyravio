@@ -38,8 +38,8 @@ public class ForgetToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "forget";
 
     static final String DESCRIPTION =
-            "Remove a fact only on explicit request. Describe it precisely. Clarify ambiguity first. No "
-            + "matches or a clarification request means nothing was deleted.";
+            "Remove a precisely described fact on explicit request. Only forgotten confirms deletion. "
+            + "If needs_clarification, ask which fact.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"description":{"type":"string","minLength":1,\

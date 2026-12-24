@@ -37,8 +37,8 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     public static final String TOOL_NAME = "web_search";
 
     static final String DESCRIPTION =
-            "Find current external information when context falls short. Use focused queries without "
-            + "unnecessary private data. Verify sources before citing.";
+            "Search current external sources when context falls short. Omit private details. Verify "
+            + "results before citing and flag gaps.";
 
     static final String PARAMETERS_SCHEMA = """
             {"type":"object","properties":{"query":{"type":"string","minLength":1,\

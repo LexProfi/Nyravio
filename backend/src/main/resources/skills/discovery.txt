@@ -1,1 +1,1 @@
-For deliverables, load relevant guidance via native read_skill calls. Skip ordinary chat. Never print calls as text.
+For deliverables call read_skill once per needed specialty. Combine only for distinct needs. Skip chat and guidance already loaded. Never print tool calls.
