@@ -677,18 +677,31 @@ async function verifySkillActivation(page: Page) {
 		})
 	).json();
 	try {
-		await page.reload();
-		await button(page, 'Select model').click();
-		await page.locator('#model-picker-options').getByText('Skill model', { exact: true }).click();
 		const reply = await plan(
 			{ text: '', skill: 'artifact-authoring' },
 			{ text: '', skill: 'code-authoring' },
 			{ text: artifact('Harbor') }
 		);
+		const preference = reply.id + ' prefers compact tables';
+		await page.goto('/memory');
+		await button(page, 'Add fact').first().click();
+		await page.locator('#fact-content').fill(preference);
+		await page.locator('.form-actions button[type=submit]').click();
+		await expect(page.locator('.memory-card').filter({ hasText: preference })).toHaveCount(1);
+		await button(page, 'Back to conversations').click();
+		await fresh(page);
+		await page.reload();
+		await button(page, 'Select model').click();
+		await page.locator('#model-picker-options').getByText('Skill model', { exact: true }).click();
 		await send(page, reply.id);
 		await canvas(page, 'Harbor');
 		const calls = await reply.calls();
 		expect(calls).toHaveLength(3);
+		for (const call of calls) {
+			const data = call.messages.filter((m) => m.content?.includes(preference));
+			expect(data.map((m) => m.role)).toEqual(['user']);
+			expect(systemText(call)).not.toContain(preference);
+		}
 		expect(calls[0].tools).toContain('read_skill');
 		expect(calls[0].tools).not.toContain('search_conversations');
 		expect(systemText(calls[0])).toContain('code-authoring');
