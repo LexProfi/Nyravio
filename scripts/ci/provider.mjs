@@ -12,7 +12,9 @@ function complete(res, body) {
   const model = body.model;
   const messages = body.messages;
   const prompt = messages.findLast((m) => m.role === "user").content;
-  const id = JSON.stringify(prompt).match(/case[a-f0-9]{16}/)?.[0];
+  // For a file-only turn the attachment immediately precedes the server placeholder.
+  const source = prompt === "[Attached files]" ? messages.at(-2)?.content : prompt;
+  const id = JSON.stringify(source ?? "").match(/case[a-f0-9]{16}/)?.[0];
   const plan = scripts.get(id);
   if (!["test-model", "task-model"].includes(model)) return res.writeHead(404).end();
   const step = plan?.steps.shift();

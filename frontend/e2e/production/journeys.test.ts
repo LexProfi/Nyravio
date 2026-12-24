@@ -434,6 +434,23 @@ North Bay|${reply.id} north|north.txt
 South Bay|${reply.id} south|
 North Bay|${reply.id} north draft|`
 	);
+
+	await fresh(page);
+	const fileOnly = await plan({ text: 'File received' });
+	const filename = fileOnly.id + '.txt';
+	await expect(button(page, 'Send message')).toBeDisabled();
+	await attach(page, filename);
+	await button(page, 'Send message').click();
+	await answered(page, 'File received');
+	expect(
+		(await fileOnly.calls())[0].messages.some((m) =>
+			m.content?.includes('Document for ' + filename)
+		)
+	).toBe(true);
+	await page.reload();
+	await answered(page, 'File received');
+	await expect(page.locator('.conv-title').filter({ hasText: '[Attached files]' })).toHaveCount(1);
+	await expect(page.getByRole('main').getByText(filename, { exact: true })).toBeVisible();
 });
 
 test('archiving a project keeps its page readable and prevents new chats there', async ({

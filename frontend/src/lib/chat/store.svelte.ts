@@ -622,6 +622,19 @@ async function sendMessage(
 		threadId: targetThreadId,
 		role: 'user',
 		content,
+		attachments: fileIds?.flatMap((fileId) => {
+			const file = uploadStore.files.find((f) => f.serverId === fileId && f.state === 'ready');
+			return file
+				? [
+						{
+							fileId,
+							originalFilename: file.name,
+							fileSize: file.size,
+							contentType: file.contentType
+						}
+					]
+				: [];
+		}),
 		createdAt: new Date().toISOString()
 	};
 	appendMessage(targetThreadId, userMessage);
@@ -1437,7 +1450,7 @@ async function retryLastMessage(): Promise<string | void> {
 		if (!lastUser) throw new Error('No persisted user turn to regenerate');
 		return regenerateFrom(lastUser.id);
 	}
-	if (!lastSentContent || !lastSentThreadId) return;
+	if (lastSentContent === null || !lastSentThreadId) return;
 	if (!(await loadMessages(lastSentThreadId, true))) {
 		throw new Error('Cannot safely retry until the server conversation reloads');
 	}
@@ -1463,7 +1476,13 @@ async function retryLastMessage(): Promise<string | void> {
 	}
 	const subsequent = threadMessages.slice(expectedIndex + 1);
 	const savedUserIndex = subsequent.findIndex(
-		(m) => m.role === 'user' && m.content === lastSentContent
+		(m) =>
+			m.role === 'user' &&
+			(lastSentContent
+				? m.content === lastSentContent
+				: !!lastSentFileIds?.length &&
+					m.attachments?.length === lastSentFileIds.length &&
+					m.attachments.every((file, i) => file.fileId === lastSentFileIds?.[i]))
 	);
 	if (savedUserIndex >= 0) {
 		if (activeThreadId !== lastSentThreadId) return;

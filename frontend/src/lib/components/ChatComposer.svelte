@@ -370,8 +370,7 @@
 			return;
 		}
 		const trimmed = value.trim();
-		if (!trimmed || isStreaming || sendBlocked || disabled || sendPending || uploadStore.hasPending)
-			return;
+		if (!canSend) return;
 
 		const fileIds = uploadStore.getReadyFileIds();
 		const systemComponent = promptLibraryStore.pendingSystemComponent ?? undefined;
@@ -384,7 +383,7 @@
 				webSearchEnabled ? true : undefined
 			);
 			if (disposed || accepted === false) return; // keep draft and uploads for retry
-			if (inputHistory[inputHistory.length - 1] !== trimmed) {
+			if (trimmed && inputHistory[inputHistory.length - 1] !== trimmed) {
 				inputHistory.push(trimmed);
 				if (inputHistory.length > MAX_HISTORY) inputHistory.shift();
 			}
@@ -429,7 +428,7 @@
 	}
 
 	const canSend = $derived(
-		value.trim().length > 0 &&
+		(value.trim().length > 0 || (!oncanceledit && uploadStore.getReadyFileIds().length > 0)) &&
 			!isStreaming &&
 			!sendBlocked &&
 			!disabled &&
