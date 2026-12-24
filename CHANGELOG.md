@@ -10,7 +10,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
-- Memory recall now calibrates semantic matches, ranks scoped terms and skips encoding empty scopes. V91 tracks repair attempts and V92 supports optional single-value keys for manual facts.
+- Memory recall now filters semantic matches, ranks scoped terms and skips encoding empty scopes. V91 tracks repair attempts and V92 supports optional single-value keys for manual facts.
 - Deletion confirmation identifies the selected fact and checks its revision. Automatic corrections require evidence from a dispatched fact or search reference.
 - Empty provider replies have a distinct error. The web client boot document and its security policy now share a startup snapshot. Restart after replacing the client.
 
@@ -19,6 +19,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Models can look up eligible personal memories and read current conversation artifacts. Search and bounded reading of other conversations require explicit consent in Settings → Tools and stay within the current project scope.
 
 ### Fixed
+
+- Personal memory sends only the current search text to the encoder and falls back to lexical search on an interactive deadline. Earlier topics can break ties without supplying unrelated results.
+- Check competing single-value preferences beyond the search shortlist before sending memory to the model.
 
 - Memory changes no longer invalidate unrelated search results in the same reply. Chat confirmations omit private tool arguments and deleted text. Recall and search now share fact attribution.
 - PostgreSQL with pgvector selects bounded memory candidates before loading facts. Automatic recall filters weak matches and can abstain. Back up before upgrading to V90, which converts the vector index and adds indexed search terms.

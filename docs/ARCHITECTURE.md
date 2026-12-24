@@ -444,7 +444,7 @@ An explicit module shutdown disables management as well.
 Recall reads active global facts and, where applicable, facts in the current
 project. Project grants are resolved per operation and checked again before
 dispatch. The current query and a bounded preceding user topic supply
-separate lexical signals. The earlier topic cannot displace a current hit.
+separate lexical signals. Only the current turn supplies candidates. Earlier words can break lexical ties.
 Neither signal changes knowledge search. Empty turns skip recency fallback.
 
 Candidate selection uses scoped term frequency, technical punctuation and
@@ -452,16 +452,25 @@ coverage. Empty scopes skip encoding. The active database's embedding
 column type determines the physical search path. Exact similarity scans
 compatible versions. Both paths apply the same admission policy before
 reciprocal rank fusion. A positive administrator floor is inclusive. Zero
-enables automatic selection. With a batch size of at least 17, the first
-query can share a batch with 16 fixed multilingual examples. Unrelated
-pairs estimate the encoder background when most paired examples separate.
-Small uncalibrated sets accept only near copies on semantic evidence alone.
-Larger sets can also use relative score separation. Evaluate the tradeoff
-on local data before choosing a fixed floor.
+enables automatic selection. Only the bounded current query goes to the
+memory encoder. The optional lookup has its own deadline
+(`nyravio.memory.query-timeout`, default `5s`). Indexing uses its own budget.
 
-Among retrieved candidates an optional owner-provided singleValueKey on
-manual facts identifies mutually exclusive values. Project scope, user
-corrections and recency take precedence. Unresolved ties are omitted.
+Automatic mode requires normalized vectors less than one unit apart.
+It also rejects scores below the lower median plus a noise allowance
+derived from median absolute deviation and the number of returned scores.
+The neighbourhood contains up to max(32, 4 × top K) compatible vectors.
+The lower median avoids estimating dispersion from the strongest hit in
+a pair. This heuristic cannot establish relevance for every encoder,
+especially with sparse data or tightly clustered unrelated embeddings.
+Evaluate a positive floor on representative pairs for the deployed encoder.
+A positive floor replaces both automatic checks.
+
+An optional owner-provided singleValueKey on manual facts identifies
+mutually exclusive values. A scoped batch query checks competing values
+even outside the ranked shortlist, including during revalidation. An
+unranked winner suppresses a loser without entering the prompt. Project
+scope, user corrections and recency take precedence. Unresolved ties are omitted.
 Unkeyed claims remain independent. Selection respects top K and a budget
 for whole facts. A text relation must resolve to a unique dispatched
 version. Search references also require current authorization and version.
