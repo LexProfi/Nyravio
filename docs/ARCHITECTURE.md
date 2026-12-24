@@ -375,3 +375,36 @@ excerpt enters conversation history as an untrusted source attached to the curre
 question. It is excluded from prior assistant examples. Server-only provenance gives this selection priority for skill
 disclosure without granting instruction privileges. A model output limit
 terminates the attempt without committing partial work.
+
+### Activity and read receipts
+
+A conversation's response phase controls generation and history synchronization.
+The terminal stream event ends cancellation and progress immediately. The
+composer waits for persisted message IDs before admitting a new turn. If
+synchronization fails, retrying the history load does not run the model.
+Tool decisions match the current request, approval ID and tool call ID.
+An unconfirmed decision stays pending.
+
+Sidebar rows derive one indicator from the conversation and the latest read
+revision. Pending approval takes precedence over work, then an unseen error,
+then a saved reply. Collapsed groups use the highest priority of their loaded
+descendants. Stream deltas do not update thread summaries.
+
+Migration V89 initializes existing threads as read. Each owner-scoped thread
+stores one marker for the latest committed assistant reply on its active
+branch, including artifact-only replies. A newer reply supersedes it.
+Changing branches clears a marker outside the new path. Revisiting an old
+response does not create another marker. Canvas listings and version reads
+exclude truncated anchors, while new revisions use the next version across
+all branches to avoid identifier collisions.
+
+The client observes the committed answer or its artifact card in the focused,
+visible conversation after scroll restoration. It posts an empty JSON object to
+`POST /api/threads/{threadId}/read/{answerId}`. Acknowledgement matches the
+tenant, owner, thread and current answer under the thread lock. It does not
+change sorting timestamps. Stale and duplicate acknowledgements return the
+current state. Thread summaries and the response include `unreadAnswerId`
+and `readRevision`. Owner-targeted `thread.read_state` events use the same
+monotonic revision, with an empty ID for a cleared marker. Older snapshots
+and events cannot overwrite newer receipts. This is a latest-answer marker,
+not a count of unseen messages. Errors and live work remain session-local.

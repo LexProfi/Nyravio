@@ -10,11 +10,15 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Conversation rows show running work, pending approvals, unseen errors and unread replies. Migration V89 tracks the latest saved reply per thread and leaves existing history read.
 - Managed chats now include Canvas authoring instructions. Compatible models can request specialized guidance on demand. Other models receive guidance within their context budget.
 - Models can look up eligible personal memories and read current conversation artifacts. Search and bounded reading of other conversations require explicit consent in Settings → Tools and stay within the current project scope.
 
 ### Fixed
 
+- Completing a stream ends Stop immediately. History synchronization can be retried without resending the prompt.
+- Canvas and version history follow the active response branch. Repeated calls of one tool use separate approvals, including when a decision fails to reach the server.
+- Default titles preserve acronyms and proper names. Canvas guidance distinguishes standalone Markdown deliverables from short answers and refines visual composition.
 - Switching conversations keeps live replies and Canvas previews in their own chats. Stop cancels only the selected turn.
 - Follow-up requests use the verified open Canvas artifact even after another artifact was created. Artifact reads now return a continuation offset.
 - Chat distinguishes output limits and provider timeouts from dropped connections. Incomplete replies do not publish partial artifacts.
