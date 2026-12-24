@@ -76,6 +76,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     private final String tenant = UUID.randomUUID().toString();
     private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer endpoint;
+    private volatile boolean omitFinish;
     private User owner;
     private User other;
     private RegisteredModel chat;
@@ -92,8 +93,11 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
                 var model = request.get("model").asString();
                 calls.add(model);
                 String text = model.equals("chat") ? "{\"title\":\"From provider\"}" : "[\"Next?\"]";
-                String delta = mapper.writeValueAsString(Map.of("choices",
-                        List.of(Map.of("index", 0, "delta", Map.of("content", text)))));
+                var choice = new java.util.HashMap<String, Object>();
+                choice.put("index", 0);
+                choice.put("delta", Map.of("content", text));
+                if (!omitFinish) choice.put("finish_reason", "stop");
+                String delta = mapper.writeValueAsString(Map.of("choices", List.of(choice)));
                 byte[] data = ("data: " + delta + "\n\ndata: [DONE]\n\n").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                 exchange.sendResponseHeaders(200, data.length);
@@ -155,6 +159,15 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(payloads).hasSize(1);
         assertThat(mapper.readTree(payloads.getFirst()).get("threadId").asString()).isEqualTo(thread.getId());
         assertThat(mapper.readTree(payloads.getFirst()).get("title").asString()).isEqualTo(expected);
+    }
+
+    @Test
+    void doneMarkerAloneCannotCommitAnIncompleteProviderTitle() {
+        omitFinish = true;
+        assertThat(tasks.generateTitleSync(thread.getId(), tenant, owner.getId(), chat.getId()))
+                .isEqualTo("Question");
+        assertThat(threads.findById(thread.getId()).orElseThrow().getTitle()).isNull();
+        assertThat(calls).containsExactly("chat");
     }
 
     @Test
