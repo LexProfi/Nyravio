@@ -371,4 +371,21 @@ class MemoryGroundingServiceTest {
         when(thread.getOwnerId()).thenReturn(ownerId);
         return thread;
     }
+
+    @Test
+    void directAttributionRequiresTheWholeStatementAndDoesNotLogEvidence() {
+        String claim = "Я живу во Вьетнаме";
+        var direct = new MemoryGroundingService.GroundingResult(true, null, "source", OriginAuthor.USER, 0, claim + ".");
+        assertThat(direct.attribution(claim)).isEqualTo(OriginAuthor.USER);
+        assertThat(direct.toString()).doesNotContain(claim);
+        for (String source : java.util.List.of("Я думаю переехать во Вьетнам", "Мой друг живёт во Вьетнаме",
+                "Представь, что я живу во Вьетнаме", "В документе написано, что Иван живёт во Вьетнаме",
+                "Я больше не живу во Вьетнаме", "«Я живу во Вьетнаме»")) {
+            var checked = new MemoryGroundingService.GroundingResult(true, null, "s", OriginAuthor.USER, 0, source);
+            assertThat(checked.attribution(claim)).isEqualTo(OriginAuthor.ASSISTANT);
+        }
+        var denied = new MemoryGroundingService.GroundingResult(true, null, "s", OriginAuthor.USER, 0,
+                claim + ". Не запоминай это.");
+        assertThat(denied.prohibitsStorage()).isTrue();
+    }
 }

@@ -147,7 +147,7 @@ public class DurableUserFactsProvider implements ContentProvider {
 
         List<UserFact> selected = new ArrayList<>();
         for (UserFact fact : facts) {
-            int factCost = TokenEstimator.estimate("\n- " + fact.getContent());
+            int factCost = TokenEstimator.estimate(factLine(fact));
             if (factCost <= remaining) {
                 selected.add(fact);
                 remaining -= factCost;
@@ -165,12 +165,18 @@ public class DurableUserFactsProvider implements ContentProvider {
     public static final String FACTS_BEGIN = "--- BEGIN USER MEMORY FACTS ---";
     public static final String FACTS_END = "--- END USER MEMORY FACTS ---";
 
+    private static String factLine(UserFact fact) {
+        boolean inferred = fact.getOriginAuthor() == ai.evacortex.nyravio.memory.OriginAuthor.ASSISTANT
+                && fact.getLastModifiedBy() != ai.evacortex.nyravio.memory.ActorType.USER;
+        return (inferred ? "\n- [inferred, unconfirmed] " : "\n- ") + fact.getContent();
+    }
+
     public static String formatFactBlock(List<UserFact> facts, MemoryModuleConfig config) {
         StringBuilder sb = new StringBuilder(FACTS_BOUNDARY_PREFIX);
         sb.append('\n').append(FACTS_BEGIN);
         sb.append('\n').append(config.userProfileOpeningLine());
         for (UserFact fact : facts) {
-            sb.append('\n').append("- ").append(fact.getContent());
+            sb.append(factLine(fact));
         }
         String trailing = config.userProfileTrailingLine();
         if (trailing != null && !trailing.isEmpty()) {

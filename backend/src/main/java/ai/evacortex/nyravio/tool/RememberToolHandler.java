@@ -51,7 +51,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
             "project","preference","relationship","location",\
             "technical_skill","communication_style","uncategorized"]},\
             "origin_hint":{"type":"string","enum":["direct","inferred"],\
-            "description":"direct for explicit statements, inferred for deductions"},\
+            "description":"direct only for a verbatim personal statement, otherwise inferred (default)"},\
             "relation":{"type":"object","properties":{\
             "type":{"type":"string","enum":["independent","equivalent","supersedes"]},\
             "target":{"type":"string","description":"For supersedes copy a same-scope ref from this run or the exact prior text"}},\
@@ -134,7 +134,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
-            String originHint = args.path("origin_hint").asString("direct");
+            String originHint = args.path("origin_hint").asString("inferred");
             FactRelation relation = signal.isObject()
                     ? FactRelation.valueOf(signal.get("type").asString().toUpperCase(java.util.Locale.ROOT)) : null;
             String relationTarget = signal.path("target").asString(null);
@@ -174,10 +174,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
             }
 
             // Resolve origin author from grounding or hint
-            OriginAuthor origin = grounding.resolvedOriginAuthor() != null
-                    ? grounding.resolvedOriginAuthor()
-                    : ("inferred".equalsIgnoreCase(originHint)
-                    ? OriginAuthor.ASSISTANT : OriginAuthor.USER);
+            OriginAuthor origin = "direct".equals(originHint) && grounding.resolvedOriginAuthor() == OriginAuthor.USER
+                    ? OriginAuthor.USER : OriginAuthor.ASSISTANT;
 
             // Derive operation identity from the ToolExecutionLedger
             // reservation to enable replay detection in the domain service.
@@ -220,7 +218,9 @@ public class RememberToolHandler implements BuiltInToolHandler {
             case MemoryOperationResult.NoChange nc ->
                     new ToolCallResult.Success(call.toolCallId(), call.name(), "no_change");
             case MemoryOperationResult.ConservativeSkip cs ->
-                    new ToolCallResult.Success(call.toolCallId(), call.name(), "no_change");
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "conservative_skip");
+            case MemoryOperationResult.NotFound nf ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(), "Target changed or unavailable");
             case MemoryOperationResult.QuotaExceeded qe ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "Memory storage limit reached");

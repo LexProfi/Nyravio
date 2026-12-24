@@ -50,6 +50,11 @@ public sealed interface StoreFactCommand {
             String relationTarget,
             String operationId
     ) implements StoreFactCommand {
+        ToolRemember asInference() {
+            return new ToolRemember(tenantId, userId, content, category, conversationId, projectId, confidence,
+                    OriginAuthor.ASSISTANT, sourceMessageId, sourceMessageRevision, relation, relationTarget, operationId);
+        }
+
         @Override
         public ExtractionMethod extractionMethod() {
             return ExtractionMethod.TOOL_EXTRACTION;

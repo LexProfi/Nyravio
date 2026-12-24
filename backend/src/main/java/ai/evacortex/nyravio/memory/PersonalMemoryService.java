@@ -176,6 +176,12 @@ public class PersonalMemoryService {
             if (!recheck.valid()) {
                 return new MemoryOperationResult.GroundingFailed(recheck.reason());
             }
+            if (recheck.prohibitsStorage()) {
+                return new MemoryOperationResult.PolicyDenied("User declined memory storage");
+            }
+            if (tool.originAuthor() == OriginAuthor.USER && recheck.attribution(tool.content()) != OriginAuthor.USER) {
+                command = tool.asInference();
+            }
         }
 
         MemoryModuleConfig config = configResolver.resolve();
@@ -919,7 +925,7 @@ public class PersonalMemoryService {
                 if (!existingSuccessor.isEmpty()) {
                     successor = existingSuccessor.getFirst();
                 } else {
-                    // Successor inherits predecessor's origin and scope
+                    // The correction has new evidence and retains the target scope.
                     successor = UserFact.withProvenance(
                             command.tenantId(), command.userId(),
                             command.content(),
@@ -928,7 +934,7 @@ public class PersonalMemoryService {
                             target.getProjectId() != null ? target.getProjectId()
                                     : command.projectId(),
                             command.confidence(),
-                            target.getOriginAuthor(),
+                            command.originAuthor(),
                             ExtractionMethod.CORRECTION,
                             ActorType.ASSISTANT,
                             command.conversationId(),
