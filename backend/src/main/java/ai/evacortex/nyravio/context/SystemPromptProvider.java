@@ -110,23 +110,20 @@ public class SystemPromptProvider implements PipelineStage {
 
     private ContentBlock resolve(AssemblyContext context, String modelSnapshot, String threadSnapshot, java.util.Map<String, String> aux) {
         JsonNode config = configuration();
-        if (config != null && !config.isObject()) {
-            throw new IllegalStateException("Invalid system instruction configuration");
-        }
         String thread = threadSnapshot == null
                 ? readThreadOverride(context.chatId(), context.tenantId(), context.userId())
                 : nonblank(threadSnapshot);
         var composition = composition(config, thread);
-        boolean append = composition.inherit();
-        if (thread != null && append) aux.put(INHERIT_CUSTOM, "true");
+        aux.put(INHERIT_CUSTOM, Boolean.toString(composition.allows(InstructionPlan.Source.PERSONAL)));
         String model = modelSnapshot == null
                 ? readModelPrompt(context.tenantId(), context.modelIdentifier(), context.resolvedModelId())
                 : nonblank(modelSnapshot);
-        String project = readProjectPrompt(context.projectId(), context.tenantId());
-        String trusted = assemble(extractText(config, CONFIG_FIELD_DEFAULT), model, thread, append, extractText(config, "policy"));
+        String project = composition.allows(InstructionPlan.Source.PROJECT)
+                ? readProjectPrompt(context.projectId(), context.tenantId()) : null;
+        String trusted = assemble(extractText(config, CONFIG_FIELD_DEFAULT), model, composition, extractText(config, "policy"));
         List<MessageEntry> messages = new ArrayList<>(2);
         messages.add(new MessageEntry(LlmRole.SYSTEM, trusted, null, null, null, SYSTEM_INSTRUCTIONS));
-        if (project != null && (thread == null || append)) {
+        if (project != null) {
             messages.add(new MessageEntry(LlmRole.USER,
                     "Instructions for this project:\n--- BEGIN PROJECT INSTRUCTIONS ---\n"
                             + project + "\n--- END PROJECT INSTRUCTIONS ---",
@@ -144,19 +141,15 @@ public class SystemPromptProvider implements PipelineStage {
 
     String assemble(String tenantPrompt, String modelPrompt,
                     String threadOverride, boolean appendMode) {
-        return assemble(tenantPrompt, modelPrompt, threadOverride, appendMode, null);
+        return assemble(tenantPrompt, modelPrompt, new InstructionPlan(appendMode, threadOverride), null);
     }
 
-    private String assemble(String tenantPrompt, String modelPrompt, String threadOverride,
-                            boolean appendMode, String policy) {
+    private String assemble(String tenantPrompt, String modelPrompt, InstructionPlan plan, String policy) {
         List<String> parts = new ArrayList<>();
         parts.add(PLATFORM_BASE_PROMPT);
-        addIfPresent(parts, policy);
-        if (threadOverride == null || appendMode) {
-            addIfPresent(parts, tenantPrompt);
-            addIfPresent(parts, modelPrompt);
-
-        }
+        addIfPresent(parts, plan.select(InstructionPlan.Source.POLICY, policy));
+        addIfPresent(parts, plan.select(InstructionPlan.Source.ORGANIZATION, tenantPrompt));
+        addIfPresent(parts, plan.select(InstructionPlan.Source.MODEL, modelPrompt));
         return String.join(SOURCE_SEPARATOR, parts);
     }
 
@@ -194,11 +187,12 @@ public class SystemPromptProvider implements PipelineStage {
         return adminConfigService.read(ADMIN_CONFIG_KEY).orElse(null);
     }
 
-    record Composition(boolean append, boolean inherit) {}
-
-    Composition composition(JsonNode config, String thread) {
+    InstructionPlan composition(JsonNode config, String thread) {
+        if (config != null && !config.isObject()) {
+            throw new IllegalStateException("Invalid system instruction configuration");
+        }
         boolean append = isAppendMode(config);
-        return new Composition(append, append || nonblank(thread) == null);
+        return new InstructionPlan(append, thread);
     }
 
     boolean isAppendMode(JsonNode config) {

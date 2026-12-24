@@ -87,17 +87,19 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(policy);
         Optional<JsonNode> adminConfig = policy instanceof ConfigResult.Loaded<JsonNode> loaded
                 ? Optional.of(loaded.value()) : Optional.empty();
-        boolean threadHasOverride = request.messages() != null && request.messages().stream()
-                .anyMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
+        String inheritance = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get(SystemPromptProvider.INHERIT_CUSTOM);
+        // Requests predating the explicit decision used the thread marker alone.
+        boolean inheritPersonal = inheritance != null ? Boolean.parseBoolean(inheritance)
+                : request.messages() == null || request.messages().stream()
+                        .noneMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
 
         List<String> styleFragments = new ArrayList<>();
         if (!request.isBackgroundTask()) appendStyleFragments(styleFragments, prefs, adminConfig);
         appendLanguageDirective(styleFragments, prefs, adminConfig);
 
         String userInstructions = null;
-        if (!request.isBackgroundTask() && customInstructionsEnabled && (!threadHasOverride
-                || request.auxiliaryFields() != null
-                && "true".equals(request.auxiliaryFields().get(SystemPromptProvider.INHERIT_CUSTOM)))) {
+        if (!request.isBackgroundTask() && customInstructionsEnabled && inheritPersonal) {
             String instructions = prefs.getCustomInstructions();
             if (instructions != null && !instructions.isBlank()) {
                 userInstructions = instructions;

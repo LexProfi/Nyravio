@@ -934,4 +934,29 @@ class SystemPromptProviderTest {
         assertThat(provider.composition(cfg, " ").inherit()).isTrue();
         assertThat(provider.composition(cfg, THREAD_OVERRIDE).inherit()).isFalse();
     }
+
+    @Test
+    void staticSourceLabelsMatchCompositionWithoutExposingText() {
+        for (boolean append : java.util.List.of(true, false)) {
+            for (String override : java.util.List.of("", "  ", THREAD_OVERRIDE)) {
+                var plan = new InstructionPlan(append, override);
+                var view = plan.describe("protected", TENANT_PROMPT, MODEL_PROMPT, "Software Engineering",
+                        "private", PROJECT_PROMPT);
+                assertThat(view.active()).contains("Platform", "Organization policy");
+                assertThat(view.toString()).doesNotContain("protected", TENANT_PROMPT, MODEL_PROMPT, "private");
+                assertThat(view.active().contains("Conversation")).isEqualTo(!override.isBlank());
+                var inherited = java.util.List.of("Organization instructions", "Software Engineering",
+                        "Personal instructions", "Project");
+                var text = provider.assemble(TENANT_PROMPT, MODEL_PROMPT, override, append);
+                if (append || override.isBlank()) {
+                    assertThat(view.active()).containsAll(inherited);
+                    assertThat(view.excluded()).isEmpty();
+                    assertThat(text).contains(TENANT_PROMPT, MODEL_PROMPT);
+                } else {
+                    assertThat(view.excluded()).containsExactlyElementsOf(inherited);
+                    assertThat(text).doesNotContain(TENANT_PROMPT, MODEL_PROMPT);
+                }
+            }
+        }
+    }
 }
