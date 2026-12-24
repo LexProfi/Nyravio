@@ -171,8 +171,8 @@
 						<span class="toggle-text">Auto-extraction per conversation</span>
 					</label>
 					<p class="form-hint">
-						Enable saving and forgetting by default in new conversations. Users can change this per
-						conversation. Existing memories can still be recalled.
+						Allow models to save and forget facts in new conversations. This setting leaves existing
+						conversations and automatic recall unchanged.
 					</p>
 				</div>
 			</div>

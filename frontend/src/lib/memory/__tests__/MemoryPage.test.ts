@@ -320,14 +320,18 @@ describe('Memory Page', () => {
 	it('shows source indicator on facts', async () => {
 		mockFacts = [
 			makeFact({ id: 'f1', content: 'AI fact', source: 'ai' }),
-			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual' })
+			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual' }),
+			makeFact({ id: 'f3', content: 'Transferred', source: 'import' }),
+			makeFact({ id: 'f4', content: 'Legacy', source: 'unknown' })
 		];
 		const Page = (await importPage()).default;
 		const { container } = render(Page);
 		const sources = container.querySelectorAll('.memory-card-source');
-		expect(sources.length).toBe(2);
+		expect(sources.length).toBe(4);
 		expect(sources[0].textContent?.trim()).toBe('AI');
 		expect(sources[1].textContent?.trim()).toBe('Manual');
+		expect(sources[2].textContent?.trim()).toBe('Imported');
+		expect(sources[3].textContent?.trim()).toBe('Unknown');
 	});
 
 	it('shows export and import buttons', async () => {

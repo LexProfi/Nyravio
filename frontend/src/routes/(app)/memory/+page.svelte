@@ -241,7 +241,9 @@
 	function sourceLabel(source: string): string {
 		if (source === 'manual') return 'Manual';
 		if (source === 'user_corrected') return 'Edited';
-		return 'AI';
+		if (source === 'import') return 'Imported';
+		if (source === 'ai') return 'AI';
+		return 'Unknown';
 	}
 </script>
 
@@ -460,7 +462,7 @@
 				</svg>
 				<p>No memory facts yet</p>
 				<p class="memory-empty-hint">
-					Facts are stored automatically during conversations, or you can add them manually.
+					Add facts manually or let compatible models save them when your settings allow.
 				</p>
 				<Button variant="primary" size="sm" onclick={openCreateForm}>Add your first fact</Button>
 			{/if}
