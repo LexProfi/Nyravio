@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.memory;
 
 import ai.evacortex.nyravio.common.AdvisoryLockService;
+import ai.evacortex.nyravio.embedding.VectorSerializer;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapter;
 import ai.evacortex.nyravio.embedding.EmbeddingAdapterResolver;
 import ai.evacortex.nyravio.llm.PromptPipeline;
@@ -42,8 +43,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * Manages embedding vectors for memory facts, enabling semantic similarity retrieval.
  *
  * <p>When an {@link EmbeddingAdapter} is available for a tenant, facts are encoded
- * into dense vectors stored in {@code memory_fact_vectors}. Retrieval computes
- * cosine similarity in-memory (brute-force on the candidate fact set).
+ * into dense vectors stored in {@code memory_fact_vectors}. Native recall uses
+ * pgvector. The explicit ID search also works on databases without the extension.
  *
  * <p>When no adapter is available, all operations degrade gracefully —
  * callers fall back to keyword-based scoring.
@@ -181,11 +182,11 @@ public class MemoryVectorService {
         if (duringRecall) {
             PromptPipeline.checkInterrupted();
         }
-        if (vector == null) {
-            log.warn("Embedding returned null for fact {}", fact.getId());
+        if (!VectorSerializer.isValid(vector, adapter.dimensions())) {
+            log.warn("Skipping invalid memory embedding");
             return;
         }
-        saveVectorInNewTransaction(fact, vectorToBytes(vector), space(adapter), vector.length);
+        saveVectorInNewTransaction(fact, vector, space(adapter));
     }
 
     /**
@@ -194,7 +195,8 @@ public class MemoryVectorService {
      * Acquires the mutation advisory lock, rechecks fact version and active
      * state, and saves only if the fact is still current.
      */
-    private void saveVectorInNewTransaction(UserFact fact, byte[] embedding, String modelId, int dimensions) {
+    private void saveVectorInNewTransaction(UserFact fact, float[] embedding, String modelId) {
+        int dimensions = embedding.length;
         String factId = fact.getId();
         String tenantId = fact.getTenantId();
         String userId = fact.getUserId();
@@ -265,16 +267,16 @@ public class MemoryVectorService {
         }
 
         PromptPipeline.checkInterrupted();
+        if (vectors == null || vectors.size() != facts.size()) return;
         // Save each via the shared transactional path (advisory lock + recheck)
         for (int i = 0; i < facts.size(); i++) {
             float[] vector = vectors.get(i);
-            if (vector == null) {
+            if (!VectorSerializer.isValid(vector, adapter.dimensions())) {
                 continue;
             }
             UserFact fact = facts.get(i);
-            byte[] bytes = vectorToBytes(vector);
             try {
-                saveVectorInNewTransaction(fact, bytes, space(adapter), vector.length);
+                saveVectorInNewTransaction(fact, vector, space(adapter));
             } catch (Exception e) {
                 log.warn("Batch vector save failed for fact {}: {}",
                         fact.getId(), e.getMessage());
@@ -309,22 +311,41 @@ public class MemoryVectorService {
         return search(tenantId, factIds, expectedVersions, queryText, maxResults).hits();
     }
 
-    record Search(List<ScoredFactId> hits, List<String> missing) {
+    record Search(List<ScoredFactId> hits, List<String> missing, int count, double mean, double deviation, int dimensions) {
+        Search(List<ScoredFactId> hits, List<String> missing) {
+            this(hits, missing, hits.size(), 0, 0, 1);
+        }
         static final Search EMPTY = new Search(List.of(), List.of());
+    }
+
+    record QueryVector(String space, float[] values) {}
+
+    QueryVector encodeQuery(String tenant, String query) {
+        try {
+            var adapter = embeddingResolver.resolve(tenant).orElse(null);
+            if (adapter == null) return null;
+            PromptPipeline.checkInterrupted();
+            var vector = adapter.encode(query);
+            PromptPipeline.checkInterrupted();
+            return VectorSerializer.isValid(vector, adapter.dimensions())
+                    ? new QueryVector(space(adapter), vector) : null;
+        } catch (RuntimeException failure) {
+            PromptPipeline.preserveContextCancellation(failure);
+            log.warn("Memory query encoding unavailable ({})", failure.getClass().getSimpleName());
+            return null;
+        }
     }
 
     Search search(String tenantId, List<String> factIds, Map<String, Integer> versions, String query, int limit) {
         try {
-            var adapter = embeddingResolver.resolve(tenantId).orElse(null);
-            if (adapter == null || factIds.isEmpty() || limit <= 0) return Search.EMPTY;
-            PromptPipeline.checkInterrupted();
-            var vector = adapter.encode(query);
-            PromptPipeline.checkInterrupted();
-            if (vector == null || vector.length != adapter.dimensions()) return Search.EMPTY;
-            String space = space(adapter);
+            if (factIds.isEmpty() || limit <= 0) return Search.EMPTY;
+            var encoded = encodeQuery(tenantId, query);
+            if (encoded == null) return Search.EMPTY;
+            var vector = encoded.values();
+            String space = encoded.space();
             var missing = new LinkedHashSet<>(factIds);
             var results = new ArrayList<ScoredFactId>();
-            // Existing installations store big-endian BYTEA. Bound the working set
+            // For installations without pgvector, bound the working set
             // per read and derive repair candidates from the same snapshot.
             int batch = Math.max(1, Math.min(1024, 1048576 / Math.max(1, vector.length)));
             for (int i = 0; i < factIds.size(); i += batch) {
@@ -335,8 +356,8 @@ public class MemoryVectorService {
                     if (!tenantId.equals(row.getTenantId()) || !space.equals(row.getModelId())
                             || row.getDimensions() != vector.length
                             || (versions != null && !Integer.valueOf(row.getFactVersion()).equals(versions.get(id)))) continue;
-                    var stored = bytesToVector(row.getEmbedding(), vector.length);
-                    if (stored == null) continue;
+                    var stored = row.vector();
+                    if (stored == null || stored.length != vector.length) continue;
                     double similarity = cosineSimilarity(vector, stored);
                     if (Double.isFinite(similarity) && missing.remove(id)) {
                         results.add(new ScoredFactId(id, similarity));
@@ -345,8 +366,10 @@ public class MemoryVectorService {
             }
             results.sort(Comparator.comparingDouble(ScoredFactId::similarity).reversed()
                     .thenComparing(ScoredFactId::factId));
+            double mean = results.stream().mapToDouble(ScoredFactId::similarity).average().orElse(0);
+            double variance = results.stream().mapToDouble(r -> Math.pow(r.similarity() - mean, 2)).average().orElse(0);
             return new Search(List.copyOf(results.subList(0, Math.min(limit, results.size()))),
-                    missing.stream().limit(5).toList());
+                    missing.stream().limit(5).toList(), results.size(), mean, Math.sqrt(variance), vector.length);
         } catch (RuntimeException failure) {
             PromptPipeline.preserveContextCancellation(failure);
             log.warn("Semantic recall unavailable ({})", failure.getClass().getSimpleName());

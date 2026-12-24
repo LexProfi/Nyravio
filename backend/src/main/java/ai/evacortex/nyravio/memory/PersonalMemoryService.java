@@ -76,6 +76,7 @@ public class PersonalMemoryService {
     private final MemoryOperationLedger operationLedger;
     private final MemoryVectorService vectorService;
     private final MemoryRecallRanker recallRanker;
+    private final MemoryCandidates candidates;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
@@ -87,6 +88,22 @@ public class PersonalMemoryService {
                                  MemoryGroundingService groundingService,
                                  MemoryOperationLedger operationLedger,
                                  MemoryVectorService vectorService) {
+        this(repository, correctionRepository, auditService, advisoryLockService, configResolver,
+                projectAccessPolicy, operationPolicy, groundingService, operationLedger, vectorService, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PersonalMemoryService(UserFactRepository repository,
+                                 FactCorrectionRepository correctionRepository,
+                                 AuditService auditService,
+                                 AdvisoryLockService advisoryLockService,
+                                 MemoryModuleConfigResolver configResolver,
+                                 ProjectAccessPolicy projectAccessPolicy,
+                                 MemoryOperationPolicy operationPolicy,
+                                 MemoryGroundingService groundingService,
+                                 MemoryOperationLedger operationLedger,
+                                 MemoryVectorService vectorService, MemoryCandidates candidates) {
+        this.candidates = candidates;
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
@@ -551,6 +568,15 @@ public class PersonalMemoryService {
             return List.of();
         }
 
+        if (topK <= 0) return List.of();
+        if (query != null && !query.isBlank() && candidates != null && candidates.available()) {
+            var terms = MemoryTerms.query(query);
+            if (terms.isEmpty()) return List.of();
+            String authorized = projectId != null && projectAccessPolicy.canAccess(tenantId, userId, projectId)
+                    ? projectId : null;
+            return candidates.retrieve(tenantId, userId, authorized, query, terms, topK,
+                    config.minRelevanceScore(), vectorService);
+        }
         List<UserFact> visible = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
         return recallRanker.rank(tenantId, visible, projectId, query, topK, config.minRelevanceScore());

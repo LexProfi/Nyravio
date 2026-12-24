@@ -21,13 +21,13 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 /** Boundary-preserving lexical features shared by recall and description matching. */
-final class MemoryTerms {
+public final class MemoryTerms {
     private static final Pattern TERM = Pattern.compile(
             "\\.?[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}]*(?:[._-][\\p{L}\\p{N}]+)*(?:\\+\\+|#)?");
     private static final Set<String> COMMON = Set.of(
             "a", "an", "and", "the", "or", "to", "of", "with", "on", "is", "in", "for", "it",
-            "how", "what", "can", "do", "my", "you", "me", "i", "please", "hello", "hi", "thanks", "thank",
-            "я", "мне", "меня", "мой", "моя", "как", "что", "это", "и", "или", "на", "в", "с", "у",
+            "where", "when", "who", "which", "how", "what", "can", "do", "my", "you", "me", "i", "please", "hello", "hi", "thanks", "thank",
+            "я", "мне", "меня", "мой", "моя", "где", "когда", "кто", "как", "что", "это", "и", "или", "на", "в", "с", "у",
             "для", "по", "из", "ли", "могу", "можно", "ты", "вы", "привет", "здравствуйте", "спасибо", "пожалуйста");
 
     private MemoryTerms() {}
@@ -37,6 +37,29 @@ final class MemoryTerms {
         var matcher = TERM.matcher(Normalizer.normalize(input, Normalizer.Form.NFC).toLowerCase(Locale.ROOT));
         while (matcher.find()) words.add(matcher.group());
         return words;
+    }
+
+    static Set<String> anchors(String text) {
+        var result = new HashSet<String>();
+        var matcher = TERM.matcher(Normalizer.normalize(text, Normalizer.Form.NFC));
+        while (matcher.find()) {
+            String token = matcher.group();
+            if (token.codePoints().anyMatch(c -> !Character.isLetter(c))
+                    || token.codePoints().skip(matcher.start() == 0 ? 1 : 0).anyMatch(Character::isUpperCase)) {
+                result.add(token.toLowerCase(Locale.ROOT));
+            }
+        }
+        result.removeAll(COMMON);
+        return result;
+    }
+
+    /** Short, low-specificity turns can borrow a topic from one preceding user turn. */
+    public static boolean needsTopic(String text) {
+        if (text.length() > 160 || !anchors(text).isEmpty()) return false;
+        var terms = query(text);
+        if (terms.isEmpty() || terms.size() > 6) return false;
+        long longWords = terms.stream().filter(w -> w.codePointCount(0, w.length()) >= 7).count();
+        return longWords <= 2 && (terms.size() > 1 || text.endsWith("."));
     }
 
     static Set<String> query(String input) {

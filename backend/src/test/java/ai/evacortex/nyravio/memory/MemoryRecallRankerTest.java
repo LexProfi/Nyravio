@@ -90,4 +90,26 @@ class MemoryRecallRankerTest {
                     .containsExactly(wanted);
         }
     }
+
+    @Test
+    void isolatedGenericOverlapDoesNotDisplaceTheRequestedSubject() {
+        var stack = fact("Мой основной язык Java 21", null);
+        var browser = fact("Мой основной браузер Firefox", null);
+        assertThat(ranker.rank("t", List.of(stack, browser), null, "Какой мой основной браузер?", 5, 0))
+                .containsExactly(browser);
+        assertThat(ranker.rank("t", List.of(stack), null, "основной браузер", 5, 0)).isEmpty();
+        assertThat(ranker.rank("t", List.of(stack), null, "На какой версии Java я работаю?", 5, 0))
+                .containsExactly(stack);
+    }
+
+    @Test
+    void automaticAdmissionNeedsSeparationAndRespectsExplicitFloors() {
+        for (int dimensions : List.of(128, 384, 768, 1536, 3072)) {
+            assertThat(MemoryRecallRanker.admit(0.31, 0, 1, 0.31, 0, dimensions)).isFalse();
+            assertThat(MemoryRecallRanker.admit(0.31, 0, 10000, 0.30, 0.04, dimensions)).isFalse();
+            assertThat(MemoryRecallRanker.admit(0.97, 0, 10000, 0.30, 0.04, dimensions)).isTrue();
+            assertThat(MemoryRecallRanker.admit(0.31, 0.31, 10000, 0.30, 0.04, dimensions)).isTrue();
+            assertThat(MemoryRecallRanker.admit(0.31, 0.32, 10000, 0.30, 0.04, dimensions)).isFalse();
+        }
+    }
 }

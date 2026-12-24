@@ -45,7 +45,7 @@ final class MemoryRecallRanker {
         // Lexical scoring
         Set<String> keywords = MemoryTerms.query(query);
         if (keywords.isEmpty()) return List.of();
-        Map<String, Double> lexicalScores = scoreLexical(activeFacts, keywords);
+
 
         // Semantic scoring (graceful degradation if unavailable)
         Map<String, Double> semanticScores = scoreSemantic(
@@ -53,16 +53,49 @@ final class MemoryRecallRanker {
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
-        return rankFusion(activeFacts, lexicalScores, semanticScores, topK);
+        return fuse(activeFacts, keywords, query, semanticScores, topK);
     }
 
-    private static Map<String, Double> scoreLexical(List<UserFact> facts, Set<String> keywords) {
+    static List<UserFact> fuse(List<UserFact> candidates, Set<String> terms, String query,
+                               Map<String, Double> semantic, int topK) {
+        var lexical = scoreLexical(candidates, terms, MemoryTerms.anchors(query));
+        var eligible = new LinkedHashMap<String, Double>();
+        for (var fact : candidates) {
+            Double score = semantic.get(fact.getId());
+            if (score != null) eligible.put(fact.getId(), score);
+        }
+        return rankFusion(candidates, lexical, eligible, topK);
+    }
+
+    // A configured floor takes precedence. Otherwise compare to the other scores,
+    // with a dimension-dependent noise floor and a multiple-comparisons penalty.
+    static boolean admit(double score, double threshold, int count, double mean, double sd, int dimensions) {
+        if (!Double.isFinite(score) || score <= 0 || count < 1) return false;
+        if (threshold > 0) return score >= threshold;
+        if (count == 1) {
+            // No background distribution. Require a small angular residual even for wide encoders.
+            // In a singleton corpus only near-duplicates qualify without calibration.
+            // Cap unexplained energy at 1% or one isotropic component, whichever is smaller.
+            return 1 - score * score <= Math.min(0.01, 1.0 / dimensions);
+        }
+        double delta = (score - mean) * count / (count - 1);
+        double variance = Math.max(0, (count * sd * sd - delta * (score - mean)) / (count - 1));
+        double noise = Math.max(Math.sqrt(variance), 1 / Math.sqrt(dimensions));
+        return delta > noise * Math.sqrt(2 * Math.log(count / 0.05));
+    }
+
+    private static Map<String, Double> scoreLexical(List<UserFact> facts, Set<String> keywords, Set<String> anchors) {
         Map<String, Double> scores = new LinkedHashMap<>();
         for (UserFact fact : facts) {
             PromptPipeline.checkInterrupted();
-            Set<String> words = MemoryTerms.words(fact.getContent());
+            Set<String> words = MemoryTerms.query(fact.getContent());
+            int size = words.size();
             words.retainAll(keywords);
-            if (!words.isEmpty()) scores.put(fact.getId(), (double) words.size() / keywords.size());
+            if (words.isEmpty()) continue;
+            boolean anchored = words.stream().anyMatch(anchors::contains);
+            if (words.size() == 1 && keywords.size() > 1 && !anchored
+                    && size > 1) continue;
+            scores.put(fact.getId(), (words.size() + (anchored ? 0.5 : 0)) / keywords.size());
         }
         return scores;
     }
@@ -79,7 +112,8 @@ final class MemoryRecallRanker {
         var results = search.hits();
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
-            if (scored.similarity() > 0 && scored.similarity() >= minRelevance) {
+            if (admit(scored.similarity(), minRelevance, search.count(), search.mean(),
+                    search.deviation(), search.dimensions())) {
                 scores.put(scored.factId(), scored.similarity());
             }
         }

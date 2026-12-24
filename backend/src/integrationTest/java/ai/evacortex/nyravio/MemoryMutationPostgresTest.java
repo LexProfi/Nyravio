@@ -78,6 +78,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ProjectAccessPolicy access;
     @Autowired MemoryOperationPolicy policy;
     @Autowired MemoryGroundingService grounding;
+    @Autowired MemoryCandidates candidates;
 
     private final String tenant = "memory-" + UUID.randomUUID();
     private final EmbeddingAdapter encoder = mock(EmbeddingAdapter.class);
@@ -96,7 +97,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var adapters = mock(EmbeddingAdapterResolver.class);
         var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager(), Runnable::run);
         var service = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
-                policy, grounding, ledger, index);
+                policy, grounding, ledger, index, candidates);
         memory = (PersonalMemoryService) beans.initializeBean(service, "memoryWithLocalEncoder");
         when(adapters.resolve(tenant)).thenReturn(Optional.of(encoder));
         when(encoder.modelId()).thenReturn("local");
@@ -444,7 +445,11 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
             assertThat(load(entry("Tea", null)).imported()).isOne();
             facts.flush();
-            jdbc.update("insert into user_facts select * from user_facts where tenant_id = ? and user_id = ?",
+            jdbc.update("""
+                    insert into user_facts (id, tenant_id, user_id, content, category, source, forgotten, created_at, updated_at)
+                    select id, tenant_id, user_id, content, category, source, forgotten, created_at, updated_at
+                    from user_facts where tenant_id = ? and user_id = ?
+                    """,
                     tenant, user);
         })).isInstanceOf(DuplicateKeyException.class);
         assertThat(active()).isEmpty();
@@ -460,5 +465,32 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(result.imported()).isOne();
         assertThat(active()).extracting(UserFact::getContent).containsExactly("Tea");
         verify(encoder).encodeBatch(List.of("Tea"));
+    }
+
+    @Test
+    void boundedCandidatesIncludeOldTechnicalTermsAndExcludeForeignOrStaleVectors() {
+        var old = store("C++ firmware");
+        jdbc.update("""
+                insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
+                select ? || n, ?, ?, 'item ' || n,'general','ai',false,now(),now()
+                from generate_series(1, 700) n
+                """, UUID.randomUUID().toString(), tenant, user);
+        facts.save(new UserFact(tenant, addUser("other"), "C++ firmware foreign", "general", null, null, null));
+        when(encoder.encode("C++")).thenReturn(new float[]{0, 1});
+        assertThat(memory.retrieveForContext(tenant, user, null, "C++", 5, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+        verify(encoder).encode("C++");
+        assertThat(vectors.findAllByTenantId(tenant)).hasSize(6);
+        configure("{\"minRelevanceScore\":0.95}");
+        jdbc.update("update memory_fact_vectors set embedding='[0,1]' where fact_id=?", old.getId());
+        when(encoder.encode("device development")).thenReturn(new float[]{0, 1});
+        assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+        jdbc.update("update memory_fact_vectors set model_id='other encoder' where fact_id=?", old.getId());
+        assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
+                .isEmpty();
+        jdbc.update("update memory_fact_vectors set model_id='local',fact_version=0 where fact_id=?", old.getId());
+        assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
+                .isEmpty();
     }
 }
