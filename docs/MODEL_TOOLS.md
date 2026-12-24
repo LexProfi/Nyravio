@@ -47,12 +47,21 @@ Under tight budgets, current workspace pages and JSON objects or arrays
 stay intact. If required data still exceeds the input budget, the request
 stops before dispatch.
 An ellipsis marks a fact shortened after 600 Unicode code points.
-Each search hit includes origin, scope, version and an opaque ref. Pass that ref as the
+Each supported hit includes origin, scope, version and an opaque ref. Pass that ref as the
 query to read the complete record during the same execution. Use the ref as
 the supersedes target for a same-scope correction or as the forget description
 after an explicit deletion request. Expired or stale references cannot be
-used to change a replacement fact. Search again if necessary. Previous exact
-text targets and descriptions remain supported.
+used to change a replacement fact. Search again if necessary. For text deletion, only an entire statement from the current automatic
+memory block can identify a target. Its dispatched version must still match.
+When automatic injection is off, obtain a supported reference instead.
+
+A potential or ambiguous response carries no fact or reference. Repeat
+the same topic once with an optional `clarification` (up to 256 characters),
+using a distinct known identifier or phrase. The server recomputes the
+authorized search. A unique corroborated lead provides a read-only excerpt
+without a reference. A repeated query alone adds no evidence. Ask the user
+if more detail is needed. A lexical miss when encoding failed reports
+`unavailable` with `searched: lexical`.
 
 A direct origin hint requires a matching first-person statement. Attribution
 is conservative and does not prove semantic truth. Inferred claims are
@@ -156,7 +165,7 @@ instructions use calculated values and do not assume formula execution.
 | Tool | Scope |
 | --- | --- |
 | read_skill | A listed, server-provided skill by name |
-| search_memory | Up to five scoped hits with memory and tool access, independent of auto-injection. Only supported hits provide content, origin and an execution-local reference for full text. Potential and ambiguous signals withhold data. Refine the topic or clarify. No match, already in context and unavailable do not establish absence. |
+| search_memory | Up to five scoped hits with memory and tool access, independent of auto-injection. Only supported hits provide an execution-local reference. Corroborated excerpts are read-only. Potential and ambiguous signals withhold data. Refine the topic or clarify. No match, already in context and unavailable do not establish absence. |
 | remember, forget | Existing memory operations, subject to their own policies |
 | search_conversations | Up to five message matches in other non-archived chats owned by the caller in the same project scope |
 | read_conversation | Up to five messages around a returned message ID in this execution |

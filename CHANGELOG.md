@@ -8,6 +8,13 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Memory and completion reliability
+
+- Refine a semantic lead with an independent identifier or phrase. Corroborated excerpts are read-only. Degraded search no longer implies a complete miss.
+- Require a current scoped reference or an exact statement from the active memory block for tool deletion. Ambiguous descriptions leave memory unchanged.
+- Collapse duplicate evidence before selecting candidates and reuse the formatted prefix when budgeting facts.
+- Reject incomplete Canvas documents even after introductory text. Distinguish invalid history, orphan tool results, context overflow and provider failures in streaming responses.
+
 ### Memory and prompt configuration
 
 - Separate automatic search depth from pinned preferences within the shared token budget. Withhold personal text and references for unsupported semantic leads.

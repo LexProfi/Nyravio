@@ -88,6 +88,10 @@ facts. The migration rewrites tables and needs maintenance time and disk headroo
 Back up before upgrading. Restore that backup to roll back the storage change.
 
 MemoryCandidates scores both global and allowed project facts across all ages.
+Before either shortlist is limited, the database chooses one row per
+normalized statement and structural key. Project scope precedes global,
+then user edits and stable IDs break ties. This window sort trades server
+work for bounded JVM results even when the leading matches are duplicates.
 The lexical query orders overlap by coverage and inverse document frequency.
 The dense query checks tenant, owner, active state, encoder key, dimension and
 fact version before exact cosine scoring. The query returns scores and
@@ -479,7 +483,10 @@ above that similarity in both modes. At zero, automatic recall uses lexical
 evidence alone. Deliberate search can use relative semantic rank to reinforce
 matches. An unsupported lead reveals neither content nor a mutation reference.
 A positive cosine alone cannot establish relevance, even for one fact.
-Evaluate a floor on representative pairs for the deployed encoder.
+A distinct clue can corroborate one semantic leader on a fresh authorized
+search. That excerpt grants no lookup or mutation capability. The query
+encoder reports its own outcome independently of lexical results. Caller
+cancellation propagates. Evaluate a floor on representative pairs for the deployed encoder.
 Only current search text goes to the memory encoder. The optional lookup
 has a separate deadline (`nyravio.memory.query-timeout`, default `5s`).
 
@@ -516,3 +523,12 @@ the complete client before restarting the backend. Retain old immutable
 chunks while older tabs are active. HTML responses must bypass caches.
 An empty provider response has its own error and does not create a saved
 assistant answer.
+
+### Completion failure boundaries
+
+Streaming errors retain the existing envelope and terminal marker. When
+available, the code distinguishes invalid input, stale or invalid history,
+incomplete tool exchanges, context limits and transport failures.
+The artifact parser rejects an otherwise successful stop inside an open
+artifact before the persistence accumulator can commit a partial turn.
+The first-output and idle watchdogs remain separate from tool authority.
