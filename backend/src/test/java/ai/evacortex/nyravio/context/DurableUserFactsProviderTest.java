@@ -384,4 +384,21 @@ class DurableUserFactsProviderTest {
                 true, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", DEFAULT_OPENING, "");
     }
+
+    @Test
+    void incrementalSelectionMatchesExactWholeBlockEstimates() {
+        var config = defaultConfig();
+        var facts = List.of("測試".repeat(120), "а".repeat(205), "a", "x();".repeat(90), "小")
+                .stream().map(text -> new UserFact(TENANT, USER, text, "general", null, null, null)).toList();
+        for (int budget = 1; budget <= 1024; budget++) {
+            var expected = new java.util.ArrayList<UserFact>();
+            for (var fact : facts) {
+                expected.add(fact);
+                if (TokenEstimator.estimate(DurableUserFactsProvider.formatFactBlock(expected, config)) > budget) {
+                    expected.removeLast();
+                }
+            }
+            assertThat(DurableUserFactsProvider.selectWholeFactBudget(facts, config, budget)).isEqualTo(expected);
+        }
+    }
 }

@@ -148,11 +148,19 @@ public class DurableUserFactsProvider implements ContentProvider {
     static List<UserFact> selectWholeFactBudget(
             List<UserFact> facts, MemoryModuleConfig config, int budgetTokens) {
         List<UserFact> selected = new ArrayList<>();
+        if (facts.isEmpty()) return selected;
+        var block = header(config);
+        var suffix = footer(config);
         for (UserFact fact : facts) {
-            selected.add(fact);
-            // Script detection makes token estimates non-additive across languages.
-            if (TokenEstimator.estimate(formatFactBlock(selected, config)) > budgetTokens) {
-                selected.removeLast();
+            int before = block.length();
+            block.append(factLine(fact));
+            int after = block.length();
+            // Sample the exact prefix and suffix without copying all previously accepted text.
+            if (TokenEstimator.estimate(block.append(suffix)) <= budgetTokens) {
+                selected.add(fact);
+                block.setLength(after);
+            } else {
+                block.setLength(before);
             }
         }
         return selected;
@@ -172,18 +180,19 @@ public class DurableUserFactsProvider implements ContentProvider {
     }
 
     public static String formatFactBlock(List<UserFact> facts, MemoryModuleConfig config) {
-        StringBuilder sb = new StringBuilder(FACTS_BOUNDARY_PREFIX);
-        sb.append('\n').append(FACTS_BEGIN);
-        sb.append('\n').append(config.userProfileOpeningLine());
-        for (UserFact fact : facts) {
-            sb.append(factLine(fact));
-        }
+        var block = header(config);
+        for (UserFact fact : facts) block.append(factLine(fact));
+        return block.append(footer(config)).toString();
+    }
+
+    private static StringBuilder header(MemoryModuleConfig config) {
+        return new StringBuilder(FACTS_BOUNDARY_PREFIX).append('\n').append(FACTS_BEGIN)
+                .append('\n').append(config.userProfileOpeningLine());
+    }
+
+    private static String footer(MemoryModuleConfig config) {
         String trailing = config.userProfileTrailingLine();
-        if (trailing != null && !trailing.isEmpty()) {
-            sb.append('\n').append(trailing);
-        }
-        sb.append('\n').append(FACTS_END);
-        return sb.toString();
+        return (trailing == null || trailing.isEmpty() ? "" : "\n" + trailing) + "\n" + FACTS_END;
     }
 
     private ContentBlock emptyBlock(String reason) {
