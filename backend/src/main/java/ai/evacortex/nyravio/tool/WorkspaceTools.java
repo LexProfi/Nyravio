@@ -95,9 +95,9 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Search private memory only for missing personal context. Use a focused topic, not the whole turn."
-                + " Results are leads, not proof. Check relevance, scope and origin. Clarify conflicts."
-                + " Copy a returned ref as query for full text in this run. Empty means unknown. Do not repeat the same search.",
+                "Search missing personal context by focused topic. Check supported hits against scope and origin."
+                + " Potential or ambiguous means unverified: refine once or ask, never personalize or mutate from it."
+                + " No match or unavailable means unknown. Use a returned ref for full text in this run.",
                 QUERY.formatted("Specific personal topic or returned ref")));
     }
 
@@ -184,7 +184,7 @@ class WorkspaceTools implements PipelineStage {
             String content = fact.getContent();
             if (!full && content.codePointCount(0, content.length()) > 600)
                 content = content.substring(0, content.offsetByCodePoints(0, 600)) + "…";
-            return Map.of("ref", ref, "version", version, "origin", fact.provenance(),
+            return Map.of("match", "supported", "ref", ref, "version", version, "origin", fact.provenance(),
                     "persistent", fact.isPersistentPreference(),
                     "scope", fact.getProjectId() == null ? "global" : "project", "content", content);
         }
@@ -341,14 +341,19 @@ class WorkspaceTools implements PipelineStage {
                     return row.render(fact);
                 }
                 var list = new ArrayList<Map<String, Object>>();
-                for (var fact : memory.search(s.tenant(), s.user(), s.project(), query, s.chat())) {
+                var result = memory.search(s.tenant(), s.user(), s.project(), query, s.chat());
+                if (result.facts().isEmpty()) {
+                    return Map.of("match", result.status().name().toLowerCase(java.util.Locale.ROOT));
+                }
+                for (var fact : result.facts()) {
+                    if (Objects.equals(context.dispatchedVersions().get(fact.getId()), fact.getVersion())) continue;
                     String ref = context.executionControl().recordMemoryHit(new MemoryReference(
                             s.tenant(), s.user(), s.chat(), s.project(), fact.getId(), fact.getVersion(), fact.getProjectId()));
                     var row = new MemoryHit(fact.getId(), fact.getVersion(), ref, false);
                     memoryHits.add(row);
                     list.add(row.render(fact));
                 }
-                return list;
+                return list.isEmpty() ? Map.of("match", "already_in_context") : list;
             }
             if (!consent.allowed(s.tenant(), s.user())) throw revoked();
             List<WorkspaceReads.Fragment> fragments;

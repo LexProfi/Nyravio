@@ -176,4 +176,19 @@ class MemoryRecallRankerTest {
                 .collect(java.util.stream.Collectors.joining(" ")) + " Zigbee", null);
         assertThat(ranker.rank("t", List.of(longFact), null, "Zigbee", 1, 0)).containsExactly(longFact);
     }
+
+    @Test
+    void unsupportedSimilarityDisclosesNeitherTextNorMutationTargets() {
+        var a = fact("Orchid", null);
+        var b = fact("Iris", null);
+        var policy = new RecallPolicy(RecallPolicy.Purpose.SEARCH, 0);
+        var lead = MemoryRecallRanker.fuse(List.of(a), java.util.Set.of("query"), "query",
+                Map.of(a.getId(), 0.84), Map.of(), 5, "", policy);
+        assertThat(lead.status()).isEqualTo(RecallResult.Status.POTENTIAL);
+        assertThat(lead.facts()).isEmpty();
+        var tied = MemoryRecallRanker.fuse(List.of(a, b), java.util.Set.of("query"), "query",
+                Map.of(a.getId(), 0.84, b.getId(), 0.84), Map.of(), 5, "", policy);
+        assertThat(tied.status()).isEqualTo(RecallResult.Status.AMBIGUOUS);
+        assertThat(tied.facts()).isEmpty();
+    }
 }

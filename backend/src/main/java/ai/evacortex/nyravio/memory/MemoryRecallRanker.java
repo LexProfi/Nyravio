@@ -38,22 +38,27 @@ final class MemoryRecallRanker {
 
     List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
                         String query, int topK, RecallPolicy policy, String topic) {
+        return evaluate(tenantId, visible, projectId, query, topK, policy, topic).facts();
+    }
+
+    RecallResult evaluate(String tenantId, List<UserFact> visible, String projectId,
+                          String query, int topK, RecallPolicy policy, String topic) {
         List<UserFact> activeFacts = MemoryConflictResolver.uniqueCandidates(visible, projectId);
         if (policy.purpose() == RecallPolicy.Purpose.AUTOMATIC) {
             activeFacts = activeFacts.stream().filter(f -> !f.isPersistentPreference()).toList();
         }
         if (activeFacts.isEmpty()) {
-            return List.of();
+            return RecallResult.empty(RecallResult.Status.NO_MATCH);
         }
 
         if (query == null || query.isBlank()) {
-            return activeFacts.subList(0, Math.min(topK, activeFacts.size()));
+            return RecallResult.ranked(activeFacts.subList(0, Math.min(topK, activeFacts.size())), 0);
         }
 
         // Lexical scoring
         query = MemoryTerms.bounded(query);
         Set<String> keywords = MemoryTerms.query(query);
-        if (keywords.isEmpty()) return List.of();
+        if (keywords.isEmpty()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
 
 
         // Semantic scoring (graceful degradation if unavailable)
@@ -62,11 +67,11 @@ final class MemoryRecallRanker {
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
-        return fuse(activeFacts, keywords, query, semanticScores, lexical(activeFacts, new MemoryTerms.Query(query, topic).candidates()), topK, topic);
+        return fuse(activeFacts, keywords, query, semanticScores, lexical(activeFacts, new MemoryTerms.Query(query, topic).candidates()), topK, topic, policy);
     }
 
-    static List<UserFact> fuse(List<UserFact> candidates, Set<String> terms, String query,
-                               Map<String, Double> semantic, Map<String, Match> matches, int topK, String topic) {
+    static RecallResult fuse(List<UserFact> candidates, Set<String> terms, String query,
+                               Map<String, Double> semantic, Map<String, Match> matches, int topK, String topic, RecallPolicy policy) {
         var anchors = MemoryTerms.anchors(query);
         var lexical = new LinkedHashMap<String, Double>();
         var prior = MemoryTerms.query(topic);
@@ -88,7 +93,12 @@ final class MemoryRecallRanker {
             Double score = semantic.get(fact.getId());
             if (score != null) eligible.put(fact.getId(), score);
         }
-        return rankFusion(candidates, lexical, eligible, topK, corroborated);
+        // Relative rank can strengthen an independently supported match. It
+        // cannot grant access to a fact or create a mutation reference.
+        int before = eligible.size();
+        if (policy.floor() == 0) eligible.keySet().retainAll(lexical.keySet());
+        return RecallResult.ranked(rankFusion(candidates, lexical, eligible, topK, corroborated),
+                before - eligible.size());
     }
 
     static int candidateLimit(int topK) {

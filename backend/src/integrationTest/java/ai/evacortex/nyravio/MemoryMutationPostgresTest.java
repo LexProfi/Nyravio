@@ -607,10 +607,14 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(memory.retrieveForContext(tenant, user, null, "refreshments", 5, chat)).isEmpty();
         verify(encoder, org.mockito.Mockito.never()).encode("refreshments");
         configure("{\"autoInjectionEnabled\":false,\"toolExposureEnabled\":true}");
-        assertThat(memory.search(tenant, user, null, "refreshments", chat))
+        var lead = memory.search(tenant, user, null, "refreshments", chat);
+        assertThat(lead.status()).isEqualTo(ai.evacortex.nyravio.memory.RecallResult.Status.POTENTIAL);
+        assertThat(lead.facts()).isEmpty();
+        configure("{\"autoInjectionEnabled\":false,\"toolExposureEnabled\":true,\"minRelevanceScore\":0.01}");
+        assertThat(memory.search(tenant, user, null, "refreshments", chat).facts())
                 .extracting(UserFact::getId).containsExactly(original.getId());
         configure("{\"toolExposureEnabled\":false}");
-        assertThat(memory.search(tenant, user, null, "refreshments", chat)).isEmpty();
-        verify(encoder).encode("refreshments");
+        assertThat(memory.search(tenant, user, null, "refreshments", chat).facts()).isEmpty();
+        verify(encoder, org.mockito.Mockito.times(2)).encode("refreshments");
     }
 }

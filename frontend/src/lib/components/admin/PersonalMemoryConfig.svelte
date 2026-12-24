@@ -249,8 +249,8 @@
 						bind:value={minRelevanceScore}
 					/>
 					<p class="form-hint">
-						At zero, automatic recall needs matching terms. Search tools can return semantic leads.
-						A positive score sets the minimum semantic similarity for both. Preferences bypass
+						At zero, search can flag uncertain leads but only term matches disclose facts. A
+						positive score sets the minimum semantic similarity for both. Preferences bypass
 						scoring.
 					</p>
 				</div>

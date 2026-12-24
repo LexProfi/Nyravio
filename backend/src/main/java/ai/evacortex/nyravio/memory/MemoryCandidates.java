@@ -120,7 +120,7 @@ public final class MemoryCandidates {
         }
     }
 
-    List<UserFact> retrieve(String tenant, String owner, String project, String query, Set<String> terms,
+    RecallResult retrieve(String tenant, String owner, String project, String query, Set<String> terms,
                             int topK, RecallPolicy policy, MemoryVectorService vectors, String topic) {
         var args = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
                 .addValue("project", project, java.sql.Types.VARCHAR).addValue("terms", terms)
@@ -140,7 +140,7 @@ public final class MemoryCandidates {
             } while (rs.next());
             return type;
         });
-        if (storage == null) return List.of();
+        if (storage == null) return RecallResult.empty(RecallResult.Status.NO_MATCH);
         var semantic = new LinkedHashMap<Key, Double>();
         var repairs = new ArrayList<Key>();
         PromptPipeline.checkInterrupted();
@@ -171,7 +171,7 @@ public final class MemoryCandidates {
         keys.addAll(semantic.keySet());
         var ranked = Set.copyOf(keys);
         keys.addAll(repairs);
-        if (keys.isEmpty()) return List.of();
+        if (keys.isEmpty()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
         var current = new LinkedHashMap<String, UserFact>();
         for (var fact : facts.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
                 keys.stream().map(Key::id).distinct().toList(), tenant, owner)) {
@@ -195,6 +195,6 @@ public final class MemoryCandidates {
         }
         return MemoryRecallRanker.fuse(MemoryConflictResolver.uniqueCandidates(
                 MemoryConflictResolver.currentValues(facts, tenant, owner, project, selected), project),
-                MemoryTerms.query(query), MemoryTerms.bounded(query), scores, evidence, topK, topic);
+                MemoryTerms.query(query), MemoryTerms.bounded(query), scores, evidence, topK, topic, policy);
     }
 }
