@@ -55,7 +55,7 @@ final class MemoryRecallRanker {
 
         // Semantic scoring (graceful degradation if unavailable)
         Map<String, Double> semanticScores = scoreSemantic(
-                tenantId, activeFacts, query, topK * 2, minRelevance);
+                tenantId, activeFacts, query, candidateLimit(topK), minRelevance);
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
@@ -100,6 +100,33 @@ final class MemoryRecallRanker {
         return threshold > 0 ? score >= threshold : 2 - 2 * score < 1;
     }
 
+    static int candidateLimit(int topK) {
+        return Math.max(32, topK * 4);
+    }
+
+    /**
+     * An absolute match can still be part of a high shared background.
+     * Compare against the lower median and median absolute deviation of
+     * the bounded neighbourhood. Lower medians keep a singleton or pair
+     * from estimating spread from the best match itself. The universal
+     * noise threshold is a conservative veto, not a confidence estimate.
+     * A configured floor is authoritative even for tightly grouped hits.
+     */
+    static void filterSemantic(Map<?, Double> scores, double threshold) {
+        scores.values().removeIf(v -> !Double.isFinite(v));
+        if (threshold > 0 || scores.isEmpty()) {
+            scores.values().removeIf(v -> !admit(v, threshold));
+            return;
+        }
+        int median = (scores.size() - 1) / 2;
+        double[] values = scores.values().stream().mapToDouble(Double::doubleValue).sorted().toArray();
+        double center = values[median];
+        double mad = java.util.Arrays.stream(values).map(v -> Math.abs(v - center)).sorted().toArray()[median];
+        // Inverse normal CDF at 0.75 converts MAD to a noise scale.
+        double cutoff = center + mad / 0.67448975 * Math.sqrt(2 * Math.log(values.length));
+        scores.values().removeIf(v -> !admit(v, threshold) || v < cutoff);
+    }
+
     /** Corpus evidence from the same scoped population as the candidate selection. */
     record Match(Set<String> words, double rarity, int population) {
         double score(int total, Set<String> anchors, UserFact fact) {
@@ -127,7 +154,7 @@ final class MemoryRecallRanker {
         var hits = new LinkedHashMap<String, Set<String>>();
         for (var fact : facts) {
             PromptPipeline.checkInterrupted();
-            var words = MemoryTerms.query(fact.getContent());
+            var words = MemoryTerms.words(fact.getContent());
             words.retainAll(terms);
             if (words.isEmpty()) continue;
             hits.put(fact.getId(), words);
@@ -152,10 +179,9 @@ final class MemoryRecallRanker {
         var results = search.hits();
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
-            if (admit(scored.similarity(), minRelevance)) {
-                scores.put(scored.factId(), scored.similarity());
-            }
+            scores.put(scored.factId(), scored.similarity());
         }
+        filterSemantic(scores, minRelevance);
         PromptPipeline.checkInterrupted();
         if (!search.missing().isEmpty()) {
             var missing = Set.copyOf(search.missing());

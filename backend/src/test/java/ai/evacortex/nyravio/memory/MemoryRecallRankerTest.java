@@ -64,7 +64,7 @@ class MemoryRecallRankerTest {
         UserFact below = fact("water", null);
         var ids = List.of(a.getId(), b.getId(), below.getId());
         var versions = Map.of(a.getId(), 1, b.getId(), 1, below.getId(), 1);
-        when(vectors.search("t", ids, versions, "TEA coffee", 6)).thenReturn(new MemoryVectorService.Search(List.of(
+        when(vectors.search("t", ids, versions, "TEA coffee", 32)).thenReturn(new MemoryVectorService.Search(List.of(
                 new MemoryVectorService.ScoredFactId(b.getId(), 0.99),
                 new MemoryVectorService.ScoredFactId(a.getId(), 0.5),
                 new MemoryVectorService.ScoredFactId(below.getId(), 0.49)), List.of()));
@@ -72,7 +72,7 @@ class MemoryRecallRankerTest {
         var result = ranker.rank("t", List.of(a, b, below), null, "TEA coffee", 3, 0.5);
         assertThat(result).extracting(UserFact::getId).containsExactlyInAnyOrder(a.getId(), b.getId())
                 .isSorted();
-        verify(vectors).search("t", ids, versions, "TEA coffee", 6);
+        verify(vectors).search("t", ids, versions, "TEA coffee", 32);
         verify(vectors, never()).schedule(any());
     }
 
@@ -80,7 +80,7 @@ class MemoryRecallRankerTest {
     void recoverySchedulesOnlyMissingVectorsAndPreservesLexicalMatches() {
         var facts = IntStream.range(0, 6).mapToObj(i -> fact("item " + i, null)).toList();
         var ids = facts.stream().map(UserFact::getId).toList();
-        when(vectors.search(eq("t"), eq(ids), anyMap(), eq("5"), eq(2)))
+        when(vectors.search(eq("t"), eq(ids), anyMap(), eq("5"), eq(32)))
                 .thenReturn(new MemoryVectorService.Search(List.of(), ids.subList(0, 5)));
         assertThat(ranker.rank("t", facts, null, "5", 1, 0.5)).containsExactly(facts.getLast());
         verify(vectors).schedule(facts.subList(0, 5));
@@ -148,5 +148,24 @@ class MemoryRecallRankerTest {
         var past = fact("compiler runtime", null);
         assertThat(ranker.rank("t", List.of(past), null, "coffee", 5, 0, "compiler runtime")).isEmpty();
         assertThat(new MemoryTerms.Query("coffee", "compiler runtime").candidates()).containsExactly("coffee");
+    }
+
+    @Test
+    void automaticSelectionRejectsTheSharedBackgroundAndPreservesStrongTies() {
+        var scores = new java.util.LinkedHashMap<>(java.util.Map.of(
+                "first", 0.91, "second", 0.91, "a", 0.53, "b", 0.54, "c", 0.55,
+                "d", 0.56, "e", 0.57, "broken", Double.NaN));
+        var explicit = new java.util.LinkedHashMap<>(scores);
+        MemoryRecallRanker.filterSemantic(scores, 0);
+        assertThat(scores).containsOnlyKeys("first", "second");
+        MemoryRecallRanker.filterSemantic(explicit, 0.56);
+        assertThat(explicit).containsOnlyKeys("first", "second", "d", "e");
+    }
+
+    @Test
+    void aFactIsNotSubjectToTheSearchParameterLimit() {
+        var longFact = fact(IntStream.range(0, 80).mapToObj(i -> "a" + i)
+                .collect(java.util.stream.Collectors.joining(" ")) + " Zigbee", null);
+        assertThat(ranker.rank("t", List.of(longFact), null, "Zigbee", 1, 0)).containsExactly(longFact);
     }
 }

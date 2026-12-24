@@ -111,7 +111,7 @@ public final class MemoryCandidates {
                             int topK, double threshold, MemoryVectorService vectors, String topic) {
         var args = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
                 .addValue("project", project, java.sql.Types.VARCHAR).addValue("terms", terms)
-                .addValue("cap", Math.max(32, topK * 4));
+                .addValue("cap", MemoryRecallRanker.candidateLimit(topK));
         var lexical = new LinkedHashMap<Key, MemoryRecallRanker.Match>();
         String storage = sql.query(LEXICAL, args, rs -> {
             if (!rs.next() || rs.getInt(1) == 0) return null;
@@ -142,12 +142,13 @@ public final class MemoryCandidates {
                 double score = rs.getDouble(3);
                 if (rs.wasNull()) {
                     repairs.add(new Key(rs.getString(1), rs.getInt(2)));
-                } else if (MemoryRecallRanker.admit(score, threshold)) {
+                } else {
                     semantic.put(new Key(rs.getString(1), rs.getInt(2)), score);
                 }
             });
         }
         PromptPipeline.checkInterrupted();
+        MemoryRecallRanker.filterSemantic(semantic, threshold);
         var keys = new java.util.LinkedHashSet<>(lexical.keySet());
         keys.addAll(semantic.keySet());
         var ranked = Set.copyOf(keys);
