@@ -605,7 +605,11 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     }
 
     private Flux<StreamEvent> generate(ChatThread thread, String text) {
-        var request = prepare(threads.findById(thread.getId()).orElseThrow(), UUID.randomUUID().toString());
+        return generate(thread, text, UUID.randomUUID().toString());
+    }
+
+    private Flux<StreamEvent> generate(ChatThread thread, String text, String requestId) {
+        var request = prepare(threads.findById(thread.getId()).orElseThrow(), requestId);
         return handler.wrapWithPersistence(Flux.just(new StreamEvent.ContentDelta(text),
                 new StreamEvent.FinishEvent(FinishReason.STOP, null)), request,
                 thread.getTenantId(), thread.getOwnerId());
@@ -703,13 +707,16 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(rows.getFirst().getVersion()).isOne();
         var head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
         assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
+        String requestId = UUID.randomUUID().toString();
         var incomplete = generate(thread, "Prefix" + block("plot", "")
-                + block("other", "partial").replace("</antArtifact>", ""))
+                + block("other", "partial").replace("</antArtifact>", ""), requestId)
                 .ofType(StreamEvent.FinishEvent.class).collectList().block();
         assertThat(incomplete).singleElement().satisfies(event -> {
             assertThat(event.reason()).isEqualTo(FinishReason.ERROR);
             assertThat(event.failure()).isEqualTo(StreamEvent.Failure.INCOMPLETE_ARTIFACT);
         });
+        history.finishTurn(requestId, thread.getTenantId(), thread.getOwnerId(), false);
+        assertThat(turns.findById(requestId).orElseThrow().getStatus()).isEqualTo("FAILED");
         var after = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
         assertThat(messages.findById(after).orElseThrow().getContent()).isEqualTo("Question");
         assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
