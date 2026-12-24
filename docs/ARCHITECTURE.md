@@ -55,6 +55,23 @@ cannot render Tomcat's included error page a second time.
 
 ## Prompt pipeline and tool dispatch
 
+The platform core and required organization policy stay active in interactive chat.
+Conversation instructions default to Append on new installations. Existing
+workspaces retain their configured behavior, including implicit Replace.
+Replace only takes effect for a nonempty conversation override. It excludes
+optional organization, model, project and personal custom instructions.
+It does not purge stored preferences, style settings, evidence or history.
+Project, personal and conversation text retains the user role. The conversation
+dialog requests only the applicable static source labels with ownership,
+project and model checks. It never requests assembled messages.
+
+Model profiles store an identifier. Editing a preview stores custom text
+instead. Clearing that text restores inherited behavior. Profiles specialize
+behavior separately from request templates in the prompt library. Background
+tasks use their own output contracts. The admin preview reads packaged
+defaults, and clearing a task override resumes inheritance. Voice has no
+dedicated built-in task prompt.
+
 Managed interactive requests pass through [skill disclosure](MODEL_TOOLS.md) after tool filtering. SkillSource supplies scoped manifests. SkillRegistry assigns trust on the server and rejects ambiguous names. Only packaged resources loaded at startup qualify as platform instructions. A successful built-in read returns an internal activation marker and a bounded receipt. Ordinary results remain tool data. Final validation rebuilds one platform block from retained activations and the actual tool set, spending spare input budget on details after accounting for schemas, messages and output reserve. Background requests bypass this stage.
 
 Workspace lookups recheck scope before execution and batch-check provenance on subsequent dispatch. Conversation search consent lives outside general settings imports. Result anchors expire with the execution. Artifact continuation requires a matching version.
@@ -444,20 +461,21 @@ Candidate selection uses scoped term frequency, technical punctuation and
 coverage. Empty scopes skip encoding. The active database's embedding
 column type determines the physical search path. Exact similarity scans
 compatible versions. Both paths apply the same admission policy before
-reciprocal rank fusion. A positive administrator floor is inclusive. Zero
-enables automatic selection. Only the bounded current query goes to the
-memory encoder. The optional lookup has its own deadline
-(`nyravio.memory.query-timeout`, default `5s`). Indexing uses its own budget.
+reciprocal rank fusion. Manual preferences are versioned facts. Only the
+owner can opt in. Existing and imported records start unpinned. When
+automatic injection is enabled, project preferences precede global ones,
+then most recent updates and stable IDs. They consume the same whole-fact
+budget and top K as other context, without requiring a query or an encoder.
+They are defaults subordinate to the current request, never system rules.
 
-Automatic mode requires normalized vectors less than one unit apart.
-It also rejects scores below the lower median plus a noise allowance
-derived from median absolute deviation and the number of returned scores.
-The neighbourhood contains up to max(32, 4 × top K) compatible vectors.
-The lower median avoids estimating dispersion from the strongest hit in
-a pair. This heuristic cannot establish relevance for every encoder,
-especially with sparse data or tightly clustered unrelated embeddings.
-Evaluate a positive floor on representative pairs for the deployed encoder.
-A positive floor replaces both automatic checks.
+A positive administrator floor admits compatible semantic matches at or
+above that similarity in both modes. At zero, automatic recall uses lexical
+evidence alone. Deliberate search may additionally present the strongest
+positive semantic lead, including tied alternatives unless all scores are
+indistinguishable. A single positive similarity can still be unrelated.
+Evaluate a floor on representative pairs for the deployed encoder.
+Only current search text goes to the memory encoder. The optional lookup
+has a separate deadline (`nyravio.memory.query-timeout`, default `5s`).
 
 An optional owner-provided singleValueKey on manual facts identifies
 mutually exclusive values. A scoped batch query checks competing values

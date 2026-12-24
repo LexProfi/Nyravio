@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Mark global or project memory as a persistent preference. The current request takes precedence. Existing facts remain ordinary until explicitly selected.
+- Choose an editable model profile, inspect built-in background prompts and review active instruction sources in a conversation. New installations append conversation instructions by default. Upgrades preserve the previous mode.
+- Separate automatic recall from deliberate memory search. With no configured similarity floor, automatic context uses lexical matches and pinned preferences. Explicit search also offers tentative semantic matches.
+
 - Memory recall now filters semantic matches, ranks scoped terms and skips encoding empty scopes. V91 tracks repair attempts and V92 supports optional single-value keys for manual facts.
 - Deletion confirmation identifies the selected fact and checks its revision. Automatic corrections require evidence from a dispatched fact or search reference.
 - Empty provider replies have a distinct error. The web client boot document and its security policy now share a startup snapshot. Restart after replacing the client.

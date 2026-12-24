@@ -156,7 +156,7 @@ instructions use calculated values and do not assume formula execution.
 | Tool | Scope |
 | --- | --- |
 | read_skill | A listed, server-provided skill by name |
-| search_memory | Up to five relevant active personal facts under the automatic recall policy |
+| search_memory | Up to five scoped leads, gated by memory and tool exposure independently of auto-injection. Pass an execution-local reference for full content. Verify relevance before use. |
 | remember, forget | Existing memory operations, subject to their own policies |
 | search_conversations | Up to five message matches in other non-archived chats owned by the caller in the same project scope |
 | read_conversation | Up to five messages around a returned message ID in this execution |
