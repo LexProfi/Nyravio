@@ -249,7 +249,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
      * Only messages with the canonical name are recognized — client
      * messages cannot set this identity.
      */
-    private int findMemoryMessageIndex(List<MessageEntry> messages) {
+    private static int findMemoryMessageIndex(List<MessageEntry> messages) {
         for (int i = 0; i < messages.size(); i++) {
             if (DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(
                     messages.get(i).name())) {
@@ -374,6 +374,11 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             }
         }
         return result;
+    }
+
+    public static Map<String, Integer> dispatchedVersions(ChatCompletionRequest request) {
+        if (request.auxiliaryFields() == null || findMemoryMessageIndex(request.messages()) < 0) return Map.of();
+        return parseFactIds(request.auxiliaryFields().get(FACT_IDS_AUX_KEY));
     }
 
     static Map<String, Integer> parseFactIds(String raw) {

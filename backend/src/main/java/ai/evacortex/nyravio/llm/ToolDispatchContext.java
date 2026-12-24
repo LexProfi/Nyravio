@@ -29,8 +29,30 @@ public record ToolDispatchContext(
         String executionId,
         String preparedUserMessageId,
         Integer preparedUserMessageRevision,
-        String resolvedModelId
+        String resolvedModelId,
+        DispatchedFacts dispatchedFacts
 ) {
+
+    /** Per-execution, text-free proof from the most recent accepted provider request. */
+    public static final class DispatchedFacts {
+        private volatile Map<String, Integer> versions = Map.of();
+
+        void record(Map<String, Integer> snapshot) {
+            versions = Map.copyOf(snapshot);
+        }
+
+        public Map<String, Integer> versions() {
+            return versions;
+        }
+    }
+
+    public ToolDispatchContext(String tenantId, String userId, String projectId, String correlationId,
+                               String conversationId, Map<String, AtomicInteger> counters,
+                               java.util.Set<String> allowedToolNames, ExecutionControl executionControl,
+                               String executionId, String messageId, Integer revision, String model) {
+        this(tenantId, userId, projectId, correlationId, conversationId, counters, allowedToolNames,
+                executionControl, executionId, messageId, revision, model, new DispatchedFacts());
+    }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId, String correlationId,
                                String conversationId, Map<String, AtomicInteger> counters,
@@ -100,14 +122,14 @@ public record ToolDispatchContext(
         return new ToolDispatchContext(
                 tenantId, userId, projectId, correlationId,
                 conversationId, counters, allowedToolNames, executionControl,
-                executionId, preparedUserMessageId, preparedUserMessageRevision, resolvedModelId);
+                executionId, preparedUserMessageId, preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withExecutionControl(ExecutionControl control) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, control, executionId, preparedUserMessageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ai.evacortex.nyravio.memory.MemoryReference memoryReference(String value) {
@@ -123,27 +145,27 @@ public record ToolDispatchContext(
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, id, preparedUserMessageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withAllowedToolNames(java.util.Set<String> names) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 names, executionControl, executionId, preparedUserMessageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withPreparedUserMessageId(String messageId) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId, messageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withPreparedUserMessageRevision(Integer revision) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, revision, resolvedModelId);
+                preparedUserMessageId, revision, resolvedModelId, dispatchedFacts);
     }
 }

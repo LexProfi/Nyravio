@@ -220,7 +220,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Tea", "Coffee");
         assertThat(memory.storeFact(tool("Water", INDEPENDENT, null, null))).isEqualTo(new QuotaExceeded(2, 2));
         for (var relation : List.of(INDEPENDENT, EQUIVALENT)) {
-            var match = (NoChange) memory.storeFact(tool("Tea", relation, null, null));
+            var match = (NoChange) memory.storeFact(tool("Tea", relation, "Tea", null), null, java.util.Map.of(first.getId(), first.getVersion()));
             assertThat(match.existingFact().getId()).isEqualTo(first.getId());
         }
         assertThat(memory.storeFact(tool("Different", EQUIVALENT, null, null))).isInstanceOf(ConservativeSkip.class);
@@ -235,7 +235,10 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(old.getOperationId()).isNotBlank();
         assertThat(vectors.existsById(old.getId())).isTrue();
         var change = tool("Coffee", SUPERSEDES, "Tea", null);
-        var result = (Superseded) memory.storeFact(change);
+        assertThat(memory.storeFact(change)).isInstanceOf(NotFound.class);
+        assertThat(memory.storeFact(change, null, java.util.Map.of(old.getId(), old.getVersion() + 1)))
+                .isInstanceOf(NotFound.class);
+        var result = (Superseded) memory.storeFact(change, null, java.util.Map.of(old.getId(), old.getVersion()));
         var next = facts.findById(result.successor().getId()).orElseThrow();
         assertThat(result.predecessorId()).isEqualTo(old.getId());
         assertThat(next.getContent()).isEqualTo("Coffee");
@@ -272,7 +275,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var change = tool("Coffee", SUPERSEDES, "Tea", null);
         transaction.executeWithoutResult(status -> {
             assertThat(load(entry("Water", null)).imported()).isOne();
-            assertThat(memory.storeFact(change)).isInstanceOf(Superseded.class);
+            assertThat(memory.storeFact(change, null, java.util.Map.of(old.getId(), old.getVersion()))).isInstanceOf(Superseded.class);
             assertThat(vectors.existsById(old.getId())).isFalse();
             assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Water", "Coffee");
             status.setRollbackOnly();
@@ -291,7 +294,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var fact = store("Tea");
         assertThat(memory.updateFact(tenant, user, fact.getId(), "Green tea", "general", fact.getVersion()))
                 .isInstanceOf(Edited.class);
-        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Green tea", null)))
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Green tea", null), null, java.util.Map.of(fact.getId(), facts.findById(fact.getId()).orElseThrow().getVersion())))
                 .isInstanceOf(UserCorrectionProtected.class);
         assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, " ", null))).isInstanceOf(InvalidInput.class);
         assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, null, null))).isInstanceOf(InvalidInput.class);
@@ -311,7 +314,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var scoped = (Stored) memory.storeFact(tool("Tea", INDEPENDENT, null, mine.getId()));
         assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null))).isInstanceOf(NotFound.class);
         var global = store("Tea");
-        var change = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", mine.getId()));
+        var change = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", mine.getId()), null, java.util.Map.of(scoped.fact().getId(), scoped.fact().getVersion()));
         assertThat(change.predecessorId()).isEqualTo(scoped.fact().getId());
         var replacement = facts.findById(change.successor().getId()).orElseThrow();
         assertThat(replacement.getProjectId()).isEqualTo(mine.getId());
@@ -323,7 +326,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     void replacementReusesExistingSuccessorAndKeepsItsIdentity() {
         var old = store("Tea");
         var existing = store("Coffee");
-        var result = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null));
+        var result = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null), null, java.util.Map.of(old.getId(), old.getVersion()));
         assertThat(result.successor().getId()).isEqualTo(existing.getId());
         assertThat(result.predecessorId()).isEqualTo(old.getId());
         assertThat(active()).containsExactly(existing);

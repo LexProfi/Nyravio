@@ -132,8 +132,14 @@ public class PersonalMemoryService {
 
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command, MemoryReference reference) {
+        return storeFact(command, reference, Map.of());
+    }
+
+    @Transactional
+    public MemoryOperationResult storeFact(StoreFactCommand command, MemoryReference reference,
+                                           Map<String, Integer> dispatched) {
         if (reference != null && (!(command instanceof StoreFactCommand.ToolRemember tool)
-                || tool.relation() != FactRelation.SUPERSEDES
+                || (tool.relation() != FactRelation.SUPERSEDES && tool.relation() != FactRelation.EQUIVALENT)
                 || !reference.inScope(tool.tenantId(), tool.userId(), tool.conversationId(), tool.projectId())
                 || !java.util.Objects.equals(reference.factProject(), tool.projectId())
                 || !operationPolicy.checkToolRecall(tool.tenantId(), tool.conversationId()).allowed())) {
@@ -206,6 +212,25 @@ public class PersonalMemoryService {
 
         // Handle relation-based operations
         if (command instanceof StoreFactCommand.ToolRemember tool && tool.relation() != null) {
+            if (tool.relation() != FactRelation.INDEPENDENT && reference == null) {
+                String text = tool.relationTarget();
+                if (text == null || text.isBlank()) {
+                    return tool.relation() == FactRelation.EQUIVALENT
+                            ? new MemoryOperationResult.ConservativeSkip()
+                            : new MemoryOperationResult.InvalidInput("supersession_target_required");
+                }
+                if (!dispatched.isEmpty() && operationPolicy.checkAutoRecall(tool.tenantId(), tool.conversationId()).allowed()) {
+                    var eligible = repository.findActiveByContentAndScope(tool.tenantId(), tool.userId(), text, tool.projectId())
+                            .stream().filter(f -> Integer.valueOf(f.getVersion()).equals(dispatched.get(f.getId())))
+                            .filter(f -> text.equals(f.getContent())).toList();
+                    if (eligible.size() == 1) {
+                        var f = eligible.getFirst();
+                        reference = new MemoryReference(tool.tenantId(), tool.userId(), tool.conversationId(),
+                                tool.projectId(), f.getId(), f.getVersion(), f.getProjectId());
+                    }
+                }
+                if (reference == null) return new MemoryOperationResult.NotFound();
+            }
             return handleRelation(tool, maxFacts, reference);
         }
 
@@ -899,39 +924,12 @@ public class PersonalMemoryService {
                 yield createFact(command);
             }
             case EQUIVALENT -> {
-                // Check for existing match
-                List<UserFact> matches = repository.findActiveByContentAndScope(
-                        command.tenantId(), command.userId(),
-                        command.content(), command.projectId());
-                if (!matches.isEmpty()) {
-                    yield new MemoryOperationResult.NoChange(matches.getFirst());
-                }
-                // No match for equivalence — conservative skip
-                yield new MemoryOperationResult.ConservativeSkip();
+                var targets = currentTarget(reference);
+                if (targets.isEmpty()) yield new MemoryOperationResult.NotFound();
+                yield new MemoryOperationResult.NoChange(targets.getFirst());
             }
             case SUPERSEDES -> {
-                // Find the target fact by content match
-                if (command.relationTarget() == null || command.relationTarget().isBlank()) {
-                    yield new MemoryOperationResult.InvalidInput(
-                            "supersession_target_required");
-                }
-
-                // Operation-id dedup: return canonical outcome on replay
-                if (command.operationId() != null) {
-                    Optional<MemoryOperationLedger.CanonicalOutcome> canonical =
-                            operationLedger.findOutcome(command.operationId(),
-                                    command.tenantId(), command.userId());
-                    if (canonical.isPresent()) {
-                        String replayHash = computeStorePayloadHash(command);
-                        yield replayCanonicalOutcome(canonical.get(),
-                                command.tenantId(), command.userId(), replayHash);
-                    }
-                }
-
-                List<UserFact> targets = reference == null
-                        ? repository.findActiveByContentAndScope(command.tenantId(), command.userId(),
-                                command.relationTarget(), command.projectId())
-                        : currentTarget(reference);
+                List<UserFact> targets = currentTarget(reference);
                 if (targets.size() > 1) yield new MemoryOperationResult.ConservativeSkip();
                 if (targets.isEmpty()) {
                     yield new MemoryOperationResult.NotFound();

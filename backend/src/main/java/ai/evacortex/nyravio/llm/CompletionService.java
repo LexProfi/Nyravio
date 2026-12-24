@@ -213,9 +213,9 @@ public class CompletionService {
         var evidence = new DispatchedDocumentEvidence();
         Flux<StreamEvent> raw = agentMode
                 ? agentOrchestrator.execute(
-                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence))
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence, toolContext.dispatchedFacts()))
                 : orchestrator.execute(
-                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence));
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence, toolContext.dispatchedFacts()));
 
         return pipeline.wrapStream(raw);
     }
@@ -223,11 +223,12 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
-        return dispatch(request, route, adapter, new DispatchedDocumentEvidence());
+        return dispatch(request, route, adapter, new DispatchedDocumentEvidence(), new ToolDispatchContext.DispatchedFacts());
     }
 
     private Flux<StreamEvent> dispatch(ChatCompletionRequest request, ProviderRoute route,
-                                       LlmAdapter adapter, DispatchedDocumentEvidence evidence) {
+                                       LlmAdapter adapter, DispatchedDocumentEvidence evidence,
+                                       ToolDispatchContext.DispatchedFacts facts) {
         // Capture authoritative tenant/MDC/security context on the calling
         // thread before the Reactor scheduler switch. The snapshot is
         // installed inside the callable so that pipeline validation,
@@ -339,6 +340,7 @@ public class CompletionService {
                 }
 
                 evidence.record(validated);
+                facts.record(ai.evacortex.nyravio.context.MemoryFactRevalidationStage.dispatchedVersions(validated));
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
                 Flux<StreamEvent> stream = LlmAdapter.normalizeTurn(adapter.translateStream(route, responseBody));
