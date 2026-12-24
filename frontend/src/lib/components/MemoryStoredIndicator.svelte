@@ -13,19 +13,12 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { memoryOutcome } from '#lib/memory/outcome.ts';
+	import { confirmedChanges } from '#lib/memory/outcome.ts';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 
 	let { toolCalls = [] }: { toolCalls?: ToolCallInfo[] } = $props();
 
-	const changes = $derived.by(() => {
-		const confirmed = new Map<string, string>();
-		for (const call of toolCalls) {
-			const change = memoryOutcome(call)?.change;
-			if (change && call.status === 'completed') confirmed.set(call.id, change);
-		}
-		return [...confirmed];
-	});
+	const changes = $derived(confirmedChanges(toolCalls));
 </script>
 
 {#if changes.length}

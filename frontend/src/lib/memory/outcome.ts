@@ -38,6 +38,15 @@ export function memoryOutcome(call: Pick<ToolCallInfo, 'name' | 'result'>) {
 	}
 }
 
+export function confirmedChanges(toolCalls: ToolCallInfo[]) {
+	const confirmed = new Map<string, string>();
+	for (const call of toolCalls) {
+		const change = memoryOutcome(call)?.change;
+		if (change && call.status === 'completed') confirmed.set(call.id, change);
+	}
+	return [...confirmed];
+}
+
 // Only invalidate mounted views. No fact content or identifiers cross tabs.
 const channelName = 'nyravio-memory-changed';
 export function memoryChanged(local = true) {
