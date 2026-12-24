@@ -450,4 +450,13 @@ class CompletionControllerTest {
             throw new AssertionError("Failed to parse SSE data", e);
         }
     }
+
+    @Test
+    void distinguishesAnEmptyProviderAnswerFromTransportLoss() {
+        var controller = controllerWith(stubService(Flux.error(new ChatCompletionHandler.EmptyResponse())));
+        var events = controller.complete(minimalRequest(), requestWithClaims())
+                .filter(sse -> sse.data() != null).collectList().block(Duration.ofSeconds(5));
+        assertContainsError(events.getFirst(), "The provider returned an empty response. Please retry.");
+        assertThat(events.getLast().data()).isEqualTo("[DONE]");
+    }
 }

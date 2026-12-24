@@ -219,11 +219,12 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 })
                 .concatWith(Mono.just(sseData("[DONE]")))
                 .onErrorResume(e -> {
-                    log.warn("Completion stream interrupted [correlationId={}]",
-                            correlationId);
+                    log.warn("Completion failed [correlationId={}, type={}]", correlationId, e.getClass().getSimpleName());
+                    String detail = e instanceof ChatCompletionHandler.EmptyResponse
+                            ? "The provider returned an empty response. Please retry."
+                            : "Stream interrupted";
                     return Flux.just(
-                            sseData(serializer.serializeError(
-                                    "Stream interrupted")),
+                            sseData(serializer.serializeError(detail)),
                             sseData("[DONE]"));
                 });
 

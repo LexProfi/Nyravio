@@ -56,6 +56,12 @@ import reactor.core.scheduler.Schedulers;
 @Service
 public class ChatCompletionHandler {
 
+    static final class EmptyResponse extends IllegalStateException {
+        EmptyResponse() {
+            super("No final assistant message persisted");
+        }
+    }
+
     static final String CHAT_ID_KEY = "chat_id";
     static final String FINISH_REASON_TOOL_CALL = "tool_call";
     static final int MAX_FILES_PER_MESSAGE = 10;
@@ -202,7 +208,7 @@ public class ChatCompletionHandler {
                         }
                         Runnable persistFinal = () -> {
                             if (!accumulator.hasContent() && !accumulator.hasArtifacts()) {
-                                throw new IllegalStateException("No final assistant message persisted");
+                                throw new EmptyResponse();
                             }
                             String persistedModelId = accumulator.getResolvedModelId(modelId);
                             // Acquire the thread lock in the same order as
