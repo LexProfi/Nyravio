@@ -59,11 +59,35 @@ Managed interactive requests pass through [skill disclosure](MODEL_TOOLS.md) aft
 
 Workspace lookups recheck scope before execution and batch-check provenance on subsequent dispatch. Conversation search consent lives outside general settings imports. Result anchors expire with the execution. Artifact continuation requires a matching version.
 
-`PersonalMemoryService` checks recall policy and loads visible facts once.
-`MemoryRecallRanker` gives project facts precedence over global duplicates,
-combines lexical and version-checked semantic matches by reciprocal rank,
-and bounds recovery of stale vectors. Mutations and post-commit indexing
-remain under the service transaction boundary.
+Personal memory resolves the caller and permitted project before candidate selection.
+On PostgreSQL with pgvector, migration V90 converts big-endian float32 index rows
+in batches to dimension-independent vectors. Invalid cache rows are eligible for
+background repair. A generated term array and a partial GIN index cover active
+facts. The migration rewrites tables and needs maintenance time and disk headroom.
+Back up before upgrading. Restore that backup to roll back the storage change.
+
+MemoryCandidates scores both global and allowed project facts across all ages.
+The lexical query orders overlap by coverage and inverse document frequency.
+The dense query checks tenant, owner, active state, encoder key, dimension and
+fact version before exact cosine scoring. It returns distribution statistics and
+up to five randomly sampled repair keys alongside the best matches. Each channel
+admits at most max(32, 4 × topK) candidate keys for the final version-checked read.
+Exact scoring still scans eligible vectors in the database. Installations without
+pgvector retain application-side scoring and text vector storage.
+
+MemoryRecallRanker combines eligible ranks with reciprocal rank fusion. A positive
+administrator threshold is an explicit cosine floor. With zero configured, the
+default compares each score with the remaining population, accounting for dimension
+and corpus size. A lone vector needs near-duplicate agreement. This heuristic can
+miss paraphrases, particularly in small collections. Corpus-specific evaluation
+is advisable before choosing a floor. Background repair encodes outside the
+transaction and rechecks the fact and encoder under the mutation lock before publication.
+
+Each workspace memory result has a server-only snapshot of its hit versions,
+opaque references and excerpt mode. Subsequent dispatch rechecks authorization
+and removes changed or forgotten hits without discarding unrelated hits or
+breaking tool-call pairing. A missing permission or failed validation blocks
+dispatch. Only the mutation receipt confirms an operation.
 
 `llm.PromptLibraryInput` defines the request key and length limit for library
 instructions. The controller checks the limit before managed history writes.

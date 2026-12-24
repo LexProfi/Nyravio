@@ -16,6 +16,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Memory changes no longer invalidate unrelated search results in the same reply. Chat confirmations omit private tool arguments and deleted text. Recall and search now share fact attribution.
+- PostgreSQL with pgvector selects bounded memory candidates before loading facts. Automatic recall filters weak matches and can abstain. Back up before upgrading to V90, which converts the vector index and adds indexed search terms.
+
 - The memory list distinguishes imported facts and unknown origins from AI-created entries.
 - New conversations honor the administrator’s memory extraction default at creation. Existing conversations keep their individual settings.
 - Personal memory checks project access in batches and searches and exports older facts beyond the first 500. Recall no longer waits for missing vectors to be rebuilt.

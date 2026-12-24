@@ -47,7 +47,7 @@ Under tight budgets, current workspace pages and JSON objects or arrays
 stay intact. If required data still exceeds the input budget, the request
 stops before dispatch.
 An ellipsis marks a fact shortened after 600 Unicode code points.
-Each search hit includes a scope, version and opaque ref. Pass that ref as the
+Each search hit includes origin, scope, version and an opaque ref. Pass that ref as the
 query to read the complete record during the same execution. Use the ref as
 the supersedes target for a same-scope correction or as the forget description
 after an explicit deletion request. Expired or stale references cannot be
@@ -56,7 +56,11 @@ text targets and descriptions remain supported.
 
 A direct origin hint requires a matching first-person statement. Attribution
 is conservative and does not prove semantic truth. Inferred claims are
-marked as unconfirmed during recall. Only stored, superseded and forgotten
+marked as unconfirmed in automatic recall, search and full reads. Import
+does not restore the exporting installation's trust. A previous search can
+shrink to an empty list after a change. Rely on the mutation receipt for its
+outcome. The chat displays confirmed operations without revealing their
+arguments, identifiers or deleted text. Only stored, superseded and forgotten
 confirm mutations. No change, skipped, ambiguous or denied operations do not.
 New conversations take the current extraction default when first persisted.
 Changing this default leaves existing conversation choices intact. Disabling
