@@ -259,6 +259,8 @@ public class UserFact {
         if (extractionMethod == ExtractionMethod.USER_DIRECT && lastModifiedBy == ActorType.USER)
             return "manual";
         if (originAuthor == OriginAuthor.ASSISTANT) return "inferred, unconfirmed";
+        if (originAuthor == OriginAuthor.USER && extractionMethod == ExtractionMethod.CORRECTION)
+            return "user statement, correction";
         if (originAuthor == OriginAuthor.USER && extractionMethod == ExtractionMethod.TOOL_EXTRACTION)
             return "user statement";
         return "unknown, unconfirmed";

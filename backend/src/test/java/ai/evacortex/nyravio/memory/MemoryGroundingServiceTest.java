@@ -378,6 +378,12 @@ class MemoryGroundingServiceTest {
         var direct = new MemoryGroundingService.GroundingResult(true, null, "source", OriginAuthor.USER, 0, claim + ".");
         assertThat(direct.attribution(claim)).isEqualTo(OriginAuthor.USER);
         assertThat(direct.toString()).doesNotContain(claim);
+        for (String unsupported : java.util.List.of("I live in Vietnam", "Живу во Вьетнаме", "Я живу")) {
+            assertThat(direct.attribution(unsupported)).isEqualTo(OriginAuthor.ASSISTANT);
+        }
+        var multiple = new MemoryGroundingService.GroundingResult(true, null, "s", OriginAuthor.USER,
+                0, claim + " и работаю в Дананге.");
+        assertThat(multiple.attribution(claim)).isEqualTo(OriginAuthor.ASSISTANT);
         for (String source : java.util.List.of("Я думаю переехать во Вьетнам", "Мой друг живёт во Вьетнаме",
                 "Представь, что я живу во Вьетнаме", "В документе написано, что Иван живёт во Вьетнаме",
                 "Я больше не живу во Вьетнаме", "«Я живу во Вьетнаме»")) {
