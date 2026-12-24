@@ -65,7 +65,7 @@ public record BackgroundTaskConfig(
             - No emoji
             - No quotes in the title text
             - No ending punctuation
-            - Capitalize only the first letter of the title
+            - Use natural sentence case for the conversation language. Preserve proper names, acronyms, product names and technical identifiers.
             - Use the same language as the conversation
             - Capture the main topic, not a summary""";
 

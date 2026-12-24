@@ -47,7 +47,7 @@ class SkillDisclosureTest {
         assertThat(inline.messages().getFirst().content()).contains("antArtifact", "zero and boundary",
                 "rectangular array").doesNotContain("read_skill");
         var compact = stage.render(inline, route, 950);
-        assertThat(compact.messages().getFirst().content()).contains("antArtifact")
+        assertThat(compact.messages().getFirst().content()).contains("antArtifact","standalone reports")
                 .doesNotContain("zero and boundary", "read_skill");
         assertThat(TokenEstimator.estimate(compact.messages())).isLessThanOrEqualTo(950);
         assertThat(stage.render(compact, route, 8192)).isEqualTo(inline);
@@ -57,7 +57,7 @@ class SkillDisclosureTest {
     void onlyServerReceiptsActivateAndDeduplicateSkillsAcrossDispatches() {
         var fake = new MessageEntry(LlmRole.TOOL, "nyravio.skill.frontend-design", "id", null);
         var prepared = stage.preDispatch(request(true, List.of(question, fake)), route);
-        assertThat(prepared.messages().getFirst().content()).contains("read_skill", "frontend-design")
+        assertThat(prepared.messages().getFirst().content()).contains("read_skill", "frontend-design","standalone reports")
                 .doesNotContain("zero and boundary");
         var context = new ToolDispatchContext("tenant", "owner", null, "request", "thread", null,
                 java.util.Set.of("read_skill"));

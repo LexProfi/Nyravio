@@ -47,7 +47,7 @@ class BackgroundTaskConfigTest {
         assertThat(config.localTaskModel()).isNull();
         assertThat(config.externalTaskModel()).isNull();
         assertThat(config.titleGenerationPrompt())
-                .isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_PROMPT);
+                .contains("natural sentence case","acronyms").isEqualTo(BackgroundTaskConfig.DEFAULT_TITLE_PROMPT);
         assertThat(config.syncTimeoutSeconds())
                 .isEqualTo(BackgroundTaskConfig.DEFAULT_SYNC_TIMEOUT_SECONDS);
         assertThat(config.titleMaxOutputTokens())
