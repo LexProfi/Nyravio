@@ -21,6 +21,7 @@ import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.memory.UserFact;
+import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.PromptPipeline;
 import ai.evacortex.nyravio.llm.ProviderRoute;
@@ -194,7 +195,8 @@ class WorkspaceTools implements PipelineStage {
         var ids = snapshots.values().stream().flatMap(List::stream).map(MemoryHit::id).distinct().toList();
         if (ids.isEmpty()) return request.messages();
         var current = new HashMap<String, UserFact>();
-        for (var fact : facts.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(ids, scope.tenant(), scope.user())) {
+        var active = facts.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(ids, scope.tenant(), scope.user());
+        for (var fact : MemoryConflictResolver.currentValues(facts, scope.tenant(), scope.user(), scope.project(), active)) {
             if (fact.getProjectId() != null && !fact.getProjectId().equals(scope.project())) throw revoked();
             current.put(fact.getId(), fact);
         }
@@ -328,6 +330,8 @@ class WorkspaceTools implements PipelineStage {
                 if (hit != null) {
                     var fact = facts.findByIdAndTenantIdAndUserId(hit.id(), s.tenant(), s.user())
                             .filter(hit::matches).orElseThrow();
+                    if (MemoryConflictResolver.currentValues(facts, s.tenant(), s.user(), s.project(), List.of(fact)).isEmpty())
+                        throw revoked();
                     var row = new MemoryHit(fact.getId(), fact.getVersion(), query, true);
                     memoryHits.add(row);
                     return row.render(fact);

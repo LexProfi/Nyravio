@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
@@ -227,6 +228,16 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             }
 
             validFacts.add(fact);
+        }
+
+        var winners = MemoryConflictResolver.currentValues(factRepository, route.tenantId(),
+                requestUserId, requestProjectId, validFacts);
+        if (winners.size() != validFacts.size()) {
+            var retained = winners.stream().map(UserFact::getId).collect(java.util.stream.Collectors.toSet());
+            for (var fact : validFacts) {
+                if (!retained.contains(fact.getId())) newlyExcluded.add(fact.getId());
+            }
+            validFacts = winners;
         }
 
         // Update excluded set (monotonic: union of previous + newly excluded)

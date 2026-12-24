@@ -46,11 +46,30 @@ public class MemoryConflictResolver {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryConflictResolver.class);
 
+    /**
+     * Check even contenders absent from the scored shortlist. An unscored
+     * winner can suppress an obsolete result but cannot enter the prompt.
+     */
+    public static List<UserFact> currentValues(UserFactRepository repository, String tenant,
+                                                String owner, String project, List<UserFact> candidates) {
+        var keys = candidates.stream().map(UserFact::getSingleValueKey)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (keys.isEmpty()) return candidates;
+        var winners = new java.util.HashMap<String, Integer>();
+        for (var winner : uniqueCandidates(repository.findContenders(tenant, owner, project, keys), project)) {
+            winners.put(winner.getId(), winner.getVersion());
+        }
+        return candidates.stream().filter(f -> f.getSingleValueKey() == null
+                || Integer.valueOf(f.getVersion()).equals(winners.get(f.getId()))).toList();
+    }
+
+    private record Identity(String key, String content) {}
+
     /** Collapse only identical evidence before top-K selection, preserving scope precedence. */
     static List<UserFact> uniqueCandidates(List<UserFact> facts, String projectId) {
-        var unique = new LinkedHashMap<String, UserFact>();
+        var unique = new LinkedHashMap<Identity, UserFact>();
         for (var fact : facts) {
-            unique.merge(normalize(fact.getContent()), fact, (a, b) -> {
+            unique.merge(new Identity(fact.getSingleValueKey(), normalize(fact.getContent())), fact, (a, b) -> {
                 if (projectId != null && isConflicting(a, b)) return a.getId().equals(resolveConflict(a, b)) ? b : a;
                 return b.getLastModifiedBy() == ActorType.USER && a.getLastModifiedBy() != ActorType.USER ? b : a;
             });
@@ -137,6 +156,7 @@ public class MemoryConflictResolver {
      * content AND differ in scope (one project-scoped, one global).
      */
     static boolean isConflicting(UserFact a, UserFact b) {
+        if (!java.util.Objects.equals(a.getSingleValueKey(), b.getSingleValueKey())) return false;
         String normalizedA = normalize(a.getContent());
         String normalizedB = normalize(b.getContent());
         if (normalizedA.isEmpty() || normalizedB.isEmpty()) {

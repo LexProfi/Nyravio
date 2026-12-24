@@ -539,4 +539,20 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(memory.retrieveForContext(tenant, user, null, "note", 5, source.getThreadId())).isEmpty();
         verify(encoder, never()).encode(anyString());
     }
+
+    @Test
+    void projectOverrideOutsideLexicalCandidatesSuppressesObsoleteGlobalValue() {
+        var project = projects.save(new Project(tenant, user, "Mine", null));
+        var old = store("PostgreSQL");
+        var scoped = (Stored) memory.storeFact(tool("MariaDB", INDEPENDENT, null, project.getId()));
+        jdbc.update("update user_facts set single_value_key='primary' where tenant_id=? and user_id=?", tenant, user);
+        when(encoder.encode("PostgreSQL")).thenReturn(null);
+        assertThat(memory.retrieveForContext(tenant, user, project.getId(), "PostgreSQL", 1, source.getThreadId()))
+                .isEmpty();
+        assertThat(memory.retrieveForContext(tenant, user, null, "PostgreSQL", 1, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+        jdbc.update("update user_facts set forgotten=true where id=?", scoped.fact().getId());
+        assertThat(memory.retrieveForContext(tenant, user, project.getId(), "PostgreSQL", 1, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+    }
 }

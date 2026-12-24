@@ -238,6 +238,11 @@ public class PersonalMemoryService {
         List<UserFact> duplicates = repository.findActiveByContentAndScope(
                 command.tenantId(), command.userId(),
                 command.content(), command.projectId());
+        if (command instanceof StoreFactCommand.UserDirect direct) {
+            var key = new ActiveFactKey(direct.projectId(), direct.content(), direct.singleValueKey());
+            duplicates = duplicates.stream().filter(f -> java.util.Objects.equals(
+                    f.getSingleValueKey(), key.singleValueKey())).toList();
+        }
         if (!duplicates.isEmpty()) {
             return new MemoryOperationResult.NoChange(duplicates.getFirst());
         }
@@ -342,8 +347,9 @@ public class PersonalMemoryService {
     }
 
     private List<UserFact> currentTarget(MemoryReference reference) {
-        return repository.findByIdAndTenantIdAndUserId(reference.id(), reference.tenant(), reference.user())
+        var targets = repository.findByIdAndTenantIdAndUserId(reference.id(), reference.tenant(), reference.user())
                 .filter(reference::matches).stream().toList();
+        return MemoryConflictResolver.currentValues(repository, reference.tenant(), reference.user(), reference.project(), targets);
     }
 
     @Transactional
@@ -732,7 +738,7 @@ public class PersonalMemoryService {
                 unavailable++;
                 continue;
             }
-            if (!seen.add(new ActiveFactKey(entry.projectId(), entry.content()))) {
+            if (!seen.add(new ActiveFactKey(entry.projectId(), entry.content(), entry.singleValueKey()))) {
                 duplicates++;
                 continue;
             }
@@ -958,6 +964,8 @@ public class PersonalMemoryService {
                 List<UserFact> existingSuccessor = repository.findActiveByContentAndScope(
                         command.tenantId(), command.userId(),
                         command.content(), command.projectId());
+                existingSuccessor = existingSuccessor.stream().filter(f -> java.util.Objects.equals(
+                        f.getSingleValueKey(), target.getSingleValueKey())).toList();
                 UserFact successor;
                 if (!existingSuccessor.isEmpty()) {
                     successor = existingSuccessor.getFirst();
@@ -977,6 +985,7 @@ public class PersonalMemoryService {
                             command.conversationId(),
                             command.sourceMessageId(),
                             command.sourceMessageRevision());
+                    successor.setSingleValueKey(target.getSingleValueKey());
                     successor.setOperationId(command.operationId());
                     repository.save(successor);
                 }

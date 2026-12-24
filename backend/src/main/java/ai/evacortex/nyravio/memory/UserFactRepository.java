@@ -32,14 +32,32 @@ public interface UserFactRepository
         extends JpaRepository<UserFact, String>,
                 JpaSpecificationExecutor<UserFact> {
 
+    // Two newest assertions per authority stratum suffice to detect a recency tie.
+    @Query(value = """
+            select f.* from user_facts f join (
+                select id, row_number() over (
+                    partition by single_value_key, project_id, last_modified_by
+                    order by coalesce(updated_at, created_at) desc, id
+                ) as position_in_group
+                from user_facts
+                where tenant_id = :tenant and user_id = :owner and not forgotten
+                    and (project_id is null or project_id = :project)
+                    and single_value_key in (:keys)
+            ) contenders on contenders.id = f.id
+            where contenders.position_in_group <= 2
+            """, nativeQuery = true)
+    List<UserFact> findContenders(@Param("tenant") String tenant, @Param("owner") String owner,
+                                  @Param("project") String project, @Param("keys") List<String> keys);
+
     @Modifying
     @Query("update UserFact f set f.indexAttemptAt = instant where f.tenantId = :tenant "
             + "and f.userId = :owner and f.id in :ids and f.forgotten = false")
     void markIndexAttempt(@Param("tenant") String tenant, @Param("owner") String owner,
                           @Param("ids") List<String> ids);
 
-    record ActiveFactKey(String projectId, String content) {
+    record ActiveFactKey(String projectId, String content, String singleValueKey) {
         public ActiveFactKey {
+            singleValueKey = singleValueKey == null || singleValueKey.isBlank() ? null : singleValueKey.strip();
             content = content.strip().toLowerCase(Locale.ROOT);
         }
     }

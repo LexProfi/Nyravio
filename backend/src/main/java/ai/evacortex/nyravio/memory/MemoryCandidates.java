@@ -174,7 +174,8 @@ public final class MemoryCandidates {
             var fact = current.get(key.id());
             if (key.matches(fact) && ranked.contains(key)) selected.add(fact);
         }
-        return MemoryRecallRanker.fuse(MemoryConflictResolver.uniqueCandidates(selected, project),
+        return MemoryRecallRanker.fuse(MemoryConflictResolver.uniqueCandidates(
+                MemoryConflictResolver.currentValues(facts, tenant, owner, project, selected), project),
                 MemoryTerms.query(query), MemoryTerms.bounded(query), scores, evidence, topK, topic);
     }
 }
