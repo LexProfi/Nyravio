@@ -272,6 +272,7 @@ public class PersonalMemoryService {
                         ? ActorType.USER : ActorType.ASSISTANT,
                 sourceConversationId, sourceMessageId, sourceMessageRevision);
         fact.setOperationId(operationId);
+        if (command instanceof StoreFactCommand.UserDirect direct) fact.setSingleValueKey(direct.singleValueKey());
 
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
@@ -718,6 +719,7 @@ public class PersonalMemoryService {
         for (MemoryExportEntry entry : request.facts()) {
             if (entry == null || entry.content() == null || entry.content().isBlank()
                     || entry.content().length() > MAX_CONTENT_LENGTH
+                    || (entry.singleValueKey() != null && entry.singleValueKey().length() > 96)
                     || (entry.conversationId() != null && entry.conversationId().length() > 255)) {
                 failed++;
                 continue;
@@ -741,6 +743,7 @@ public class PersonalMemoryService {
                     entry.conversationId(), entry.projectId(), null,
                     OriginAuthor.UNKNOWN, ExtractionMethod.IMPORT,
                     ActorType.IMPORT, null, null, null);
+            fact.setSingleValueKey(entry.singleValueKey());
             if (norm.metadata() != null) {
                 fact.setMetadata(norm.metadata());
             }

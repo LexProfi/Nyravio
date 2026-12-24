@@ -193,4 +193,18 @@ class MemoryConflictResolverTest {
             throw new RuntimeException(e);
         }
     }
+
+    @Test
+    void onlyExplicitSingleValuedAssertionsCompeteAcrossScopes() {
+        var global = fact("g", "Use Kotlin", null);
+        var other = fact("o", "Use Scala", null);
+        var project = fact("p", "Use Java", PROJECT);
+        global.setSingleValueKey("build.language");
+        other.setSingleValueKey("build.language");
+        assertThat(MemoryConflictResolver.uniqueCandidates(List.of(global, other, project), PROJECT))
+                .containsExactly(project);
+        project.setSingleValueKey("build.language");
+        assertThat(MemoryConflictResolver.uniqueCandidates(List.of(global, project, other), PROJECT))
+                .containsExactly(project);
+    }
 }

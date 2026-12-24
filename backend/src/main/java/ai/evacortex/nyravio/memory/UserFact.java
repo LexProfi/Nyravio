@@ -73,6 +73,15 @@ public class UserFact {
     @Column(columnDefinition = "TEXT")
     private String metadata;
 
+    @Column(name = "single_value_key", length = 96)
+    private String singleValueKey;
+
+    public String getSingleValueKey() { return singleValueKey; }
+
+    void setSingleValueKey(String key) {
+        singleValueKey = key == null || key.isBlank() ? null : key.strip();
+    }
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

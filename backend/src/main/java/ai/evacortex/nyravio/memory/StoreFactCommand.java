@@ -71,8 +71,14 @@ public sealed interface StoreFactCommand {
             String content,
             String category,
             String projectId,
-            Double confidence
+            Double confidence,
+            String singleValueKey
     ) implements StoreFactCommand {
+        public UserDirect(String tenantId, String userId, String content, String category,
+                          String projectId, Double confidence) {
+            this(tenantId, userId, content, category, projectId, confidence, null);
+        }
+
         @Override
         public ExtractionMethod extractionMethod() {
             return ExtractionMethod.USER_DIRECT;

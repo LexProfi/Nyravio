@@ -24,11 +24,12 @@ public record MemoryExportEntry(
         String conversationId,
         Instant createdAt,
         Instant lastAccessedAt,
-        String provenance
+        String provenance,
+        String singleValueKey
 ) {
     public MemoryExportEntry(String content, String category, String source, String projectId,
                              String conversationId, Instant createdAt, Instant lastAccessedAt) {
-        this(content, category, source, projectId, conversationId, createdAt, lastAccessedAt, null);
+        this(content, category, source, projectId, conversationId, createdAt, lastAccessedAt, null, null);
     }
 
     public static MemoryExportEntry from(UserFact fact) {
@@ -39,6 +40,6 @@ public record MemoryExportEntry(
                 fact.getProjectId(),
                 fact.getConversationId(),
                 fact.getCreatedAt(),
-                fact.getLastAccessedAt(), fact.provenance());
+                fact.getLastAccessedAt(), fact.provenance(), fact.getSingleValueKey());
     }
 }

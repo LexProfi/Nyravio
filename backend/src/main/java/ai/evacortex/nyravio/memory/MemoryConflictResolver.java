@@ -29,10 +29,9 @@ import org.springframework.stereotype.Service;
 /**
  * Resolves conflicts between contradictory facts before budget selection.
  *
- * <p>Conflict detection requires structural evidence — only near-identical
- * facts (same normalized content) across different scopes trigger
- * scope-precedence resolution. All other active facts are independent
- * assertions and are included without suppression.</p>
+ * <p>Only a user-supplied single-value key authorizes comparing different
+ * values. A category, inferred similarity or shared words cannot establish
+ * that two statements are mutually exclusive.</p>
  *
  * <p>Resolution rules when a structural conflict is detected:
  * <ol>
@@ -56,7 +55,26 @@ public class MemoryConflictResolver {
                 return b.getLastModifiedBy() == ActorType.USER && a.getLastModifiedBy() != ActorType.USER ? b : a;
             });
         }
-        return List.copyOf(unique.values());
+        // Compare all members with the strongest assertion. If another member
+        // has equal authority within the ambiguity interval, omit the whole key.
+        var groups = new LinkedHashMap<String, List<UserFact>>();
+        for (var fact : unique.values()) {
+            if (fact.getSingleValueKey() != null) {
+                groups.computeIfAbsent(fact.getSingleValueKey(), ignored -> new ArrayList<>()).add(fact);
+            }
+        }
+        if (groups.isEmpty()) return List.copyOf(unique.values());
+        var excluded = new HashSet<String>();
+        for (var group : groups.values()) {
+            if (group.size() < 2) continue;
+            group.sort(java.util.Comparator.comparing((UserFact f) -> f.getProjectId() != null)
+                    .thenComparing(f -> f.getLastModifiedBy() == ActorType.USER)
+                    .thenComparing(f -> f.getUpdatedAt() == null ? f.getCreatedAt() : f.getUpdatedAt(),
+                            java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())).reversed());
+            int start = resolveConflict(group.getFirst(), group.get(1)) == null ? 0 : 1;
+            for (int i = start; i < group.size(); i++) excluded.add(group.get(i).getId());
+        }
+        return unique.values().stream().filter(f -> !excluded.contains(f.getId())).toList();
     }
 
     static final Duration RECENCY_THRESHOLD = Duration.ofMinutes(5);

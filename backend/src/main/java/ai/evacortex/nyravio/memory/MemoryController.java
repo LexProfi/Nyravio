@@ -85,7 +85,7 @@ public class MemoryController {
         StoreFactCommand command = new StoreFactCommand.UserDirect(
                 claims.tenantId(), claims.subject(),
                 body.content(), body.category(),
-                body.projectId(), null);
+                body.projectId(), null, body.singleValueKey());
         MemoryOperationResult result = memoryService.storeFact(command);
 
         return switch (result) {
