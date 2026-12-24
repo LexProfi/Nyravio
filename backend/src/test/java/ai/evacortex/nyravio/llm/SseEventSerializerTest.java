@@ -291,10 +291,11 @@ class SseEventSerializerTest {
     void serializesApprovalRequired() throws Exception {
         StreamEvent event = new StreamEvent.ApprovalRequired(
                 "apr-1", "run_sql", "Execute SQL query", "{\"query\":\"SELECT 1\"}",
-                "db-server", true);
+                "db-server", true, "tc-2");
         String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
         JsonNode node = objectMapper.readTree(json);
 
+        assertThat(node.at("/approval_required/tool_call_id").asString()).isEqualTo("tc-2");
         assertThat(node.get("approval_required").get("approval_id").asString())
                 .isEqualTo("apr-1");
         assertThat(node.get("approval_required").get("tool_name").asString())

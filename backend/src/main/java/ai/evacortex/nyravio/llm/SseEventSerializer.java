@@ -293,6 +293,7 @@ public class SseEventSerializer {
         ObjectNode root = objectMapper.createObjectNode();
         ObjectNode node = root.putObject("approval_required");
         node.put("approval_id", approval.approvalId());
+        if (approval.toolCallId() != null) node.put("tool_call_id", approval.toolCallId());
         node.put("tool_name", approval.toolName());
         if (approval.toolDescription() != null) {
             node.put("tool_description", approval.toolDescription());

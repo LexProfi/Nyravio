@@ -50,8 +50,13 @@ public sealed interface StreamEvent {
 
     record ApprovalRequired(String approvalId, String toolName,
                             String toolDescription, String arguments,
-                            String serverName, boolean isPersonal)
-            implements StreamEvent {}
+                            String serverName, boolean isPersonal, String toolCallId)
+            implements StreamEvent {
+        public ApprovalRequired(String approvalId, String toolName, String toolDescription,
+                                String arguments, String serverName, boolean isPersonal) {
+            this(approvalId, toolName, toolDescription, arguments, serverName, isPersonal, null);
+        }
+    }
 
     record TaskStarted(String taskId, String state, String mode)
             implements StreamEvent {}

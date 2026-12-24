@@ -29,7 +29,7 @@
 	} = $props();
 
 	let selectedTrust = $state<TrustLevel>('ASK');
-	let submitting = $state(false);
+	const submitting = $derived(approval.submitting);
 	let argsExpanded = $state(false);
 
 	const formattedArgs = $derived.by(() => {
@@ -49,23 +49,15 @@
 
 	async function handleApprove() {
 		if (submitting) return;
-		submitting = true;
-		try {
-			const trust = selectedTrust === 'ASK' ? undefined : selectedTrust;
-			onapprove(approval.approvalId, trust);
-		} finally {
-			submitting = false;
-		}
+
+		const trust = selectedTrust === 'ASK' ? undefined : selectedTrust;
+		onapprove(approval.approvalId, trust);
 	}
 
 	async function handleReject() {
 		if (submitting) return;
-		submitting = true;
-		try {
-			onreject(approval.approvalId);
-		} finally {
-			submitting = false;
-		}
+
+		onreject(approval.approvalId);
 	}
 
 	function handleKeydown(e: KeyboardEvent) {
@@ -83,6 +75,7 @@
 	aria-label="Tool approval required for {displayName}"
 	onkeydown={handleKeydown}
 >
+	{#if approval.decisionError}<div role="alert">{approval.decisionError}</div>{/if}
 	<div class="approval-header">
 		<svg
 			class="shield-icon"

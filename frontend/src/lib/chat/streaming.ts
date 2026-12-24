@@ -36,6 +36,7 @@ export interface StreamCallbacks {
 	onError(error: Error): void;
 	onApprovalRequired?(request: {
 		approvalId: string;
+		toolCallId?: string;
 		toolName: string;
 		toolDescription: string | null;
 		arguments: string;
@@ -99,6 +100,7 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		const ar = chunk.approval_required;
 		callbacks.onApprovalRequired({
 			approvalId: ar.approval_id,
+			toolCallId: ar.tool_call_id,
 			toolName: ar.tool_name,
 			toolDescription: ar.tool_description,
 			arguments: ar.arguments,

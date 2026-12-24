@@ -32,7 +32,9 @@ export function mergeToolCallDelta(
 	}
 
 	const updated = [...calls];
-	const at = updated.findIndex((call) => call.index === index);
+	const at = updated.findLastIndex(
+		(call) => call.index === index && call.status !== 'completed' && call.status !== 'failed'
+	);
 	if (at === -1) {
 		updated.push({
 			index,

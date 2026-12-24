@@ -423,7 +423,7 @@ public class ToolLoopOrchestrator {
                             ap.request().toolDescription(),
                             ap.request().arguments(),
                             ap.request().serverDisplayName(),
-                            ap.request().personal());
+                            ap.request().personal(), ap.toolCallId());
                 });
     }
 
