@@ -93,7 +93,11 @@ test.describe('Production browser security verification', () => {
 			.map((line) => line.slice('data:'.length).trimStart());
 		expect(events).toHaveLength(2);
 		expect(JSON.parse(events[0])).toEqual({
-			error: { message: 'No configured model provider', type: 'provider_error', code: null }
+			error: {
+				message: 'No configured model provider',
+				type: 'provider_error',
+				code: 'provider_unavailable'
+			}
 		});
 		expect(events[1]).toBe('[DONE]');
 		expect(result.text).not.toMatch(/unauthori[sz]ed|access denied|forbidden/i);

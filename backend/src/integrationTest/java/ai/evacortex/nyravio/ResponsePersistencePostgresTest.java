@@ -696,13 +696,24 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     @Test void blankBlocksAndUnclosedUpdatesCannotCreateVersions() {
         var thread = fixture();
         generate(thread, "Description" + block("plot", "good") + block("empty", "  ")).blockLast();
-        generate(thread, "Keep text" + block("plot", "") + block("other", "partial").replace("</antArtifact>", "")).blockLast();
+        generate(thread, "Keep text" + block("plot", "")).blockLast();
         var rows = artifacts.listByThread(thread.getId(), thread.getTenantId());
         assertThat(rows).hasSize(1);
         assertThat(rows.getFirst().getContent()).isEqualTo("good");
         assertThat(rows.getFirst().getVersion()).isOne();
         var head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
         assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
+        var incomplete = generate(thread, "Prefix" + block("plot", "")
+                + block("other", "partial").replace("</antArtifact>", ""))
+                .ofType(StreamEvent.FinishEvent.class).collectList().block();
+        assertThat(incomplete).singleElement().satisfies(event -> {
+            assertThat(event.reason()).isEqualTo(FinishReason.ERROR);
+            assertThat(event.failure()).isEqualTo(StreamEvent.Failure.INCOMPLETE_ARTIFACT);
+        });
+        var after = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        assertThat(messages.findById(after).orElseThrow().getContent()).isEqualTo("Question");
+        assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
+        assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId())).hasSize(1);
         StepVerifier.create(generate(thread, "  " + block("plot", " \n "))).thenConsumeWhile(e -> true)
                 .expectError().verify();
         assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst().getVersion()).isOne();
