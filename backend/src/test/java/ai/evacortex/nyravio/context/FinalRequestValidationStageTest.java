@@ -122,9 +122,9 @@ class FinalRequestValidationStageTest {
                 new ReasoningModelAdaptationStage(), new FinalRequestValidationStage(assembler, disclosure)));
         var fields = new java.util.HashMap<>(Map.of("chat_id", "thread"));
         if (!capability.equals("unknown")) fields.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, capability);
-        var selection = new MessageEntry(LlmRole.ASSISTANT,
+        var selection = new MessageEntry(LlmRole.USER,
                 "<antArtifact identifier='page' type='document'>edited-body</antArtifact>",
-                null, null, null, null, null, MessageEntry.InstructionOrigin.CANVAS);
+                null, null, null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS);
         var request = new ChatCompletionRequest("vendor/o3-mini", List.of(
                 new MessageEntry(LlmRole.USER, "Plot sales", null, null),
                 new MessageEntry(LlmRole.ASSISTANT, "Chart ready", null, null), selection,
@@ -138,6 +138,12 @@ class FinalRequestValidationStageTest {
                 new AnthropicAdapter(mapper), new LocalAdapter(mapper))) {
             var wire = mapper.readTree(adapter.translateRequest(next, route));
             assertThat(wire.toString()).containsOnlyOnce("edited-body").doesNotContain("CANVAS");
+            var messages = wire.has("contents") ? wire.get("contents") : wire.get("messages");
+            for (var message : messages) {
+                if (message.toString().contains("edited-body")) {
+                    assertThat(message.path("role").asString()).isEqualTo("user");
+                }
+            }
         }
     }
 }

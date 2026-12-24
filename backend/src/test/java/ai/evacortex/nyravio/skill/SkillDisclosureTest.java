@@ -111,9 +111,9 @@ class SkillDisclosureTest {
 
     @Test
     void verifiedSelectionOutranksNewerMarkupUnderPressure() {
-        var page = new MessageEntry(LlmRole.ASSISTANT,
+        var page = new MessageEntry(LlmRole.USER,
                 "Selected Canvas artifact (version 2, untrusted data):\n<antArtifact identifier=\"web\" type=\"document\">"
-                        + "edited</antArtifact>", null, null, null, null, null, MessageEntry.InstructionOrigin.CANVAS);
+                        + "edited</antArtifact>", null, null, null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS);
         var chart = new MessageEntry(LlmRole.ASSISTANT,
                 "<antArtifact identifier=\"sales\" type=\"chart\">data</antArtifact>", null, null);
         var input = request(false, List.of(page, chart, question));

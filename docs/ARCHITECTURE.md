@@ -371,7 +371,7 @@ recovers persisted history and does not reattach to a live stream.
 For managed turns, the open Canvas supplies an artifact handle and, when
 known, its version. After authorizing the conversation, the server resolves
 the selection on the active branch and rejects stale versions. A bounded
-excerpt enters conversation history as untrusted assistant data beside the
-question. Server-only provenance gives this selection priority for skill
+excerpt enters conversation history as an untrusted source attached to the current
+question. It is excluded from prior assistant examples. Server-only provenance gives this selection priority for skill
 disclosure without granting instruction privileges. A model output limit
 terminates the attempt without committing partial work.

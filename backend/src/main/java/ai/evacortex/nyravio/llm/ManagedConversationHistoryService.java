@@ -404,14 +404,21 @@ public class ManagedConversationHistoryService {
                 // They remain in the database but cannot become trusted prompts.
                 continue;
             }
+            // A selected excerpt replaces artifact-only turns. Synthetic assistant
+            // placeholders here would teach the model to repeat them in revisions.
+            if (selectedArtifact != null && msg.getRole() == MessageRole.ASSISTANT
+                    && (msg.getToolCalls() == null || msg.getToolCalls().isBlank())
+                    && (msg.getContent() == null || msg.getContent().isBlank())) {
+                continue;
+            }
             result.add(entry(msg, context));
         }
         if (selectedArtifact != null) {
-            // Place selected data next to the current question, without promoting it to policy
-            // or repeatedly injecting an older version from the conversation history.
+            // Treat the open item like an attached source for the current question.
+            // It is neither a policy nor an example of an assistant response.
             String selected = artifacts.selectedContext(threadId, tenantId, selectedArtifact, selectedVersion);
-            result.add(result.size() - 1, new MessageEntry(LlmRole.ASSISTANT, selected, null, null,
-                    null, null, null, MessageEntry.InstructionOrigin.CANVAS));
+            result.add(result.size() - 1, new MessageEntry(LlmRole.USER, selected, null, null,
+                    null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS));
         }
         String userMsgId = persistedUser != null ? persistedUser.getId() : null;
         // assistantParentId: the message the assistant response should be a

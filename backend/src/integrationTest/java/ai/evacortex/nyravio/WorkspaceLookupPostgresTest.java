@@ -139,7 +139,7 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         String page = message(thread, "Page ready");
         message(thread, "Plot sales");
         String chart = message(thread, "Chart ready");
-        jdbc.update("update chat_messages set role='ASSISTANT' where id in (?,?)", page, chart);
+        jdbc.update("update chat_messages set role='ASSISTANT', content='' where id in (?,?)", page, chart);
         String handle = id();
         var base = artifacts.saveGenerated(thread, tenant, owner, page, handle, "page", "document",
                 "Page", "html", "<main>before</main>");
@@ -154,7 +154,9 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         var prepared = history.prepareTurn(thread, tenant, owner, "Change the open page", id(),
                 null, null, chart, List.of(), handle, "2");
         var selected = prepared.messages().get(prepared.messages().size() - 2);
-        assertThat(selected.role()).isEqualTo(LlmRole.ASSISTANT);
+        assertThat(prepared.messages()).noneMatch(m -> m.role() == LlmRole.ASSISTANT);
+        assertThat(selected.role()).isEqualTo(LlmRole.USER);
+        assertThat(selected.name()).isEqualTo("nyravio.canvas");
         assertThat(selected.content()).contains("version 2", "identifier=\"page\"", "<main>edited</main>")
                 .doesNotContain(handle, "before", "chart-body");
         jdbc.update("update chat_messages set truncated=true where id=?", page);
