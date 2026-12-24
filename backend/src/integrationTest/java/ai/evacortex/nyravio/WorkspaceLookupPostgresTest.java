@@ -223,10 +223,25 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
                 tenant, owner, "coastal landscape", "preference", current, null, 1.0));
         facts.save(new ai.evacortex.nyravio.memory.UserFact(
                 tenant, user(), "coastal foreign", "preference", null, null, 1.0));
+        facts.save(new ai.evacortex.nyravio.memory.UserFact(
+                tenant, owner, "coastal park", "preference", current, null, 1.0));
         var result = (ToolCallResult.Success) run(context, "search_memory", question);
         assertThat(result.content()).contains("coastal landscape").doesNotContain("foreign");
         active.setForgotten(true);
         facts.save(active);
+        var stage = stages.stream().filter(s -> s.getClass().getSimpleName().equals("WorkspaceTools"))
+                .findFirst().orElseThrow();
+        var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.TOOL,
+                result.content(), result.toolCallId(), null, null, result.serverTag())), true, null, null,
+                List.of(registry.handler("search_memory").orElseThrow().toolDefinition()),
+                null, null, null, new RequestMetadata(owner, null, id()),
+                Map.of("chat_id", current, PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+        var route = new ProviderRoute(null, tenant, id());
+        var next = stage.beforeModelDispatch(request, route);
+        assertThat(next.messages().getFirst().content()).contains("coastal park", "origin")
+                .doesNotContain("landscape", "foreign");
+        assertThat(next.messages().getFirst().toolCallId()).isEqualTo(result.toolCallId());
+        assertThat(stage.beforeModelDispatch(next, route)).isEqualTo(next);
         var updated = (ToolCallResult.Success) run(context, "search_memory", question);
         assertThat(updated.content()).doesNotContain("coastal landscape", "foreign");
     }
@@ -301,5 +316,68 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         original.setForgotten(true);
         facts.save(original);
         assertThat(run(context, "search_memory", args)).isInstanceOf(ToolCallResult.Failure.class);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"forget", "remember"})
+    void confirmedMutationRetiresBothSearchAndFullReadBeforeNextWireRequest(String mutation) {
+        var owner = user();
+        var current = chat(owner, "Review");
+        var source = message(current, "I prefer mountain trails.");
+        var context = new ToolDispatchContext(tenant, owner, null, id(), current, null,
+                Set.of("search_memory", mutation), new ExecutionControl(Instant.now().plusSeconds(60)),
+                id(), source, 0);
+        var original = facts.save(ai.evacortex.nyravio.memory.UserFact.withProvenance(
+                tenant, owner, "I prefer coastal walks", "preference", current, null, null,
+                ai.evacortex.nyravio.memory.OriginAuthor.ASSISTANT,
+                ai.evacortex.nyravio.memory.ExtractionMethod.TOOL_EXTRACTION,
+                ai.evacortex.nyravio.memory.ActorType.ASSISTANT, null, null, null));
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        var stage = stages.stream().filter(s -> s.getClass().getSimpleName().equals("WorkspaceTools"))
+                .findFirst().orElseThrow();
+        var route = new ProviderRoute(null, tenant, id());
+        List<MessageEntry> entries = new java.util.ArrayList<>();
+        entries.add(new MessageEntry(LlmRole.USER, "Review preferences", null, null));
+        var tools = List.of(registry.handler("search_memory").orElseThrow().toolDefinition(),
+                registry.handler(mutation).orElseThrow().toolDefinition());
+        String ref = null;
+        for (int round = 0; round < 3; round++) {
+            var name = round == 2 ? mutation : "search_memory";
+            String args = switch (round) {
+                case 0 -> "{\"query\":\"coastal\"}";
+                case 1 -> mapper.writeValueAsString(Map.of("query", ref));
+                default -> mapper.writeValueAsString(mutation.equals("forget") ? Map.of("description", ref)
+                        : Map.of("fact", "I prefer mountain trails", "origin_hint", "direct",
+                                "category", "preference", "relation", Map.of("type", "supersedes", "target", ref)));
+            };
+            var call = new AccumulatedToolCall(0, id(), name, args);
+            var handler = registry.handler(name).orElseThrow();
+            var result = (ToolCallResult.Success) handler.execute(call, context).join();
+            if (round == 0) {
+                var match = java.util.regex.Pattern.compile("mem:[a-f0-9-]{36}").matcher(result.content());
+                assertThat(match.find()).isTrue();
+                ref = match.group();
+            }
+            if (round == 2) {
+                assertThat(result.content()).isEqualTo(mutation.equals("forget") ? "forgotten" : "superseded");
+                assertThat(facts.findById(original.getId()).orElseThrow().isForgotten()).isTrue();
+            }
+            entries.add(new MessageEntry(LlmRole.ASSISTANT, null, null,
+                    ToolLoopOrchestrator.serializeToolCallsForHistory(List.of(call))));
+            entries.add(new MessageEntry(LlmRole.TOOL, result.content(), call.toolCallId(), null,
+                    null, result.serverTag()));
+            var request = new ChatCompletionRequest("model", List.copyOf(entries), true, null, 512,
+                    tools, null, null, null, new RequestMetadata(owner, null, id()),
+                    Map.of("chat_id", current, PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+            var next = stage.beforeModelDispatch(request, route);
+            assertThat(next.messages()).hasSize(entries.size());
+            for (LlmAdapter adapter : List.of(new GoogleAdapter(mapper), new AnthropicAdapter(mapper),
+                    new LocalAdapter(mapper), new OpenAiAdapter(mapper))) {
+                var wire = adapter.translateRequest(next, null).toString();
+                assertThat(wire).doesNotContain(original.getId(), PipelineRequestKeys.WORKSPACE_RESULT_PREFIX);
+                if (round < 2) assertThat(wire).contains("coastal walks", "inferred, unconfirmed");
+                else assertThat(wire).contains(result.content()).doesNotContain("coastal walks");
+            }
+        }
     }
 }

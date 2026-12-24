@@ -166,9 +166,7 @@ public class DurableUserFactsProvider implements ContentProvider {
     public static final String FACTS_END = "--- END USER MEMORY FACTS ---";
 
     private static String factLine(UserFact fact) {
-        boolean inferred = fact.getOriginAuthor() == ai.evacortex.nyravio.memory.OriginAuthor.ASSISTANT
-                && fact.getLastModifiedBy() != ai.evacortex.nyravio.memory.ActorType.USER;
-        return (inferred ? "\n- [inferred, unconfirmed] " : "\n- ") + fact.getContent();
+        return "\n- [" + fact.provenance() + "] " + fact.getContent();
     }
 
     public static String formatFactBlock(List<UserFact> facts, MemoryModuleConfig config) {

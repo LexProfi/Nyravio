@@ -250,4 +250,17 @@ public class UserFact {
     public int hashCode() {
         return Objects.hash(id);
     }
+
+    /** Attribution of the current wording, independent of the original author. */
+    public String provenance() {
+        if (lastModifiedBy == ActorType.USER && "user_corrected".equals(source))
+            return "user correction";
+        if (extractionMethod == ExtractionMethod.IMPORT) return "imported, unconfirmed";
+        if (extractionMethod == ExtractionMethod.USER_DIRECT && lastModifiedBy == ActorType.USER)
+            return "manual";
+        if (originAuthor == OriginAuthor.ASSISTANT) return "inferred, unconfirmed";
+        if (originAuthor == OriginAuthor.USER && extractionMethod == ExtractionMethod.TOOL_EXTRACTION)
+            return "user statement";
+        return "unknown, unconfirmed";
+    }
 }

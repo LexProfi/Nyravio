@@ -27,6 +27,7 @@ export interface MemoryFact {
 	updatedAt: string;
 	version: number;
 	originAuthor: string;
+	provenance?: string;
 	lastModifiedBy: string;
 }
 

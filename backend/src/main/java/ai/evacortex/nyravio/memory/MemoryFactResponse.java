@@ -30,7 +30,8 @@ public record MemoryFactResponse(
         Instant updatedAt,
         int version,
         String originAuthor,
-        String lastModifiedBy
+        String lastModifiedBy,
+        String provenance
 ) {
     public static MemoryFactResponse from(UserFact fact) {
         return new MemoryFactResponse(
@@ -49,6 +50,6 @@ public record MemoryFactResponse(
                 fact.getOriginAuthor() != null
                         ? fact.getOriginAuthor().name().toLowerCase() : "unknown",
                 fact.getLastModifiedBy() != null
-                        ? fact.getLastModifiedBy().name().toLowerCase() : "user");
+                        ? fact.getLastModifiedBy().name().toLowerCase() : "unknown", fact.provenance());
     }
 }

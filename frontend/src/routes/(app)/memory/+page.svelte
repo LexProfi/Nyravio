@@ -493,7 +493,7 @@
 								class:source-manual={fact.source === 'manual'}
 								class:source-edited={fact.source === 'user_corrected'}
 							>
-								{sourceLabel(fact.source)}
+								{fact.provenance ?? sourceLabel(fact.source)}
 							</span>
 							<time class="memory-card-date" datetime={fact.createdAt}>
 								{formatTimestamp(fact.createdAt, displaySettingsStore.timestampFormat)}
