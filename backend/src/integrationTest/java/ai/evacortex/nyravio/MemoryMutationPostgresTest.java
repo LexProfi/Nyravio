@@ -65,6 +65,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired UserRepository users;
     @Autowired ProjectRepository projects;
     @Autowired ThreadRepository threads;
+    @Autowired ai.evacortex.nyravio.chat.ThreadService threadService;
     @Autowired MessageRepository messages;
     @Autowired AdminConfigRepository settings;
     @Autowired TransactionTemplate transaction;
@@ -119,6 +120,23 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         entry.setConfigValue(json);
         entry.setUpdatedAt(Instant.now());
         settings.save(entry);
+    }
+
+    @Test
+    void extractionDefaultAppliesAtCreationAndNeverOverridesExistingChoices() {
+        var original = threadService.createThread(tenant, user, null, null, null, null);
+        assertThat(original.isMemoryExtractionEnabled()).isTrue();
+        var draft = threadService.draftThread(tenant, user, null);
+        configure("{\"perConversationMemoryExtractionDefault\":false}");
+        assertThat(threadService.draftThread(tenant, user, null).isMemoryExtractionEnabled()).isFalse();
+        assertThat(threadService.createThread(tenant, user, null, null, null, null)
+                .isMemoryExtractionEnabled()).isFalse();
+        transaction.executeWithoutResult(status ->
+                threadService.insertFirstTurnThread(draft.getId(), tenant, user, null));
+        assertThat(threadService.getThread(draft.getId(), tenant, user).isMemoryExtractionEnabled()).isFalse();
+        assertThat(threadService.getThread(original.getId(), tenant, user).isMemoryExtractionEnabled()).isTrue();
+        threadService.updateThread(draft.getId(), tenant, user, null, null, null, null, true);
+        assertThat(threadService.getThread(draft.getId(), tenant, user).isMemoryExtractionEnabled()).isTrue();
     }
 
     private MemoryExportEntry entry(String content, String project) {

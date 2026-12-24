@@ -19,6 +19,7 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.event.EventPublisher;
@@ -55,13 +56,15 @@ public class ThreadService {
     private final EventPublisher events;
     private final AuditService auditService;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final MemoryModuleConfigResolver memoryConfig;
 
     public ThreadService(ThreadRepository threadRepository,
                          MessageRepository messageRepository,
                          ArtifactRepository artifactRepository,
                          ChatProperties chatProperties,
                          AuditService auditService, EventPublisher events,
-                         ProjectAccessPolicy projectAccessPolicy) {
+                         ProjectAccessPolicy projectAccessPolicy,
+                         MemoryModuleConfigResolver memoryConfig) {
         this.threadRepository = threadRepository;
         this.messageRepository = messageRepository;
         this.artifactRepository = artifactRepository;
@@ -69,6 +72,7 @@ public class ThreadService {
         this.auditService = auditService;
         this.events = events;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.memoryConfig = memoryConfig;
     }
 
     @Transactional
@@ -78,6 +82,7 @@ public class ThreadService {
         checkProject(tenantId, ownerId, projectId);
         ChatThread thread = new ChatThread(tenantId, ownerId, title,
                 projectId, modelId, systemPromptOverride);
+        applyExtractionDefault(thread);
         ChatThread saved = threadRepository.save(thread);
 
         recordCreation(saved, tenantId, ownerId, title);
@@ -93,13 +98,20 @@ public class ThreadService {
 
     public ChatThread draftThread(String tenantId, String ownerId, String projectId) {
         checkProject(tenantId, ownerId, projectId);
-        return new ChatThread(tenantId, ownerId, null, projectId, null, null);
+        ChatThread draft = new ChatThread(tenantId, ownerId, null, projectId, null, null);
+        applyExtractionDefault(draft);
+        return draft;
+    }
+
+    private void applyExtractionDefault(ChatThread thread) {
+        thread.setMemoryExtractionEnabled(memoryConfig.resolve().perConversationDefault());
     }
 
     @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
     public void insertFirstTurnThread(String id, String tenantId, String ownerId, String projectId) {
         checkProject(tenantId, ownerId, projectId);
         ChatThread thread = ChatThread.firstTurn(id, tenantId, ownerId, projectId);
+        applyExtractionDefault(thread);
         // A client-supplied draft ID must only ever INSERT. Repository save
         // may merge an assigned identifier into an unrelated existing row.
         entityManager.persist(thread);

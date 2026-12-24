@@ -16,6 +16,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- New conversations honor the administrator’s memory extraction default at creation. Existing conversations keep their individual settings.
 - Personal memory checks project access in batches and searches and exports older facts beyond the first 500. Recall no longer waits for missing vectors to be rebuilt.
 - Memory tool results distinguish confirmed changes from unchanged or failed operations. Active memory views refresh after changes. Sorting now uses a stable tie-breaker.
 - Memory search preserves technical word boundaries. Long results include a version-bound reference for reading or correcting a specific fact within one execution.

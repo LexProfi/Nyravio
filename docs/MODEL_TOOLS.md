@@ -58,6 +58,9 @@ A direct origin hint requires a matching first-person statement. Attribution
 is conservative and does not prove semantic truth. Inferred claims are
 marked as unconfirmed during recall. Only stored, superseded and forgotten
 confirm mutations. No change, skipped, ambiguous or denied operations do not.
+New conversations take the current extraction default when first persisted.
+Changing this default leaves existing conversation choices intact. Disabling
+extraction hides remember and forget while preserving eligible recall.
 Forgetting removes a fact from memory. Original messages remain in history.
 For document-only questions, identify missing evidence instead of filling
 gaps from general knowledge. These instructions guide the model. Access

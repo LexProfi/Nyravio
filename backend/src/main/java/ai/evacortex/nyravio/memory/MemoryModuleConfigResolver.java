@@ -90,7 +90,7 @@ public class MemoryModuleConfigResolver {
             0,
             DEFAULT_TOP_K,
             DEFAULT_MIN_RELEVANCE_SCORE,
-            DEFAULT_PER_CONVERSATION_DEFAULT,
+            false,
             DEFAULT_MEMORY_TOOL_INSTRUCTION,
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
@@ -122,6 +122,10 @@ public class MemoryModuleConfigResolver {
         };
     }
 
+    private static boolean extractionDefault(JsonNode node) {
+        return safeBooleanField(node, "perConversationMemoryExtractionDefault", DEFAULT_PER_CONVERSATION_DEFAULT);
+    }
+
     private MemoryModuleConfig parseConfig(JsonNode node) {
         if (!node.isObject()) {
             log.warn("Personal memory config is not a JSON object — "
@@ -138,7 +142,7 @@ public class MemoryModuleConfigResolver {
                     MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED,
                     false, false, 0,
                     DEFAULT_TOP_K, DEFAULT_MIN_RELEVANCE_SCORE,
-                    DEFAULT_PER_CONVERSATION_DEFAULT,
+                    extractionDefault(node),
                     DEFAULT_MEMORY_TOOL_INSTRUCTION,
                     DEFAULT_USER_PROFILE_OPENING_LINE,
                     DEFAULT_USER_PROFILE_TRAILING_LINE);
@@ -171,8 +175,7 @@ public class MemoryModuleConfigResolver {
                 intField(node, "topKRetrieval", DEFAULT_TOP_K),
                 doubleField(node, "minRelevanceScore",
                         DEFAULT_MIN_RELEVANCE_SCORE),
-                safeBooleanField(node, "perConversationMemoryExtractionDefault",
-                        DEFAULT_PER_CONVERSATION_DEFAULT),
+                extractionDefault(node),
                 stringField(node, "memoryToolInstruction",
                         DEFAULT_MEMORY_TOOL_INSTRUCTION),
                 stringField(node, "userProfileOpeningLine",
