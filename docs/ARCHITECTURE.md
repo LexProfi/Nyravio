@@ -69,19 +69,12 @@ Back up before upgrading. Restore that backup to roll back the storage change.
 MemoryCandidates scores both global and allowed project facts across all ages.
 The lexical query orders overlap by coverage and inverse document frequency.
 The dense query checks tenant, owner, active state, encoder key, dimension and
-fact version before exact cosine scoring. It returns distribution statistics and
-up to five randomly sampled repair keys alongside the best matches. Each channel
-admits at most max(32, 4 × topK) candidate keys for the final version-checked read.
-Exact scoring still scans eligible vectors in the database. Installations without
-pgvector retain application-side scoring and text vector storage.
-
-MemoryRecallRanker combines eligible ranks with reciprocal rank fusion. A positive
-administrator threshold is an explicit cosine floor. With zero configured, the
-default compares each score with the remaining population, accounting for dimension
-and corpus size. A lone vector needs near-duplicate agreement. This heuristic can
-miss paraphrases, particularly in small collections. Corpus-specific evaluation
-is advisable before choosing a floor. Background repair encodes outside the
-transaction and rechecks the fact and encoder under the mutation lock before publication.
+fact version before exact cosine scoring. The query returns scores and
+versions alongside up to five repair keys ordered by last attempt or
+creation time and then by ID. Both native vector and text columns support
+database-side scoring on PostgreSQL. Exact scoring scans eligible vectors
+inside the database. See [personal memory retrieval](#personal-memory-retrieval)
+for admission, fusion and background repair.
 
 Each workspace memory result has a server-only snapshot of its hit versions,
 opaque references and excerpt mode. Subsequent dispatch rechecks authorization
