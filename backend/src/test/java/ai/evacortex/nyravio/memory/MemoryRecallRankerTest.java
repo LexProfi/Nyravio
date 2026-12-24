@@ -116,24 +116,20 @@ class MemoryRecallRankerTest {
     }
 
     @Test
-    void automaticAdmissionNeedsSeparationAndRespectsExplicitFloors() {
-        for (double background : List.of(0.0, 0.39, 0.7)) {
-            assertThat(MemoryRecallRanker.admit(0.31, 0, 1, 0.31, 0, background)).isFalse();
-            assertThat(MemoryRecallRanker.admit(0.31, 0, 10000, 0.30, 0.04, background)).isFalse();
-            assertThat(MemoryRecallRanker.admit(0.97, 0, 10000, 0.30, 0.04, background)).isTrue();
-            assertThat(MemoryRecallRanker.admit(0.31, 0.31, 10000, 0.30, 0.04, background)).isTrue();
-            assertThat(MemoryRecallRanker.admit(0.31, 0.32, 10000, 0.30, 0.04, background)).isFalse();
-        }
+    void admissionDependsOnlyOnEvidenceAndTheOperatorFloor() {
+        assertThat(MemoryRecallRanker.admit(0.31, 0)).isFalse();
+        assertThat(MemoryRecallRanker.admit(0.97, 0)).isTrue();
+        assertThat(MemoryRecallRanker.admit(0.31, 0.31)).isTrue();
+        assertThat(MemoryRecallRanker.admit(0.31, 0.32)).isFalse();
+        assertThat(MemoryRecallRanker.admit(Double.NaN, 0)).isFalse();
+        assertThat(MemoryRecallRanker.admit(0.58, 0)).isTrue();
+        assertThat(MemoryRecallRanker.admit(0.40, 0)).isFalse();
+        assertThat(MemoryRecallRanker.admit(0.63, 0.71)).isFalse();
+        assertThat(MemoryRecallRanker.admit(0.63, 0.6)).isTrue();
     }
 
     @Test
-    void calibratedParaphrasesSurviveSmallCollectionsAndWeakMatchesDoNot() {
-        for (int size : List.of(1, 2, 5)) {
-            assertThat(MemoryRecallRanker.admit(0.58, 0, size, 0.58, 0, 0.43)).isTrue();
-            assertThat(MemoryRecallRanker.admit(0.40, 0, size, 0.40, 0, 0.43)).isFalse();
-        }
-        assertThat(MemoryRecallRanker.admit(0.63, 0, 2, 0.63, 0, 0.71)).isFalse();
-        assertThat(MemoryRecallRanker.admit(0.63, 0.6, 2, 0.63, 0, 0.71)).isTrue();
+    void boundedSearchDoesNotMultiplyRepeatedTerms() {
         assertThat(MemoryTerms.query("word ".repeat(10000))).containsExactly("word");
         assertThat(MemoryTerms.query(IntStream.range(0, 200).mapToObj(Integer::toString)
                 .collect(java.util.stream.Collectors.joining(" ")))).hasSize(64);
@@ -148,24 +144,9 @@ class MemoryRecallRankerTest {
     }
 
     @Test
-    void calibrationUsesOnlyReferencePairsAndKeepsTheUserVectorSeparate() {
-        var adapter = mock(ai.evacortex.nyravio.embedding.EmbeddingAdapter.class);
-        when(adapter.dimensions()).thenReturn(8);
-        var calibration = new MemoryCalibration();
-        when(adapter.encodeBatch(any())).thenAnswer(call -> {
-            List<String> inputs = call.getArgument(0);
-            assertThat(inputs.getLast()).isEqualTo("current");
-            return IntStream.range(0, inputs.size()).mapToObj(i -> {
-                float[] v = new float[8];
-                v[i % 8] = 1;
-                v[(i + 1) % 8] = 0.1f;
-                return v;
-            }).toList();
-        });
-        var first = calibration.encode(adapter, "current", 32);
-        assertThat(first.background()).isBetween(0.09, 0.1);
-        assertThat(calibration.encode(adapter, "next", 32).background()).isEqualTo(first.background());
-        verify(adapter).encodeBatch(any());
-        verify(adapter).encode("next");
+    void priorTopicCannotSupplyCandidatesForAnUnrelatedTurn() {
+        var past = fact("compiler runtime", null);
+        assertThat(ranker.rank("t", List.of(past), null, "coffee", 5, 0, "compiler runtime")).isEmpty();
+        assertThat(new MemoryTerms.Query("coffee", "compiler runtime").candidates()).containsExactly("coffee");
     }
 }

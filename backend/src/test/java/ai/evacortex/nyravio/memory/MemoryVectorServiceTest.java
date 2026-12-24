@@ -523,4 +523,13 @@ class MemoryVectorServiceTest {
         assertThat(service.search(TENANT, ids, null, "query", 2).missing()).containsExactlyElementsOf(ids.subList(0, 5));
         verify(vectorRepository).findAllByFactIdIn(ids);
     }
+
+    @Test
+    void queryNeverAddsExamplesOrDependsOnIndexBatchSize() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("topic")).thenReturn(new float[]{1, 0, 0});
+        service.encodeQuery(TENANT, "topic");
+        verify(adapter).encode("topic");
+        verify(adapter, never()).encodeBatch(any());
+    }
 }

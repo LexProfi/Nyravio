@@ -79,10 +79,10 @@ public final class MemoryCandidates {
                 WHERE
             """ + SCOPE + """
             )
-            (SELECT id,version,score,count(*) OVER (),avg(score) OVER (),stddev_pop(score) OVER ()
+            (SELECT id,version,score
              FROM scores WHERE score BETWEEN -1 AND 1 ORDER BY score DESC,id LIMIT :cap)
             UNION ALL
-            (SELECT id,version,NULL,0,NULL,NULL FROM scores WHERE score IS NULL ORDER BY due,id LIMIT 5)
+            (SELECT id,version,NULL FROM scores WHERE score IS NULL ORDER BY due,id LIMIT 5)
             """;
 
     private final NamedParameterJdbcTemplate sql;
@@ -129,7 +129,7 @@ public final class MemoryCandidates {
         var semantic = new LinkedHashMap<Key, Double>();
         var repairs = new ArrayList<Key>();
         PromptPipeline.checkInterrupted();
-        var embedding = vectors.encodeQuery(tenant, MemoryTerms.bounded(query), threshold == 0);
+        var embedding = vectors.encodeQuery(tenant, MemoryTerms.bounded(query));
         if (embedding != null) {
             args.addValue("dimensions", embedding.values().length).addValue("space", embedding.space())
                     .addValue("query", VectorSerializer.toPgvectorLiteral(embedding.values()));
@@ -142,8 +142,7 @@ public final class MemoryCandidates {
                 double score = rs.getDouble(3);
                 if (rs.wasNull()) {
                     repairs.add(new Key(rs.getString(1), rs.getInt(2)));
-                } else if (MemoryRecallRanker.admit(score, threshold, rs.getInt(4), rs.getDouble(5),
-                        rs.getDouble(6), embedding.background())) {
+                } else if (MemoryRecallRanker.admit(score, threshold)) {
                     semantic.put(new Key(rs.getString(1), rs.getInt(2)), score);
                 }
             });

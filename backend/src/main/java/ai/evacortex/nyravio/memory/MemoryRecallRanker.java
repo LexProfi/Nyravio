@@ -66,53 +66,38 @@ final class MemoryRecallRanker {
                                Map<String, Double> semantic, Map<String, Match> matches, int topK, String topic) {
         var anchors = MemoryTerms.anchors(query);
         var lexical = new LinkedHashMap<String, Double>();
-        var topicScores = new LinkedHashMap<String, Double>();
         var prior = MemoryTerms.query(topic);
+        prior.removeAll(terms);
+        var corroborated = new java.util.HashSet<String>();
         for (var fact : candidates) {
             var match = matches.get(fact.getId());
             if (match == null) continue;
-            var overlap = new java.util.HashSet<>(match.words());
-            overlap.retainAll(terms);
-            if (overlap.isEmpty()) {
-                // Never let old hits compete with an admitted current result.
-                // Require corroboration in the previous turn, not just a short input.
-                if (!prior.isEmpty() && (match.words().size() >= 2
-                        || (terms.size() == 1 && prior.size() == 1))) {
-                    topicScores.put(fact.getId(), (double) match.words().size() / prior.size());
-                }
-                continue;
+            double score = match.score(terms.size(), anchors, fact);
+            if (score <= 0) continue;
+            lexical.put(fact.getId(), score);
+            // Prior user text can only break an existing lexical tie.
+            if (!prior.isEmpty() && !java.util.Collections.disjoint(prior, MemoryTerms.words(fact.getContent()))) {
+                corroborated.add(fact.getId());
             }
-            var primary = overlap.size() == match.words().size()
-                    ? match : new Match(overlap, 0, match.population());
-            double score = primary.score(terms.size(), anchors, fact);
-            if (score > 0 && overlap.size() < match.words().size()) score += 0.25 / terms.size();
-            if (score > 0) lexical.put(fact.getId(), score);
         }
         var eligible = new LinkedHashMap<String, Double>();
         for (var fact : candidates) {
             Double score = semantic.get(fact.getId());
             if (score != null) eligible.put(fact.getId(), score);
         }
-        if (eligible.isEmpty() && lexical.isEmpty()) lexical.putAll(topicScores);
-        return rankFusion(candidates, lexical, eligible, topK);
+        return rankFusion(candidates, lexical, eligible, topK, corroborated);
     }
 
-    // Positive administrator floors have absolute (inclusive) cosine semantics.
-    // The automatic path uses observed off-topic pairs in this encoder space.
-    // Only a substantial corpus supplies a second, relative noise check.
-    static boolean admit(double score, double threshold, int count, double mean, double sd, double background) {
-        if (!Double.isFinite(score) || score <= 0 || count < 1) return false;
-        if (threshold > 0) return score >= threshold;
-        boolean calibrated = background > 0 && background < 1;
-        if (calibrated && score <= background) return false;
-        // Without calibration preserve the legacy near-copy allowance (at most
-        // one percent residual energy), without shrinking it for wider spaces.
-        if (count < 8 || sd == 0) return calibrated || 1 - score * score <= 0.01;
-        // The leading candidate itself can dominate the variance. Compare with
-        // the remaining scores and tighten the margin for larger searches.
-        double delta = (score - mean) * count / (count - 1);
-        double variance = Math.max(0, (count * sd * sd - delta * (score - mean)) / (count - 1));
-        return delta > Math.sqrt(variance * 2 * Math.log(count / 0.05));
+    /**
+     * For unit vectors the squared distance is 2 - 2*cosine. In automatic
+     * mode require a match closer than one unit (half the squared distance
+     * to an orthogonal vector). This is a conservative geometric convention,
+     * not a probability or an estimate learned from unrelated user facts.
+     * An operator floor replaces this convention for the deployed space.
+     */
+    static boolean admit(double score, double threshold) {
+        if (!Double.isFinite(score) || score <= 0) return false;
+        return threshold > 0 ? score >= threshold : 2 - 2 * score < 1;
     }
 
     /** Corpus evidence from the same scoped population as the candidate selection. */
@@ -167,8 +152,7 @@ final class MemoryRecallRanker {
         var results = search.hits();
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
-            if (admit(scored.similarity(), minRelevance, search.count(), search.mean(),
-                    search.deviation(), search.background())) {
+            if (admit(scored.similarity(), minRelevance)) {
                 scores.put(scored.factId(), scored.similarity());
             }
         }
@@ -190,10 +174,10 @@ final class MemoryRecallRanker {
     private static List<UserFact> rankFusion(List<UserFact> candidates,
                                        Map<String, Double> lexicalScores,
                                        Map<String, Double> semanticScores,
-                                       int topK) {
+                                       int topK, Set<String> corroborated) {
         Map<String, Double> rrfScores = new LinkedHashMap<>();
-        addRanks(rrfScores, lexicalScores);
-        addRanks(rrfScores, semanticScores);
+        addRanks(rrfScores, lexicalScores, corroborated);
+        addRanks(rrfScores, semanticScores, Set.of());
 
         if (rrfScores.isEmpty()) {
             return List.of();
@@ -214,9 +198,11 @@ final class MemoryRecallRanker {
                 .toList();
     }
 
-    private static void addRanks(Map<String, Double> combined, Map<String, Double> scores) {
+    private static void addRanks(Map<String, Double> combined, Map<String, Double> scores, Set<String> corroborated) {
         List<String> ranked = scores.entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue().reversed().thenComparing(Map.Entry.comparingByKey()))
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed()
+                        .thenComparing(e -> !corroborated.contains(e.getKey()))
+                        .thenComparing(Map.Entry.comparingByKey()))
                 .map(Map.Entry::getKey)
                 .toList();
         for (int i = 0; i < ranked.size(); i++) {

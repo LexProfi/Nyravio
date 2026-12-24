@@ -75,13 +75,11 @@ public final class MemoryTerms {
         public Query {
             current = bounded(current);
             topic = current.isBlank() || current.length() > 160 || !anchors(current).isEmpty()
-                    || query(current).size() > 6 ? "" : topic;
+                    || query(current).size() > 6 || topic == null ? "" : bounded(topic);
         }
 
         Set<String> candidates() {
-            var terms = query(current);
-            if (!terms.isEmpty() && !topic.isEmpty()) terms.addAll(query(topic));
-            return terms;
+            return query(current);
         }
     }
 
