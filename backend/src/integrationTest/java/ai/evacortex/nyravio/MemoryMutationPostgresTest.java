@@ -556,4 +556,28 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(memory.retrieveForContext(tenant, user, project.getId(), "PostgreSQL", 1, source.getThreadId()))
                 .extracting(UserFact::getId).containsExactly(old.getId());
     }
+
+    @Test
+    void persistentSelectionIsExplicitScopedVersionedAndIndependentOfQueryEncoding() {
+        var project = projects.save(new Project(tenant, user, "Local", null));
+        var global = (Stored) memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Compact", "preference", null, null, "format", true));
+        var local = (Stored) memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Detailed", "preference", project.getId(), null, "format", true));
+        var ordinary = store("Ordinary");
+        assertThat(ordinary.isPersistentPreference()).isFalse();
+        String thread = source.getThreadId();
+        org.mockito.Mockito.clearInvocations(encoder);
+        assertThat(memory.persistentPreferences(tenant, user, null, thread, 1))
+                .extracting(UserFact::getId).containsExactly(global.fact().getId());
+        assertThat(memory.persistentPreferences(tenant, user, project.getId(), thread, 1))
+                .extracting(UserFact::getId).containsExactly(local.fact().getId());
+        org.mockito.Mockito.verifyNoInteractions(encoder);
+        var fact = global.fact();
+        assertThat(memory.updateFact(tenant, user, fact.getId(), fact.getContent(), fact.getCategory(),
+                fact.getVersion(), false, null)).isInstanceOf(MemoryOperationResult.Edited.class);
+        assertThat(memory.persistentPreferences(tenant, user, null, thread, 1)).isEmpty();
+        assertThat(memory.updateFact(tenant, user, fact.getId(), fact.getContent(), fact.getCategory(),
+                fact.getVersion(), true, null)).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+    }
 }

@@ -69,21 +69,24 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock(decision.reason());
         }
 
-        if (context.memoryQuery() != null && context.memoryQuery().isBlank()) {
-            return emptyBlock("no recall query");
-        }
         if (budgetTokens <= 0) {
             return emptyBlock("no context budget");
         }
 
         MemoryModuleConfig config = operationPolicy.resolveConfig();
 
-        List<UserFact> facts = context.memoryTopic().isEmpty() ? memoryService.retrieveForContext(
+        List<UserFact> facts = new ArrayList<>(memoryService.persistentPreferences(
+                context.tenantId(), context.userId(), context.projectId(), context.chatId(), config.topK()));
+        if (facts.size() < config.topK() && (context.memoryQuery() == null || !context.memoryQuery().isBlank())) {
+            var retrieved = context.memoryTopic().isEmpty() ? memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),
                 context.memoryQuery(), config.topK(), context.chatId())
                 : memoryService.retrieveWithTopic(context.tenantId(), context.userId(), context.projectId(),
                         context.memoryQuery(), config.topK(), context.chatId(), context.memoryTopic());
 
+            retrieved.stream().filter(f -> !f.isPersistentPreference())
+                    .limit(config.topK() - facts.size()).forEach(facts::add);
+        }
         if (facts.isEmpty()) {
             return emptyBlock("no facts stored");
         }
@@ -168,7 +171,7 @@ public class DurableUserFactsProvider implements ContentProvider {
     public static final String FACTS_END = "--- END USER MEMORY FACTS ---";
 
     private static String factLine(UserFact fact) {
-        return "\n- [" + fact.provenance() + "] " + fact.getContent();
+        return "\n- [" + (fact.isPersistentPreference() ? "persistent preference, " : "") + fact.provenance() + "] " + fact.getContent();
     }
 
     public static String formatFactBlock(List<UserFact> facts, MemoryModuleConfig config) {

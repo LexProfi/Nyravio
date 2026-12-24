@@ -277,7 +277,10 @@ public class PersonalMemoryService {
                         ? ActorType.USER : ActorType.ASSISTANT,
                 sourceConversationId, sourceMessageId, sourceMessageRevision);
         fact.setOperationId(operationId);
-        if (command instanceof StoreFactCommand.UserDirect direct) fact.setSingleValueKey(direct.singleValueKey());
+        if (command instanceof StoreFactCommand.UserDirect direct) {
+            fact.setSingleValueKey(direct.singleValueKey());
+            fact.setPersistentPreference(direct.persistentPreference());
+        }
 
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
@@ -474,6 +477,16 @@ public class PersonalMemoryService {
                                              String factId, String content,
                                              String category,
                                              Integer expectedVersion) {
+        return updateFact(tenantId, userId, factId, content, category, expectedVersion, null, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult updateFact(String tenantId, String userId, String factId,
+                                            String content, String category, Integer expectedVersion,
+                                            Boolean persistent, String key) {
+        if ((persistent != null || key != null) && expectedVersion == null)
+            return new MemoryOperationResult.InvalidInput("version_required");
+        if (key != null && key.length() > 96) return new MemoryOperationResult.InvalidInput("invalid_key");
         MemoryOperationPolicy.PolicyDecision editPolicy =
                 operationPolicy.checkManualEdit(tenantId);
         if (!editPolicy.allowed()) {
@@ -512,8 +525,11 @@ public class PersonalMemoryService {
         String oldContent = fact.getContent();
         NormalizationResult norm = normalizeCategory(category);
 
-        // No-op edit: unchanged content does not increment version
-        if (oldContent.equals(content) && fact.getCategory().equals(norm.category())) {
+        boolean changed = !oldContent.equals(content) || !fact.getCategory().equals(norm.category());
+        boolean preference = persistent == null ? fact.isPersistentPreference() : persistent;
+        String nextKey = key == null ? fact.getSingleValueKey() : key.isBlank() ? null : key.strip();
+        if (!changed && preference == fact.isPersistentPreference()
+                && java.util.Objects.equals(nextKey, fact.getSingleValueKey())) {
             return new MemoryOperationResult.NoChange(fact);
         }
 
@@ -522,15 +538,18 @@ public class PersonalMemoryService {
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
         }
-        fact.setLastModifiedBy(ActorType.USER);
-        fact.setSource("user_corrected");
+        fact.setPersistentPreference(preference);
+        fact.setSingleValueKey(nextKey);
+        // Changing the inclusion policy alone does not confirm an inferred claim.
+        if (changed) {
+            fact.setLastModifiedBy(ActorType.USER);
+            fact.setSource("user_corrected");
+        }
         fact.incrementVersion();
         repository.save(fact);
 
-        // Re-index vector when content changes (after commit)
-        if (!oldContent.equals(content)) {
-            scheduleVectorIndex(fact);
-        }
+        // An index entry is bound to the whole fact revision.
+        scheduleVectorIndex(fact);
 
         if (!oldContent.equals(content)) {
             correctionRepository.save(new FactCorrection(
@@ -586,6 +605,15 @@ public class PersonalMemoryService {
                                              String projectId, String query,
                                              int topK, String conversationId) {
         return retrieveWithTopic(tenantId, userId, projectId, query, topK, conversationId, "");
+    }
+
+    public List<UserFact> persistentPreferences(String tenant, String user, String project, String chat, int limit) {
+        if (limit <= 0 || !operationPolicy.checkAutoRecall(tenant, chat).allowed()) return List.of();
+        String scope = project != null && projectAccessPolicy.canAccess(tenant, user, project) ? project : null;
+        var selected = repository.findPreferences(tenant, user, scope,
+                PageRequest.of(0, MemoryRecallRanker.candidateLimit(limit)));
+        return MemoryConflictResolver.currentValues(repository, tenant, user, scope, selected)
+                .stream().limit(limit).toList();
     }
 
     public List<UserFact> retrieveWithTopic(String tenantId, String userId, String projectId, String query,
@@ -951,7 +979,7 @@ public class PersonalMemoryService {
                 UserFact target = targets.getFirst();
 
                 // Protection: reject model correction of user-corrected fact
-                if (target.getLastModifiedBy() == ActorType.USER) {
+                if (target.isPersistentPreference() || target.getLastModifiedBy() == ActorType.USER) {
                     yield new MemoryOperationResult.UserCorrectionProtected();
                 }
 

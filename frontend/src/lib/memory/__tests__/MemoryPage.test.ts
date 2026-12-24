@@ -303,6 +303,17 @@ describe('Memory Page', () => {
 		expect(searchInput).toBeTruthy();
 	});
 
+	it('displays explicit persistent preferences separately from ordinary facts', async () => {
+		mockFacts = [
+			makeFact({ id: 'f1', content: 'A', persistentPreference: true, singleValueKey: 'Language' }),
+			makeFact({ id: 'f2', content: 'B' })
+		];
+		const Page = (await importPage()).default;
+		render(Page);
+		expect(screen.getAllByText(/Always apply/)).toHaveLength(1);
+		expect(screen.getByText('Always apply · Language')).toBeTruthy();
+	});
+
 	it('shows project scope badge', async () => {
 		mockFacts = [makeFact({ id: 'f1', content: 'project-scoped fact', projectId: 'proj-123' })];
 		const Page = (await importPage()).default;

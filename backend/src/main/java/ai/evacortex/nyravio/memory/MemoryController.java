@@ -85,7 +85,7 @@ public class MemoryController {
         StoreFactCommand command = new StoreFactCommand.UserDirect(
                 claims.tenantId(), claims.subject(),
                 body.content(), body.category(),
-                body.projectId(), null, body.singleValueKey());
+                body.projectId(), null, body.singleValueKey(), body.persistentPreference());
         MemoryOperationResult result = memoryService.storeFact(command);
 
         return switch (result) {
@@ -135,7 +135,7 @@ public class MemoryController {
         MemoryOperationResult result = memoryService.updateFact(
                 claims.tenantId(), claims.subject(),
                 factId, body.content(), body.category(),
-                body.version());
+                body.version(), body.persistentPreference(), body.singleValueKey());
 
         return switch (result) {
             case MemoryOperationResult.Edited edited ->

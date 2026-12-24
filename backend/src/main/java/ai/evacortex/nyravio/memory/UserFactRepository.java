@@ -32,6 +32,15 @@ public interface UserFactRepository
         extends JpaRepository<UserFact, String>,
                 JpaSpecificationExecutor<UserFact> {
 
+    @Query("""
+            select f from UserFact f where f.tenantId = :tenant and f.userId = :owner
+              and f.persistentPreference = true and f.forgotten = false
+              and (f.projectId is null or f.projectId = :project)
+            order by case when f.projectId is null then 1 else 0 end, f.updatedAt desc, f.id
+            """)
+    List<UserFact> findPreferences(@Param("tenant") String tenant, @Param("owner") String owner,
+                                   @Param("project") String project, Pageable page);
+
     // Two newest assertions per authority stratum suffice to detect a recency tie.
     @Query(value = """
             select f.* from user_facts f join (

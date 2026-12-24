@@ -32,7 +32,8 @@ public record MemoryFactResponse(
         String originAuthor,
         String lastModifiedBy,
         String provenance,
-        String singleValueKey
+        String singleValueKey,
+        boolean persistentPreference
 ) {
     public static MemoryFactResponse from(UserFact fact) {
         return new MemoryFactResponse(
@@ -51,6 +52,7 @@ public record MemoryFactResponse(
                 fact.getOriginAuthor() != null
                         ? fact.getOriginAuthor().name().toLowerCase() : "unknown",
                 fact.getLastModifiedBy() != null
-                        ? fact.getLastModifiedBy().name().toLowerCase() : "unknown", fact.provenance(), fact.getSingleValueKey());
+                        ? fact.getLastModifiedBy().name().toLowerCase() : "unknown", fact.provenance(), fact.getSingleValueKey(),
+                fact.isPersistentPreference());
     }
 }

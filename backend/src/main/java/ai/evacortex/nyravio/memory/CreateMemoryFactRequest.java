@@ -21,9 +21,10 @@ public record CreateMemoryFactRequest(
         @NotBlank @Size(max = 2000) String content,
         String category,
         String projectId,
-        @Size(max = 96) String singleValueKey
+        @Size(max = 96) String singleValueKey,
+        boolean persistentPreference
 ) {
     public CreateMemoryFactRequest(String content, String category, String projectId) {
-        this(content, category, projectId, null);
+        this(content, category, projectId, null, false);
     }
 }

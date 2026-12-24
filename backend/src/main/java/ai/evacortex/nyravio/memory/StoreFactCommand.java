@@ -72,8 +72,14 @@ public sealed interface StoreFactCommand {
             String category,
             String projectId,
             Double confidence,
-            String singleValueKey
+            String singleValueKey,
+            boolean persistentPreference
     ) implements StoreFactCommand {
+        public UserDirect(String tenantId, String userId, String content, String category,
+                          String projectId, Double confidence, String singleValueKey) {
+            this(tenantId, userId, content, category, projectId, confidence, singleValueKey, false);
+        }
+
         public UserDirect(String tenantId, String userId, String content, String category,
                           String projectId, Double confidence) {
             this(tenantId, userId, content, category, projectId, confidence, null);

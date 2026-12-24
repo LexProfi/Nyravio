@@ -76,6 +76,12 @@ public class UserFact {
     @Column(name = "single_value_key", length = 96)
     private String singleValueKey;
 
+    @Column(name = "persistent_preference", nullable = false)
+    private boolean persistentPreference;
+
+    public boolean isPersistentPreference() { return persistentPreference; }
+    void setPersistentPreference(boolean enabled) { persistentPreference = enabled; }
+
     public String getSingleValueKey() { return singleValueKey; }
 
     void setSingleValueKey(String key) {
