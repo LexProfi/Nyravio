@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -45,6 +46,18 @@ import org.springframework.stereotype.Service;
 public class MemoryConflictResolver {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryConflictResolver.class);
+
+    /** Collapse only identical evidence before top-K selection, preserving scope precedence. */
+    static List<UserFact> uniqueCandidates(List<UserFact> facts, String projectId) {
+        var unique = new LinkedHashMap<String, UserFact>();
+        for (var fact : facts) {
+            unique.merge(normalize(fact.getContent()), fact, (a, b) -> {
+                if (projectId != null && isConflicting(a, b)) return a.getId().equals(resolveConflict(a, b)) ? b : a;
+                return b.getLastModifiedBy() == ActorType.USER && a.getLastModifiedBy() != ActorType.USER ? b : a;
+            });
+        }
+        return List.copyOf(unique.values());
+    }
 
     static final Duration RECENCY_THRESHOLD = Duration.ofMinutes(5);
 

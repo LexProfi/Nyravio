@@ -206,7 +206,8 @@ public class ContextAssembler {
                 resolvedModelId,
                 request.auxiliaryFields() == null ? null
                         : request.auxiliaryFields().get(
-                                ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE));
+                                ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE),
+                recallQuery(request.messages()));
         return new Prepared(request, context);
     }
 
@@ -214,6 +215,28 @@ public class ContextAssembler {
      * Extracts the content of the last genuine USER message from the
      * request. Service-injected USER messages are skipped.
      */
+    static String recallQuery(List<MessageEntry> messages) {
+        if (messages == null) return "";
+        String query = null;
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            var message = messages.get(i);
+            if (message.role() != LlmRole.USER || ConversationHistory.isServiceContent(message)) continue;
+            String text = message.content();
+            if (text == null || text.isBlank() || text.codePoints().noneMatch(Character::isLetter)) return query == null ? "" : query;
+            if (query == null) {
+                query = text;
+                if (text.length() > 160 || !FOLLOW_UP.matcher(text).find()) return text;
+            } else {
+                return query + "\n" + text.substring(0, text.offsetByCodePoints(0,
+                        Math.min(256, text.codePointCount(0, text.length()))));
+            }
+        }
+        return query == null ? "" : query;
+    }
+
+    private static final java.util.regex.Pattern FOLLOW_UP = java.util.regex.Pattern.compile(
+            "(?iu)\\b(?:that one|as before|we discussed|discussed earlier|как прежде|как раньше|обсуждали|тот же|ту же)\\b");
+
     private String extractLastUserMessage(List<MessageEntry> messages) {
         if (messages == null) {
             return null;

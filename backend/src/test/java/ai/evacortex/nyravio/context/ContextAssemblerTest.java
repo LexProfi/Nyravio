@@ -2904,4 +2904,14 @@ class ContextAssemblerTest {
                         "reasoning.max_completion_tokens", "768"));
         assertThat(asm.inputBudget(input, route())).isEqualTo(3200);
     }
+
+    @Test
+    void recallUsesOnlyOnePriorUserTurnForShortReferences() {
+        var history = List.of(user("private older question"), user("Plan a migration"),
+                new MessageEntry(LlmRole.SYSTEM, "hidden", null, null), user("As before, please"));
+        assertThat(ContextAssembler.recallQuery(history)).isEqualTo("As before, please\nPlan a migration");
+        assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("PostgreSQL")))).isEqualTo("PostgreSQL");
+        assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("")))).isEmpty();
+        assertThat(ContextAssembler.recallQuery(List.of(user("2 + 2?")))).isEmpty();
+    }
 }

@@ -69,6 +69,9 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock(decision.reason());
         }
 
+        if (context.memoryQuery() != null && context.memoryQuery().isBlank()) {
+            return emptyBlock("no recall query");
+        }
         if (budgetTokens <= 0) {
             return emptyBlock("no context budget");
         }
@@ -77,7 +80,7 @@ public class DurableUserFactsProvider implements ContentProvider {
 
         List<UserFact> facts = memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),
-                context.currentQuery(), config.topK(), context.chatId());
+                context.memoryQuery(), config.topK(), context.chatId());
 
         if (facts.isEmpty()) {
             return emptyBlock("no facts stored");

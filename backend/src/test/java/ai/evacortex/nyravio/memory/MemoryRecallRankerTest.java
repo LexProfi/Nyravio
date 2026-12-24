@@ -82,4 +82,18 @@ class MemoryRecallRankerTest {
     private static UserFact fact(String content, String project) {
         return new UserFact("t", "u", content, "general", null, project, null);
     }
+
+    @Test
+    void respectsWordBoundariesAndTechnicalPunctuation() {
+        var db = fact("Работаю с PostgreSQL", null);
+        var facts = List.of(fact("Любимая еда — яблоки", null), fact("JavaScript", null), db);
+        assertThat(ranker.rank("t", facts, null, "Как я могу настроить PostgreSQL?", 5, 0))
+                .containsExactly(db);
+        assertThat(ranker.rank("t", facts, null, "Java", 5, 0)).isEmpty();
+        for (String term : List.of(".NET", "C#", "C++", "GPT", "Qwen2.5", "Spring Boot")) {
+            var wanted = fact(term, null);
+            assertThat(ranker.rank("t", List.of(wanted), null, "(" + term + ")?", 5, 0))
+                    .containsExactly(wanted);
+        }
+    }
 }

@@ -15,11 +15,8 @@
 package ai.evacortex.nyravio.memory;
 
 import ai.evacortex.nyravio.llm.PromptPipeline;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -40,31 +37,7 @@ final class MemoryRecallRanker {
 
     List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
                         String query, int topK, double minRelevance) {
-        List<UserFact> activeFacts = new ArrayList<>(visible);
-        if (activeFacts.isEmpty()) {
-            return List.of();
-        }
-
-        // Project precedence in exact dedup: project-scoped facts matching the
-        // requested project take precedence over global duplicates.
-        if (projectId != null) {
-            activeFacts.sort((a, b) -> {
-                boolean aProject = projectId.equals(a.getProjectId());
-                boolean bProject = projectId.equals(b.getProjectId());
-                if (aProject != bProject) return aProject ? -1 : 1;
-                return 0;
-            });
-        }
-        Set<String> seenContent = new HashSet<>();
-        List<UserFact> deduped = new ArrayList<>();
-        for (UserFact fact : activeFacts) {
-            String normalized = fact.getContent().toLowerCase(Locale.ROOT).strip();
-            if (seenContent.add(normalized)) {
-                deduped.add(fact);
-            }
-        }
-        activeFacts = deduped;
-
+        List<UserFact> activeFacts = MemoryConflictResolver.uniqueCandidates(visible, projectId);
         if (activeFacts.isEmpty()) {
             return List.of();
         }
@@ -74,7 +47,9 @@ final class MemoryRecallRanker {
         }
 
         // Lexical scoring
-        Map<String, Double> lexicalScores = scoreLexical(activeFacts, query);
+        Set<String> keywords = MemoryTerms.query(query);
+        if (keywords.isEmpty()) return List.of();
+        Map<String, Double> lexicalScores = scoreLexical(activeFacts, keywords);
 
         // Semantic scoring (graceful degradation if unavailable)
         Map<String, Double> semanticScores = scoreSemantic(
@@ -85,21 +60,13 @@ final class MemoryRecallRanker {
         return rankFusion(activeFacts, lexicalScores, semanticScores, topK);
     }
 
-    private static Map<String, Double> scoreLexical(List<UserFact> facts, String query) {
-        String[] keywords = query.toLowerCase(Locale.ROOT).split("\\s+");
+    private static Map<String, Double> scoreLexical(List<UserFact> facts, Set<String> keywords) {
         Map<String, Double> scores = new LinkedHashMap<>();
-
         for (UserFact fact : facts) {
-            String lower = fact.getContent().toLowerCase(Locale.ROOT);
-            int matchCount = 0;
-            for (String keyword : keywords) {
-                if (!keyword.isEmpty() && lower.contains(keyword)) {
-                    matchCount++;
-                }
-            }
-            if (matchCount > 0) {
-                scores.put(fact.getId(), (double) matchCount / keywords.length);
-            }
+            PromptPipeline.checkInterrupted();
+            Set<String> words = MemoryTerms.words(fact.getContent());
+            words.retainAll(keywords);
+            if (!words.isEmpty()) scores.put(fact.getId(), (double) words.size() / keywords.size());
         }
         return scores;
     }
@@ -118,7 +85,7 @@ final class MemoryRecallRanker {
                 vectorService.findSimilar(tenantId, factIds, versionMap, query, maxResults);
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
-            if (scored.similarity() >= minRelevance) {
+            if (scored.similarity() > 0 && scored.similarity() >= minRelevance) {
                 scores.put(scored.factId(), scored.similarity());
             }
         }

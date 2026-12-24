@@ -314,31 +314,10 @@ public class PersonalMemoryService {
         List<UserFact> activeFacts = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
 
-        String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
-        List<String> keywords = new ArrayList<>();
-        for (String kw : rawKeywords) {
-            if (!kw.isEmpty()) {
-                keywords.add(kw);
-            }
-        }
-        if (keywords.isEmpty()) {
-            return new MemoryOperationResult.NoMatches();
-        }
-
-        List<UserFact> matches = new ArrayList<>();
-        for (UserFact fact : activeFacts) {
-            String lower = fact.getContent().toLowerCase(Locale.ROOT);
-            boolean allMatch = true;
-            for (String keyword : keywords) {
-                if (!lower.contains(keyword)) {
-                    allMatch = false;
-                    break;
-                }
-            }
-            if (allMatch) {
-                matches.add(fact);
-            }
-        }
+        var keywords = MemoryTerms.words(description);
+        if (keywords.isEmpty()) return new MemoryOperationResult.NoMatches();
+        List<UserFact> matches = activeFacts.stream()
+                .filter(f -> MemoryTerms.words(f.getContent()).containsAll(keywords)).toList();
 
         if (matches.isEmpty()) {
             return new MemoryOperationResult.NoMatches();
