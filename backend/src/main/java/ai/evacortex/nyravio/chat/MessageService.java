@@ -151,6 +151,10 @@ public class MessageService {
         if (role == MessageRole.USER && thread.initializeTitle(content)) {
             threadService.publishTitle(thread);
         }
+        if (role == MessageRole.ASSISTANT && (toolCalls == null || toolCalls.isBlank())
+                && finishReason != null && !finishReason.equals("tool_call")) {
+            threadService.changeUnreadAnswer(thread, saved.getId());
+        }
         thread.setActiveHeadMessageId(saved.getId());
         thread.setUpdatedAt(Instant.now());
 
@@ -260,6 +264,10 @@ public class MessageService {
                 threadId, message.getCreatedAt(), message.getId());
 
         // After truncation the edited message is the new active-branch tail.
+        if (thread.getUnreadAnswerId() != null && !thread.getUnreadAnswerId().equals(messageId)
+                && !messageRepository.existsByThreadIdAndIdAndTruncatedFalse(threadId, thread.getUnreadAnswerId())) {
+            threadService.changeUnreadAnswer(thread, null);
+        }
         thread.setActiveHeadMessageId(messageId);
         thread.setUpdatedAt(Instant.now());
         message.setContent(newContent);
@@ -508,6 +516,9 @@ public class MessageService {
         messageRepository.untruncateMessages(threadId, chain);
 
         // Persist the new active-branch head on the thread row.
+        if (thread.getUnreadAnswerId() != null && !chain.contains(thread.getUnreadAnswerId())) {
+            threadService.changeUnreadAnswer(thread, null);
+        }
         thread.setActiveHeadMessageId(chain.getLast());
         thread.setUpdatedAt(Instant.now());
 

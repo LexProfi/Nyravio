@@ -154,6 +154,32 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
     }
 
+    void changeUnreadAnswer(ChatThread thread, String answerId) {
+        if (java.util.Objects.equals(thread.getUnreadAnswerId(), answerId)) return;
+        thread.changeUnreadAnswer(answerId);
+        publishReadState(thread, answerId, thread.getReadRevision());
+    }
+
+    private void publishReadState(ChatThread thread, String answerId, long revision) {
+        events.publish(thread.getTenantId(), "thread.read_state",
+                Map.of("threadId", thread.getId(), "unreadAnswerId", answerId == null ? "" : answerId,
+                        "readRevision", revision), EventTarget.forUser(thread.getOwnerId()));
+    }
+
+    public record ReadState(String threadId, String unreadAnswerId, long readRevision) {}
+
+    @Transactional
+    public ReadState acknowledge(String id, String tenant, String owner, String answer) {
+        ChatThread thread = lockThreadForOwner(id, tenant, owner);
+        if (answer.equals(thread.getUnreadAnswerId())
+                && threadRepository.acknowledge(id, tenant, owner, answer) == 1) {
+            long revision = thread.getReadRevision() + 1;
+            publishReadState(thread, null, revision);
+            return new ReadState(id, null, revision);
+        }
+        return new ReadState(id, thread.getUnreadAnswerId(), thread.getReadRevision());
+    }
+
     void publishTitle(ChatThread thread) {
         events.publish(thread.getTenantId(), "thread.title_updated",
                 Map.of("threadId", thread.getId(), "title", thread.getTitle()),

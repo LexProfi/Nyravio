@@ -219,4 +219,47 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         var updated = (ToolCallResult.Success) run(context, "search_memory", question);
         assertThat(updated.content()).doesNotContain("coastal landscape", "foreign");
     }
+
+    @Autowired ai.evacortex.nyravio.chat.ThreadService threads;
+    @Autowired ai.evacortex.nyravio.chat.MessageService messages;
+
+    @Test
+    void onlyTheOwnerCanClearTheCurrentAnswerAndReadingDoesNotReorderThreads() {
+        String owner = user(), thread = chat(owner, "Read");
+        assertThat(threads.getThread(thread, tenant, owner).getUnreadAnswerId()).isNull();
+        String first = message(thread, "Ask");
+        var role = ai.evacortex.nyravio.chat.MessageRole.ASSISTANT;
+        var one = messages.createMessage(thread, tenant, owner, role, "Answer", null,
+                null, null, first, null, null, "stop", null);
+        assertThat(threads.getThread(thread, tenant, owner).getUnreadAnswerId()).isEqualTo(one.getId());
+        var two = messages.createMessage(thread, tenant, owner, role, "", null,
+                null, null, one.getId(), null, null, "stop", null);
+        var before = threads.getThread(thread, tenant, owner);
+        assertThat(threads.acknowledge(thread, tenant, owner, one.getId()).unreadAnswerId()).isEqualTo(two.getId());
+        assertThatThrownBy(() -> threads.acknowledge(thread, tenant, user(), two.getId()))
+                .isInstanceOf(ai.evacortex.nyravio.chat.ThreadNotFoundException.class);
+        assertThatThrownBy(() -> threads.acknowledge(thread, id(), owner, two.getId()))
+                .isInstanceOf(ai.evacortex.nyravio.chat.ThreadNotFoundException.class);
+        var read = threads.acknowledge(thread, tenant, owner, two.getId());
+        assertThat(read.unreadAnswerId()).isNull();
+        assertThat(read.readRevision()).isEqualTo(before.getReadRevision() + 1);
+        assertThat(threads.acknowledge(thread, tenant, owner, two.getId())).isEqualTo(read);
+        assertThat(threads.getThread(thread, tenant, owner).getUpdatedAt()).isEqualTo(before.getUpdatedAt());
+    }
+
+    @Test
+    void hiddenSiblingCannotSupplyCanvasContentsOrConsumeTheNextEditVersion() {
+        String owner = user(), thread = chat(owner, "Canvas"), key = id();
+        String left = message(thread, "Left"), right = message(thread, "Right");
+        jdbc.update("update chat_messages set role='ASSISTANT' where id in (?,?)", left, right);
+        var base = artifacts.saveArtifact(thread, tenant, owner, left, key, "code", "A", "js", "left");
+        artifacts.saveArtifact(thread, tenant, owner, right, key, "code", "B", "js", "right");
+        jdbc.update("update chat_messages set truncated=true where id=?", right);
+        assertThat(artifacts.getLatestArtifact(key, tenant).getContent()).isEqualTo("left");
+        assertThat(artifacts.listVersions(key, tenant)).hasSize(1);
+        assertThat(artifacts.listByThread(thread, tenant)).extracting(a -> a.getContent()).containsExactly("left");
+        assertThat(artifacts.getArtifactVersion(key, tenant, 2)).isNull();
+        assertThat(artifacts.saveEdit(base, owner, "edited").getVersion()).isEqualTo(3);
+        assertThat(artifacts.selectedContext(thread, tenant, key, "3")).contains("edited");
+    }
 }

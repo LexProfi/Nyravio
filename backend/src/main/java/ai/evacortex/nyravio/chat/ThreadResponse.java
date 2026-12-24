@@ -29,7 +29,9 @@ public record ThreadResponse(
         String systemPromptOverride,
         boolean memoryExtractionEnabled,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        String unreadAnswerId,
+        long readRevision
 ) {
     public static ThreadResponse from(ChatThread thread) {
         return new ThreadResponse(
@@ -45,6 +47,6 @@ public record ThreadResponse(
                 thread.getSystemPromptOverride(),
                 thread.isMemoryExtractionEnabled(),
                 thread.getCreatedAt(),
-                thread.getUpdatedAt());
+                thread.getUpdatedAt(), thread.getUnreadAnswerId(), thread.getReadRevision());
     }
 }

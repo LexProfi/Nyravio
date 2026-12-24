@@ -114,7 +114,7 @@ class ArtifactServiceTest {
     void getLatestArtifactReturnsArtifact() {
         Artifact a = new Artifact(THREAD_ID, TENANT, ARTIFACT_ID, "code", USER_ID);
         a.setVersion(3);
-        when(artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(ARTIFACT_ID, TENANT))
+        when(artifactRepository.findActiveLatest(ARTIFACT_ID, TENANT))
                 .thenReturn(Optional.of(a));
 
         Artifact result = service.getLatestArtifact(ARTIFACT_ID, TENANT);
@@ -125,7 +125,7 @@ class ArtifactServiceTest {
 
     @Test
     void getLatestArtifactReturnsNullWhenNotFound() {
-        when(artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(ARTIFACT_ID, TENANT))
+        when(artifactRepository.findActiveLatest(ARTIFACT_ID, TENANT))
                 .thenReturn(Optional.empty());
 
         Artifact result = service.getLatestArtifact(ARTIFACT_ID, TENANT);

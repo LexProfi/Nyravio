@@ -57,7 +57,7 @@ public class ArtifactService {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("Empty generated artifact");
         }
-        Artifact previous = getLatestArtifact(artifactId, tenantId);
+        Artifact previous = artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(artifactId, tenantId).orElse(null);
         if (previous != null && !previous.getThreadId().equals(threadId)) {
             throw new IllegalArgumentException("Artifact identifier already assigned to another thread");
         }
@@ -71,8 +71,15 @@ public class ArtifactService {
     @Transactional
     public Artifact saveEdit(Artifact base, String userId, String content) {
         if (content == null || content.isBlank()) throw new IllegalArgumentException("Empty revision");
+        // Allocate globally, even when the visible branch ends at an earlier version.
+        int next = artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(
+                base.getArtifactId(), base.getTenantId()).orElseThrow().getVersion() + 1;
+        Artifact visible = getLatestArtifact(base.getArtifactId(), base.getTenantId());
+        if (visible == null || visible.getVersion() != base.getVersion()) {
+            throw new org.springframework.dao.DataIntegrityViolationException("Canvas base changed");
+        }
         return append(base.getThreadId(), base.getTenantId(), userId, base.getMessageId(), base.getArtifactId(),
-                base.getModelIdentifier(), base.getType(), base.getTitle(), base.getLanguage(), content, base.getVersion() + 1);
+                base.getModelIdentifier(), base.getType(), base.getTitle(), base.getLanguage(), content, next);
     }
 
     private Artifact append(String threadId, String tenantId, String createdBy, String messageId,
@@ -113,7 +120,7 @@ public class ArtifactService {
 
     @Transactional(readOnly = true)
     public Artifact getLatestArtifact(String artifactId, String tenantId) {
-        return artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(artifactId, tenantId)
+        return artifactRepository.findActiveLatest(artifactId, tenantId)
                 .orElse(null);
     }
 

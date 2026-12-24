@@ -25,8 +25,8 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Entity
-@Table(name = "chat_threads")
 @org.hibernate.annotations.DynamicUpdate
+@Table(name = "chat_threads")
 public class ChatThread {
 
     @Id
@@ -77,6 +77,20 @@ public class ChatThread {
 
     @Column(name = "active_head_message_id", length = 255)
     private String activeHeadMessageId;
+
+    @Column(name = "unread_answer_id", length = 255)
+    private String unreadAnswerId;
+
+    @Column(name = "read_revision", nullable = false)
+    private long readRevision;
+
+    public String getUnreadAnswerId() { return unreadAnswerId; }
+    public long getReadRevision() { return readRevision; }
+
+    void changeUnreadAnswer(String id) {
+        unreadAnswerId = id;
+        readRevision++;
+    }
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;

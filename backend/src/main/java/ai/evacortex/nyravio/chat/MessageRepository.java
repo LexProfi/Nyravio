@@ -77,6 +77,8 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     int deleteAllByThreadIdInAndTenantId(@Param("threadIds") Collection<String> threadIds,
                                          @Param("tenantId") String tenantId);
 
+    boolean existsByThreadIdAndIdAndTruncatedFalse(String threadId, String id);
+
     Optional<ChatMessage> findByIdAndThreadId(String id, String threadId);
 
     List<ChatMessage> findAllByThreadIdAndParentMessageIdOrderByCreatedAtAsc(
