@@ -459,7 +459,7 @@ function changeConversation(threadId: string | null) {
 	isLoadingOlderMessages = false;
 	creatingConversation = false;
 	if (activeThreadId !== threadId) {
-		if (active.artifacts.isDirty) active.artifacts.cancelEditing();
+		if (active.artifacts.isDirty) active.artifacts.closeCanvas();
 		composerBridge.consume();
 		activeThreadId = threadId;
 		if (threadId) {

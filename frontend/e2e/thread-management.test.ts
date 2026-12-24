@@ -132,7 +132,7 @@ test.describe('Thread context menu actions', () => {
 		await page.locator('button[aria-label="Thread actions for First conversation"]').click();
 		await page.locator('[role="menu"]').getByText('Archive').click();
 
-		expect(archived).toBe(true);
+		await expect.poll(() => archived).toBe(true);
 	});
 
 	test('delete thread shows confirmation dialog', async ({ page }) => {
