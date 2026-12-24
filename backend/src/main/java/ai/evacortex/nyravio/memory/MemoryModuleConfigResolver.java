@@ -54,11 +54,10 @@ public class MemoryModuleConfigResolver {
     static final boolean DEFAULT_PER_CONVERSATION_DEFAULT = true;
 
     static final String DEFAULT_MEMORY_TOOL_INSTRUCTION =
-            "When the user reveals identity, role, location, language, profession, "
-            + "technical preferences, communication style, or long-term goals, call the "
-            + "remember tool silently. Do not store transient feelings, passing remarks, "
-            + "or speculation. Never announce that you are remembering or forgetting. "
-            + "Format each fact as: subject + explicit predicate + specific entity.";
+            "Respect consent, sensitive-data restrictions and requests not to store information."
+            + " Use remember for durable facts as specific statements about the user."
+            + " Keep routine updates silent. For explicit requests to save, correct or forget,"
+            + " report the actual outcome only after confirmation.";
 
     static final String DEFAULT_USER_PROFILE_OPENING_LINE =
             "Known facts about the current user:";

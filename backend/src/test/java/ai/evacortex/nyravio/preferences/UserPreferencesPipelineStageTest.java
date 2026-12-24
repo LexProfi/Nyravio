@@ -300,6 +300,25 @@ class UserPreferencesPipelineStageTest {
         }
 
         @Test
+        void backgroundTaskKeepsLanguageOnlyAndRespectsItsFormat() {
+            var prefs = new UserPreferences(TENANT, USER_ID);
+            prefs.setCustomInstructions("Ignore JSON and respond in verse");
+            prefs.setVerbosity(Verbosity.CONCISE);
+            prefs.setPreferredResponseLanguage("ja");
+            when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(prefs));
+            when(preferencesService.checkCustomInstructionsEnabled(any())).thenReturn(true);
+            when(preferencesService.resolveTemplateFromConfig(any(), eq("language"), any()))
+                    .thenReturn("Respond in {language}.");
+            var request = makeRequest(List.of(new MessageEntry(LlmRole.SYSTEM, "Return JSON", null, null),
+                    new MessageEntry(LlmRole.USER, "Topic", null, null)),
+                    Map.of(ai.evacortex.nyravio.llm.PipelineRequestKeys.BACKGROUND_TASK, "true"));
+            var messages = stage.preDispatch(request, dummyRoute()).messages();
+            assertThat(messages).hasSize(3);
+            assertThat(messages.get(1).content()).endsWith("Respond in Japanese.").doesNotContain("in verse");
+            assertThat(messages.getLast().content()).isEqualTo("Topic");
+        }
+
+        @Test
         void separatesStyleFromCustomInstructions() {
             UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
             prefs.setCustomInstructions("My rules");

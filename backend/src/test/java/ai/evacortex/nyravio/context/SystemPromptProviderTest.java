@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.ThreadRepository;
-import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.*;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.project.Project;
@@ -887,5 +887,38 @@ class SystemPromptProviderTest {
 
         verify(projectRepository).findByIdAndTenantId(
                 PROJECT_ID, TENANT_ID);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"append,true", "replace,false"})
+    void serializedThreadModeSurvivesBudgetExclusions(String mode, boolean append) {
+        configureAdminConfig(TENANT_PROMPT, mode);
+        configureProjectPrompt(PROJECT_PROMPT);
+        var props = new ContextEngineProperties(append, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 1, 200, 3600);
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+        var skills = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        var pipeline = new PromptPipeline(java.util.List.of(provider, new ToolBudgetEnforcementStage(props),
+                skills, new ContextEnginePipelineStage(props, assembler), new FinalRequestValidationStage(assembler, skills)));
+        var input = new ChatCompletionRequest(MODEL_ID, java.util.List.of(
+                new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 512,
+                java.util.List.of(new ToolDefinition("read_skill", "Unavailable", "{}")), null, null, null,
+                new RequestMetadata(USER_ID, PROJECT_ID, "request"), java.util.Map.of("chat_id", CHAT_ID,
+                PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true", PipelineRequestKeys.MODEL_PROMPT, MODEL_PROMPT,
+                PipelineRequestKeys.THREAD_PROMPT, THREAD_OVERRIDE));
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        var result = pipeline.validateFinalRequest(pipeline.applyPreDispatch(input, route), route);
+        var payload = mapper.readTree(new OpenAiAdapter(mapper).translateRequest(result, route));
+        assertThat(payload.has("tools")).isFalse();
+        assertThat(payload.toString()).doesNotContain("read_skill");
+        var messages = payload.path("messages");
+        assertThat(messages).hasSize(append ? 5 : 4);
+        assertThat(messages.get(1).path("content").asString()).isEqualTo(append
+                ? String.join("\n\n", SystemPromptProvider.PLATFORM_BASE_PROMPT, TENANT_PROMPT, MODEL_PROMPT)
+                : SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        if (append) assertThat(messages.get(2).path("content").asString()).contains(PROJECT_PROMPT);
+        assertThat(messages.get(messages.size() - 2).path("content").asString()).contains(THREAD_OVERRIDE);
+        assertThat(messages.get(messages.size() - 1).path("content").asString()).isEqualTo("Question");
     }
 }

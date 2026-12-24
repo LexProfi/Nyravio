@@ -142,4 +142,25 @@ class SkillDisclosureTest {
             assertThat(inline).containsOnlyOnce("type=\"" + type + "\"");
         }
     }
+
+    @Test
+    void everyCatalogEntryDeliversItsOwnGuidanceAcrossRepeatedDispatches() {
+        for (var skill : builtIns.available(null)) {
+            var receipt = new MessageEntry(LlmRole.TOOL, "Requested.", "c", null, null,
+                    ReadSkillTool.ACTIVATION + skill.name());
+            var pending = stage.preDispatch(request(true, List.of(question, receipt)), route);
+            var full = stage.render(pending, route, 8192);
+            assertThat(full.messages().getFirst().content())
+                    .containsOnlyOnce(skill.compact()).containsOnlyOnce(skill.instructions());
+            assertThat(full.messages().getLast().content()).isEqualTo("Loaded.");
+            assertThat(stage.render(full, route, 8192)).isEqualTo(full);
+            int budget = TokenEstimator.estimate(pending.messages()) + TokenEstimator.estimateToolDefinitions(pending.tools())
+                    + (skill.name().equals("artifact-authoring") ? 0 : TokenEstimator.estimate(skill.compact())) + 14;
+            var compact = stage.render(pending, route, budget);
+            assertThat(compact.messages().getFirst().content()).containsOnlyOnce(skill.compact())
+                    .doesNotContain(skill.instructions());
+            assertThat(compact.messages().getLast().content()).isEqualTo("Compact.");
+            assertThat(stage.render(compact, route, budget)).isEqualTo(compact);
+        }
+    }
 }

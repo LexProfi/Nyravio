@@ -76,7 +76,7 @@ public final class SkillDisclosure implements PipelineStage {
                 repeated |= !active.add(name);
                 // Reserve the longest outcome before deciding which guidance fits.
                 if (UNAVAILABLE.equals(message.content())) unavailable.add(name);
-                message = receipt(message, UNAVAILABLE);
+                if (budget > 0) message = receipt(message, UNAVAILABLE);
             }
             messages.add(message);
         }

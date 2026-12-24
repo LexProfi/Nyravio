@@ -1,1 +1,1 @@
-Before creating or revising a deliverable call read_skill once per needed specialty. Skip ordinary chat. Use the embedded contract if unavailable. Use native tool calls. Never print calls as text or retry a skill.
+For deliverables, load relevant guidance via native read_skill calls. Skip ordinary chat. Never print calls as text.
