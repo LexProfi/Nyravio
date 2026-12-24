@@ -88,7 +88,11 @@ public class MemoryOperationPolicy {
      */
     public PolicyDecision checkAutoRecall(String tenantId,
                                            String conversationId) {
-        return recall(tenantId, conversationId, configResolver.resolve());
+        var config = configResolver.resolve();
+        if (config.enabled() && !config.autoInjectionEnabled()) {
+            return PolicyDecision.deny("Memory auto-injection is disabled");
+        }
+        return recall(tenantId, conversationId, config);
     }
 
     public PolicyDecision checkToolRecall(String tenantId, String conversationId) {
@@ -100,9 +104,6 @@ public class MemoryOperationPolicy {
     private PolicyDecision recall(String tenantId, String conversationId, MemoryModuleConfig config) {
         if (config.configState() != MemoryModuleConfig.ConfigState.ACTIVE) {
             return denyByState(config);
-        }
-        if (!config.autoInjectionEnabled()) {
-            return PolicyDecision.deny("Memory auto-injection is disabled");
         }
 
         ConversationToggleState toggle =

@@ -33,11 +33,11 @@ final class MemoryRecallRanker {
 
     List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
                         String query, int topK, double minRelevance) {
-        return rank(tenantId, visible, projectId, query, topK, minRelevance, "");
+        return rank(tenantId, visible, projectId, query, topK, new RecallPolicy(RecallPolicy.Purpose.AUTOMATIC, minRelevance), "");
     }
 
     List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
-                        String query, int topK, double minRelevance, String topic) {
+                        String query, int topK, RecallPolicy policy, String topic) {
         List<UserFact> activeFacts = MemoryConflictResolver.uniqueCandidates(visible, projectId);
         if (activeFacts.isEmpty()) {
             return List.of();
@@ -55,7 +55,7 @@ final class MemoryRecallRanker {
 
         // Semantic scoring (graceful degradation if unavailable)
         Map<String, Double> semanticScores = scoreSemantic(
-                tenantId, activeFacts, query, candidateLimit(topK), minRelevance);
+                tenantId, activeFacts, query, candidateLimit(topK), policy);
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
@@ -88,43 +88,8 @@ final class MemoryRecallRanker {
         return rankFusion(candidates, lexical, eligible, topK, corroborated);
     }
 
-    /**
-     * For unit vectors the squared distance is 2 - 2*cosine. In automatic
-     * mode require a match closer than one unit (half the squared distance
-     * to an orthogonal vector). This is a conservative geometric convention,
-     * not a probability or an estimate learned from unrelated user facts.
-     * An operator floor replaces this convention for the deployed space.
-     */
-    static boolean admit(double score, double threshold) {
-        if (!Double.isFinite(score) || score <= 0) return false;
-        return threshold > 0 ? score >= threshold : 2 - 2 * score < 1;
-    }
-
     static int candidateLimit(int topK) {
         return Math.max(32, topK * 4);
-    }
-
-    /**
-     * An absolute match can still be part of a high shared background.
-     * Compare against the lower median and median absolute deviation of
-     * the bounded neighbourhood. Lower medians keep a singleton or pair
-     * from estimating spread from the best match itself. The universal
-     * noise threshold is a conservative veto, not a confidence estimate.
-     * A configured floor is authoritative even for tightly grouped hits.
-     */
-    static void filterSemantic(Map<?, Double> scores, double threshold) {
-        scores.values().removeIf(v -> !Double.isFinite(v));
-        if (threshold > 0 || scores.isEmpty()) {
-            scores.values().removeIf(v -> !admit(v, threshold));
-            return;
-        }
-        int median = (scores.size() - 1) / 2;
-        double[] values = scores.values().stream().mapToDouble(Double::doubleValue).sorted().toArray();
-        double center = values[median];
-        double mad = java.util.Arrays.stream(values).map(v -> Math.abs(v - center)).sorted().toArray()[median];
-        // Inverse normal CDF at 0.75 converts MAD to a noise scale.
-        double cutoff = center + mad / 0.67448975 * Math.sqrt(2 * Math.log(values.length));
-        scores.values().removeIf(v -> !admit(v, threshold) || v < cutoff);
     }
 
     /** Corpus evidence from the same scoped population as the candidate selection. */
@@ -168,7 +133,8 @@ final class MemoryRecallRanker {
 
     private Map<String, Double> scoreSemantic(String tenantId, List<UserFact> facts,
                                                String query, int maxResults,
-                                               double minRelevance) {
+                                               RecallPolicy policy) {
+        if (!policy.encode()) return Map.of();
         PromptPipeline.checkInterrupted();
         List<String> factIds = facts.stream().sorted(java.util.Comparator.comparing(UserFact::repairOrder))
                 .map(UserFact::getId).toList();
@@ -181,7 +147,7 @@ final class MemoryRecallRanker {
         for (MemoryVectorService.ScoredFactId scored : results) {
             scores.put(scored.factId(), scored.similarity());
         }
-        filterSemantic(scores, minRelevance);
+        policy.filter(scores);
         PromptPipeline.checkInterrupted();
         if (!search.missing().isEmpty()) {
             var missing = Set.copyOf(search.missing());

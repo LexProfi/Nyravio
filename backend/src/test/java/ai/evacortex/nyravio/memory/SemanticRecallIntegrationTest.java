@@ -51,7 +51,7 @@ class SemanticRecallIntegrationTest {
 
     private static final MemoryModuleConfig ACTIVE_CONFIG = new MemoryModuleConfig(
             MemoryModuleConfig.ConfigState.ACTIVE,
-            true, true, 500, 10, 0.0, true,
+            true, true, 500, 10, 0.5, true,
             "instruction", "opening", "");
 
     private UserFactRepository repository;

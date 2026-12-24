@@ -473,6 +473,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
 
     @Test
     void boundedCandidatesIncludeOldTechnicalTermsAndExcludeForeignOrStaleVectors() {
+        configure("{\"minRelevanceScore\":0.5}");
         var old = store("C++ firmware");
         jdbc.update("""
                 insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
@@ -500,6 +501,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
 
     @Test
     void failedBatchYieldsToOlderUnattemptedWorkOnNextRecall() {
+        configure("{\"minRelevanceScore\":0.5}");
         jdbc.update("""
                 insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
                 select ? || n, ?, ?, 'item ' || n,'general','ai',false,now(),now()
@@ -579,5 +581,20 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(memory.persistentPreferences(tenant, user, null, thread, 1)).isEmpty();
         assertThat(memory.updateFact(tenant, user, fact.getId(), fact.getContent(), fact.getCategory(),
                 fact.getVersion(), true, null)).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+    }
+
+    @Test
+    void uncalibratedSemanticLeadNeedsIntentionalSearchAndFreshToolPermission() {
+        var original = store("Tea");
+        String chat = source.getThreadId();
+        when(encoder.encode("refreshments")).thenReturn(new float[]{0.4f, 0.9f});
+        assertThat(memory.retrieveForContext(tenant, user, null, "refreshments", 5, chat)).isEmpty();
+        verify(encoder, org.mockito.Mockito.never()).encode("refreshments");
+        configure("{\"autoInjectionEnabled\":false,\"toolExposureEnabled\":true}");
+        assertThat(memory.search(tenant, user, null, "refreshments", chat))
+                .extracting(UserFact::getId).containsExactly(original.getId());
+        configure("{\"toolExposureEnabled\":false}");
+        assertThat(memory.search(tenant, user, null, "refreshments", chat)).isEmpty();
+        verify(encoder).encode("refreshments");
     }
 }

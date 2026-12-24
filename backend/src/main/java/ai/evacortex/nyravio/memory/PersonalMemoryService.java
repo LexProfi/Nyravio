@@ -618,21 +618,25 @@ public class PersonalMemoryService {
 
     public List<UserFact> retrieveWithTopic(String tenantId, String userId, String projectId, String query,
                                              int topK, String conversationId, String topic) {
-        // Policy gate: skip if memory module is not active
-        MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled()) {
-            return List.of();
-        }
+        return retrieve(tenantId, userId, projectId, query, topK, conversationId, topic, RecallPolicy.Purpose.AUTOMATIC);
+    }
 
-        // Effective recall policy: apply the same auto-recall check that
-        // the revalidation stage uses, so retrieval respects policy even
-        // before the first dispatch.
-        MemoryOperationPolicy.PolicyDecision recallDecision =
-                operationPolicy.checkAutoRecall(tenantId, conversationId);
-        if (!recallDecision.allowed()) {
-            return List.of();
-        }
+    public List<UserFact> search(String tenant, String user, String project, String query, String chat) {
+        if (query == null || query.isBlank()) return List.of();
+        // Limit excerpts per tool result independently of automatic context depth.
+        return retrieve(tenant, user, project, query, 5, chat, "", RecallPolicy.Purpose.SEARCH);
+    }
 
+    private List<UserFact> retrieve(String tenantId, String userId, String projectId, String query,
+                                    int topK, String conversationId, String topic, RecallPolicy.Purpose purpose) {
+        var decision = switch (purpose) {
+            case AUTOMATIC -> operationPolicy.checkAutoRecall(tenantId, conversationId);
+            case SEARCH -> operationPolicy.checkToolRecall(tenantId, conversationId);
+        };
+        if (!decision.allowed()) return List.of();
+        var config = configResolver.resolve();
+        if (!config.enabled()) return List.of();
+        var policy = new RecallPolicy(purpose, config.minRelevanceScore());
         if (topK <= 0) return List.of();
         if (query != null && !query.isBlank() && candidates != null && candidates.available()) {
             var terms = new MemoryTerms.Query(query, topic).candidates();
@@ -640,11 +644,11 @@ public class PersonalMemoryService {
             String authorized = projectId != null && projectAccessPolicy.canAccess(tenantId, userId, projectId)
                     ? projectId : null;
             return candidates.retrieve(tenantId, userId, authorized, query, terms, topK,
-                    config.minRelevanceScore(), vectorService, topic);
+                    policy, vectorService, topic);
         }
         List<UserFact> visible = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
-        return recallRanker.rank(tenantId, visible, projectId, query, topK, config.minRelevanceScore(), topic);
+        return recallRanker.rank(tenantId, visible, projectId, query, topK, policy, topic);
     }
 
     @Transactional(readOnly = true)

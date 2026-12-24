@@ -186,7 +186,8 @@
 						<span class="toggle-text">Auto-injection into context</span>
 					</label>
 					<p class="form-hint">
-						Use relevant personal facts in replies. Turning this off also disables memory search.
+						Include persistent preferences and relevant facts automatically. Tool access is
+						independent.
 					</p>
 				</div>
 
@@ -245,8 +246,9 @@
 						bind:value={minRelevanceScore}
 					/>
 					<p class="form-hint">
-						Facts below this relevance threshold are excluded from context injection (0.0 = include
-						all, 1.0 = exact match only).
+						At zero, automatic recall needs matching terms. Search tools can return semantic leads.
+						A positive score sets the minimum semantic similarity for both. Preferences bypass
+						scoring.
 					</p>
 				</div>
 			</div>

@@ -210,7 +210,9 @@ class MemoryOperationPolicyTest {
         @Test
         void deniedWhenAutoInjectionDisabled() {
             when(configResolver.resolve()).thenReturn(withAutoInjectionOff());
-            assertThat(policy.checkToolRecall(TENANT, CONVERSATION).allowed()).isFalse();
+            when(threadRepository.findByIdAndTenantId(CONVERSATION, TENANT))
+                    .thenReturn(Optional.of(mock(ChatThread.class)));
+            assertThat(policy.checkToolRecall(TENANT, CONVERSATION).allowed()).isTrue();
 
             PolicyDecision result = policy.checkAutoRecall(TENANT, CONVERSATION);
 

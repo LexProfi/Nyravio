@@ -116,16 +116,24 @@ class MemoryRecallRankerTest {
     }
 
     @Test
-    void admissionDependsOnlyOnEvidenceAndTheOperatorFloor() {
-        assertThat(MemoryRecallRanker.admit(0.31, 0)).isFalse();
-        assertThat(MemoryRecallRanker.admit(0.97, 0)).isTrue();
-        assertThat(MemoryRecallRanker.admit(0.31, 0.31)).isTrue();
-        assertThat(MemoryRecallRanker.admit(0.31, 0.32)).isFalse();
-        assertThat(MemoryRecallRanker.admit(Double.NaN, 0)).isFalse();
-        assertThat(MemoryRecallRanker.admit(0.58, 0)).isTrue();
-        assertThat(MemoryRecallRanker.admit(0.40, 0)).isFalse();
-        assertThat(MemoryRecallRanker.admit(0.63, 0.71)).isFalse();
-        assertThat(MemoryRecallRanker.admit(0.63, 0.6)).isTrue();
+    void automaticSemanticEvidenceRequiresExplicitCalibration() {
+        var values = new java.util.HashMap<String,Double>();
+        values.put("invalid", Double.NaN);
+        values.put("near", 0.97);
+        values.put("low", 0.31);
+        var configured = new java.util.HashMap<>(values);
+        var search = new java.util.HashMap<>(values);
+        new RecallPolicy(RecallPolicy.Purpose.AUTOMATIC, 0).filter(values);
+        assertThat(values).isEmpty();
+        new RecallPolicy(RecallPolicy.Purpose.AUTOMATIC, 0.31).filter(configured);
+        assertThat(configured).containsOnlyKeys("near", "low");
+        new RecallPolicy(RecallPolicy.Purpose.AUTOMATIC, 0.32).filter(configured);
+        assertThat(configured).containsOnlyKeys("near");
+        new RecallPolicy(RecallPolicy.Purpose.SEARCH, 0).filter(search);
+        assertThat(search).containsOnlyKeys("near");
+        search.put("equal", 0.97);
+        new RecallPolicy(RecallPolicy.Purpose.SEARCH, 0).filter(search);
+        assertThat(search).isEmpty();
     }
 
     @Test
@@ -146,19 +154,19 @@ class MemoryRecallRankerTest {
     @Test
     void priorTopicCannotSupplyCandidatesForAnUnrelatedTurn() {
         var past = fact("compiler runtime", null);
-        assertThat(ranker.rank("t", List.of(past), null, "coffee", 5, 0, "compiler runtime")).isEmpty();
+        assertThat(ranker.rank("t", List.of(past), null, "coffee", 5, new RecallPolicy(RecallPolicy.Purpose.AUTOMATIC, 0), "compiler runtime")).isEmpty();
         assertThat(new MemoryTerms.Query("coffee", "compiler runtime").candidates()).containsExactly("coffee");
     }
 
     @Test
-    void automaticSelectionRejectsTheSharedBackgroundAndPreservesStrongTies() {
+    void explicitSearchPreservesTiedLeadsButRejectsBackground() {
         var scores = new java.util.LinkedHashMap<>(java.util.Map.of(
                 "first", 0.91, "second", 0.91, "a", 0.53, "b", 0.54, "c", 0.55,
                 "d", 0.56, "e", 0.57, "broken", Double.NaN));
         var explicit = new java.util.LinkedHashMap<>(scores);
-        MemoryRecallRanker.filterSemantic(scores, 0);
+        new RecallPolicy(RecallPolicy.Purpose.SEARCH, 0).filter(scores);
         assertThat(scores).containsOnlyKeys("first", "second");
-        MemoryRecallRanker.filterSemantic(explicit, 0.56);
+        new RecallPolicy(RecallPolicy.Purpose.AUTOMATIC, 0.56).filter(explicit);
         assertThat(explicit).containsOnlyKeys("first", "second", "d", "e");
     }
 

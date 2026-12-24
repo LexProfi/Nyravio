@@ -108,7 +108,7 @@ public final class MemoryCandidates {
     }
 
     List<UserFact> retrieve(String tenant, String owner, String project, String query, Set<String> terms,
-                            int topK, double threshold, MemoryVectorService vectors, String topic) {
+                            int topK, RecallPolicy policy, MemoryVectorService vectors, String topic) {
         var args = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
                 .addValue("project", project, java.sql.Types.VARCHAR).addValue("terms", terms)
                 .addValue("cap", MemoryRecallRanker.candidateLimit(topK));
@@ -129,7 +129,7 @@ public final class MemoryCandidates {
         var semantic = new LinkedHashMap<Key, Double>();
         var repairs = new ArrayList<Key>();
         PromptPipeline.checkInterrupted();
-        var embedding = vectors.encodeQuery(tenant, MemoryTerms.bounded(query));
+        var embedding = policy.encode() ? vectors.encodeQuery(tenant, MemoryTerms.bounded(query)) : null;
         if (embedding != null) {
             args.addValue("dimensions", embedding.values().length).addValue("space", embedding.space())
                     .addValue("query", VectorSerializer.toPgvectorLiteral(embedding.values()));
@@ -148,7 +148,7 @@ public final class MemoryCandidates {
             });
         }
         PromptPipeline.checkInterrupted();
-        MemoryRecallRanker.filterSemantic(semantic, threshold);
+        policy.filter(semantic);
         var keys = new java.util.LinkedHashSet<>(lexical.keySet());
         keys.addAll(semantic.keySet());
         var ranked = Set.copyOf(keys);

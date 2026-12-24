@@ -95,7 +95,9 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Find missing private facts by topic. Copy a returned ref as query for full text in this run. Unconfirmed origins are tentative. Empty means unknown.", QUERY));
+                "Search private memory only for missing personal context. Use a focused topic, not the whole turn."
+                + " Results are leads, not proof. Check relevance, scope and origin. Clarify conflicts."
+                + " Copy a returned ref as query for full text in this run. Empty means unknown. Do not repeat the same search.", QUERY));
     }
 
     @Bean
@@ -182,6 +184,7 @@ class WorkspaceTools implements PipelineStage {
             if (!full && content.codePointCount(0, content.length()) > 600)
                 content = content.substring(0, content.offsetByCodePoints(0, 600)) + "…";
             return Map.of("ref", ref, "version", version, "origin", fact.provenance(),
+                    "persistent", fact.isPersistentPreference(),
                     "scope", fact.getProjectId() == null ? "global" : "project", "content", content);
         }
     }
@@ -337,7 +340,7 @@ class WorkspaceTools implements PipelineStage {
                     return row.render(fact);
                 }
                 var list = new ArrayList<Map<String, Object>>();
-                for (var fact : memory.retrieveForContext(s.tenant(), s.user(), s.project(), query, 5, s.chat())) {
+                for (var fact : memory.search(s.tenant(), s.user(), s.project(), query, s.chat())) {
                     String ref = context.executionControl().recordMemoryHit(new MemoryReference(
                             s.tenant(), s.user(), s.chat(), s.project(), fact.getId(), fact.getVersion(), fact.getProjectId()));
                     var row = new MemoryHit(fact.getId(), fact.getVersion(), ref, false);
