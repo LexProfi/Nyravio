@@ -59,6 +59,23 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
+    void explicitPreferencesLeaveTheFullRetrievalDepthAvailable() {
+        for (int count : new int[]{0, 1, DEFAULT_TOP_K, DEFAULT_TOP_K + 1}) {
+            var pinned = java.util.stream.IntStream.range(0, count)
+                    .mapToObj(i -> new UserFact(TENANT, USER, "Pinned " + i, "preference", null, null, null))
+                    .toList();
+            when(memoryService.persistentPreferences(eq(TENANT), eq(USER), isNull(), eq("chat"),
+                    org.mockito.ArgumentMatchers.anyInt())).thenReturn(pinned);
+            var ordinary = new UserFact(TENANT, USER, "Ordinary", "general", null, null, null);
+            when(memoryService.retrieveForContext(eq(TENANT), eq(USER), isNull(), isNull(),
+                    eq(DEFAULT_TOP_K), eq("chat"))).thenReturn(List.of(ordinary));
+            var block = provider.provide(globalContext(), 2000);
+            assertThat(block.messages().getFirst().content()).containsOnlyOnce("Ordinary");
+            assertThat(block.metadata().get("facts_dispatched")).isEqualTo(String.valueOf(count + 1));
+        }
+    }
+
+    @Test
     void targetClassIsDurableUserFacts() {
         assertThat(provider.targetClass())
                 .isEqualTo(ContentClass.DURABLE_USER_FACTS);

@@ -230,7 +230,10 @@
 							max="100"
 							bind:value={topKRetrieval}
 						/>
-						<p class="form-hint">Number of facts retrieved per query.</p>
+						<p class="form-hint">
+							Maximum automatic matches. Always-applied preferences and tool searches have separate
+							limits.
+						</p>
 					</div>
 				</div>
 

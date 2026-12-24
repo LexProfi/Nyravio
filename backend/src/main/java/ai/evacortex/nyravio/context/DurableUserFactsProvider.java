@@ -62,6 +62,9 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock("no user context");
         }
 
+        if (budgetTokens <= 0) {
+            return emptyBlock("no context budget");
+        }
         MemoryOperationPolicy.PolicyDecision decision =
                 operationPolicy.checkAutoRecall(
                         context.tenantId(), context.chatId());
@@ -69,15 +72,23 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock(decision.reason());
         }
 
-        if (budgetTokens <= 0) {
-            return emptyBlock("no context budget");
-        }
-
         MemoryModuleConfig config = operationPolicy.resolveConfig();
 
-        List<UserFact> facts = new ArrayList<>(memoryService.persistentPreferences(
-                context.tenantId(), context.userId(), context.projectId(), context.chatId(), config.topK()));
-        if (facts.size() < config.topK() && (context.memoryQuery() == null || !context.memoryQuery().isBlank())) {
+        int capacity = budgetTokens - TokenEstimator.estimate(formatFactBlock(List.of(), config));
+        // Even an empty preference requires its provenance label. Bound the page
+        // by the envelope and the existing maximum retrieval page size.
+        int preferenceLimit = Math.min(100, capacity / TokenEstimator.estimate("\n- [persistent preference, ] "));
+        if (capacity < TokenEstimator.estimate("\n- [] ")) {
+            return emptyBlock("user facts do not fit context budget");
+        }
+        List<UserFact> facts = new ArrayList<>();
+        if (preferenceLimit > 0) {
+            facts.addAll(memoryService.persistentPreferences(
+                    context.tenantId(), context.userId(), context.projectId(), context.chatId(), preferenceLimit));
+        }
+        var pinned = selectWholeFactBudget(facts, config, budgetTokens);
+        if (TokenEstimator.estimate(formatFactBlock(pinned, config)) + TokenEstimator.estimate("\n- [] ") <= budgetTokens
+                && (context.memoryQuery() == null || !context.memoryQuery().isBlank())) {
             var retrieved = context.memoryTopic().isEmpty() ? memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),
                 context.memoryQuery(), config.topK(), context.chatId())
@@ -85,7 +96,7 @@ public class DurableUserFactsProvider implements ContentProvider {
                         context.memoryQuery(), config.topK(), context.chatId(), context.memoryTopic());
 
             retrieved.stream().filter(f -> !f.isPersistentPreference())
-                    .limit(config.topK() - facts.size()).forEach(facts::add);
+                    .limit(config.topK()).forEach(facts::add);
         }
         if (facts.isEmpty()) {
             return emptyBlock("no facts stored");
@@ -136,26 +147,12 @@ public class DurableUserFactsProvider implements ContentProvider {
      */
     static List<UserFact> selectWholeFactBudget(
             List<UserFact> facts, MemoryModuleConfig config, int budgetTokens) {
-        int structuralOverhead = TokenEstimator.estimate(
-                FACTS_BOUNDARY_PREFIX + "\n" + FACTS_BEGIN + "\n"
-                        + config.userProfileOpeningLine());
-        String trailing = config.userProfileTrailingLine();
-        if (trailing != null && !trailing.isEmpty()) {
-            structuralOverhead += TokenEstimator.estimate("\n" + trailing);
-        }
-        structuralOverhead += TokenEstimator.estimate("\n" + FACTS_END);
-
-        int remaining = budgetTokens - structuralOverhead;
-        if (remaining <= 0) {
-            return List.of();
-        }
-
         List<UserFact> selected = new ArrayList<>();
         for (UserFact fact : facts) {
-            int factCost = TokenEstimator.estimate(factLine(fact));
-            if (factCost <= remaining) {
-                selected.add(fact);
-                remaining -= factCost;
+            selected.add(fact);
+            // Script detection makes token estimates non-additive across languages.
+            if (TokenEstimator.estimate(formatFactBlock(selected, config)) > budgetTokens) {
+                selected.removeLast();
             }
         }
         return selected;
