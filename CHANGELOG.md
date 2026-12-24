@@ -15,6 +15,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Keep one current Canvas instruction block across reasoning and tool continuations. Require confirmed tool support and retain usable tool combinations within the schema budget.
+- Isolate background task formats from chat prompts and retrieval. Clarify explicit memory outcomes and validate tool arguments before side effects.
+- Refine the seven built-in skills for revisions, document purpose, interface behavior and data fidelity.
+
 - Context assembly accounts for registered output limits, small windows and reasoning budgets while retaining explicit reserve settings.
 - Ready attachments can start a conversation without text and survive a reload.
 - Background tasks discard unsuccessful completions and distinguish timeouts in diagnostics.

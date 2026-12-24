@@ -12,6 +12,13 @@ this. Check that the provider returns a tool call with an ID, a function name
 and JSON arguments, and accepts the result on the next request. Disable the
 capability if the endpoint emits calls as plain text.
 
+Only a verified registration with Function calling or Parallel function calling
+can receive tool schemas. An empty capability list and raw provider routes
+still allow text generation. They do not enable tools. Client-supplied
+definitions and routing hints cannot opt a model in. If the capability is
+removed during a turn, subsequent dispatches drop the schemas. Enable it on
+the registration before starting a new turn.
+
 For managed chats, a model with the skill tool receives a short catalog.
 It can load more than one entry. The server fits compact guidance before
 adding detail and prioritizes the latest artifact format when space is tight.
@@ -21,6 +28,15 @@ Without that capability, including when
 unknown or filtered, the server includes instructions directly as space
 permits. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
+
+The schema budget admits `remember` and `forget` together with their shared
+policy. Routine updates stay silent by default. Explicit requests should
+receive the confirmed outcome, including no change or a need for clarification.
+Existing operator templates take precedence over this default.
+`read_conversation` requires an available search or revalidated hits in the
+current execution. Only an actual search hit authorizes a particular message ID.
+When paging `read_artifact`, add the returned text length in Unicode code
+points to the offset and pass the same version. Restart on a version change.
 
 ## Context and output limits
 
@@ -41,6 +57,12 @@ Back up the database before upgrading. Flyway V88 adds title origin to chat thre
 A ready attachment can be sent without typing. The server uses `[Attached files]` as the initial message and title, stores the file reference and passes the extracted text as untrusted data. Pending uploads must finish first. Empty submissions without ready files stay disabled.
 
 If suggestions are missing, check **Admin → Background Tasks → Sync timeout**. Each task has its own deadline, initially five seconds. A slow provider can exceed it even after streaming the first tokens. Only complete, successful results should be used. Adjust the timeout for the measured latency of the chosen task model.
+
+Title, follow-up, autocomplete, emoji and image-prompt requests use the
+operator's task template, task input, mandatory platform rules and applicable
+language preference. Chat style, custom instructions, model and conversation
+prompts, automatic retrieval, skills and tool schemas are excluded. Configure
+the task template directly to change its output format.
 
 ## Canvas
 

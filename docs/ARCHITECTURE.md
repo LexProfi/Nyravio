@@ -80,6 +80,13 @@ server-resolved prompt and model inputs between stages. Context assembly and
 tool injection consume these keys without exposing their implementations to
 the orchestrator.
 
+Server-owned instructions carry internal provenance through role adaptation.
+The final dispatch replaces the owned Canvas block using the authorized schemas
+and remaining budget. Matching a message name alone cannot establish ownership.
+Reasoning adaptation survives repeated validation. Each adapter maps the
+result to its native instruction fields. Tool descriptions from external
+servers remain bounded schema metadata and carry no policy authority.
+
 `ToolLoopOrchestrator` depends on `llm.ToolDispatcher`. Spring wires
 `tool.DefaultToolDispatcher`, which routes approved calls to built-in handlers
 or the external dispatch port. The dispatcher checks route-specific permissions
@@ -326,6 +333,9 @@ completion pipeline. A server-only task marker suppresses interactive tool disco
 unsolicited tool calls from starting another turn. The dispatch stage
 rechecks account status, tenant,
 model visibility and applicable thread and project access.
+Task templates and input retain platform policy, language and token limits.
+Background assembly bypasses interactive prompt layers, preference styling,
+memory recall and document retrieval even with the Context Engine disabled.
 
 Selection prefers the configured local task model, then the external task
 model, then the chat model. An inaccessible selection never triggers another
