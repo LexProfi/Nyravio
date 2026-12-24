@@ -83,7 +83,9 @@ public class ContextAssembler {
         long startNanos = System.nanoTime();
 
         PromptPipeline.checkInterrupted();
-        AssemblyContext context = buildContext(request, route);
+        var prepared = prepare(request, route);
+        request = prepared.request();
+        AssemblyContext context = prepared.context();
 
         Map<ContentClass, List<MessageEntry>> classified =
                 classifyMessages(request.messages());
@@ -165,7 +167,9 @@ public class ContextAssembler {
                 Collections.unmodifiableMap(aux));
     }
 
-    AssemblyContext buildContext(
+    private record Prepared(ChatCompletionRequest request, AssemblyContext context) {}
+
+    private Prepared prepare(
             ChatCompletionRequest request, ProviderRoute route) {
 
         RequestMetadata metadata = request.metadata();
@@ -182,13 +186,13 @@ public class ContextAssembler {
                 route.tenantId(), request.modelIdentifier(),
                 resolvedModelId);
 
-        int effectiveOutputReserve = effectiveOutputReserve(
-                request, properties.reservedOutputBudget());
+        request = limitOutput(request, effectiveContextBudget);
+        int effectiveOutputReserve = reserve(request, effectiveContextBudget);
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
 
-        return new AssemblyContext(
+        var context = new AssemblyContext(
                 route.tenantId(),
                 userId,
                 projectId,
@@ -202,6 +206,7 @@ public class ContextAssembler {
                 request.auxiliaryFields() == null ? null
                         : request.auxiliaryFields().get(
                                 ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE));
+        return new Prepared(request, context);
     }
 
     /**
@@ -493,26 +498,56 @@ public class ContextAssembler {
                 List.of(), 0, 0, 0.0, null, false);
     }
 
+    private ChatCompletionRequest limitOutput(ChatCompletionRequest request, int window) {
+        String declared = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
+        int ceiling = declared == null ? Integer.MAX_VALUE : Integer.parseInt(declared);
+        Integer asked = request.maxOutputTokens();
+        int limit;
+        if (asked != null) {
+            if (asked <= 0) throw new IllegalArgumentException("Output limit must be positive");
+            limit = Math.min(asked, ceiling);
+        } else if (ceiling <= window / 2) {
+            limit = ceiling;
+        } else {
+            // Avoid reserving most of a small window for a theoretical output maximum.
+            int fallback = properties.defaultReserve(window);
+            if (declared == null && fallback >= ContextEngineProperties.DEFAULT_RESERVED_OUTPUT_BUDGET) {
+                return request;
+            }
+            limit = Math.min(ceiling, fallback);
+        }
+        if (asked != null && asked == limit) return request;
+        return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), limit, request.tools(), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private int reserve(ChatCompletionRequest request, int window) {
+        boolean limited = request.maxOutputTokens() != null || request.auxiliaryFields() != null
+                && request.auxiliaryFields().containsKey("reasoning.max_completion_tokens");
+        return effectiveOutputReserve(request, limited ? properties.reserveFloor() : properties.defaultReserve(window));
+    }
+
     /** Unified output reserve that accounts for reasoning model budget
      *  stored in auxiliaryFields after ReasoningModelAdaptationStage
      *  nulls maxOutputTokens. */
     static int effectiveOutputReserve(ChatCompletionRequest request,
                                        int configuredReserve) {
-        long requested = (request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens()))
-                + (request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget()));
+        long output = request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens());
         if (request.auxiliaryFields() != null) {
             String reasoning = request.auxiliaryFields()
                     .get("reasoning.max_completion_tokens");
             if (reasoning != null) {
                 try {
-                    requested = Math.max(requested,
-                            Integer.parseInt(reasoning));
+                    output = Math.max(output, Integer.parseInt(reasoning));
                 } catch (NumberFormatException ignored) {
                     // Malformed value — use the existing requested amount.
                 }
             }
         }
-        return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, requested));
+        long thinking = request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget());
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, output + thinking));
     }
 
     List<List<MessageEntry>> groupIntoTurns(
@@ -544,7 +579,9 @@ public class ContextAssembler {
      * every model dispatch, including subsequent tool-loop iterations. */
     ChatCompletionRequest assembleRetrievalOnly(ChatCompletionRequest request, ProviderRoute route) {
         PromptPipeline.checkInterrupted();
-        AssemblyContext context = buildContext(request, route);
+        var prepared = prepare(request, route);
+        request = prepared.request();
+        AssemblyContext context = prepared.context();
         int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
                 context.contextWindow() - context.reservedOutputTokens()
                         - TokenEstimator.estimate(request.messages())
@@ -587,8 +624,6 @@ public class ContextAssembler {
     }
 
     public int inputBudget(ChatCompletionRequest request, ProviderRoute route) {
-        int outputReserve = effectiveOutputReserve(
-                request, properties.reservedOutputBudget());
         var auxiliary = request.auxiliaryFields();
         String checkedWindow = auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW);
         int window;
@@ -600,7 +635,7 @@ public class ContextAssembler {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
-        return Math.max(0, window - outputReserve);
+        return Math.max(0, window - reserve(request, window));
     }
 
     ChatCompletionRequest fitInput(ChatCompletionRequest request, int budget) {

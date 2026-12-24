@@ -450,6 +450,10 @@ public class CompletionService {
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
         safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         safeAux.put(PipelineRequestKeys.RESOLVED_MODEL_ID, model.getId());
+        safeAux.remove(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
+        if (model.getMaxOutputTokens() != null && model.getMaxOutputTokens() > 0) {
+            safeAux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, model.getMaxOutputTokens().toString());
+        }
         String capabilities = model.getCapabilities();
         if (capabilities != null && !capabilities.isBlank()) {
             boolean supportsTools = supportsFunctionCalling(capabilities);
@@ -476,12 +480,14 @@ public class CompletionService {
         var aux = request.auxiliaryFields();
         if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
                 || aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
+                || aux.containsKey(PipelineRequestKeys.MODEL_OUTPUT_LIMIT)
                 || aux.containsKey(PipelineRequestKeys.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
             aux.remove(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS);
             aux.remove(PipelineRequestKeys.RESOLVED_MODEL_ID);
+            aux.remove(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
             aux.remove(PipelineRequestKeys.MODEL_PROMPT);
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
             aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);

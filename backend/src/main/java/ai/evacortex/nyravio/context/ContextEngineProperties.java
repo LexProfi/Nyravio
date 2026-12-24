@@ -51,12 +51,22 @@ public record ContextEngineProperties(
     static final int DEFAULT_TELEMETRY_MAX_RECORDS = 200;
     static final long DEFAULT_TELEMETRY_MAX_AGE_SECONDS = 3600;
 
+    public int reservedOutputBudget() {
+        return reservedOutputBudget > 0 ? reservedOutputBudget : DEFAULT_RESERVED_OUTPUT_BUDGET;
+    }
+
+    int reserveFloor() {
+        return Math.max(0, reservedOutputBudget);
+    }
+
+    int defaultReserve(int window) {
+        return reservedOutputBudget > 0 ? reservedOutputBudget
+                : Math.min(DEFAULT_RESERVED_OUTPUT_BUDGET, Math.max(1, window / 4));
+    }
+
     public ContextEngineProperties {
         if (totalContextBudget <= 0) {
             totalContextBudget = DEFAULT_TOTAL_CONTEXT_BUDGET;
-        }
-        if (reservedOutputBudget <= 0) {
-            reservedOutputBudget = DEFAULT_RESERVED_OUTPUT_BUDGET;
         }
         if (recentHistoryTurnLimit <= 0) {
             recentHistoryTurnLimit = DEFAULT_RECENT_HISTORY_TURN_LIMIT;

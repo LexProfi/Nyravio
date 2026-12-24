@@ -23,6 +23,7 @@ public final class PipelineRequestKeys {
     public static final String THREAD_PROMPT = "nyravio.verified_thread_prompt";
     public static final String MODEL_PROMPT = "nyravio.resolved_model_prompt";
     public static final String RESOLVED_MODEL_ID = "nyravio.resolved_model_id";
+    public static final String MODEL_OUTPUT_LIMIT = "nyravio.model_output_limit";
     public static final String MODEL_SUPPORTS_TOOLS = "nyravio.model_supports_tools";
     public static final String DISPATCH_CONTEXT_WINDOW = "nyravio.dispatch_context_window";
 

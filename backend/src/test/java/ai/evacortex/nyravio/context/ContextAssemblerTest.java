@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
 import ai.evacortex.nyravio.llm.PromptPipeline;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
@@ -2841,5 +2842,49 @@ class ContextAssemblerTest {
                     .as("Referenced turns must start with a user message")
                     .isFalse();
         }
+    }
+
+    @Test
+    void automaticReserveFitsSmallWindowsAndLimitsProviderOutput() {
+        for (int window : List.of(2048, 4096, 8192, 32768)) {
+            var p = new ContextEngineProperties(true, window, 0, 20, 5,
+                    0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+            var asm = assembler(p);
+            var input = new ChatCompletionRequest("small", List.of(user("Hi")), true, null,
+                    null, List.of(), null, null, null, null, Map.of());
+            var prepared = asm.assemble(input, route());
+            int reserve = Math.min(4096, window / 4);
+            assertThat(asm.inputBudget(prepared, route())).isEqualTo(window - reserve);
+            if (window < 16384) assertThat(prepared.maxOutputTokens()).isEqualTo(reserve);
+        }
+    }
+
+    @Test
+    void registrationCapsOutputWithoutDoubleCountingTheDefaultReserve() {
+        var p = new ContextEngineProperties(true, 4096, 0, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var asm = assembler(p);
+        for (Integer requested : java.util.Arrays.asList(null, 200, 1000)) {
+            var input = new ChatCompletionRequest("small", List.of(user("Hi")), true, null,
+                    requested, List.of(), null, 128, null, null, Map.of(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, "768"));
+            int limit = requested == null ? 768 : Math.min(requested, 768);
+            for (var prepared : List.of(asm.assemble(input, route()), asm.assembleRetrievalOnly(input, route()))) {
+                assertThat(prepared.maxOutputTokens()).isEqualTo(limit);
+                assertThat(asm.inputBudget(prepared, route())).isEqualTo(4096 - limit - 128);
+                assertThat(assembler(props(4096)).inputBudget(prepared, route())).isZero();
+            }
+        }
+    }
+
+    @Test
+    void adaptedReasoningRetainsThinkingAndHonorsTheValidatedWindow() {
+        var p = new ContextEngineProperties(true, 128000, 0, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var asm = assembler(p);
+        var input = new ChatCompletionRequest("o3", List.of(user("Hi")), true, null,
+                null, List.of(), null, 128, null, null, Map.of(
+                        PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, "4096",
+                        "reasoning.max_completion_tokens", "768"));
+        assertThat(asm.inputBudget(input, route())).isEqualTo(3200);
     }
 }
