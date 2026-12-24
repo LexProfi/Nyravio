@@ -24,6 +24,7 @@ import ai.evacortex.nyravio.common.AsyncContextSnapshot;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
+import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
 import ai.evacortex.nyravio.llm.PipelineRequestKeys;
@@ -37,9 +38,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -322,14 +323,25 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                     threadId == null ? Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true")
                             : Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true", "chat_id", threadId));
             return completionService.complete(request)
-                    .ofType(StreamEvent.ContentDelta.class)
-                    .map(StreamEvent.ContentDelta::text)
-                    .filter(Objects::nonNull)
+                    .<String>handle((event, sink) -> {
+                        if (event instanceof StreamEvent.ContentDelta delta && delta.text() != null) {
+                            sink.next(delta.text());
+                        } else if (event instanceof StreamEvent.FinishEvent finish
+                                && finish.reason() != FinishReason.STOP) {
+                            // Even valid JSON can precede a failed or filtered completion.
+                            sink.error(new IllegalStateException("Unsuccessful background completion"));
+                        }
+                    })
                     .collect(Collectors.joining())
-                    .block(Duration.ofSeconds(timeoutSeconds));
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
+                    .block();
         } catch (Exception e) {
-            log.warn("LLM {} call failed: {}", taskLabel,
-                    e.getClass().getSimpleName());
+            Throwable cause = reactor.core.Exceptions.unwrap(e);
+            if (cause instanceof TimeoutException) {
+                log.warn("LLM {} timed out after {} seconds", taskLabel, timeoutSeconds);
+            } else {
+                log.warn("LLM {} call failed: {}", taskLabel, cause.getClass().getSimpleName());
+            }
             return null;
         }
     }

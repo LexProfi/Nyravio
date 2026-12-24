@@ -505,6 +505,37 @@ class BackgroundTaskServiceTest {
     }
 
     @Test
+    void projectFollowUpUsesVerifiedScopeAndRejectsFailedStreams() {
+        setupDefaultConfig();
+        setupMessagesDesc(userMessage("How?"), assistantMessage("Try a small example."));
+        when(threadService.getThread(THREAD_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(new ChatThread(TENANT_ID, OWNER_ID, null, "project", CHAT_MODEL_ID, null));
+        var json = new StreamEvent.ContentDelta("{\"questions\":[\"Why?\"]}");
+        when(completionService.complete(any())).thenReturn(Flux.just(json,
+                new StreamEvent.FinishEvent(ai.evacortex.nyravio.llm.FinishReason.ERROR, null)));
+        assertThat(service.generateFollowUpSuggestions(THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID)).isEmpty();
+        var capture = ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        verify(completionService).complete(capture.capture());
+        var request = capture.getValue();
+        assertThat(request.isBackgroundTask()).isTrue();
+        assertThat(request.metadata().projectId()).isEqualTo("project");
+        assertThat(request.metadata().userId()).isEqualTo(OWNER_ID);
+        assertThat(request.messages().getLast().content()).isEqualTo("User: How?\n\nAssistant: Try a small example.");
+    }
+
+    @Test
+    void followUpTimeoutCancelsProviderWithoutPublishingPartialQuestions() {
+        var config = objectMapper.createObjectNode().put(BackgroundTaskConfig.FIELD_SYNC_TIMEOUT_SECONDS, 1);
+        when(adminConfigService.read(BackgroundTaskConfig.CONFIG_KEY)).thenReturn(Optional.of(config));
+        setupMessagesDesc(userMessage("How?"));
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        when(completionService.complete(any())).thenReturn(Flux.<StreamEvent>never()
+                .doOnCancel(() -> cancelled.set(true)));
+        assertThat(service.generateFollowUpSuggestions(THREAD_ID, TENANT_ID, OWNER_ID, CHAT_MODEL_ID)).isEmpty();
+        assertThat(cancelled).isTrue();
+    }
+
+    @Test
     void followUpDisabledReturnsEmpty() {
         ObjectNode config = objectMapper.createObjectNode();
         config.put(BackgroundTaskConfig.FIELD_FOLLOW_UP_ENABLED, false);
