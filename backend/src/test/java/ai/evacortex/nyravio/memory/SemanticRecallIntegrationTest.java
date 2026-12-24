@@ -312,14 +312,17 @@ class SemanticRecallIntegrationTest {
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 eq(TENANT), eq(USER), any(Pageable.class)))
-                .thenReturn(List.of(first, duplicate));
+                .thenReturn(List.of(first, duplicate))
+                .thenReturn(List.of(duplicate, first));
 
-        List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, null, 10, "conv-1");
-
-        // Should deduplicate: only the first occurrence
-        assertThat(results).hasSize(1);
-        assertThat(results.getFirst()).isSameAs(first);
+        // Equal authority and scope use the same stable ID tie-break as SQL.
+        UserFact expected = first.getId().compareTo(duplicate.getId()) < 0 ? first : duplicate;
+        for (int order = 0; order < 2; order++) {
+            List<UserFact> results = service.retrieveForContext(
+                    TENANT, USER, null, null, 10, "conv-1");
+            assertThat(results).hasSize(1);
+            assertThat(results.getFirst()).isSameAs(expected);
+        }
     }
 
     @Test
