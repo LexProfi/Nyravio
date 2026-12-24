@@ -15,6 +15,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Switching conversations keeps live replies and Canvas previews in their own chats. Stop cancels only the selected turn.
+- Follow-up requests use the verified open Canvas artifact even after another artifact was created. Artifact reads now return a continuation offset.
+- Chat distinguishes output limits and provider timeouts from dropped connections. Incomplete replies do not publish partial artifacts.
+- The Move to folder menu item now has a folder icon.
+
 - Long chat answers can keep streaming past the tool deadline. Provider timeouts now distinguish the first output from a stalled stream. Use `nyravio.completion.max-generation-seconds` to cap the whole generation (540 seconds by default).
 
 - Keep one current Canvas instruction block across reasoning and tool continuations. Require confirmed tool support and retain usable tool combinations within the schema budget.
@@ -100,6 +105,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Opening the command palette with repeated category headings no longer interrupts the chat. Temporary chat messages skip sibling lookups until the server returns their IDs.
 
 ### Changed
+
+- Refined built-in authoring guidance and tool descriptions for complete, editable artifacts within the available budget.
 
 - Canvas guidance now covers responsive interfaces, graphics, native charts, documents, spreadsheets and source files. Skill reads report when only compact guidance fits or a skill is unavailable.
 - During generation, Canvas gently fades groups of stationary dots in and out. Image generation in chat uses a compact text status. Both respect reduced motion. Saved previews use a static loading status. Canvas refreshes saved artifact references after a response completes.

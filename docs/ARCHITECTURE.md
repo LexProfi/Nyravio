@@ -357,3 +357,21 @@ names by registration in the user's routable catalog. Renames update
 labels without changing history. Missing or inaccessible registrations
 use a neutral assistant label. Rendering history requires no per-message
 model requests.
+
+## Conversation lifetime
+
+Within a signed-in browser session each conversation owns its stream, tool
+approvals, wait timer, provisional artifacts and Canvas selection. Navigation
+changes the visible conversation. It leaves the original request subscribed.
+Stop targets the current turn. Removal and session reset dispose of owned
+resources. Revision checks discard late callbacks. Idle views are evicted
+in access order above 24 entries, preserving active work. A page reload
+recovers persisted history and does not reattach to a live stream.
+
+For managed turns, the open Canvas supplies an artifact handle and, when
+known, its version. After authorizing the conversation, the server resolves
+the selection on the active branch and rejects stale versions. A bounded
+excerpt enters conversation history as untrusted assistant data beside the
+question. Server-only provenance gives this selection priority for skill
+disclosure without granting instruction privileges. A model output limit
+terminates the attempt without committing partial work.

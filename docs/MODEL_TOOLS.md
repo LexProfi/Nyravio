@@ -21,7 +21,8 @@ the registration before starting a new turn.
 
 For managed chats, a model with the skill tool receives a short catalog.
 It can load more than one entry. The server fits compact guidance before
-adding detail and prioritizes the latest artifact format when space is tight.
+adding detail and prioritizes the verified open Canvas format when space is tight. With
+Canvas closed, it uses the most recent artifact in the available history.
 A tool request can yield full guidance, compact guidance or an unavailable
 result. Repeated or unavailable requests disable further skill reads for that turn.
 Without that capability, including when
@@ -35,8 +36,10 @@ receive the confirmed outcome, including no change or a need for clarification.
 Existing operator templates take precedence over this default.
 `read_conversation` requires an available search or revalidated hits in the
 current execution. Only an actual search hit authorizes a particular message ID.
-When paging `read_artifact`, add the returned text length in Unicode code
-points to the offset and pass the same version. Restart on a version change.
+For `read_artifact`, copy the identifier from the artifact markup. Start at
+offset zero. For each further page pass the returned `nextOffset` and the
+same `version`. A null cursor marks the end. Offsets still count Unicode
+code points. Restart at zero if the version changes and discard stale pages.
 
 ## Streaming time limits
 
