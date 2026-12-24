@@ -18,10 +18,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -53,30 +51,26 @@ class MemoryRecallRankerTest {
         UserFact below = fact("water", null);
         var ids = List.of(a.getId(), b.getId(), below.getId());
         var versions = Map.of(a.getId(), 1, b.getId(), 1, below.getId(), 1);
-        when(vectors.isAvailable("t")).thenReturn(true);
-        when(vectors.findSimilar("t", ids, versions, "TEA coffee", 6)).thenReturn(List.of(
+        when(vectors.search("t", ids, versions, "TEA coffee", 6)).thenReturn(new MemoryVectorService.Search(List.of(
                 new MemoryVectorService.ScoredFactId(b.getId(), 0.99),
                 new MemoryVectorService.ScoredFactId(a.getId(), 0.5),
-                new MemoryVectorService.ScoredFactId(below.getId(), 0.49)));
+                new MemoryVectorService.ScoredFactId(below.getId(), 0.49)), List.of()));
 
         var result = ranker.rank("t", List.of(a, b, below), null, "TEA coffee", 3, 0.5);
         assertThat(result).extracting(UserFact::getId).containsExactlyInAnyOrder(a.getId(), b.getId())
                 .isSorted();
-        verify(vectors).findSimilar("t", ids, versions, "TEA coffee", 6);
-        verify(vectors).findFactIdsNeedingReindex("t", ids, versions);
+        verify(vectors).search("t", ids, versions, "TEA coffee", 6);
+        verify(vectors, never()).schedule(any());
     }
 
     @Test
-    void recoveryAttemptsAtMostFiveIncludingFailuresAndPreservesLexicalMatches() {
+    void recoverySchedulesOnlyMissingVectorsAndPreservesLexicalMatches() {
         var facts = IntStream.range(0, 6).mapToObj(i -> fact("item " + i, null)).toList();
         var ids = facts.stream().map(UserFact::getId).toList();
-        when(vectors.isAvailable("t")).thenReturn(true);
-        when(vectors.findFactIdsNeedingReindex(eq("t"), eq(ids), anyMap())).thenReturn(ids);
-        doThrow(new IllegalStateException()).when(vectors).recoverFact(facts.getFirst());
-
+        when(vectors.search(eq("t"), eq(ids), anyMap(), eq("5"), eq(2)))
+                .thenReturn(new MemoryVectorService.Search(List.of(), ids.subList(0, 5)));
         assertThat(ranker.rank("t", facts, null, "5", 1, 0.5)).containsExactly(facts.getLast());
-        verify(vectors, times(5)).recoverFact(any());
-        verify(vectors, never()).recoverFact(facts.getLast());
+        verify(vectors).schedule(facts.subList(0, 5));
     }
 
     private static UserFact fact(String content, String project) {

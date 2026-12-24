@@ -25,7 +25,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.stream.Collectors;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -54,12 +58,17 @@ public class MemoryVectorService {
     private final UserFactRepository factRepository;
     private final AdvisoryLockService advisoryLockService;
     private final TransactionTemplate requiresNewTx;
+    private final Executor executor;
+    private record Job(String tenant, String owner, String id, int version, String space, int dimensions) {}
+    private final Set<Job> pending = ConcurrentHashMap.newKeySet();
 
     public MemoryVectorService(MemoryFactVectorRepository vectorRepository,
                                EmbeddingAdapterResolver embeddingResolver,
                                UserFactRepository factRepository,
                                AdvisoryLockService advisoryLockService,
-                               PlatformTransactionManager txManager) {
+                               PlatformTransactionManager txManager,
+                               @Qualifier("memoryIndexExecutor") Executor executor) {
+        this.executor = executor;
         this.vectorRepository = vectorRepository;
         this.embeddingResolver = embeddingResolver;
         this.factRepository = factRepository;
@@ -100,9 +109,60 @@ public class MemoryVectorService {
         }
     }
 
-    /** Request-owned repair leaves error and cancellation handling to the recall loop. */
-    void recoverFact(UserFact fact) {
-        embeddingResolver.resolve(fact.getTenantId()).ifPresent(adapter -> encodeAndStore(fact, adapter, true));
+    private static String space(EmbeddingAdapter adapter) {
+        String revision = adapter.compatibilityKey();
+        return revision == null ? adapter.modelId() : revision;
+    }
+
+    // Pending jobs contain identifiers only. A saturated executor leaves missing rows
+    // eligible for a later recall, without retrying or blocking the caller.
+    void schedule(List<UserFact> facts) {
+        if (facts.isEmpty()) return;
+        try {
+            var adapter = embeddingResolver.resolve(facts.getFirst().getTenantId()).orElse(null);
+            if (adapter == null) return;
+            for (int i = 0; i < facts.size(); i += 32) {
+                List<Job> jobs = new ArrayList<>();
+                for (var f : facts.subList(i, Math.min(i + 32, facts.size()))) {
+                    Job job = new Job(f.getTenantId(), f.getUserId(), f.getId(), f.getVersion(),
+                            space(adapter), adapter.dimensions());
+                    if (pending.add(job)) jobs.add(job);
+                }
+                if (jobs.isEmpty()) continue;
+                try {
+                    executor.execute(() -> {
+                        try {
+                            repair(jobs);
+                        } catch (RuntimeException failure) {
+                            PromptPipeline.preserveContextCancellation(failure);
+                            log.warn("Memory indexing failed ({})", failure.getClass().getSimpleName());
+                        } finally {
+                            jobs.forEach(pending::remove);
+                        }
+                    });
+                } catch (RuntimeException rejected) {
+                    jobs.forEach(pending::remove);
+                    throw rejected;
+                }
+            }
+        } catch (RuntimeException failure) {
+            PromptPipeline.preserveContextCancellation(failure);
+            log.warn("Memory indexing deferred ({})", failure.getClass().getSimpleName());
+        }
+    }
+
+    private void repair(List<Job> jobs) {
+        var first = jobs.getFirst();
+        var adapter = embeddingResolver.resolve(first.tenant()).orElse(null);
+        if (adapter == null || !first.space().equals(space(adapter))
+                || first.dimensions() != adapter.dimensions()) return;
+        List<UserFact> current = factRepository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
+                jobs.stream().map(Job::id).toList(), first.tenant(), first.owner());
+        var valid = current.stream().filter(f -> jobs.contains(new Job(f.getTenantId(), f.getUserId(),
+                f.getId(), f.getVersion(), first.space(), first.dimensions())) && !f.isForgotten()).toList();
+        PromptPipeline.checkInterrupted();
+        if (valid.size() == 1) encodeAndStore(valid.getFirst(), adapter, true);
+        else if (!valid.isEmpty()) indexBatch(valid, adapter);
     }
 
     private void encodeAndStore(UserFact fact, EmbeddingAdapter adapter, boolean duringRecall) {
@@ -117,7 +177,7 @@ public class MemoryVectorService {
             log.warn("Embedding returned null for fact {}", fact.getId());
             return;
         }
-        saveVectorInNewTransaction(fact, vectorToBytes(vector), adapter.modelId(), vector.length);
+        saveVectorInNewTransaction(fact, vectorToBytes(vector), space(adapter), vector.length);
     }
 
     /**
@@ -133,6 +193,8 @@ public class MemoryVectorService {
         int factVersion = fact.getVersion();
         requiresNewTx.executeWithoutResult(status -> {
             advisoryLockService.acquireLock("memory_mutation", tenantId, userId);
+            var active = embeddingResolver.resolve(tenantId).orElse(null);
+            if (active == null || !modelId.equals(space(active)) || dimensions != active.dimensions()) return;
 
             // Project deletion spans users and cannot rely on the per-user advisory lock.
             // Hold the project fact stable from this recheck until its vector commits.
@@ -178,6 +240,11 @@ public class MemoryVectorService {
         }
         EmbeddingAdapter adapter = adapterOpt.get();
 
+        indexBatch(facts, adapter);
+    }
+
+    private void indexBatch(List<UserFact> facts, EmbeddingAdapter adapter) {
+        String tenantId = facts.getFirst().getTenantId();
         // Encode all outside transaction
         List<String> texts = facts.stream().map(UserFact::getContent).toList();
         List<float[]> vectors;
@@ -189,6 +256,7 @@ public class MemoryVectorService {
             return;
         }
 
+        PromptPipeline.checkInterrupted();
         // Save each via the shared transactional path (advisory lock + recheck)
         for (int i = 0; i < facts.size(); i++) {
             float[] vector = vectors.get(i);
@@ -198,7 +266,7 @@ public class MemoryVectorService {
             UserFact fact = facts.get(i);
             byte[] bytes = vectorToBytes(vector);
             try {
-                saveVectorInNewTransaction(fact, bytes, adapter.modelId(), vector.length);
+                saveVectorInNewTransaction(fact, bytes, space(adapter), vector.length);
             } catch (Exception e) {
                 log.warn("Batch vector save failed for fact {}: {}",
                         fact.getId(), e.getMessage());
@@ -230,97 +298,52 @@ public class MemoryVectorService {
     public List<ScoredFactId> findSimilar(String tenantId, List<String> factIds,
                                           Map<String, Integer> expectedVersions,
                                           String queryText, int maxResults) {
-        Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(tenantId);
-        if (adapterOpt.isEmpty()) {
-            return List.of();
-        }
-
-        EmbeddingAdapter adapter = adapterOpt.get();
-        float[] queryVector;
-        try {
-            PromptPipeline.checkInterrupted();
-            queryVector = adapter.encode(queryText);
-            PromptPipeline.checkInterrupted();
-        } catch (Exception e) {
-            PromptPipeline.preserveContextCancellation(e);
-            log.warn("Failed to encode query for similarity search: {}", e.getMessage());
-            return List.of();
-        }
-        if (queryVector == null) {
-            return List.of();
-        }
-
-        List<MemoryFactVector> vectors = vectorRepository.findAllByFactIdIn(factIds);
-        if (vectors.isEmpty()) {
-            return List.of();
-        }
-
-        String queryModelId = adapter.modelId();
-        List<ScoredFactId> results = new ArrayList<>(vectors.size());
-        for (MemoryFactVector v : vectors) {
-            // Skip vectors from incompatible embedding models or dimensions
-            if (!queryModelId.equals(v.getModelId())
-                    || v.getDimensions() != queryVector.length) {
-                continue;
-            }
-            // Skip vectors with incompatible fact version
-            if (expectedVersions != null) {
-                Integer expected = expectedVersions.get(v.getFactId());
-                if (expected != null && v.getFactVersion() != expected) {
-                    continue;
-                }
-            }
-            float[] factVector = bytesToVector(v.getEmbedding(), v.getDimensions());
-            if (factVector == null) {
-                continue;
-            }
-            double similarity = cosineSimilarity(queryVector, factVector);
-            if (Double.isNaN(similarity) || Double.isInfinite(similarity)) {
-                continue;
-            }
-            results.add(new ScoredFactId(v.getFactId(), similarity));
-        }
-
-        results.sort(Comparator.comparingDouble(ScoredFactId::similarity).reversed());
-        if (results.size() > maxResults) {
-            return results.subList(0, maxResults);
-        }
-        return results;
+        return search(tenantId, factIds, expectedVersions, queryText, maxResults).hits();
     }
 
-    /**
-     * Returns fact IDs that need re-indexing based on actual storage state:
-     * missing vector, stale version, or incompatible embedding model/dimensions.
-     */
-    public List<String> findFactIdsNeedingReindex(String tenantId,
-                                                   List<String> factIds,
-                                                   Map<String, Integer> expectedVersions) {
-        Optional<EmbeddingAdapter> adapterOpt = embeddingResolver.resolve(tenantId);
-        if (adapterOpt.isEmpty()) {
-            return List.of();
-        }
-        EmbeddingAdapter adapter = adapterOpt.get();
-        List<MemoryFactVector> vectors = vectorRepository.findAllByFactIdIn(factIds);
-        Map<String, MemoryFactVector> vectorMap = vectors.stream()
-                .collect(Collectors.toMap(MemoryFactVector::getFactId, v -> v,
-                        (a, b) -> a));
+    record Search(List<ScoredFactId> hits, List<String> missing) {
+        static final Search EMPTY = new Search(List.of(), List.of());
+    }
 
-        List<String> needsReindex = new ArrayList<>();
-        for (String factId : factIds) {
-            MemoryFactVector v = vectorMap.get(factId);
-            if (v == null) {
-                needsReindex.add(factId);
-            } else if (!adapter.modelId().equals(v.getModelId())
-                    || v.getDimensions() != adapter.dimensions()) {
-                needsReindex.add(factId);
-            } else if (expectedVersions != null) {
-                Integer expected = expectedVersions.get(factId);
-                if (expected != null && v.getFactVersion() != expected) {
-                    needsReindex.add(factId);
+    Search search(String tenantId, List<String> factIds, Map<String, Integer> versions, String query, int limit) {
+        try {
+            var adapter = embeddingResolver.resolve(tenantId).orElse(null);
+            if (adapter == null || factIds.isEmpty() || limit <= 0) return Search.EMPTY;
+            PromptPipeline.checkInterrupted();
+            var vector = adapter.encode(query);
+            PromptPipeline.checkInterrupted();
+            if (vector == null || vector.length != adapter.dimensions()) return Search.EMPTY;
+            String space = space(adapter);
+            var missing = new LinkedHashSet<>(factIds);
+            var results = new ArrayList<ScoredFactId>();
+            // Existing installations store big-endian BYTEA. Bound the working set
+            // per read and derive repair candidates from the same snapshot.
+            int batch = Math.max(1, Math.min(1024, 1048576 / Math.max(1, vector.length)));
+            for (int i = 0; i < factIds.size(); i += batch) {
+                PromptPipeline.checkInterrupted();
+                var ids = factIds.subList(i, Math.min(factIds.size(), i + batch));
+                for (var row : vectorRepository.findAllByFactIdIn(ids)) {
+                    String id = row.getFactId();
+                    if (!tenantId.equals(row.getTenantId()) || !space.equals(row.getModelId())
+                            || row.getDimensions() != vector.length
+                            || (versions != null && !Integer.valueOf(row.getFactVersion()).equals(versions.get(id)))) continue;
+                    var stored = bytesToVector(row.getEmbedding(), vector.length);
+                    if (stored == null) continue;
+                    double similarity = cosineSimilarity(vector, stored);
+                    if (Double.isFinite(similarity) && missing.remove(id)) {
+                        results.add(new ScoredFactId(id, similarity));
+                    }
                 }
             }
+            results.sort(Comparator.comparingDouble(ScoredFactId::similarity).reversed()
+                    .thenComparing(ScoredFactId::factId));
+            return new Search(List.copyOf(results.subList(0, Math.min(limit, results.size()))),
+                    missing.stream().limit(5).toList());
+        } catch (RuntimeException failure) {
+            PromptPipeline.preserveContextCancellation(failure);
+            log.warn("Semantic recall unavailable ({})", failure.getClass().getSimpleName());
+            return Search.EMPTY;
         }
-        return needsReindex;
     }
 
     /**

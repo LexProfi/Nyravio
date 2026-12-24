@@ -114,7 +114,7 @@ class SemanticRecallIntegrationTest {
 
         vectorService = new MemoryVectorService(
                 vectorRepository, embeddingResolver, factRepositoryForVector,
-                advisoryLockService, txManager);
+                advisoryLockService, txManager, Runnable::run);
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
@@ -169,7 +169,8 @@ class SemanticRecallIntegrationTest {
                 MemoryVectorService.vectorToBytes(new float[]{0.95f, 0.05f, 0.0f}),
                 MODEL_ID, 3, 1);
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(staleVec));
-        // Re-index stub for recovery path
+        when(factRepositoryForVector.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(any(), any(), any()))
+                .thenReturn(List.of(fact));
         when(factRepositoryForVector.findById(fact.getId())).thenReturn(Optional.of(fact));
         when(adapter.encode(fact.getContent())).thenReturn(new float[]{0.9f, 0.1f, 0.0f});
 
@@ -179,6 +180,7 @@ class SemanticRecallIntegrationTest {
         // Stale vector excluded; fact may still appear via lexical scoring
         // but NOT via semantic scoring (which is the point of version filtering)
         // The recovery path should trigger re-indexing
+        verify(vectorRepository).findAllByFactIdIn(any());
         verify(factRepositoryForVector).findById(fact.getId());
     }
 

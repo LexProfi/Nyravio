@@ -64,13 +64,15 @@ class MemoryVectorServiceTest {
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
         service = new MemoryVectorService(vectorRepository, embeddingResolver,
-                factRepository, advisoryLockService, txManager);
+                factRepository, advisoryLockService, txManager, Runnable::run);
     }
 
     private List<UserFact> recall() {
         var a = new UserFact(TENANT, "u", "tea one", "general", null, null, null);
         var b = new UserFact(TENANT, "u", "tea two", "general", null, null, null);
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(factRepository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(any(), any(), any()))
+                .thenReturn(List.of(a));
         return new MemoryRecallRanker(service).rank(TENANT, List.of(a, b), null, "tea", 2, 0.5);
     }
 
@@ -491,5 +493,34 @@ class MemoryVectorServiceTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    void repairIsDeferredDeduplicatedAndRechecksEncoderBeforeFetchingText() {
+        var tasks = new java.util.ArrayList<Runnable>();
+        var index = new MemoryVectorService(vectorRepository, embeddingResolver,
+                factRepository, advisoryLockService, txManager, tasks::add);
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        var facts = List.of(new UserFact(TENANT, "u", "private", "general", null, null, null));
+        index.schedule(facts);
+        index.schedule(facts);
+        assertThat(tasks).hasSize(1);
+        verify(adapter, never()).encode(anyString());
+        when(adapter.modelId()).thenReturn("different");
+        tasks.removeFirst().run();
+        verify(factRepository, never()).findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(any(), any(), any());
+        index.schedule(facts);
+        assertThat(tasks).hasSize(1);
+        tasks.removeFirst().run();
+        verify(adapter, never()).encode(anyString());
+    }
+
+    @Test
+    void missingVectorRepairIsBoundedAndDoesNotRereadTheIndex() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1, 0, 0});
+        var ids = List.of("1", "2", "3", "4", "5", "6");
+        assertThat(service.search(TENANT, ids, null, "query", 2).missing()).containsExactlyElementsOf(ids.subList(0, 5));
+        verify(vectorRepository).findAllByFactIdIn(ids);
     }
 }

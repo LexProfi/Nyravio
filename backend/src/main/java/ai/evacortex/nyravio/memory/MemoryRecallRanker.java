@@ -20,13 +20,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
 /** Ranks the caller's authorized candidates without expanding the search scope. */
 final class MemoryRecallRanker {
-    private static final Logger log = LoggerFactory.getLogger(MemoryRecallRanker.class);
-    private static final int MAX_RECOVERY_PER_REQUEST = 5;
     private static final int RRF_K = 60;
 
     private final MemoryVectorService vectorService;
@@ -75,41 +71,22 @@ final class MemoryRecallRanker {
                                                String query, int maxResults,
                                                double minRelevance) {
         PromptPipeline.checkInterrupted();
-        if (!vectorService.isAvailable(tenantId)) {
-            return Map.of();
-        }
         List<String> factIds = facts.stream().map(UserFact::getId).toList();
         Map<String, Integer> versionMap = facts.stream()
                 .collect(Collectors.toMap(UserFact::getId, UserFact::getVersion));
-        List<MemoryVectorService.ScoredFactId> results =
-                vectorService.findSimilar(tenantId, factIds, versionMap, query, maxResults);
+        var search = vectorService.search(tenantId, factIds, versionMap, query, maxResults);
+        if (search == null) return Map.of();
+        var results = search.hits();
         Map<String, Double> scores = new LinkedHashMap<>();
         for (MemoryVectorService.ScoredFactId scored : results) {
             if (scored.similarity() > 0 && scored.similarity() >= minRelevance) {
                 scores.put(scored.factId(), scored.similarity());
             }
         }
-        // Limited recovery: re-index facts with missing, stale, or incompatible
-        // vectors based on actual storage state, not top-K set difference.
         PromptPipeline.checkInterrupted();
-        List<String> needsReindex = vectorService.findFactIdsNeedingReindex(
-                tenantId, factIds, versionMap);
-        if (!needsReindex.isEmpty()) {
-            Map<String, UserFact> factById = facts.stream()
-                    .collect(Collectors.toMap(UserFact::getId, f -> f));
-            int limit = Math.min(needsReindex.size(), MAX_RECOVERY_PER_REQUEST);
-            for (int i = 0; i < limit; i++) {
-                UserFact f = factById.get(needsReindex.get(i));
-                if (f != null) {
-                    try {
-                        PromptPipeline.checkInterrupted();
-                        vectorService.recoverFact(f);
-                    } catch (Exception e) {
-                        PromptPipeline.preserveContextCancellation(e);
-                        log.warn("Failed to recover vector for fact {}: {}", f.getId(), e.getMessage());
-                    }
-                }
-            }
+        if (!search.missing().isEmpty()) {
+            var missing = Set.copyOf(search.missing());
+            vectorService.schedule(facts.stream().filter(f -> missing.contains(f.getId())).toList());
         }
         return scores;
     }

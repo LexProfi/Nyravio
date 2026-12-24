@@ -23,6 +23,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.aop.interceptor.AsyncUncaughtExceptionHandler;
 import org.springframework.context.annotation.Bean;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.annotation.AsyncConfigurer;
@@ -56,6 +57,18 @@ class ExecutorConfiguration implements AsyncConfigurer {
 
     private static final Logger log =
             LoggerFactory.getLogger(ExecutorConfiguration.class);
+
+    @Bean("memoryIndexExecutor")
+    public ThreadPoolTaskExecutor memoryIndexExecutor() {
+        var executor = new ThreadPoolTaskExecutor();
+        executor.setThreadNamePrefix("memory-index-");
+        executor.setCorePoolSize(2);
+        executor.setMaxPoolSize(2);
+        executor.setQueueCapacity(64);
+        executor.setTaskDecorator(new ContextPropagatingTaskDecorator(true));
+        executor.setAwaitTerminationSeconds(5);
+        return executor;
+    }
 
     private ScheduledExecutorService deadlineSchedulerInstance;
 

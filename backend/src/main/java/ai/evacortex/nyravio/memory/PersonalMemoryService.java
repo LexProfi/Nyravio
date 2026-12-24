@@ -999,17 +999,7 @@ public class PersonalMemoryService {
     }
 
     private void scheduleVectorIndex(UserFact fact) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            vectorService.indexFact(fact);
-                        }
-                    });
-        } else {
-            vectorService.indexFact(fact);
-        }
+        scheduleVectorBatchIndex(List.of(fact));
     }
 
     private void scheduleVectorBatchIndex(List<UserFact> facts) {
@@ -1022,11 +1012,11 @@ public class PersonalMemoryService {
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            vectorService.indexFactsBatch(snapshot);
+                            vectorService.schedule(snapshot);
                         }
                     });
         } else {
-            vectorService.indexFactsBatch(snapshot);
+            vectorService.schedule(snapshot);
         }
     }
 
