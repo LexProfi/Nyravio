@@ -53,13 +53,19 @@ public final class MemoryTerms {
         return result;
     }
 
-    /** Short, low-specificity turns can borrow a topic from one preceding user turn. */
-    public static boolean needsTopic(String text) {
-        if (text.length() > 160 || !anchors(text).isEmpty()) return false;
-        var terms = query(text);
-        if (terms.isEmpty() || terms.size() > 6) return false;
-        long longWords = terms.stream().filter(w -> w.codePointCount(0, w.length()) >= 7).count();
-        return longWords <= 2 && (terms.size() > 1 || text.endsWith("."));
+    /** Two evidence channels. Never embed a previous turn as part of the current request. */
+    public record Query(String current, String topic) {
+        public Query {
+            current = bounded(current);
+            topic = current.isBlank() || current.length() > 160 || !anchors(current).isEmpty()
+                    || query(current).size() > 6 ? "" : topic;
+        }
+
+        Set<String> candidates() {
+            var terms = query(current);
+            if (!terms.isEmpty() && !topic.isEmpty()) terms.addAll(query(topic));
+            return terms;
+        }
     }
 
     /** Bound search parameters only. The prompt always retains the original turn. */

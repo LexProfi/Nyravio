@@ -33,6 +33,11 @@ final class MemoryRecallRanker {
 
     List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
                         String query, int topK, double minRelevance) {
+        return rank(tenantId, visible, projectId, query, topK, minRelevance, "");
+    }
+
+    List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
+                        String query, int topK, double minRelevance, String topic) {
         List<UserFact> activeFacts = MemoryConflictResolver.uniqueCandidates(visible, projectId);
         if (activeFacts.isEmpty()) {
             return List.of();
@@ -54,17 +59,33 @@ final class MemoryRecallRanker {
 
         // Hybrid fusion: reciprocal rank fusion (k=60)
         PromptPipeline.checkInterrupted();
-        return fuse(activeFacts, keywords, query, semanticScores, lexical(activeFacts, keywords), topK);
+        return fuse(activeFacts, keywords, query, semanticScores, lexical(activeFacts, new MemoryTerms.Query(query, topic).candidates()), topK, topic);
     }
 
     static List<UserFact> fuse(List<UserFact> candidates, Set<String> terms, String query,
-                               Map<String, Double> semantic, Map<String, Match> matches, int topK) {
+                               Map<String, Double> semantic, Map<String, Match> matches, int topK, String topic) {
         var anchors = MemoryTerms.anchors(query);
         var lexical = new LinkedHashMap<String, Double>();
+        var topicScores = new LinkedHashMap<String, Double>();
+        var prior = MemoryTerms.query(topic);
         for (var fact : candidates) {
             var match = matches.get(fact.getId());
             if (match == null) continue;
-            double score = match.score(terms.size(), anchors, fact);
+            var overlap = new java.util.HashSet<>(match.words());
+            overlap.retainAll(terms);
+            if (overlap.isEmpty()) {
+                // Never let old hits compete with an admitted current result.
+                // Require corroboration in the previous turn, not just a short input.
+                if (!prior.isEmpty() && (match.words().size() >= 2
+                        || (terms.size() == 1 && prior.size() == 1))) {
+                    topicScores.put(fact.getId(), (double) match.words().size() / prior.size());
+                }
+                continue;
+            }
+            var primary = overlap.size() == match.words().size()
+                    ? match : new Match(overlap, 0, match.population());
+            double score = primary.score(terms.size(), anchors, fact);
+            if (score > 0 && overlap.size() < match.words().size()) score += 0.25 / terms.size();
             if (score > 0) lexical.put(fact.getId(), score);
         }
         var eligible = new LinkedHashMap<String, Double>();
@@ -72,6 +93,7 @@ final class MemoryRecallRanker {
             Double score = semantic.get(fact.getId());
             if (score != null) eligible.put(fact.getId(), score);
         }
+        if (eligible.isEmpty() && lexical.isEmpty()) lexical.putAll(topicScores);
         return rankFusion(candidates, lexical, eligible, topK);
     }
 

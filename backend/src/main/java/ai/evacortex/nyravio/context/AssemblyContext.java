@@ -26,14 +26,15 @@ public record AssemblyContext(
         String currentQuery,
         String resolvedModelId,
         String retrievalMode,
-        String memoryQuery
+        String memoryQuery,
+        String memoryTopic
 ) {
     public AssemblyContext(String tenantId, String userId, String projectId,
                            String correlationId, String modelIdentifier, int contextWindow,
                            int reservedOutputTokens, String chatId, String currentQuery, String resolvedModelId,
                            String retrievalMode) {
         this(tenantId, userId, projectId, correlationId, modelIdentifier, contextWindow,
-                reservedOutputTokens, chatId, currentQuery, resolvedModelId, retrievalMode, currentQuery);
+                reservedOutputTokens, chatId, currentQuery, resolvedModelId, retrievalMode, currentQuery, "");
     }
 
 

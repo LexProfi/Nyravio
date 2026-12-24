@@ -2909,16 +2909,16 @@ class ContextAssemblerTest {
     void recallUsesOnlyOnePriorUserTurnForShortReferences() {
         var history = List.of(user("private older question"), user("Plan a migration"),
                 new MessageEntry(LlmRole.SYSTEM, "hidden", null, null), user("As before, please"));
-        assertThat(ContextAssembler.recallQuery(history)).isEqualTo("As before, please\nPlan a migration");
-        assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("PostgreSQL")))).isEqualTo("PostgreSQL");
-        for (String follow : List.of("Продолжай.", "С учётом моего опыта.", "А какой вариант лучше подходит мне?",
+        assertThat(ContextAssembler.recallQuery(history).current()).isEqualTo("As before, please");
+        assertThat(ContextAssembler.recallQuery(history).topic()).isEqualTo("Plan a migration");
+        assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("PostgreSQL"))).topic()).isEmpty();
+        for (String follow : List.of("Продолжай", "Продолжай.", "С учётом моего опыта.", "А какой вариант лучше подходит мне?",
                 "Давай применим это к моей ситуации.", "На ту, которую мы обсуждали раньше.", "Which one suits me?")) {
-            assertThat(ContextAssembler.recallQuery(List.of(user("Career profile"), user(follow))))
-                    .isEqualTo(follow + "\nCareer profile");
+            assertThat(ContextAssembler.recallQuery(List.of(user("Career profile"), user(follow))).topic())
+                    .isEqualTo("Career profile");
         }
-        assertThat(ContextAssembler.recallQuery(List.of(user("Career profile"), user("Настроить C++"))))
-                .isEqualTo("Настроить C++");
-        assertThat(ContextAssembler.recallQuery(List.of(user("first"), user("")))).isEmpty();
-        assertThat(ContextAssembler.recallQuery(List.of(user("2 + 2?")))).isEmpty();
+        assertThat(ContextAssembler.recallQuery(List.of(user("Career profile"), user("Настроить C++"))).topic()).isEmpty();
+        assertThat(ContextAssembler.recallQuery(List.of(user("first"), user(""))).current()).isEmpty();
+        assertThat(ContextAssembler.recallQuery(List.of(user("2 + 2?"))).current()).isEmpty();
     }
 }

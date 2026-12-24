@@ -578,6 +578,11 @@ public class PersonalMemoryService {
     public List<UserFact> retrieveForContext(String tenantId, String userId,
                                              String projectId, String query,
                                              int topK, String conversationId) {
+        return retrieveWithTopic(tenantId, userId, projectId, query, topK, conversationId, "");
+    }
+
+    public List<UserFact> retrieveWithTopic(String tenantId, String userId, String projectId, String query,
+                                             int topK, String conversationId, String topic) {
         // Policy gate: skip if memory module is not active
         MemoryModuleConfig config = configResolver.resolve();
         if (!config.enabled()) {
@@ -595,16 +600,16 @@ public class PersonalMemoryService {
 
         if (topK <= 0) return List.of();
         if (query != null && !query.isBlank() && candidates != null && candidates.available()) {
-            var terms = MemoryTerms.query(query);
+            var terms = new MemoryTerms.Query(query, topic).candidates();
             if (terms.isEmpty()) return List.of();
             String authorized = projectId != null && projectAccessPolicy.canAccess(tenantId, userId, projectId)
                     ? projectId : null;
             return candidates.retrieve(tenantId, userId, authorized, query, terms, topK,
-                    config.minRelevanceScore(), vectorService);
+                    config.minRelevanceScore(), vectorService, topic);
         }
         List<UserFact> visible = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
-        return recallRanker.rank(tenantId, visible, projectId, query, topK, config.minRelevanceScore());
+        return recallRanker.rank(tenantId, visible, projectId, query, topK, config.minRelevanceScore(), topic);
     }
 
     @Transactional(readOnly = true)

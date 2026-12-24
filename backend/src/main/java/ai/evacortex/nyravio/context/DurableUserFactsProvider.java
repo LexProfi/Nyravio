@@ -78,9 +78,11 @@ public class DurableUserFactsProvider implements ContentProvider {
 
         MemoryModuleConfig config = operationPolicy.resolveConfig();
 
-        List<UserFact> facts = memoryService.retrieveForContext(
+        List<UserFact> facts = context.memoryTopic().isEmpty() ? memoryService.retrieveForContext(
                 context.tenantId(), context.userId(), context.projectId(),
-                context.memoryQuery(), config.topK(), context.chatId());
+                context.memoryQuery(), config.topK(), context.chatId())
+                : memoryService.retrieveWithTopic(context.tenantId(), context.userId(), context.projectId(),
+                        context.memoryQuery(), config.topK(), context.chatId(), context.memoryTopic());
 
         if (facts.isEmpty()) {
             return emptyBlock("no facts stored");

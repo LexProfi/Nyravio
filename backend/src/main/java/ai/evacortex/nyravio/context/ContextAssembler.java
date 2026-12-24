@@ -193,6 +193,7 @@ public class ContextAssembler {
         String currentQuery = extractLastUserMessage(
                 request.messages());
 
+        var recall = recallQuery(request.messages());
         var context = new AssemblyContext(
                 route.tenantId(),
                 userId,
@@ -207,7 +208,7 @@ public class ContextAssembler {
                 request.auxiliaryFields() == null ? null
                         : request.auxiliaryFields().get(
                                 ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE),
-                recallQuery(request.messages()));
+                recall.current(), recall.topic());
         return new Prepared(request, context);
     }
 
@@ -215,23 +216,21 @@ public class ContextAssembler {
      * Extracts the content of the last genuine USER message from the
      * request. Service-injected USER messages are skipped.
      */
-    static String recallQuery(List<MessageEntry> messages) {
-        if (messages == null) return "";
+    static ai.evacortex.nyravio.memory.MemoryTerms.Query recallQuery(List<MessageEntry> messages) {
         String query = null;
-        for (int i = messages.size() - 1; i >= 0; i--) {
+        String topic = "";
+        for (int i = messages == null ? -1 : messages.size() - 1; i >= 0; i--) {
             var message = messages.get(i);
             if (message.role() != LlmRole.USER || ConversationHistory.isServiceContent(message)) continue;
             String text = message.content();
-            if (text == null || text.isBlank() || text.codePoints().noneMatch(Character::isLetter)) return query == null ? "" : query;
-            if (query == null) {
-                query = text;
-                if (!ai.evacortex.nyravio.memory.MemoryTerms.needsTopic(text)) return text;
-            } else {
-                return query + "\n" + text.substring(0, text.offsetByCodePoints(0,
-                        Math.min(256, text.codePointCount(0, text.length()))));
+            if (text == null || text.isBlank() || text.codePoints().noneMatch(Character::isLetter)) break;
+            if (query != null) {
+                topic = text.substring(0, text.offsetByCodePoints(0, Math.min(256, text.codePointCount(0, text.length()))));
+                break;
             }
+            query = text;
         }
-        return query == null ? "" : query;
+        return new ai.evacortex.nyravio.memory.MemoryTerms.Query(query == null ? "" : query, topic);
     }
 
     private String extractLastUserMessage(List<MessageEntry> messages) {

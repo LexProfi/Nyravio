@@ -108,7 +108,7 @@ public final class MemoryCandidates {
     }
 
     List<UserFact> retrieve(String tenant, String owner, String project, String query, Set<String> terms,
-                            int topK, double threshold, MemoryVectorService vectors) {
+                            int topK, double threshold, MemoryVectorService vectors, String topic) {
         var args = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
                 .addValue("project", project, java.sql.Types.VARCHAR).addValue("terms", terms)
                 .addValue("cap", Math.max(32, topK * 4));
@@ -176,6 +176,6 @@ public final class MemoryCandidates {
             if (key.matches(fact) && ranked.contains(key)) selected.add(fact);
         }
         return MemoryRecallRanker.fuse(MemoryConflictResolver.uniqueCandidates(selected, project),
-                terms, MemoryTerms.bounded(query), scores, evidence, topK);
+                MemoryTerms.query(query), MemoryTerms.bounded(query), scores, evidence, topK, topic);
     }
 }
