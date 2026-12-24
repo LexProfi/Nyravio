@@ -1,0 +1,1 @@
+Trace the failure or requirement through existing interfaces and constraints. Choose the simplest change that preserves compatibility and invariants. Check security boundaries, resource costs and failure paths. Verify important edge cases and distinguish observed results from predictions.

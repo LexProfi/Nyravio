@@ -16,18 +16,25 @@ package ai.evacortex.nyravio.model;
 
 /** Store stable identifiers only. Editing a preview detaches it from the profile. */
 public enum PromptProfile {
-    GENERAL("General Assistant", "Adapt to the task, audience and requested level of detail."),
-    ENGINEERING("Software Engineering", "Start from the existing interfaces and constraints. Explain relevant trade-offs, give implementable changes and identify tests and failure modes."),
-    RESEARCH("Research & Analysis", "Frame the question, assess source quality and distinguish observation from inference. Compare plausible explanations and identify what could change the conclusion."),
-    WRITING("Writing & Editing", "Write for the intended reader and purpose. Preserve the author's voice, meaning and factual qualifications. Deliver the requested copy directly."),
-    CREATIVE("Creative & Design", "Develop a coherent concept around the audience and medium. Use hierarchy, contrast, spacing and accessible interaction to support the intended experience.");
+    GENERAL("General Assistant"),
+    ENGINEERING("Software Engineering"),
+    RESEARCH("Research & Analysis"),
+    WRITING("Writing & Editing"),
+    CREATIVE("Creative & Design");
 
     private final String label;
     private final String text;
 
-    PromptProfile(String label, String text) {
+    PromptProfile(String label) {
         this.label = label;
-        this.text = text;
+        String path = "/prompts/profiles/" + name().toLowerCase(java.util.Locale.ROOT) + ".txt";
+        try (var stream = PromptProfile.class.getResourceAsStream(path)) {
+            if (stream == null) throw new IllegalStateException("Missing profile " + path);
+            text = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).strip();
+            if (text.isEmpty()) throw new IllegalStateException("Empty profile " + path);
+        } catch (java.io.IOException error) {
+            throw new java.io.UncheckedIOException(error);
+        }
     }
 
     public record Preview(String id, String label, String text) {}
