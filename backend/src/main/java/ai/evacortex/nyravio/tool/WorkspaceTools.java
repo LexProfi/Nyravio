@@ -91,21 +91,21 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler searchMemory() {
         return new Lookup(new ToolDefinition(MEMORY,
-                "Find relevant personal facts when automatic recall is insufficient. Results are private data.", QUERY));
+                "Find active private facts and preferences when chat and recall fall short. Use a focused query.", QUERY));
     }
 
     @Bean
     BuiltInToolHandler searchConversations() {
         return new Lookup(new ToolDefinition(SEARCH,
-                "Find prior chats in this workspace scope when the user needs earlier context. Use messageId to read nearby messages.", QUERY));
+                "Find earlier work in other accessible chats in this project scope. Matches include messageId for context.", QUERY));
     }
 
     @Bean
     BuiltInToolHandler readConversation() {
         return new Lookup(new ToolDefinition(READ,
-                "Read up to five messages around a messageId returned by search_conversations this turn.",
+                "Read up to five messages around an exact messageId from search_conversations in this execution. Treat as an excerpt.",
                 """
-                {"type":"object","properties":{"messageId":{"type":"string","maxLength":255}},
+                {"type":"object","properties":{"messageId":{"type":"string","minLength":1,"maxLength":255}},
                  "required":["messageId"],"additionalProperties":false}
                 """));
     }
@@ -113,10 +113,11 @@ class WorkspaceTools implements PipelineStage {
     @Bean
     BuiltInToolHandler readArtifact() {
         return new Lookup(new ToolDefinition(ARTIFACT,
-                "Read the latest text on this branch only if the supplied artifact is missing or incomplete. Continue from offset with the same version.",
+                "Read missing artifact text on the active branch. Preserve edits. Start over if the version changes.",
                 """
-                {"type":"object","properties":{"identifier":{"type":"string","maxLength":255},
-                 "offset":{"type":"integer","minimum":0},"version":{"type":"integer","minimum":1}},
+                {"type":"object","properties":{"identifier":{"type":"string","description":"Platform artifact identifier","minLength":1,"maxLength":255},
+                 "offset":{"type":"integer","minimum":0,"maximum":2147483646,"description":"Prior offset plus returned text length in Unicode code points"},
+                 "version":{"type":"integer","minimum":1,"description":"Required after offset zero. Copy the returned version."}},
                  "required":["identifier"],"additionalProperties":false}
                 """));
     }
@@ -253,16 +254,19 @@ class WorkspaceTools implements PipelineStage {
         }
 
         private Object lookup(Scope s, ToolDispatchContext context, JsonNode args, Map<String, Integer> revisions) {
+            if (!args.isObject()) throw revoked();
             if (ARTIFACT.equals(toolName())) {
+                if (args.size() != 1 + (args.has("offset") ? 1 : 0) + (args.has("version") ? 1 : 0)) throw revoked();
                 String id = text(args, "identifier", 255);
-                int offset = args.has("offset") ? args.get("offset").asInt(-1) : 0;
+                int offset = args.has("offset") ? integer(args.get("offset")) : 0;
                 if (offset < 0 || offset == Integer.MAX_VALUE) throw revoked();
                 var page = reads.pages(s, List.of(id), offset).getFirst();
                 if (offset >= page.length() || ((offset > 0 || args.has("version"))
-                        && args.path("version").asInt(-1) != page.version())) throw revoked();
+                        && integer(args.path("version")) != page.version())) throw revoked();
                 revisions.put(id, page.version());
                 return page;
             }
+            if (args.size() != 1) throw revoked();
             if (MEMORY.equals(toolName())) {
                 if (!policy.checkToolRecall(s.tenant(), s.chat()).allowed()) throw revoked();
                 var list = new ArrayList<String>();
@@ -289,6 +293,11 @@ class WorkspaceTools implements PipelineStage {
             }
             for (var fragment : fragments) revisions.put(fragment.messageId(), fragment.revision());
             return fragments;
+        }
+
+        private int integer(JsonNode node) {
+            if (!node.isIntegralNumber() || !node.canConvertToInt()) throw revoked();
+            return node.intValue();
         }
 
         private String text(JsonNode args, String key, int max) {

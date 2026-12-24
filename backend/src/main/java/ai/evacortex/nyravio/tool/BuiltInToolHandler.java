@@ -19,8 +19,18 @@ import ai.evacortex.nyravio.llm.ToolCallResult;
 import ai.evacortex.nyravio.llm.ToolDefinition;
 import ai.evacortex.nyravio.llm.ToolDispatchContext;
 import java.util.concurrent.CompletableFuture;
+import tools.jackson.databind.JsonNode;
 
 public interface BuiltInToolHandler {
+
+    /** Keep optional enum arguments aligned with the schema exposed by the handler. */
+    static boolean validChoice(JsonNode args, JsonNode properties, String key) {
+        if (!args.has(key)) return true;
+        for (var choice : properties.path(key).path("enum")) {
+            if (choice.equals(args.get(key))) return true;
+        }
+        return false;
+    }
 
     String toolName();
 

@@ -43,9 +43,10 @@ final class ReadSkillTool implements BuiltInToolHandler {
 
     @Override
     public ToolDefinition toolDefinition() {
-        return new ToolDefinition(NAME, "Load a listed skill into platform instructions for this turn. Request each once.",
+        return new ToolDefinition(NAME, "Load each relevant catalog skill once. Apply delivered guidance."
+                + " If unavailable, use the embedded contract without retrying.",
                 """
-                {"type":"object","properties":{"name":{"type":"string","maxLength":64}},
+                {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":64}},
                  "required":["name"],"additionalProperties":false}
                 """);
     }
@@ -65,7 +66,8 @@ final class ReadSkillTool implements BuiltInToolHandler {
             try {
                 var args = mapper.readTree(call.arguments());
                 String name = args.path("name").asString("");
-                if (args.size() == 1 && registry.resolve(scope, name).isPresent()) {
+                if (args.isObject() && args.size() == 1 && args.path("name").isString()
+                        && name.length() <= 64 && registry.resolve(scope, name).isPresent()) {
                     // Only a receipt travels in TOOL. Resolve trusted text again at the dispatch boundary.
                     return CompletableFuture.completedFuture(new ToolCallResult.Success(
                             call.toolCallId(), NAME, "Requested " + name + ".",
@@ -76,6 +78,6 @@ final class ReadSkillTool implements BuiltInToolHandler {
             }
         }
         return CompletableFuture.completedFuture(new ToolCallResult.Failure(
-                call.toolCallId(), NAME, "Unknown or unavailable skill."));
+                call.toolCallId(), NAME, "Unknown or unavailable skill. Use the embedded contract. Do not retry."));
     }
 }

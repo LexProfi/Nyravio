@@ -39,19 +39,20 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "generate_image";
 
     static final String DESCRIPTION =
-            "Generate a raster image for an explicit image request. For editable SVG, charts or diagrams use Canvas.";
+            "Generate raster images on explicit request. Use only returned URLs. Choose Canvas for editable "
+            + "vectors, charts or diagrams.";
 
     static final String PARAMETERS_SCHEMA = """
-            {"type":"object","properties":{"prompt":{"type":"string",\
-            "description":"Detailed description of the image to generate"},\
+            {"type":"object","properties":{"prompt":{"type":"string","minLength":1,\
+            "description":"Subject, composition and style"},\
             "size":{"type":"string","enum":["1024x1024","1024x1792",\
-            "1792x1024"],"description":"Image dimensions (width x height)"},\
+            "1792x1024"],"description":"Preferred pixel size"},\
             "quality":{"type":"string","enum":["standard",\
             "high-definition"],"description":"Image quality tier"},\
             "style":{"type":"string","enum":["natural","stylized"],\
             "description":"Visual style of the generated image"},\
             "count":{"type":"integer","minimum":1,"maximum":4,\
-            "description":"Number of images to generate"}},\
+            "description":"Requested count subject to policy"}},\
             "required":["prompt"]}""";
 
     private static final ToolDefinition DEFINITION =
@@ -59,12 +60,14 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
 
     private final ImageGenerationService imageGenerationService;
     private final ObjectMapper objectMapper;
+    private final JsonNode properties;
 
     public GenerateImageToolHandler(
             ImageGenerationService imageGenerationService,
             ObjectMapper objectMapper) {
         this.imageGenerationService = imageGenerationService;
         this.objectMapper = objectMapper;
+        this.properties = objectMapper.readTree(PARAMETERS_SCHEMA).path("properties");
     }
 
     @Override
@@ -97,7 +100,7 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode promptNode = args.get("prompt");
-            if (promptNode == null || promptNode.isNull()
+            if (promptNode == null || !promptNode.isString()
                     || promptNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
@@ -105,11 +108,21 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
                                 "Missing required parameter: prompt"));
             }
 
+            var number = args.path("count");
+            if (!BuiltInToolHandler.validChoice(args, properties, "size")
+                    || !BuiltInToolHandler.validChoice(args, properties, "style")
+                    || !BuiltInToolHandler.validChoice(args, properties, "quality")
+                    || args.has("count") && (!number.isIntegralNumber() || !number.canConvertToInt()
+                    || number.intValue() < properties.at("/count/minimum").asInt()
+                    || number.intValue() > properties.at("/count/maximum").asInt())) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Invalid image options."));
+            }
             String prompt = promptNode.asString();
             String size = stringOrNull(args, "size");
             String quality = stringOrNull(args, "quality");
             String style = stringOrNull(args, "style");
-            int count = intOrDefault(args, "count", 1);
+            int count = number.asInt(1);
 
             ImageGenerationServiceRequest serviceRequest =
                     new ImageGenerationServiceRequest(
@@ -172,14 +185,5 @@ public class GenerateImageToolHandler implements BuiltInToolHandler {
             return node.asString();
         }
         return null;
-    }
-
-    private static int intOrDefault(JsonNode args, String field,
-                                     int defaultValue) {
-        JsonNode node = args.get(field);
-        if (node != null && node.isNumber()) {
-            return node.intValue();
-        }
-        return defaultValue;
     }
 }

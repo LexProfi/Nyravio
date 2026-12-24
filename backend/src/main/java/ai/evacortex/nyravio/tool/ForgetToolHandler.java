@@ -38,10 +38,11 @@ public class ForgetToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "forget";
 
     static final String DESCRIPTION =
-            "Remove a previously stored personal fact about the user";
+            "Remove a fact only on explicit request. Describe it precisely. Clarify ambiguity first. No "
+            + "matches or a clarification request means nothing was deleted.";
 
     static final String PARAMETERS_SCHEMA = """
-            {"type":"object","properties":{"description":{"type":"string",\
+            {"type":"object","properties":{"description":{"type":"string","minLength":1,\
             "description":"Description of the information to forget"}},\
             "required":["description"]}""";
 
@@ -94,7 +95,7 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode descNode = args.get("description");
-            if (descNode == null || descNode.isNull() || descNode.asString().isBlank()) {
+            if (descNode == null || !descNode.isString() || descNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),

@@ -142,6 +142,10 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
                 .contains("edited").doesNotContain("initial");
         assertThat(run(context, "read_artifact", "{\"identifier\":\"" + key + "\",\"offset\":1,\"version\":1}"))
                 .isInstanceOf(ToolCallResult.Failure.class);
+        for (String invalid : List.of(",\"unknown\":1", ",\"offset\":0.5", ",\"offset\":\"0\"")) {
+            assertThat(run(context, "read_artifact", args.substring(0, args.length() - 1) + invalid + "}"))
+                    .isInstanceOf(ToolCallResult.Failure.class);
+        }
         assertThat(run(context(owner, chat(owner, "Another")), "read_artifact", args))
                 .isInstanceOf(ToolCallResult.Failure.class);
         jdbc.update("update chat_messages set truncated=true where id=?", anchor);

@@ -223,4 +223,16 @@ class RememberToolHandlerTest {
 
         assertThat(result.toolCallId()).isEqualTo("call_42");
     }
+
+    @Test
+    void invalidRelationCannotFallBackToAnIndependentWrite() {
+        when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
+                .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
+        for (String args : java.util.List.of("{\"fact\":true}", "{\"fact\":\"A\",\"origin_hint\":\"guess\"}",
+                "{\"fact\":\"A\",\"relation\":{\"type\":\"unknown\"}}", "{\"fact\":\"A\",\"relation\":{}}")) {
+            var call = new AccumulatedToolCall(0, "c", "remember", args);
+            assertThat(handler.execute(call, context).join()).isInstanceOf(ToolCallResult.Failure.class);
+        }
+        org.mockito.Mockito.verifyNoInteractions(groundingService, memoryService);
+    }
 }
