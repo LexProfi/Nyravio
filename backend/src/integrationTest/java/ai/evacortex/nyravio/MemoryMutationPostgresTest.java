@@ -544,6 +544,22 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void overriddenMatchesCannotSaturateTheLexicalShortlist() {
+        var project = projects.save(new Project(tenant, user, "Scoped", null));
+        for (int n = 0; n < 34; n++) {
+            String key = "field" + n;
+            memory.storeFact(new StoreFactCommand.UserDirect(
+                    tenant, user, "PostgreSQL Redis " + n, null, null, null, key, false));
+            memory.storeFact(new StoreFactCommand.UserDirect(
+                    tenant, user, "MariaDB " + n, null, project.getId(), null, key, false));
+        }
+        var valid = store("PostgreSQL");
+        assertThat(memory.retrieveForContext(tenant, user, project.getId(),
+                "PostgreSQL Redis", 1, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(valid.getId());
+    }
+
+    @Test
     void projectOverrideOutsideLexicalCandidatesSuppressesObsoleteGlobalValue() {
         var project = projects.save(new Project(tenant, user, "Mine", null));
         var old = store("PostgreSQL");

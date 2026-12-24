@@ -39,6 +39,9 @@ final class MemoryRecallRanker {
     List<UserFact> rank(String tenantId, List<UserFact> visible, String projectId,
                         String query, int topK, RecallPolicy policy, String topic) {
         List<UserFact> activeFacts = MemoryConflictResolver.uniqueCandidates(visible, projectId);
+        if (policy.purpose() == RecallPolicy.Purpose.AUTOMATIC) {
+            activeFacts = activeFacts.stream().filter(f -> !f.isPersistentPreference()).toList();
+        }
         if (activeFacts.isEmpty()) {
             return List.of();
         }

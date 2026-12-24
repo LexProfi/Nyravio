@@ -32,6 +32,19 @@ public final class MemoryCandidates {
     private static final String SCOPE = """
             f.tenant_id=:tenant AND f.user_id=:owner AND NOT f.forgotten
             AND (f.project_id IS NULL OR f.project_id=:project)
+            AND (:includePreferences OR NOT f.persistent_preference)
+            AND (f.single_value_key IS NULL OR NOT EXISTS (
+                SELECT 1 FROM user_facts other
+                WHERE other.tenant_id=f.tenant_id AND other.user_id=f.user_id AND NOT other.forgotten
+                  AND other.single_value_key=f.single_value_key AND other.id<>f.id
+                  AND (other.project_id IS NULL OR other.project_id=:project)
+                  AND ((other.project_id IS NOT NULL AND f.project_id IS NULL)
+                    OR (other.project_id IS NOT DISTINCT FROM f.project_id AND (
+                       (other.last_modified_by='USER' AND f.last_modified_by<>'USER')
+                       OR ((other.last_modified_by='USER')=(f.last_modified_by='USER')
+                           AND other.updated_at >= f.updated_at - :ambiguity * INTERVAL '1 second'
+                           AND lower(trim(other.content))<>lower(trim(f.content)))))))
+            )
             """;
     private static final String LEXICAL = """
             WITH scope AS MATERIALIZED (
@@ -111,6 +124,8 @@ public final class MemoryCandidates {
                             int topK, RecallPolicy policy, MemoryVectorService vectors, String topic) {
         var args = new MapSqlParameterSource().addValue("tenant", tenant).addValue("owner", owner)
                 .addValue("project", project, java.sql.Types.VARCHAR).addValue("terms", terms)
+                .addValue("includePreferences", policy.purpose() == RecallPolicy.Purpose.SEARCH)
+                .addValue("ambiguity", MemoryConflictResolver.RECENCY_THRESHOLD.toSeconds())
                 .addValue("cap", MemoryRecallRanker.candidateLimit(topK));
         var lexical = new LinkedHashMap<Key, MemoryRecallRanker.Match>();
         String storage = sql.query(LEXICAL, args, rs -> {
@@ -149,6 +164,9 @@ public final class MemoryCandidates {
         }
         PromptPipeline.checkInterrupted();
         policy.filter(semantic);
+        org.slf4j.LoggerFactory.getLogger(MemoryCandidates.class).debug(
+                "Memory retrieval purpose={} lexical={} semantic={} encoded={}",
+                policy.purpose(), lexical.size(), semantic.size(), embedding != null);
         var keys = new java.util.LinkedHashSet<>(lexical.keySet());
         keys.addAll(semantic.keySet());
         var ranked = Set.copyOf(keys);

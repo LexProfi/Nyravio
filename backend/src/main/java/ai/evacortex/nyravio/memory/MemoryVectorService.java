@@ -331,8 +331,11 @@ public class MemoryVectorService {
 
     record QueryVector(String space, float[] values) {}
 
+    private enum Encoding { UNAVAILABLE, TIMEOUT, INVALID, SUCCESS, CANCELLED }
+
     QueryVector encodeQuery(String tenant, String query) {
         long start = System.nanoTime();
+        var outcome = Encoding.UNAVAILABLE;
         try {
             var adapter = embeddingResolver.resolve(tenant).orElse(null);
             if (adapter == null) return null;
@@ -340,16 +343,25 @@ public class MemoryVectorService {
             // Bound the optional query independently of bulk indexing and its retry budget.
             long deadline = start + queryTimeoutNanos;
             var vector = adapter.encode(query, deadline, ignored -> {});
-            if (deadline - System.nanoTime() <= 0) return null;
+            if (deadline - System.nanoTime() <= 0) {
+                outcome = Encoding.TIMEOUT;
+                return null;
+            }
             PromptPipeline.checkInterrupted();
-            return VectorSerializer.isValid(vector, adapter.dimensions())
-                    ? new QueryVector(space(adapter), vector) : null;
+            if (!VectorSerializer.isValid(vector, adapter.dimensions())) {
+                outcome = Encoding.INVALID;
+                return null;
+            }
+            outcome = Encoding.SUCCESS;
+            return new QueryVector(space(adapter), vector);
         } catch (RuntimeException failure) {
+            outcome = Encoding.CANCELLED;
             PromptPipeline.preserveContextCancellation(failure);
+            outcome = System.nanoTime() - start >= queryTimeoutNanos ? Encoding.TIMEOUT : Encoding.UNAVAILABLE;
             log.warn("Memory query encoding unavailable ({})", failure.getClass().getSimpleName());
             return null;
         } finally {
-            log.debug("Memory query encoding durationMs={}", (System.nanoTime() - start) / 1_000_000);
+            log.debug("Memory query encoding outcome={} durationMs={}", outcome, (System.nanoTime() - start) / 1_000_000);
         }
     }
 
