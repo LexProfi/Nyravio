@@ -57,6 +57,7 @@ import static org.mockito.Mockito.*;
 
 class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     private PersonalMemoryService memory;
+    private PersonalMemoryService fallback;
     @Autowired UserFactRepository facts;
     @Autowired FactCorrectionRepository corrections;
     @Autowired MemoryFactVectorRepository vectors;
@@ -96,6 +97,8 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         // Apply the normal transaction advice to a local instance with a deterministic encoder.
         var adapters = mock(EmbeddingAdapterResolver.class);
         var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager(), Runnable::run, java.time.Duration.ofSeconds(5));
+        fallback = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
+                policy, grounding, ledger, index);
         var service = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
                 policy, grounding, ledger, index, candidates);
         memory = (PersonalMemoryService) beans.initializeBean(service, "memoryWithLocalEncoder");
@@ -616,5 +619,36 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         configure("{\"toolExposureEnabled\":false}");
         assertThat(memory.search(tenant, user, null, "refreshments", chat).facts()).isEmpty();
         verify(encoder, org.mockito.Mockito.times(2)).encode("refreshments");
+    }
+
+    @Test
+    void nativeTextAndFallbackAgreeOnScopedTiesAndTechnicalTokens() {
+        var project = projects.save(new Project(tenant, user, "Workspace", null));
+        String scope = project.getId();
+        var thread = source.getThreadId();
+        memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Java 21", null, null, null, "runtime", false));
+        memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Java 25", null, scope, null, "runtime", false));
+        for (String value : List.of("Résumé C++", "C# .NET", "JavaScript", "Spring Boot", "Среда PostgreSQL")) {
+            store(value);
+        }
+        transaction.executeWithoutResult(status -> {
+            for (String type : List.of("vector", "text")) {
+                if ("text".equals(type)) {
+                    jdbc.execute("alter table memory_fact_vectors alter column embedding type text using embedding::text");
+                }
+                for (double floor : List.of(0.0, 0.8)) {
+                    configure("{\"minRelevanceScore\":" + floor + "}");
+                    for (String query : List.of("Résumé", "Java", "C++", ".NET", "Среда", "profile")) {
+                        var expected = fallback.retrieveForContext(tenant, user, scope, query, 3, thread);
+                        assertThat(memory.retrieveForContext(tenant, user, scope, query, 3, thread))
+                                .as("%s %s %s", type, floor, query).extracting(UserFact::getId)
+                                .containsExactlyElementsOf(expected.stream().map(UserFact::getId).toList());
+                    }
+                }
+            }
+            status.setRollbackOnly();
+        });
     }
 }

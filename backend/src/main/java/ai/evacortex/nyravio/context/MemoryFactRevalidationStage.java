@@ -258,7 +258,8 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             return stripMemoryMessage(request, memoryIdx, excluded);
         }
 
-        return rebuildMemoryBlock(request, memoryIdx, validFacts, excluded);
+        return rebuildMemoryBlock(request, memoryIdx, validFacts, excluded,
+                policy.configOr(operationPolicy::resolveConfig));
     }
 
     /**
@@ -278,8 +279,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
 
     private ChatCompletionRequest rebuildMemoryBlock(
             ChatCompletionRequest request, int memoryIdx,
-            List<UserFact> validFacts, Set<String> excluded) {
-        MemoryModuleConfig config = operationPolicy.resolveConfig();
+            List<UserFact> validFacts, Set<String> excluded, MemoryModuleConfig config) {
         String newContent = DurableUserFactsProvider.formatFactBlock(validFacts, config);
         // The structural name is always server-assigned
         String name = DurableUserFactsProvider.MEMORY_BLOCK_NAME;

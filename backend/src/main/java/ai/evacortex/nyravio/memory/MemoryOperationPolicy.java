@@ -35,7 +35,16 @@ public class MemoryOperationPolicy {
     private static final Logger log =
             LoggerFactory.getLogger(MemoryOperationPolicy.class);
 
-    public record PolicyDecision(boolean allowed, String reason) {
+    /** A recall decision carries the configuration read for this check only. */
+    public record PolicyDecision(boolean allowed, String reason, MemoryModuleConfig recallConfig) {
+        public PolicyDecision(boolean allowed, String reason) {
+            this(allowed, reason, null);
+        }
+
+        public MemoryModuleConfig configOr(java.util.function.Supplier<MemoryModuleConfig> lookup) {
+            return recallConfig == null ? lookup.get() : recallConfig;
+        }
+
         public static PolicyDecision allow() {
             return new PolicyDecision(true, null);
         }
@@ -114,7 +123,7 @@ public class MemoryOperationPolicy {
                     + "(conversation toggle unreadable)");
         }
         // ENABLED or EXPLICITLY_DISABLED — recall is permitted in both cases
-        return PolicyDecision.allow();
+        return new PolicyDecision(true, null, config);
     }
 
     // ── Manual operations (management UI / API) ────────────────────────

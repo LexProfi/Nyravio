@@ -634,7 +634,7 @@ public class PersonalMemoryService {
             case SEARCH -> operationPolicy.checkToolRecall(tenantId, conversationId);
         };
         if (!decision.allowed()) return RecallResult.empty(RecallResult.Status.UNAVAILABLE);
-        var config = configResolver.resolve();
+        var config = decision.configOr(configResolver::resolve);
         if (!config.enabled()) return RecallResult.empty(RecallResult.Status.UNAVAILABLE);
         var policy = new RecallPolicy(purpose, config.minRelevanceScore());
         if (topK <= 0) return RecallResult.empty(RecallResult.Status.NO_MATCH);

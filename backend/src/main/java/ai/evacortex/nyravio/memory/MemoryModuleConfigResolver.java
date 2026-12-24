@@ -172,7 +172,7 @@ public class MemoryModuleConfigResolver {
                 safeBooleanField(node, "toolExposureEnabled",
                         DEFAULT_TOOL_EXPOSURE_ENABLED),
                 maxFacts,
-                intField(node, "topKRetrieval", DEFAULT_TOP_K),
+                Math.min(MemoryModuleConfig.MAX_RETRIEVAL_DEPTH, intField(node, "topKRetrieval", DEFAULT_TOP_K)),
                 doubleField(node, "minRelevanceScore",
                         DEFAULT_MIN_RELEVANCE_SCORE),
                 extractionDefault(node),

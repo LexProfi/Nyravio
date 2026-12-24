@@ -72,12 +72,12 @@ public class DurableUserFactsProvider implements ContentProvider {
             return emptyBlock(decision.reason());
         }
 
-        MemoryModuleConfig config = operationPolicy.resolveConfig();
+        MemoryModuleConfig config = decision.configOr(operationPolicy::resolveConfig);
 
         int capacity = budgetTokens - TokenEstimator.estimate(formatFactBlock(List.of(), config));
         // Even an empty preference requires its provenance label. Bound the page
         // by the envelope and the existing maximum retrieval page size.
-        int preferenceLimit = Math.min(100, capacity / TokenEstimator.estimate("\n- [persistent preference, ] "));
+        int preferenceLimit = Math.min(MemoryModuleConfig.MAX_RETRIEVAL_DEPTH, capacity / TokenEstimator.estimate("\n- [persistent preference, ] "));
         if (capacity < TokenEstimator.estimate("\n- [] ")) {
             return emptyBlock("user facts do not fit context budget");
         }
