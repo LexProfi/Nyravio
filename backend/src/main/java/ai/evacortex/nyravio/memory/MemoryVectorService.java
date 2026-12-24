@@ -158,11 +158,19 @@ public class MemoryVectorService {
                 || first.dimensions() != adapter.dimensions()) return;
         List<UserFact> current = factRepository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(
                 jobs.stream().map(Job::id).toList(), first.tenant(), first.owner());
-        var valid = current.stream().filter(f -> jobs.contains(new Job(f.getTenantId(), f.getUserId(),
-                f.getId(), f.getVersion(), first.space(), first.dimensions())) && !f.isForgotten()).toList();
+        var byId = current.stream().collect(java.util.stream.Collectors.toMap(UserFact::getId, f -> f));
+        var valid = jobs.stream().map(job -> {
+            var f = byId.get(job.id());
+            return f != null && !f.isForgotten() && job.version() == f.getVersion()
+                    && job.tenant().equals(f.getTenantId()) && job.owner().equals(f.getUserId()) ? f : null;
+        }).filter(java.util.Objects::nonNull).toList();
         PromptPipeline.checkInterrupted();
-        if (valid.size() == 1) encodeAndStore(valid.getFirst(), adapter, true);
-        else if (!valid.isEmpty()) indexBatch(valid, adapter);
+        if (valid.isEmpty()) return;
+        if (valid.size() == 1 && valid.getFirst().getExtractionMethod() != ExtractionMethod.IMPORT) {
+            encodeAndStore(valid.getFirst(), adapter, true);
+        } else {
+            indexBatch(valid, adapter);
+        }
     }
 
     private void encodeAndStore(UserFact fact, EmbeddingAdapter adapter, boolean duringRecall) {
