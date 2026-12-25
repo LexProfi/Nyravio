@@ -2,8 +2,8 @@
 name: visual-design
 title: Graphics
 description: SVG (vector_graphic) or raster (image).
-version: 6
+version: 7
 ---
-For type="vector_graphic" language="svg" draw a complete SVG with viewBox, title and local shapes. Choose one focal silhouette. No scripts or external references. For type="image" language="text" use only a verified image source. Never invent URLs or encoded data. State when unavailable.
+For type="vector_graphic" language="svg" provide complete SVG with viewBox, title and local shapes. No scripts or external references. For type="image" language="text" use only a verified image source. Never invent URLs or encoded data.
 
-Choose a motif specific to the subject. Repeat its geometry, stroke logic and color accents. Test logos in silhouette and icons at small size. Give posters a dominant shape, intentional negative space and a reading order. Layer illustrations through overlap, scale and tonal contrast under consistent light and perspective. Align technical labels with clear leaders. Group paths and reuse definitions. Check strokes, contrast and proportions at both size extremes.
+Choose a subject-specific motif and carry its geometry, strokes and accents through the composition. Test logos in silhouette and icons at small sizes. Give posters a focal shape and reading order. Layer illustrations through overlap, scale and consistent light. Align technical labels with clear leaders. Group paths, reuse definitions and check contrast at both size extremes.

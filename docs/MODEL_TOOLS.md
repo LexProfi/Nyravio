@@ -25,13 +25,14 @@ adding detail and prioritizes the verified open Canvas format when space is tigh
 Canvas closed, it uses the most recent artifact in the available history.
 A tool request can yield full guidance, compact guidance or an unavailable
 result. Repeated or unavailable requests disable further skill reads for that turn.
-Without that capability, including when
-unknown or filtered, the server includes instructions directly as space
-permits. User and model prompts can specify goals, language and design choices.
+Without the skill tool, the server supplies compact format contracts as space
+permits. Detailed guidance is reserved for the selected or most recent artifact
+format. Skill receipts expire at the end of the turn. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
 
-Short answers and examples stay in chat. Ask for a standalone deliverable
-to work in Canvas, including a Markdown report. The shared contract covers
+Analysis stays in chat regardless of length. Ask for a standalone deliverable
+to work in Canvas or specify an exact inline format such as raw Markdown or JSON.
+When history is shortened, the requested output format still applies. The shared contract covers
 identity and complete revisions. Seven built-in skills supply format and
 design guidance. The first paragraph is the compact form. Details follow
 only when they fit. Use the existing guidance before requesting more.

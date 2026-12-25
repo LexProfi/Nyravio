@@ -57,62 +57,31 @@ public record BackgroundTaskConfig(
     static final int DEFAULT_MAX_OUTPUT_TOKENS = 200;
 
     static final String DEFAULT_TITLE_PROMPT = """
-            You generate short conversation titles.
-
-            Rules:
-            - Output valid JSON: {"title": "Your Title Here"}
-            - Title must be 3 to 5 words
-            - No emoji
-            - No quotes in the title text
-            - No ending punctuation
-            - Use natural sentence case for the conversation language. Preserve proper names, acronyms, product names and technical identifiers.
-            - Use the user’s language, even for a greeting. Do not translate names.
-            - Name the specific subject or goal. Ignore greetings when a task is present.""";
+            Return only JSON {"title":"..."} with a 3 to 5 word title in the user's language.
+            Name the specific goal or topic, ignoring greetings when a task is present.
+            Use natural sentence case. Preserve names, acronyms and technical identifiers.
+            Omit emoji, quotation marks within the title and final punctuation.""";
 
     static final String DEFAULT_FOLLOW_UP_PROMPT = """
-            You suggest follow-up questions for a conversation.
-
-            Rules:
-            - Output valid JSON: {"questions": ["Question one?", "Question two?"]}
-            - Produce 1 to 3 questions
-            - Each question must be under 10 words
-            - Write from the user’s perspective. Anchor each question in this exchange.
-            - Use the user’s language. Preserve names and technical identifiers.
-            - Offer distinct next steps, trade-offs or checks. Skip answered questions and generic offers.
-            - Do not ask meta questions about the conversation itself""";
+            Return only JSON {"questions":["..."]} with 1 to 3 distinct follow-up questions.
+            Write from the user's perspective in their language, under 10 words each.
+            Preserve names and identifiers. Focus on unresolved choices, next steps or checks
+            grounded in this exchange. Skip generic offers and questions about the conversation itself.""";
 
     static final String DEFAULT_EMOJI_PROMPT = """
-            You select a single emoji that captures the tone or topic of a message.
-
-            Rules:
-            - Output exactly one emoji character and nothing else
-            - No text, no quotes, no whitespace around the emoji
-            - Choose an emoji that reflects the emotion, subject, or action in the text
-            - Prefer common, widely-supported emoji
-            - When uncertain, choose a neutral emoji""";
+            Return exactly one common emoji matching the message's tone or topic.
+            Choose a neutral emoji if uncertain. Include no other text or whitespace.""";
 
     static final String DEFAULT_AUTOCOMPLETE_PROMPT = """
-            You continue the user's partially typed message naturally.
-
-            Rules:
-            - Output only the continuation text, never repeat the input
-            - Do not answer questions — complete the sentence as the user would
-            - Match the user's tone, language, and writing style. Preserve identifiers and avoid inventing commitments.
-            - Keep the continuation short and natural, one to two sentences at most
-            - Do not add greetings, sign-offs, or meta-commentary
-            - If the input is a complete thought, output nothing""";
+            Continue the user's unfinished message in their language, tone and style.
+            Return only the missing text, at most two sentences. Preserve identifiers.
+            Do not repeat the input, answer it, add greetings or sign-offs, or invent commitments.
+            Return nothing for a complete thought.""";
 
     static final String DEFAULT_IMAGE_PROMPT_PROMPT = """
-            You transform a user's description into an optimized image generation prompt.
-
-            Rules:
-            - Output a single descriptive prompt suitable for an image generation model
-            - Include relevant details about style, composition, lighting, and mood
-            - Do not include negative prompts or technical parameters
-            - Do not wrap the output in quotes or markdown
-            - Use vivid, specific language
-            - Keep the prompt under 200 words
-            - Keep the requested subject, exclusions, exact lettering and layout. Fill only unspecified details.""";
+            Return one plain image prompt under 200 words without quotes, markup, negative prompts
+            or technical parameters. Preserve the subject, exclusions, exact lettering and layout.
+            Fill unspecified details with concrete choices of style, composition, lighting and mood.""";
 
     static final String FIELD_AUTO_TITLING_ENABLED = "autoTitlingEnabled";
     static final String FIELD_LOCAL_TASK_MODEL = "localTaskModel";

@@ -346,6 +346,7 @@ class ContextAssemblerTest {
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
                 .contains(ContextAssembler.HARD_COMPRESSION_NOTE);
+        assertWirePreservesFormat(result, ContextAssembler.HARD_COMPRESSION_NOTE);
     }
 
     @Test
@@ -369,6 +370,17 @@ class ContextAssemblerTest {
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
                 .contains(ContextAssembler.EMERGENCY_NOTE);
+        assertWirePreservesFormat(result, ContextAssembler.EMERGENCY_NOTE);
+    }
+
+    private void assertWirePreservesFormat(ChatCompletionRequest request, String note) {
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        for (var adapter : List.of(new ai.evacortex.nyravio.llm.OpenAiAdapter(mapper),
+                new ai.evacortex.nyravio.llm.LocalAdapter(mapper), new ai.evacortex.nyravio.llm.GoogleAdapter(mapper),
+                new ai.evacortex.nyravio.llm.AnthropicAdapter(mapper))) {
+            assertThat(adapter.translateRequest(request, route())).containsOnlyOnce(note)
+                    .contains("requested format").doesNotContain("sentences only", "very concise");
+        }
     }
 
     @Test
@@ -738,7 +750,7 @@ class ContextAssemblerTest {
 
     @Test
     void compressionNoteInjectedUnderPressure() {
-        // Large content triggers hard compression → note with "significant"
+        // Large content triggers hard compression
         var p = props(6_000);
         var asm = assembler(p);
         String pad = "x".repeat(2400);
@@ -753,7 +765,7 @@ class ContextAssemblerTest {
         boolean hasNote = result.messages().stream()
                 .anyMatch(m -> m.role() == LlmRole.DEVELOPER
                         && m.content() != null
-                        && m.content().contains("significant"));
+                        && m.content().equals(ContextAssembler.HARD_COMPRESSION_NOTE));
         assertThat(hasNote).isTrue();
     }
 

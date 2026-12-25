@@ -240,7 +240,7 @@ class ContextEnginePipelineStageTest {
         boolean hasNote = result.messages().stream()
                 .anyMatch(m -> m.role() == LlmRole.DEVELOPER
                         && m.content() != null
-                        && m.content().contains("significant"));
+                        && m.content().equals(ContextAssembler.HARD_COMPRESSION_NOTE));
         assertThat(hasNote).isTrue();
     }
 }

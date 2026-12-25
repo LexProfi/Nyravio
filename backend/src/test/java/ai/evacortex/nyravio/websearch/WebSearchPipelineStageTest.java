@@ -131,16 +131,19 @@ class WebSearchPipelineStageTest {
 
         assertThat(result).isNotSameAs(request);
         assertThat(result.messages().size())
-                .isEqualTo(request.messages().size() + 1);
+                .isEqualTo(request.messages().size() + 2);
 
-        MessageEntry injected = result.messages().get(1);
+        assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.DEVELOPER);
+        assertThat(result.messages().get(1).content()).contains("cite only supplied");
+        assertThat(stage.preDispatch(result, providerRoute)).isSameAs(result);
+        MessageEntry injected = result.messages().get(2);
         assertThat(injected.role()).isEqualTo(LlmRole.USER);
         assertThat(injected.content())
                 .contains("--- Web Search Results ---");
         assertThat(injected.content()).contains("[1] Result A");
         assertThat(injected.content()).contains("URL: https://a.com");
         assertThat(injected.content())
-                .contains("cite by number");
+                .doesNotContain("cite by number", "cite only supplied");
         assertThat(injected.content())
                 .contains("--- End Web Search Results ---");
     }

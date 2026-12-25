@@ -28,7 +28,7 @@ import tools.jackson.databind.ObjectMapper;
 
 @Component
 final class ReadSkillTool implements BuiltInToolHandler {
-    static final String NAME = "read_skill";
+    static final String NAME = ai.evacortex.nyravio.llm.WorkspaceHistory.SKILL;
     static final String ACTIVATION = "nyravio.skill.";
     private final SkillRegistry registry;
     private final ObjectMapper mapper;
@@ -43,8 +43,8 @@ final class ReadSkillTool implements BuiltInToolHandler {
 
     @Override
     public ToolDefinition toolDefinition() {
-        return new ToolDefinition(NAME, "Load task guidance once. Apply full or compact instructions."
-                + " If unavailable, use the embedded contract without retrying.",
+        return new ToolDefinition(NAME, "Load one Canvas specialty."
+                + " If unavailable, use the embedded contract. Do not retry.",
                 """
                 {"type":"object","properties":{"name":{"type":"string","description":"Exact catalog name","minLength":1,"maxLength":64}},
                  "required":["name"],"additionalProperties":false}

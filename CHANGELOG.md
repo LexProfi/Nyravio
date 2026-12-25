@@ -10,6 +10,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Model protocols and Canvas
 
+- Keep organization policy ahead of Canvas guidance, preserve requested formats under context pressure and limit detailed skills to relevant formats. Separate web citation rules from search results.
+
 - Exclude expired memory writes and native provider fields from restored tool exchanges, including older conversations. Preserve unrelated parallel results and the original transcript.
 - Compare capability sets independent of spelling case, order, whitespace and duplicates. Unknown flags grant no permissions.
 - Separate optional wire settings from functional model features. Review applicable options and restore recommended defaults in Model Management. See [upgrade guidance](docs/INSTALL.md#review-existing-model-connections).

@@ -51,7 +51,9 @@ public class WebSearchPipelineStage implements PipelineStage {
     public ChatCompletionRequest preDispatch(
             ChatCompletionRequest request, ProviderRoute route) {
         try {
-            if (request.isBackgroundTask() || !isWebSearchFlagSet(request)) {
+            if (request.isBackgroundTask() || !isWebSearchFlagSet(request)
+                    || request.messages() == null || request.messages().stream()
+                    .anyMatch(m -> WEB_SEARCH_BLOCK_NAME.equals(m.name()))) {
                 return request;
             }
 
@@ -83,6 +85,10 @@ public class WebSearchPipelineStage implements PipelineStage {
             List<MessageEntry> newMessages =
                     MessageInsertion.insertBeforeLastUser(
                             request.messages(), entry);
+
+            newMessages = MessageInsertion.insertAfterLastSystem(newMessages, new MessageEntry(
+                    LlmRole.DEVELOPER, "For web evidence, cite only supplied result numbers such as [1] "
+                    + "that support the claim. Reuse sufficient results.", null, null));
 
             return new ChatCompletionRequest(
                     request.modelIdentifier(),
@@ -142,8 +148,6 @@ public class WebSearchPipelineStage implements PipelineStage {
             sb.append('\n');
         }
 
-        sb.append("\nWhen referencing these results, "
-                + "cite by number (e.g., [1]).");
         sb.append("\n--- End Web Search Results ---");
         return sb.toString();
     }

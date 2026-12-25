@@ -18,6 +18,7 @@ import java.util.Set;
 
 /** A workspace read is authorized for its live execution, never by a previous transcript. */
 public final class WorkspaceHistory {
+    public static final String SKILL = "read_skill";
     public static final String MEMORY = "search_memory";
     public static final String SEARCH = "search_conversations";
     public static final String READ = "read_conversation";
@@ -28,7 +29,8 @@ public final class WorkspaceHistory {
 
     static boolean executionOnly(String name) {
         String normalized = name.strip().toLowerCase(java.util.Locale.ROOT);
-        return LOOKUPS.contains(normalized) || "forget".equals(normalized) || "remember".equals(normalized);
+        return LOOKUPS.contains(normalized) || SKILL.equals(normalized)
+                || "forget".equals(normalized) || "remember".equals(normalized);
     }
 
     static String storedArguments(AccumulatedToolCall call) {

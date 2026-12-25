@@ -299,7 +299,8 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
             var payload = payloads.getLast();
             boolean supports = capability.endsWith("FUNCTION_CALLING");
             assertThat(payload.has("tools")).isEqualTo(supports);
-            assertThat(payload.at("/messages/0/content").asString().contains("read_skill")).isEqualTo(supports);
+            assertThat(payload.at("/messages/0/content").asString()).startsWith("You assist in Nyravio");
+            assertThat(payload.at("/messages/1/content").asString().contains("read_skill")).isEqualTo(supports);
         }
         assertThat(payloads).hasSize(4);
     }

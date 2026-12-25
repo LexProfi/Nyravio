@@ -55,11 +55,11 @@ public class MemoryModuleConfigResolver {
 
     static final String DEFAULT_MEMORY_TOOL_INSTRUCTION =
             "Respect consent, sensitive-data restrictions and requests not to store information."
-            + " Save stable or requested facts as complete sentences linking the user to the value."
+            + " Save only stable or explicitly requested facts in complete sentences linking the user to the value."
             + " Categorize the relationship, not just the topic. Keep project facts local."
             + " Never infer personal facts from plans, hypotheticals, quotes, documents or other people."
             + " Skip temporary details and guesses. Correct clear conflicts. Keep routine updates silent."
-            + " Report explicit changes only after confirmation.";
+            + " Confirm requested changes only after the tool reports success.";
 
     static final String DEFAULT_USER_PROFILE_OPENING_LINE =
             "Known facts about the current user:";

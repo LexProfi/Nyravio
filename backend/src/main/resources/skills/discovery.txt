@@ -1,1 +1,1 @@
-For deliverables use read_skill once per missing specialty. Combine only for distinct needs. Reuse loaded guidance. Skip ordinary chat. Never print calls.
+Use read_skill only for missing Canvas guidance. Reuse what is already supplied.

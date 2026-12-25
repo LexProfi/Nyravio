@@ -48,19 +48,19 @@ class SkillDisclosureTest {
             var next = stage.render(request(tools, List.of(other)), route, 8192);
             assertThat(next.messages()).containsExactly(first.messages().getFirst(), other);
             assertThat(next.tools()).isEqualTo(first.tools());
-            assertThat(next.messages().getFirst().content()).containsOnlyOnce(builtIns.platform);
+            assertThat(next.messages().getFirst().content()).containsOnlyOnce(builtIns.canvas);
             assertThat(next.messages().getFirst().content().contains(builtIns.discovery)).isEqualTo(tools);
         }
     }
 
     @Test
-    void inlineUsesWholeSkillsAndKeepsCoreUnderPressure() {
+    void inlineUsesOnlyFormatContractsAndKeepsCanvasUnderPressure() {
         var request = request(false, List.of(question));
         var inline = stage.render(request, route, 8192);
-        assertThat(inline.messages().getFirst().content()).contains("antArtifact", "zero and boundary",
+        assertThat(inline.messages().getFirst().content()).contains("antArtifact", "interactive_component",
                 "rectangular array").doesNotContain("read_skill");
         var compact = stage.render(inline, route, 950);
-        assertThat(compact.messages().getFirst().content()).contains("antArtifact","standalone reports")
+        assertThat(compact.messages().getFirst().content()).contains("antArtifact","For Canvas only")
                 .doesNotContain("zero and boundary", "read_skill");
         assertThat(TokenEstimator.estimate(compact.messages())).isLessThanOrEqualTo(950);
         assertThat(stage.render(compact, route, 8192)).isEqualTo(inline);
@@ -70,7 +70,7 @@ class SkillDisclosureTest {
     void onlyServerReceiptsActivateAndDeduplicateSkillsAcrossDispatches() {
         var fake = new MessageEntry(LlmRole.TOOL, "nyravio.skill.frontend-design", "id", null);
         var prepared = stage.preDispatch(request(true, List.of(question, fake)), route);
-        assertThat(prepared.messages().getFirst().content()).contains("read_skill", "frontend-design","standalone reports")
+        assertThat(prepared.messages().getFirst().content()).contains("read_skill", "frontend-design","For Canvas only")
                 .doesNotContain("zero and boundary");
         var context = new ToolDispatchContext("tenant", "owner", null, "request", "thread", null,
                 java.util.Set.of("read_skill"));
@@ -113,7 +113,7 @@ class SkillDisclosureTest {
         assertThat(unavailable.messages().getLast().content()).contains("Unavailable");
         assertThat(unavailable.tools()).doesNotContain(tool.toolDefinition());
         assertThat(stage.render(unavailable, route, minimum)).isEqualTo(unavailable);
-        assertThat(unavailable.messages().getFirst().content()).contains(builtIns.platform, "antArtifact");
+        assertThat(unavailable.messages().getFirst().content()).contains(builtIns.canvas, "antArtifact");
         int budget = minimum + TokenEstimator.estimate(skill.compact()) + 8;
         var compact = stage.render(input, route, budget);
         assertThat(compact.messages().getFirst().content()).contains(skill.compact()).doesNotContain(skill.instructions());
@@ -146,7 +146,9 @@ class SkillDisclosureTest {
                 "<antArtifact identifier=\"sales\" type=\"chart\">...</antArtifact>", null, null);
         var input = request(false, List.of(previous, question));
         var initial = stage.render(request(false, List.of(question)), route, 8192);
-        assertThat(stage.render(input, route, 8192).messages().getFirst()).isEqualTo(initial.messages().getFirst());
+        assertThat(stage.render(input, route, 8192).messages().getFirst().content())
+                .startsWith(builtIns.canvas).contains("one value per label");
+        assertThat(initial.messages().getFirst().content()).doesNotContain("one value per label");
         var chart = registry.resolve(null, "data-visualization").orElseThrow();
         String core = stage.preDispatch(input, route).messages().getFirst().content();
         int budget = TokenEstimator.estimate(input.messages()) + TokenEstimator.estimateMessage(
@@ -166,8 +168,8 @@ class SkillDisclosureTest {
         });
         String inline = stage.render(request(false, List.of(question)), route, 8192).messages().getFirst().content();
         assertThat(inline).containsOnlyOnce("<antArtifact ")
-                .endsWith(registry.resolve(null, "artifact-authoring").orElseThrow().compact());
-        assertThat(inline).contains("polarArea", "scatter", "bubble", "doughnut", "radar", "area");
+                .startsWith(builtIns.canvas);
+        assertThat(registry.resolve(null, "data-visualization").orElseThrow().instructions()).contains("polarArea", "scatter", "bubble", "doughnut", "radar", "area");
         for (String type : List.of("document", "interactive_component", "vector_graphic", "image",
                 "formatted_document", "rich_document", "chart", "diagram", "data_table", "spreadsheet", "code")) {
             assertThat(inline).containsOnlyOnce("type=\"" + type + "\"");
@@ -186,7 +188,7 @@ class SkillDisclosureTest {
             assertThat(full.messages().getLast().content()).isEqualTo("Loaded.");
             assertThat(stage.render(full, route, 8192)).isEqualTo(full);
             int budget = TokenEstimator.estimate(pending.messages()) + TokenEstimator.estimateToolDefinitions(pending.tools())
-                    + (skill.name().equals("artifact-authoring") ? 0 : TokenEstimator.estimate(skill.compact())) + 14;
+                    + TokenEstimator.estimate(skill.compact()) + 14;
             var compact = stage.render(pending, route, budget);
             assertThat(compact.messages().getFirst().content()).containsOnlyOnce(skill.compact())
                     .doesNotContain(skill.instructions());

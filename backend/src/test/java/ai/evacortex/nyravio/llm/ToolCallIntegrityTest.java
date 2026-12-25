@@ -104,10 +104,11 @@ class ToolCallIntegrityTest {
     @Test
     void previousWorkspaceReadsCannotReturnAsAuthorizedEvidence() {
         var privateCall = canonicalCall("lookup", "search_memory");
-        var other = canonicalCall("other", "read_skill");
-        var batch = assistant("[" + privateCall + "," + other + "]");
+        var other = canonicalCall("other", "lookup");
+        var skill = canonicalCall("guidance", "read_skill");
+        var batch = assistant("[" + privateCall + "," + skill + "," + other + "]");
         var sensitive = new MessageEntry(LlmRole.TOOL, "obsolete personal data", "lookup", null);
-        var history = List.of(batch, sensitive, tool("other"));
+        var history = List.of(batch, sensitive, tool("guidance"), tool("other"));
         assertThat(ToolCallIntegrity.sanitize(history)).isEqualTo(history);
         var replay = ManagedConversationHistoryService.sanitizeToolHistory(history);
         assertThat(replay).hasSize(2);

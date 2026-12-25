@@ -1,9 +1,9 @@
 ---
 name: code-authoring
 title: Source files
-description: Standalone source (code).
-version: 6
+description: Source files (code).
+version: 7
 ---
-For standalone programs use type="code" and the requested language. Supply imports and an entry point when required. Preserve runtime conventions, public interfaces and unrelated behavior.
+For type="code" set language to the source language. Include required imports and entry point.
 
-Use direct control flow, clear names and minimal dependencies. Validate inputs, handle errors and release resources. Trace normal, empty and extreme inputs against expected outputs. Check overflow, unsafe operations and cost at the intended scale. Explain only non-obvious constraints. Put any necessary invocation outside the file. Claim execution only when confirmed.
+Follow runtime conventions and preserve public interfaces. Validate inputs, handle errors and release resources. Check empty and boundary cases, overflow, unsafe operations and cost at the intended scale. Keep dependencies minimal. Place invocation instructions outside the file.

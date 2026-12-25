@@ -45,7 +45,7 @@ public final class SkillDisclosure implements PipelineStage {
     @Override public StageCategory category() { return StageCategory.REQUIRED; }
 
     static boolean interactive(ChatCompletionRequest request) {
-        return !request.isBackgroundTask() && request.metadata() != null && request.metadata().userId() != null
+        return request.responseFormat() == null && !request.isBackgroundTask() && request.metadata() != null && request.metadata().userId() != null
                 && request.auxiliaryFields() != null && request.auxiliaryFields().get("chat_id") != null;
     }
 
@@ -83,41 +83,37 @@ public final class SkillDisclosure implements PipelineStage {
         List<ToolDefinition> tools = request.supportsTools() ? request.tools() : List.of();
         boolean discovery = !repeated && tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
         if (repeated && tools != null) tools = withoutDiscovery(tools);
-        var core = skills.stream().filter(s -> s.name().equals("artifact-authoring")).findFirst().orElseThrow();
-        StringBuilder instructions = new StringBuilder(builtIns.platform).append("\n\n").append(core.compact());
+        StringBuilder instructions = new StringBuilder(builtIns.canvas);
         int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
-        boolean inline = !discovery && active.isEmpty();
-        // Keep the cacheable prefix stable across revisions when all guidance fits.
-        // Full inline guidance already names every format and needs no lookup catalog.
-        if (inline && room > 0) {
-            StringBuilder full = new StringBuilder(builtIns.platform);
-            for (var skill : skills) {
-                if (skill == core) continue;
-                full.append("\n\n").append(skill.compact()).append("\n\n").append(skill.instructions());
-            }
-            // Finish with the shared output contract so format advice never replaces it.
-            full.append("\n\n").append(core.instructions()).append("\n\n").append(core.compact());
-            if (fits(full.toString(), room)) return withBlock(request, role, messages, full, tools);
-        }
+        String previous = latestArtifact(messages);
         int catalogStart = instructions.length();
-        if (discovery) instructions.append("\n\n").append(builtIns.discovery);
-        for (var skill : skills) {
-            instructions.append("\n");
-            if (discovery) instructions.append(skill.name()).append(" — ");
-            instructions.append(skill.description());
+        if (discovery) {
+            instructions.append("\n\n").append(builtIns.discovery);
+            for (var skill : skills) {
+                if (!active.contains(skill.name())) {
+                    instructions.append("\n").append(skill.name()).append(" — ").append(skill.description());
+                }
+            }
         }
-
+        if (budget > 0 && discovery && !fits(instructions.toString(), room)) {
+            tools = withoutDiscovery(tools);
+            instructions.setLength(catalogStart);
+            room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+            discovery = false;
+        }
+        boolean inline = !discovery && active.isEmpty();
         int catalogEnd = instructions.length();
         var delivered = new HashMap<String, String>();
-        delivered.put(core.name(), "Compact.");
-        String previous = latestArtifact(messages);
         var candidates = skills.stream()
-                .filter(s -> inline || active.contains(s.name()) && !unavailable.contains(s.name()))
-                .sorted(Comparator.comparing(s -> !matchesArtifact(s, previous)))
+                .filter(s -> !unavailable.contains(s.name()))
+                .filter(s -> active.contains(s.name()) || matchesArtifact(s, previous)
+                        || inline && !s.name().equals("artifact-authoring"))
+                .sorted(Comparator.comparing((SkillSource.Skill s) -> !active.contains(s.name()))
+                        .thenComparing(s -> !matchesArtifact(s, previous)))
                 .toList();
         // Cover all applicable formats before spending spare capacity on refinements.
         for (var skill : candidates) {
-            if (skill != core && append(instructions, skill.compact(), room)) {
+            if (append(instructions, skill.compact(), room)) {
                 delivered.put(skill.name(), "Compact.");
             }
         }
@@ -126,11 +122,11 @@ public final class SkillDisclosure implements PipelineStage {
         if (budget > 0 && discovery && !delivered.keySet().containsAll(active)) {
             tools = withoutDiscovery(tools);
             instructions.delete(catalogStart, catalogEnd);
-            for (var skill : skills.reversed()) instructions.insert(catalogStart, "\n" + skill.description());
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         }
         for (var skill : candidates) {
-            if (delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
+            if ((active.contains(skill.name()) || matchesArtifact(skill, previous))
+                    && delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
                 delivered.put(skill.name(), "Loaded.");
             }
         }
@@ -147,7 +143,9 @@ public final class SkillDisclosure implements PipelineStage {
 
     private static ChatCompletionRequest withBlock(ChatCompletionRequest request, LlmRole role, List<MessageEntry> messages,
                                                     StringBuilder instructions, List<ToolDefinition> tools) {
-        messages.addFirst(new MessageEntry(role, instructions.toString(), null, null, null, BLOCK, null,
+        int index = 0;
+        while (index < messages.size() && messages.get(index).role() == LlmRole.SYSTEM) index++;
+        messages.add(index, new MessageEntry(role, instructions.toString(), null, null, null, BLOCK, null,
                 MessageEntry.InstructionOrigin.PLATFORM));
         return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),

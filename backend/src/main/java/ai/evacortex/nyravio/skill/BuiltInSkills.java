@@ -24,11 +24,11 @@ import org.springframework.stereotype.Component;
 @Component
 final class BuiltInSkills implements SkillSource {
     private final List<Skill> skills;
-    final String platform;
+    final String canvas;
     final String discovery;
 
     BuiltInSkills() throws IOException {
-        platform = resource("platform.txt");
+        canvas = resource("canvas.txt");
         discovery = resource("discovery.txt");
         var entries = new ArrayList<Skill>();
         for (String name : List.of("artifact-authoring", "frontend-design", "document-authoring",

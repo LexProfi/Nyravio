@@ -101,12 +101,12 @@ class FinalRequestValidationStageTest {
         var first = pipeline.validateFinalRequest(prepared, route);
         assertThat(first.messages()).extracting(MessageEntry::role)
                 .containsExactly(LlmRole.SYSTEM, LlmRole.SYSTEM, LlmRole.USER);
-        assertThat(first.messages().get(1).content()).isEqualTo("Independent");
+        assertThat(first.messages().getFirst().content()).isEqualTo("Independent");
         assertThat(pipeline.validateFinalRequest(first, route)).isEqualTo(first);
         var mapper = new tools.jackson.databind.ObjectMapper();
         var wire = mapper.readTree(new OpenAiAdapter(mapper).translateRequest(first, route));
         assertThat(wire.at("/messages/0/role").asString()).isEqualTo("developer");
-        assertThat(wire.at("/messages/1/content").asString()).isEqualTo("Independent");
+        assertThat(wire.at("/messages/0/content").asString()).isEqualTo("Independent");
         assertThat(TokenEstimator.estimate(first.messages())).isLessThanOrEqualTo(7680);
     }
 

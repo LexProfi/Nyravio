@@ -44,11 +44,9 @@ public class ContextAssembler {
             LoggerFactory.getLogger(ContextAssembler.class);
 
     static final String HARD_COMPRESSION_NOTE =
-            "Note: significant context reduction applied."
-                    + " Be very concise and focused.";
+            "Some context may be missing. Use available evidence and preserve the requested format.";
     static final String EMERGENCY_NOTE =
-            "IMPORTANT: Extreme context pressure."
-                    + " Answer in 1-3 sentences only.";
+            "Context is severely reduced. Do not infer missing history or evidence. Preserve the requested format.";
     static final String UNKNOWN_MODEL = "unknown";
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
