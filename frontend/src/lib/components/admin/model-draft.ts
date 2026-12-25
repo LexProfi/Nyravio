@@ -21,6 +21,7 @@ import type {
 
 export function modelDraft(model?: AdminModelResponse) {
 	return {
+		originalCapabilities: model?.capabilities,
 		displayName: model?.displayName ?? '',
 		baseModelId: model?.baseModelId ?? '',
 		shortDescription: model?.shortDescription ?? '',
@@ -48,10 +49,11 @@ export function modelDraft(model?: AdminModelResponse) {
 type ModelDraft = ReturnType<typeof modelDraft>;
 
 export function parseCapabilities(raw: string | null): string[] {
+	if (raw?.trimStart().startsWith('{')) return [];
 	return raw
 		? raw
 				.split(',')
-				.map((value) => value.trim())
+				.map((value) => value.trim().toUpperCase())
 				.filter(Boolean)
 		: [];
 }
@@ -109,6 +111,15 @@ export function buildUpdateRequest(
 	capabilities: ReadonlySet<string>
 ): AdminUpdateModelRequest {
 	const req: AdminUpdateModelRequest = buildCreateRequest(draft, capabilities);
+	const previous = new Set(parseCapabilities(draft.originalCapabilities ?? null));
+	if (draft.originalCapabilities?.trimStart().startsWith('{')) delete req.capabilities;
+	else if (
+		draft.originalCapabilities &&
+		previous.size === capabilities.size &&
+		[...previous].every((k) => capabilities.has(k))
+	)
+		req.capabilities = draft.originalCapabilities;
+	else if (!capabilities.size && previous.size) req.capabilities = '';
 	req.providerConnectionId = draft.providerConnectionId.trim();
 	if (!draft.promptProfile) req.customSystemPrompt = draft.customSystemPrompt.trim();
 	req.pinned = draft.pinned;

@@ -45,13 +45,6 @@
 		STRUCTURED_OUTPUT_JSON: 'JSON output',
 		STRUCTURED_OUTPUT_SCHEMA: 'Schema output',
 		REASONING_TRACE: 'Reasoning',
-		DEVELOPER_INSTRUCTIONS: 'Developer role',
-		COMPLETION_TOKEN_LIMIT: 'Completion token limit',
-		LOCAL_TOP_K: 'Local top-k extension',
-		RESTRICTED_SAMPLING: 'Omit sampling parameters',
-		ADAPTIVE_THINKING: 'Adaptive thinking',
-		MULTIMODAL_TOOL_RESULTS: 'Multimodal tool results',
-		THINKING_LEVEL: 'Thinking level',
 		LONG_CONTEXT: 'Long context',
 		WEB_SEARCH: 'Web search',
 		CODE_INTERPRETER: 'Code interpreter',
@@ -87,6 +80,25 @@
 
 	let draft = $state(modelDraft());
 	const formCapabilities = new SvelteSet<string>();
+	const selectedProvider = $derived(
+		providers.find((p) => String(p.connectionIndex) === draft.providerConnectionId)
+	);
+	const options = $derived(providers[0]?.protocolOptions ?? []);
+	const settings = $derived(
+		options.filter((o) => selectedProvider && o.protocols.includes(selectedProvider.providerType))
+	);
+	const legacy = $derived(draft.originalCapabilities?.trimStart().startsWith('{'));
+	const incompatible = $derived(
+		options.filter((o) => selectedProvider && formCapabilities.has(o.flag) && !settings.includes(o))
+	);
+	const unknown = $derived(
+		[...formCapabilities].filter(
+			(flag) => !ALL_CAPABILITIES.includes(flag) && !options.some((o) => o.flag === flag)
+		)
+	);
+	function restoreProtocol() {
+		for (const option of options) formCapabilities.delete(option.flag);
+	}
 
 	let expandedGroups = new SvelteSet<string>(['capabilities']);
 
@@ -135,6 +147,7 @@
 		editingId = null;
 		expandedGroups.clear();
 		expandedGroups.add('capabilities');
+		expandedGroups.add('provider');
 		showForm = true;
 	}
 
@@ -298,7 +311,9 @@
 	}
 
 	function getCapabilityLabels(raw: string | null): string[] {
-		return parseCapabilities(raw).map((s) => CAPABILITY_LABELS[s] ?? s);
+		return parseCapabilities(raw).map(
+			(s) => CAPABILITY_LABELS[s] ?? options.find((o) => o.flag === s)?.label ?? s
+		);
 	}
 
 	function formatTokens(n: number): string {
@@ -558,31 +573,43 @@
 							</button>
 							{#if expandedGroups.has('capabilities')}
 								<div class="form-group-fields">
-									<div class="cap-grid-header">
-										<button
-											type="button"
-											class="cap-action"
-											onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c))}
-											>Select all</button
+									{#if legacy}
+										<span class="form-hint"
+											>This registration uses a legacy configuration. Its capability data will be
+											preserved.</span
 										>
-										<button
-											type="button"
-											class="cap-action"
-											onclick={() => formCapabilities.clear()}>Clear</button
-										>
-									</div>
-									<div class="capability-grid">
-										{#each ALL_CAPABILITIES as cap (cap)}
+									{:else}
+										{#if unknown.length}<span class="form-hint"
+												>Unrecognized options are preserved without enabling features.</span
+											>{/if}
+										<div class="cap-grid-header">
 											<button
 												type="button"
-												class="cap-toggle"
-												class:cap-active={formCapabilities.has(cap)}
-												onclick={() => toggleCapability(cap)}
+												class="cap-action"
+												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c))}
+												>Select all</button
 											>
-												{CAPABILITY_LABELS[cap]}
-											</button>
-										{/each}
-									</div>
+											<button
+												type="button"
+												class="cap-action"
+												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.delete(c))}
+												>Clear</button
+											>
+										</div>
+										<div class="capability-grid">
+											{#each ALL_CAPABILITIES as cap (cap)}
+												<button
+													type="button"
+													class="cap-toggle"
+													aria-pressed={formCapabilities.has(cap)}
+													class:cap-active={formCapabilities.has(cap)}
+													onclick={() => toggleCapability(cap)}
+												>
+													{CAPABILITY_LABELS[cap]}
+												</button>
+											{/each}
+										</div>
+									{/if}
 									<div class="form-row-pair">
 										<div class="form-row">
 											<label class="form-label" for="m-ctx">Context window</label>
@@ -671,6 +698,62 @@
 												</option>
 											{/each}
 										</select>
+										{#if !legacy}
+											{#if editingId}
+												<span class="form-hint"
+													>Upgrading? Model names no longer select request options. Review the
+													instruction role, token limit and sampling before using an existing
+													registration.</span
+												>
+											{/if}
+											{#if incompatible.length}
+												<div class="form-error" role="alert">
+													Unsupported on this connection. Remove before switching or return to the
+													previous connection.
+													{#each incompatible as o (o.flag)}<button
+															type="button"
+															class="cap-action"
+															onclick={() => formCapabilities.delete(o.flag)}
+															>Remove {o.label}</button
+														>{/each}
+												</div>
+											{/if}
+											{#if selectedProvider && settings.length}
+												<details class="protocol-settings">
+													<summary>Advanced request options</summary>
+													<p class="form-hint">
+														Leave optional overrides off unless the model supports them. Unsupported
+														fields can cause a request to fail.
+													</p>
+													{#each [false, true] as compat}
+														{@const group = settings.filter((o) => o.compatibility === compat)}
+														{#if group.length}
+															<strong class="form-label"
+																>{compat ? 'Compatibility' : 'Protocol'}</strong
+															>
+															{#each group as option (option.flag)}
+																<label class="protocol-option">
+																	<input
+																		type="checkbox"
+																		checked={formCapabilities.has(option.flag)}
+																		onchange={() => toggleCapability(option.flag)}
+																	/>
+																	<span>{option.label}<small>{option.hint}</small></span></label
+																>
+															{/each}
+														{/if}
+													{/each}
+													<button type="button" class="cap-action" onclick={restoreProtocol}
+														>Restore recommended options</button
+													>
+												</details>
+											{:else if !selectedProvider}
+												<span class="form-hint"
+													>Choose a connection to review protocol options. Default routing retains
+													existing overrides.</span
+												>
+											{/if}
+										{/if}
 									</div>
 								</div>
 							{/if}
@@ -1408,6 +1491,30 @@
 
 	/* --- Capability grid (form) --- */
 
+	.protocol-settings {
+		font-size: var(--font-size-sm);
+		margin-top: var(--space-2);
+	}
+	.protocol-settings summary {
+		cursor: pointer;
+	}
+	.protocol-settings strong {
+		display: block;
+		margin-top: var(--space-3);
+	}
+	.protocol-option {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
+		margin-block: var(--space-2);
+		cursor: pointer;
+	}
+	.protocol-option small {
+		display: block;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-xs);
+		line-height: 1.5;
+	}
 	.cap-grid-header {
 		display: flex;
 		justify-content: flex-end;

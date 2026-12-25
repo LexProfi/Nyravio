@@ -418,7 +418,9 @@
 							>
 								{#if testResult.data.success}
 									<div class="panel-header">
-										<span class="panel-title">Connection successful</span>
+										<span class="panel-title">Connection successful</span><span class="panel-detail"
+											>Reachability only. Model features were not tested.</span
+										>
 										<span class="panel-detail"
 											>HTTP {testResult.data.statusCode} &middot; {testResult.data
 												.responseTimeMs}ms</span

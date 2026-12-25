@@ -316,7 +316,16 @@ export interface ProviderConnectionRequest {
 	timeouts?: ConnectionTimeouts;
 }
 
+export interface ProtocolOption {
+	flag: ModelCapability;
+	label: string;
+	hint: string;
+	compatibility: boolean;
+	protocols: LlmProviderType[];
+}
+
 export interface ProviderConnectionResponse {
+	protocolOptions?: ProtocolOption[];
 	providerType: LlmProviderType;
 	connectionIndex: number;
 	baseUrl: string;

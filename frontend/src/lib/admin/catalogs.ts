@@ -24,6 +24,7 @@ function providerRow(p: ProviderConnectionResponse): ProviderConnectionResponse 
 	return {
 		connectionIndex: p.connectionIndex,
 		providerType: p.providerType,
+		protocolOptions: p.protocolOptions,
 		baseUrl: p.baseUrl,
 		enabled: p.enabled,
 		authStrategy: p.authStrategy,

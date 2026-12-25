@@ -78,3 +78,17 @@ it('keeps edited prompt text separate from a selected built-in profile', () => {
 	expect(restored.promptProfile).toBe('RESEARCH');
 	expect(restored.customSystemPrompt).toBeUndefined();
 });
+
+it('round trips unknown flags, clears the last override and protects legacy objects', () => {
+	const draft = modelDraft();
+	draft.originalCapabilities = ' local_top_k, Future, LOCAL_TOP_K ';
+	const flags = new Set(parseCapabilities(draft.originalCapabilities));
+	expect([...flags]).toEqual(['LOCAL_TOP_K', 'FUTURE']);
+	expect(buildUpdateRequest(draft, flags).capabilities).toBe(draft.originalCapabilities);
+	flags.delete('LOCAL_TOP_K');
+	expect(buildUpdateRequest(draft, flags).capabilities).toBe('FUTURE');
+	flags.clear();
+	expect(buildUpdateRequest(draft, flags).capabilities).toBe('');
+	draft.originalCapabilities = '{"knowledgeRetrievalMode":"HYBRID"}';
+	expect(buildUpdateRequest(draft, flags).capabilities).toBeUndefined();
+});
