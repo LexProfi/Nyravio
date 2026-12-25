@@ -725,7 +725,7 @@
 														Leave optional overrides off unless the model supports them. Unsupported
 														fields can cause a request to fail.
 													</p>
-													{#each [false, true] as compat}
+													{#each [false, true] as compat (compat)}
 														{@const group = settings.filter((o) => o.compatibility === compat)}
 														{#if group.length}
 															<strong class="form-label"
