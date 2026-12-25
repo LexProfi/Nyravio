@@ -94,8 +94,9 @@ class FinalRequestValidationStageTest {
         var request = new ChatCompletionRequest("o3", List.of(
                 new MessageEntry(LlmRole.SYSTEM, "Independent", null, null, null, "nyravio.platform"),
                 new MessageEntry(LlmRole.USER, "Question", null, null)),
-                false, null, 512, List.of(), null, null, null, new RequestMetadata("owner", null, "req"),
-                Map.of("chat_id", "thread", PipelineRequestKeys.MODEL_CAPABILITIES, "DEVELOPER_INSTRUCTIONS"));
+                false, null, 512, List.of(), null, null, null, new RequestMetadata("owner", null, "req")
+                        .withCapabilities(java.util.Set.of(ai.evacortex.nyravio.model.ModelCapability.DEVELOPER_INSTRUCTIONS)),
+                Map.of("chat_id", "thread"));
         var prepared = pipeline.applyPreDispatch(request, route);
         var first = pipeline.validateFinalRequest(prepared, route);
         assertThat(first.messages()).extracting(MessageEntry::role)

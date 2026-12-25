@@ -36,7 +36,8 @@ class ModelProtocolTest {
                 new MessageEntry(LlmRole.ASSISTANT, "Answer", null, null),
                 new MessageEntry(LlmRole.TOOL, "Output", "call", null)),
                 true, new SamplingParameters(0.5, 0.9, 20, 0.1, 0.2, 42L), 2048, null, null, budget,
-                null, null, Map.of(PipelineRequestKeys.MODEL_CAPABILITIES, capabilities, "other", "kept"));
+                null, new RequestMetadata("owner", null, "test").withCapabilities(ModelCapability.parse(capabilities)),
+                Map.of("other", "kept"));
     }
 
     @ParameterizedTest

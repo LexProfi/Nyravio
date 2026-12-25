@@ -29,7 +29,6 @@ public final class PipelineRequestKeys {
 
     public static final String WORKSPACE_RESULT_PREFIX = "nyravio.lookup.";
     public static final String CONVERSATION_HIT = "nyravio.verified_conversation_hit";
-    public static final String MODEL_CAPABILITIES = "nyravio.model_capabilities";
 
     private PipelineRequestKeys() {}
 }

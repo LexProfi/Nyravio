@@ -106,7 +106,8 @@ class LocalAdapterTest {
                 List.of(new MessageEntry(
                         LlmRole.USER, "Hi", null, null)),
                 true, params, 1000, null, null, null,
-                null, null, java.util.Map.of(PipelineRequestKeys.MODEL_CAPABILITIES, "LOCAL_TOP_K"));
+                null, new RequestMetadata("owner", null, "test").withCapabilities(
+                        java.util.Set.of(ai.evacortex.nyravio.model.ModelCapability.LOCAL_TOP_K)), null);
 
         String json = adapter.translateRequest(request, testRoute());
         JsonNode node = objectMapper.readTree(json);

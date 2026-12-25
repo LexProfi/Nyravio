@@ -73,8 +73,9 @@ class McpProviderCompatibilityTest {
                         new MessageEntry(LlmRole.ASSISTANT, null, null, STORED_CALL),
                         new MessageEntry(LlmRole.TOOL, fallback,
                                 "call-one", null, rich)),
-                true, null, null, null, null, null, null, null, java.util.Map.of(
-                        ai.evacortex.nyravio.llm.PipelineRequestKeys.MODEL_CAPABILITIES, String.join(",", options)));
+                true, null, null, null, null, null, null, new ai.evacortex.nyravio.llm.RequestMetadata(
+                        "owner", null, "test").withCapabilities(ai.evacortex.nyravio.model.ModelCapability.parse(
+                                String.join(",", options))), null);
     }
 
     @Test

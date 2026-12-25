@@ -316,7 +316,6 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         var request = new ChatCompletionRequest(base, List.of(new MessageEntry(LlmRole.USER, "Write a program", null, null)),
                 false, null, 512, null, null, null, null, metadata, Map.of("chat_id", thread.getId(),
                 PipelineRequestKeys.RESOLVED_MODEL_ID, chat.getId(), PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true",
-                PipelineRequestKeys.MODEL_CAPABILITIES, chat.getCapabilities(),
                 PipelineRequestKeys.MODEL_PROMPT, "Use concise explanations."));
         var first = pipeline.validateFinalRequest(pipeline.applyPreDispatch(request, route), route);
         assertThat(first.tools()).extracting(ToolDefinition::name).contains("read_skill");
@@ -329,7 +328,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
                 "id", "c", "type", "function", "function", Map.of("name", call.name(), "arguments", call.arguments()))))));
         messages.add(new MessageEntry(LlmRole.TOOL, result.content(), "c", null, null, result.serverTag()));
         var next = pipeline.validateFinalRequest(new ChatCompletionRequest(base, messages, false, null,
-                first.maxOutputTokens(), first.tools(), null, null, null, metadata, first.auxiliaryFields()), route);
+                first.maxOutputTokens(), first.tools(), null, null, null, first.metadata(), first.auxiliaryFields()), route);
         assertThat(next.messages().getLast().content()).isEqualTo("Loaded.");
         assertThat(pipeline.validateFinalRequest(next, route)).isEqualTo(next);
         for (var turn : List.of(first, next)) {
@@ -368,7 +367,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(next, route))
                 .isInstanceOf(IllegalStateException.class).hasMessage("Model capabilities changed during execution");
         var revoked = pipeline.validateFinalRequest(first, route);
-        assertThat(revoked.auxiliaryFields()).containsEntry(PipelineRequestKeys.MODEL_CAPABILITIES, "TEXT_OUTPUT");
+        assertThat(revoked.metadata().capabilities()).containsExactly(ai.evacortex.nyravio.model.ModelCapability.TEXT_OUTPUT);
         assertThat(revoked.tools()).isEmpty();
         assertThat(revoked.supportsTools()).isFalse();
         assertThat(new LocalAdapter(mapper).translateRequest(revoked, route)).doesNotContain("read_skill");

@@ -15,9 +15,9 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.model.ModelCapability;
-import java.util.Set;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public record ChatCompletionRequest(
         String modelIdentifier,
@@ -33,7 +33,7 @@ public record ChatCompletionRequest(
         Map<String, String> auxiliaryFields
 ) {
     Set<ModelCapability> capabilities() {
-        return ModelCapability.parse(auxiliaryFields == null ? null : auxiliaryFields.get(PipelineRequestKeys.MODEL_CAPABILITIES));
+        return metadata == null ? Set.of() : metadata.capabilities();
     }
 
     /** Only the resolved registration can opt in. Raw routes and unknown capabilities use text. */

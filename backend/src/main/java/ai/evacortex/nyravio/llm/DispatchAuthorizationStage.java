@@ -90,16 +90,13 @@ final class DispatchAuthorizationStage implements PipelineStage {
         Integer contextWindow = null;
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
-            String capabilities = Objects.toString(model.getCapabilities(), "");
-            var current = ModelCapability.parse(capabilities);
-            if (aux.containsKey(PipelineRequestKeys.MODEL_CAPABILITIES)
-                    && !current.equals(request.capabilities())) {
-                // A fresh turn can adopt the current wire format. Tool exchanges must keep their original protocol.
-                if (request.messages().stream().anyMatch(message -> message.role() == LlmRole.TOOL)) {
-                    throw new IllegalStateException("Model capabilities changed during execution");
-                }
-                validatedAux.put(PipelineRequestKeys.MODEL_CAPABILITIES, capabilities);
+            var current = ModelCapability.parse(model.getCapabilities());
+            // A fresh turn can adopt the current wire format. Tool exchanges must keep their original protocol.
+            if (!current.equals(request.capabilities())
+                    && request.messages().stream().anyMatch(message -> message.role() == LlmRole.TOOL)) {
+                throw new IllegalStateException("Model capabilities changed during execution");
             }
+            metadata = metadata.withCapabilities(current);
             contextWindow = model.getContextWindow();
             // A changed ceiling must not be bypassed by an in-flight tool continuation.
             Integer ceiling = model.getMaxOutputTokens();

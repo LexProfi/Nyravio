@@ -463,9 +463,9 @@ public class CompletionService {
         if (model.getMaxOutputTokens() != null && model.getMaxOutputTokens() > 0) {
             safeAux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, model.getMaxOutputTokens().toString());
         }
-        safeAux.put(PipelineRequestKeys.MODEL_CAPABILITIES, java.util.Objects.toString(model.getCapabilities(), ""));
+        var flags = ModelCapability.parse(model.getCapabilities());
         safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
-                Boolean.toString(ModelCapability.allowsTools(ModelCapability.parse(model.getCapabilities()))));
+                Boolean.toString(ModelCapability.allowsTools(flags)));
         safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(ai.evacortex.nyravio.model.PromptProfile.resolve(model), ""));
         return new ChatCompletionRequest(
                 baseModelId,
@@ -477,22 +477,20 @@ public class CompletionService {
                 request.responseFormat(),
                 request.thinkingBudget(),
                 hints,
-                request.metadata(),
+                principal.withCapabilities(flags),
                 java.util.Map.copyOf(safeAux));
     }
 
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_CAPABILITIES)
-                || aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
+        if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
                 || aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
                 || aux.containsKey(PipelineRequestKeys.MODEL_OUTPUT_LIMIT)
                 || aux.containsKey(PipelineRequestKeys.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
-            aux.remove(PipelineRequestKeys.MODEL_CAPABILITIES);
             aux.remove(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS);
             aux.remove(PipelineRequestKeys.RESOLVED_MODEL_ID);
             aux.remove(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
@@ -500,14 +498,15 @@ public class CompletionService {
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
             aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         }
-        if (request.routingHints() == null && aux == request.auxiliaryFields()) {
+        if (request.routingHints() == null && aux == request.auxiliaryFields() && request.capabilities().isEmpty()) {
             return request;
         }
         return new ChatCompletionRequest(
                 request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(),
-                request.thinkingBudget(), null, request.metadata(), aux);
+                request.thinkingBudget(), null, request.metadata() == null ? null
+                        : request.metadata().withCapabilities(java.util.Set.of()), aux);
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {
