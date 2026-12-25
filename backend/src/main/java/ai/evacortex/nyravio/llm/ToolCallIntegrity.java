@@ -31,15 +31,19 @@ public final class ToolCallIntegrity {
     private ToolCallIntegrity() {}
 
     public static boolean complete(MessageEntry assistant, List<MessageEntry> results) {
+        return validatedCalls(assistant, results) != null;
+    }
+
+    private static JsonNode validatedCalls(MessageEntry assistant, List<MessageEntry> results) {
         if (assistant == null || assistant.role() != LlmRole.ASSISTANT
                 || assistant.toolCalls() == null || assistant.toolCalls().isBlank()
                 || results == null || results.isEmpty()) {
-            return false;
+            return null;
         }
         try {
             JsonNode calls = JSON.readTree(assistant.toolCalls());
             if (calls == null || !calls.isArray() || calls.isEmpty()) {
-                return false;
+                return null;
             }
             Set<String> expected = new LinkedHashSet<>();
             for (JsonNode call : calls) {
@@ -48,19 +52,19 @@ public final class ToolCallIntegrity {
                         || node.asString().length() > 255
                         || !expected.add(node.asString())
                         || !validFunctionCall(call)) {
-                    return false;
+                    return null;
                 }
             }
             Set<String> actual = new LinkedHashSet<>();
             for (MessageEntry result : results) {
                 if (result.role() != LlmRole.TOOL || result.toolCallId() == null
                         || !actual.add(result.toolCallId())) {
-                    return false;
+                    return null;
                 }
             }
-            return expected.equals(actual);
+            return expected.equals(actual) ? calls : null;
         } catch (Exception invalidJson) {
-            return false;
+            return null;
         }
     }
 
@@ -102,6 +106,14 @@ public final class ToolCallIntegrity {
     }
 
     public static List<MessageEntry> sanitize(List<MessageEntry> history) {
+        return sanitize(history, false);
+    }
+
+    static List<MessageEntry> sanitizeStored(List<MessageEntry> history) {
+        return sanitize(history, true);
+    }
+
+    private static List<MessageEntry> sanitize(List<MessageEntry> history, boolean stored) {
         List<MessageEntry> clean = new ArrayList<>(history.size());
         for (int i = 0; i < history.size();) {
             MessageEntry message = history.get(i);
@@ -116,9 +128,15 @@ public final class ToolCallIntegrity {
                         && history.get(end).role() == LlmRole.TOOL) {
                     end++;
                 }
-                if (complete(message, history.subList(i + 1, end))) {
-                    for (int member = i; member < end; member++) {
-                        clean.add(normalizeToolMetadata(history.get(member)));
+                var results = history.subList(i + 1, end);
+                var calls = validatedCalls(message, results);
+                if (calls != null) {
+                    if (stored) {
+                        appendReplayable(clean, message, results, calls);
+                    } else {
+                        for (int member = i; member < end; member++) {
+                            clean.add(normalizeToolMetadata(history.get(member)));
+                        }
                     }
                 }
                 i = end;
@@ -129,6 +147,28 @@ public final class ToolCallIntegrity {
         }
         return clean;
     }
+
+    // Only a validated batch reaches this method. Remove each expired read
+    // together with its own result, preserving independent parallel exchanges.
+    private static void appendReplayable(List<MessageEntry> clean, MessageEntry assistant,
+                                         List<MessageEntry> results, JsonNode calls) {
+        var retained = JSON.createArrayNode();
+        var ids = new LinkedHashSet<String>();
+        for (var call : calls) {
+            var function = call.has("function") ? call.get("function") : call;
+            if (!WorkspaceHistory.LOOKUPS.contains(function.get("name").asString())) {
+                retained.add(call);
+                ids.add(call.get("id").asString());
+            }
+        }
+        if (retained.isEmpty()) return;
+        clean.add(retained.size() == results.size() ? normalizeToolMetadata(assistant)
+                : new MessageEntry(LlmRole.ASSISTANT, assistant.content(), null, retained.toString()));
+        for (var result : results) {
+            if (ids.contains(result.toolCallId())) clean.add(normalizeToolMetadata(result));
+        }
+    }
+
     private static MessageEntry normalizeToolMetadata(MessageEntry message) {
         String callId = message.role() == LlmRole.TOOL ? message.toolCallId() : null;
         String calls = message.role() == LlmRole.ASSISTANT && message.toolCalls() != null

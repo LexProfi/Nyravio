@@ -100,4 +100,33 @@ class ToolCallIntegrityTest {
                 before, malformed, tool("x"), after)))
                 .containsExactly(before, after);
     }
+
+    @Test
+    void previousWorkspaceReadsCannotReturnAsAuthorizedEvidence() {
+        var privateCall = canonicalCall("lookup", "search_memory");
+        var other = canonicalCall("other", "read_skill");
+        var batch = assistant("[" + privateCall + "," + other + "]");
+        var sensitive = new MessageEntry(LlmRole.TOOL, "obsolete personal data", "lookup", null);
+        var history = List.of(batch, sensitive, tool("other"));
+        assertThat(ToolCallIntegrity.sanitize(history)).isEqualTo(history);
+        var replay = ManagedConversationHistoryService.sanitizeToolHistory(history);
+        assertThat(replay).hasSize(2);
+        assertThat(replay.getFirst().toolCalls()).isEqualTo("[" + other + "]");
+        assertThat(replay.getLast()).isEqualTo(tool("other"));
+        assertThat(ManagedConversationHistoryService.sanitizeToolHistory(
+                List.of(assistant("[" + privateCall + "]"), sensitive))).isEmpty();
+    }
+
+    @Test
+    void workspaceReferencesArePrivateToLiveToolCalls() {
+        for (String name : List.of("search_memory", "remember", "forget")) {
+            String history = ToolLoopOrchestrator.serializeToolCallsForHistory(List.of(
+                    new AccumulatedToolCall(0, "lookup", name, "{\"ref\":\"private-reference\"}")));
+            assertThat(history).contains(name, "lookup").doesNotContain("private-reference");
+        }
+        var result = new ToolCallResult.Success("lookup", "search_memory", "private-result");
+        assertThat(result.content()).isEqualTo("private-result");
+        assertThat(result.publicContent()).doesNotContain("private-result");
+        assertThat(new ToolCallResult.Success("edit", "remember", "stored").publicContent()).isEqualTo("stored");
+    }
 }

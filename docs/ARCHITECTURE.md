@@ -401,6 +401,13 @@ calls can execute. Input budgeting includes an estimate for additional native
 content. Actual provider accounting, especially for signed blocks, can differ.
 Signatures are unavailable after the execution and are never recreated.
 
+Authorized workspace reads remain available to the live tool loop. The public
+result event and new durable history use a completion marker. Stored call
+arguments omit workspace queries and memory mutation inputs. On reload the
+model history drops expired reads and their corresponding results, including
+those in legacy records. Independent calls in a mixed batch retain their
+results. Existing database rows are not rewritten.
+
 ### Background generation
 
 Title and suggestion jobs run after answer persistence. They use the verified

@@ -548,8 +548,7 @@ public class ToolLoopOrchestrator {
                 .flatMapIterable(result -> {
                     List<StreamEvent> events = new ArrayList<>();
                     String content = switch (result) {
-                        case ToolCallResult.Success s ->
-                                s.content();
+                        case ToolCallResult.Success s -> s.publicContent();
                         case ToolCallResult.Failure f ->
                                 "Error: " + f.errorMessage();
                         case ToolCallResult.Denied d ->
@@ -602,7 +601,7 @@ public class ToolLoopOrchestrator {
         List<MessageEntry> messages = new ArrayList<>(
                 validatedMessages != null ? validatedMessages : original.messages());
 
-        String toolCallsJson = serializeToolCallsForHistory(calls);
+        String toolCallsJson = serializeToolCalls(calls, AccumulatedToolCall::arguments);
         messages.add(new MessageEntry(
                 LlmRole.ASSISTANT, null, null, toolCallsJson));
 
@@ -662,6 +661,11 @@ public class ToolLoopOrchestrator {
 
     public static String serializeToolCallsForHistory(
             List<AccumulatedToolCall> calls) {
+        return serializeToolCalls(calls, WorkspaceHistory::storedArguments);
+    }
+
+    private static String serializeToolCalls(List<AccumulatedToolCall> calls,
+                                             java.util.function.Function<AccumulatedToolCall, String> arguments) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < calls.size(); i++) {
             if (i > 0) {
@@ -673,8 +677,8 @@ public class ToolLoopOrchestrator {
             sb.append("\",\"type\":\"function\",\"function\":{\"name\":\"");
             sb.append(escapeJson(call.name()));
             sb.append("\",\"arguments\":\"");
-            sb.append(escapeJson(call.arguments() == null
-                    || call.arguments().isBlank() ? "{}" : call.arguments()));
+            String value = arguments.apply(call);
+            sb.append(escapeJson(value == null || value.isBlank() ? "{}" : value));
             sb.append("\"}}");
         }
         sb.append("]");

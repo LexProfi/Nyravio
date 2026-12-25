@@ -780,7 +780,7 @@ public class ManagedConversationHistoryService {
     }
 
     static List<MessageEntry> sanitizeToolHistory(List<MessageEntry> history) {
-        return ToolCallIntegrity.sanitize(history);
+        return ToolCallIntegrity.sanitizeStored(history);
     }
 
 }

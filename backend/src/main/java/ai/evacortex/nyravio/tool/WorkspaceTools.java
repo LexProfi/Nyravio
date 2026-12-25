@@ -14,6 +14,12 @@
  */
 package ai.evacortex.nyravio.tool;
 
+import static ai.evacortex.nyravio.llm.WorkspaceHistory.ARTIFACT;
+import static ai.evacortex.nyravio.llm.WorkspaceHistory.LOOKUPS;
+import static ai.evacortex.nyravio.llm.WorkspaceHistory.MEMORY;
+import static ai.evacortex.nyravio.llm.WorkspaceHistory.READ;
+import static ai.evacortex.nyravio.llm.WorkspaceHistory.SEARCH;
+
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.llm.AccumulatedToolCall;
@@ -43,7 +49,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
+
 import java.util.concurrent.CompletableFuture;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -52,11 +58,6 @@ import tools.jackson.databind.ObjectMapper;
 
 @Configuration(proxyBeanMethods = false)
 class WorkspaceTools implements PipelineStage {
-    static final String MEMORY = "search_memory";
-    static final String SEARCH = "search_conversations";
-    static final String READ = "read_conversation";
-    static final String ARTIFACT = "read_artifact";
-    private static final Set<String> NAMES = Set.of(MEMORY, SEARCH, READ, ARTIFACT);
     private static final String PREFIX = PipelineRequestKeys.WORKSPACE_RESULT_PREFIX;
     private static final String QUERY = """
             {"type":"object","properties":{"query":{"type":"string","description":"%s","minLength":1,"maxLength":256}},
@@ -151,7 +152,7 @@ class WorkspaceTools implements PipelineStage {
         List<ToolDefinition> tools = request.tools() == null ? List.of() : request.tools();
         var prior = request.messages() == null ? List.<String>of() : request.messages().stream()
                 .map(m -> m.name()).filter(tag -> tag != null && tag.startsWith(PREFIX)).toList();
-        if (prior.isEmpty() && tools.stream().noneMatch(t -> NAMES.contains(t.name()))) return request;
+        if (prior.isEmpty() && tools.stream().noneMatch(t -> LOOKUPS.contains(t.name()))) return request;
         var aux = request.auxiliaryFields();
         var meta = request.metadata();
         boolean eligible = request.supportsTools() && meta != null && meta.userId() != null

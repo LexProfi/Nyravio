@@ -13,6 +13,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Preserve native Gemini function identifiers, signed parts and Anthropic thinking blocks during a tool loop. Keep private reasoning off the client stream.
 - Select instruction roles, output fields, sampling restrictions, thinking modes and tool result formats in Model Management. Review registrations that depended on model-name detection. See [protocol settings](docs/ARCHITECTURE.md#native-completion-protocols).
 - Use Google's API key header and JSON Schema tool declarations on its native endpoint. Local top-k sampling now requires an explicit capability.
+- Keep workspace reads and their temporary references out of later model requests. Preserve independent parallel results.
 - Prevent leaving the rich document editor from marking an already saved artifact as modified.
 
 ### Memory and completion reliability

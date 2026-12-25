@@ -26,6 +26,10 @@ public sealed interface ToolCallResult {
                    ai.evacortex.nyravio.corpus.DocumentEvidence evidence,
                    String serverTag)
             implements ToolCallResult {
+        String publicContent() {
+            return WorkspaceHistory.LOOKUPS.contains(toolName) ? "Lookup completed." : content;
+        }
+
         public Success(String toolCallId, String toolName, String content,
                        RichToolOutput richContent, ai.evacortex.nyravio.corpus.DocumentEvidence evidence) {
             this(toolCallId, toolName, content, richContent, evidence, null);
