@@ -492,7 +492,11 @@
 							<label class="form-label" for="p-auth">Auth strategy</label>
 							<select id="p-auth" class="form-input" bind:value={formAuthStrategy}>
 								<option value="BEARER_TOKEN">Bearer token</option>
-								<option value="CUSTOM_HEADER">Custom header (X-Api-Key)</option>
+								<option value="CUSTOM_HEADER"
+									>Custom header ({formProviderType === 'GOOGLE'
+										? 'Google API key or gateway key'
+										: 'X-Api-Key'})</option
+								>
 								<option value="CLOUD_KEY_VERSIONED">Cloud key (versioned)</option>
 								<option value="NONE">None</option>
 							</select>
