@@ -360,7 +360,10 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         }
         chat.setCapabilities("TEXT_OUTPUT");
         models.save(chat);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(next, route))
+                .isInstanceOf(IllegalStateException.class).hasMessage("Model capabilities changed during execution");
         var revoked = pipeline.validateFinalRequest(first, route);
+        assertThat(revoked.auxiliaryFields()).containsEntry(PipelineRequestKeys.MODEL_CAPABILITIES, "TEXT_OUTPUT");
         assertThat(revoked.tools()).isEmpty();
         assertThat(revoked.supportsTools()).isFalse();
         assertThat(new LocalAdapter(mapper).translateRequest(revoked, route)).doesNotContain("read_skill");

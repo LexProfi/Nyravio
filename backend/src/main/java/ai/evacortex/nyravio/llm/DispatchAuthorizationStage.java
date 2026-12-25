@@ -84,14 +84,19 @@ final class DispatchAuthorizationStage implements PipelineStage {
         } else if (user != null || modelId != null || chatId != null || project != null) {
             throw new IllegalStateException("Model dispatch principal is unavailable");
         }
+        var validatedAux = new java.util.HashMap<>(aux);
         boolean supportsTools = false;
         Integer contextWindow = null;
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
+            String capabilities = Objects.toString(model.getCapabilities(), "");
             if (aux.containsKey(PipelineRequestKeys.MODEL_CAPABILITIES)
-                    && !Objects.equals(aux.get(PipelineRequestKeys.MODEL_CAPABILITIES),
-                            Objects.toString(model.getCapabilities(), ""))) {
-                throw new IllegalStateException("Model capabilities changed during execution");
+                    && !capabilities.equals(aux.get(PipelineRequestKeys.MODEL_CAPABILITIES))) {
+                // A fresh turn can adopt the current wire format. Tool exchanges must keep their original protocol.
+                if (request.messages().stream().anyMatch(message -> message.role() == LlmRole.TOOL)) {
+                    throw new IllegalStateException("Model capabilities changed during execution");
+                }
+                validatedAux.put(PipelineRequestKeys.MODEL_CAPABILITIES, capabilities);
             }
             contextWindow = model.getContextWindow();
             // A changed ceiling must not be bypassed by an in-flight tool continuation.
@@ -124,7 +129,6 @@ final class DispatchAuthorizationStage implements PipelineStage {
         if (project != null && !projects.canAccess(tenant, user, project)) {
             throw new IllegalStateException("Project access is unavailable");
         }
-        var validatedAux = new java.util.HashMap<>(aux);
         validatedAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, Boolean.toString(supportsTools));
         validatedAux.put(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW,
                 contextWindow == null ? "" : contextWindow.toString());
