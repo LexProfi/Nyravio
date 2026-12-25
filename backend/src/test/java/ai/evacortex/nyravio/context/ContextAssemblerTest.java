@@ -2785,14 +2785,11 @@ class ContextAssemblerTest {
     // ── Blocker regressions: output reserve + turn integrity ──
 
     @Test
-    void effectiveOutputReserveIncludesReasoningAuxField() {
-        // After ReasoningModelAdaptationStage nulls maxOutputTokens,
-        // the budget is stored in auxiliaryFields only.
+    void effectiveOutputReserveIncludesCompletionLimit() {
         var request = new ChatCompletionRequest(
                 "o3-mini", List.of(user("test")), false, null,
-                null, List.of(), null, null, null,
-                new RequestMetadata("user-1", "proj-1", "corr-1"),
-                Map.of("reasoning.max_completion_tokens", "16000"));
+                16000, List.of(), null, null, null,
+                new RequestMetadata("user-1", "proj-1", "corr-1"), null);
         int reserve = ContextAssembler.effectiveOutputReserve(request, 1024);
         assertThat(reserve).isEqualTo(16_000);
     }
@@ -2814,12 +2811,11 @@ class ContextAssemblerTest {
         var msgs = List.of(system("Sys"), user(pad), assistant(pad), user("Current"));
         var p = props(10_000);
         var asm = assembler(p);
-        // Reasoning model: maxOutputTokens null, budget in aux field
         var request = new ChatCompletionRequest(
-                "o3-mini", msgs, false, null, null, List.of(),
+                "o3-mini", msgs, false, null, 8000, List.of(),
                 null, null, null,
                 new RequestMetadata("user-1", "proj-1", "corr-1"),
-                Map.of("reasoning.max_completion_tokens", "8000"));
+                null);
         ChatCompletionRequest result = asm.ensureWithinBudget(request, route());
         int used = TokenEstimator.estimate(result.messages());
         // Budget: 10000 - 8000 = 2000 tokens for input
@@ -2899,9 +2895,8 @@ class ContextAssemblerTest {
                 0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
         var asm = assembler(p);
         var input = new ChatCompletionRequest("o3", List.of(user("Hi")), true, null,
-                null, List.of(), null, 128, null, null, Map.of(
-                        PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, "4096",
-                        "reasoning.max_completion_tokens", "768"));
+                768, List.of(), null, 128, null, null, Map.of(
+                        PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, "4096"));
         assertThat(asm.inputBudget(input, route())).isEqualTo(3200);
     }
 

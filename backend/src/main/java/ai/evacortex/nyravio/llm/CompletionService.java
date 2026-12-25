@@ -388,6 +388,7 @@ public class CompletionService {
                         new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message())))
                 .timeout(watchdog.remaining(), watchdog::after, Flux.defer(() -> Flux.just(
                         new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message()))))
+                .filter(event -> !(event instanceof StreamEvent.ProviderProgress))
                 .doFinally(signal -> responseOwner.dispose());
         });
     }
@@ -462,6 +463,7 @@ public class CompletionService {
         if (model.getMaxOutputTokens() != null && model.getMaxOutputTokens() > 0) {
             safeAux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, model.getMaxOutputTokens().toString());
         }
+        safeAux.put(PipelineRequestKeys.MODEL_CAPABILITIES, java.util.Objects.toString(model.getCapabilities(), ""));
         safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
                 Boolean.toString(supportsFunctionCalling(model.getCapabilities())));
         safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(ai.evacortex.nyravio.model.PromptProfile.resolve(model), ""));
@@ -482,13 +484,15 @@ public class CompletionService {
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
+        if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_CAPABILITIES)
+                || aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
                 || aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
                 || aux.containsKey(PipelineRequestKeys.MODEL_OUTPUT_LIMIT)
                 || aux.containsKey(PipelineRequestKeys.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
+            aux.remove(PipelineRequestKeys.MODEL_CAPABILITIES);
             aux.remove(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS);
             aux.remove(PipelineRequestKeys.RESOLVED_MODEL_ID);
             aux.remove(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
@@ -578,8 +582,9 @@ public class CompletionService {
         Map<String, String> customHeaders = connection.customHeaders();
         if (customHeaders != null) {
             customHeaders.forEach((name, value) -> {
-                if (BLOCKED_CUSTOM_HEADERS.contains(
-                        name.toLowerCase(java.util.Locale.ROOT))) {
+                if (BLOCKED_CUSTOM_HEADERS.contains(name.toLowerCase(java.util.Locale.ROOT))
+                        || ((name.equalsIgnoreCase("x-api-key") || name.equalsIgnoreCase("x-goog-api-key"))
+                        && connection.authStrategy() != AuthStrategy.NONE)) {
                     log.warn("Blocked custom header override attempt: {}", name);
                 } else {
                     builder.header(name, value);
@@ -616,6 +621,7 @@ public class CompletionService {
         Mono<Long> after(StreamEvent event) {
             boolean progress = switch (event) {
                 case StreamEvent.ContentDelta delta -> present(delta.text());
+                case StreamEvent.ProviderProgress ignored -> true;
                 case StreamEvent.ThinkingDelta delta -> present(delta.text());
                 case StreamEvent.ToolCallDelta delta -> present(delta.argumentFragment())
                         || present(delta.name()) || present(delta.toolCallId());

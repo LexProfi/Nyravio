@@ -544,28 +544,13 @@ public class ContextAssembler {
     }
 
     private int reserve(ChatCompletionRequest request, int window) {
-        boolean limited = request.maxOutputTokens() != null || request.auxiliaryFields() != null
-                && request.auxiliaryFields().containsKey("reasoning.max_completion_tokens");
+        boolean limited = request.maxOutputTokens() != null;
         return effectiveOutputReserve(request, limited ? properties.reserveFloor() : properties.defaultReserve(window));
     }
 
-    /** Unified output reserve that accounts for reasoning model budget
-     *  stored in auxiliaryFields after ReasoningModelAdaptationStage
-     *  nulls maxOutputTokens. */
     static int effectiveOutputReserve(ChatCompletionRequest request,
                                        int configuredReserve) {
         long output = request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens());
-        if (request.auxiliaryFields() != null) {
-            String reasoning = request.auxiliaryFields()
-                    .get("reasoning.max_completion_tokens");
-            if (reasoning != null) {
-                try {
-                    output = Math.max(output, Integer.parseInt(reasoning));
-                } catch (NumberFormatException ignored) {
-                    // Malformed value — use the existing requested amount.
-                }
-            }
-        }
         long thinking = request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget());
         return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, output + thinking));
     }
@@ -656,7 +641,8 @@ public class ContextAssembler {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
-        return Math.max(0, window - reserve(request, window));
+        return (int) Math.max(0L, (long) window - reserve(request, window)
+                - route.continuationTokens(TokenEstimator::estimate));
     }
 
     ChatCompletionRequest fitInput(ChatCompletionRequest request, int budget) {

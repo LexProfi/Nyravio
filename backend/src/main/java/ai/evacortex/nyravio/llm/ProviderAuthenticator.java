@@ -46,7 +46,8 @@ public class ProviderAuthenticator {
                     builder.header(AUTHORIZATION,
                             BEARER_PREFIX + connection.credential());
             case CUSTOM_HEADER ->
-                    builder.header(CUSTOM_API_KEY_HEADER,
+                    builder.header(GoogleAdapter.nativeEndpoint(connection)
+                            ? "x-goog-api-key" : CUSTOM_API_KEY_HEADER,
                             connection.credential());
             case MCP_OAUTH -> throw new IllegalArgumentException(
                     "MCP OAuth cannot be used for LLM provider routing");

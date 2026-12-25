@@ -127,7 +127,10 @@ public class ToolLoopOrchestrator {
                     .withExecutionControl(control);
 
             AtomicBoolean completed = new AtomicBoolean();
-            return executeIteration(request, route, adapter,
+            var state = new ProviderContinuation(route, request.modelIdentifier());
+            var scoped = route == null ? null : new ProviderRoute(
+                    route.connection(), route.tenantId(), route.correlationId(), state);
+            return executeIteration(request, scoped, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
                     maxIter, maxCalls, perCallTimeout, authSnapshot)
                     .doOnComplete(() -> completed.set(true))
@@ -138,7 +141,7 @@ public class ToolLoopOrchestrator {
                         return Flux.just(new StreamEvent.FinishEvent(
                                 FinishReason.LIMIT_REACHED, "Execution deadline exceeded"));
                     }))
-                    .doFinally(signal -> control.cancel());
+                    .doFinally(signal -> { state.close(); control.cancel(); });
         });
     }
 
@@ -331,6 +334,7 @@ public class ToolLoopOrchestrator {
                                         : buildFollowUpRequest(withValidatedTools(request, validatedTools), calls, results,
                                                 accumulator.validatedAux(), accumulator.validatedMessages());
 
+                                if (route != null) route.continuation().bind(followUp.messages(), results);
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
                                                 followUp, route,

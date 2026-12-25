@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -60,12 +61,17 @@ public class OpenAiAdapter implements LlmAdapter {
             streamOptions.put("include_usage", true);
         }
 
-        buildMessages(root, request.messages(), request.auxiliaryFields() != null
-                && "true".equals(request.auxiliaryFields().get(PipelineRequestKeys.ADAPTED_ROLES)));
-        applySamplingParameters(root, request);
+        buildMessages(root, request.messages(), request.supports(ModelCapability.DEVELOPER_INSTRUCTIONS));
+        if (!request.supports(ModelCapability.RESTRICTED_SAMPLING)) {
+            applySamplingParameters(root, request);
+        }
         applyTools(root, request.tools());
 
-        applyOutputTokenLimit(root, request);
+        if (request.maxOutputTokens() != null) {
+            boolean official = route != null && route.connection() != null && route.connection().hasHost("api.openai.com");
+            root.put(official || request.supports(ModelCapability.COMPLETION_TOKEN_LIMIT)
+                    ? "max_completion_tokens" : "max_tokens", request.maxOutputTokens());
+        }
 
         return root.toString();
     }
@@ -177,8 +183,10 @@ public class OpenAiAdapter implements LlmAdapter {
 
         if (delta != null && !delta.isNull()) {
             if (!delta.isObject()) throw new IllegalStateException("Invalid delta");
+            if (!delta.path("reasoning_content").asString("").isEmpty()) {
+                sink.next(StreamEvent.ProviderProgress.INSTANCE);
+            }
             emitContentDelta(delta, sink);
-            emitThinkingDelta(delta, sink);
             emitToolCallDeltas(delta, sink);
         }
 
@@ -194,14 +202,6 @@ public class OpenAiAdapter implements LlmAdapter {
         JsonNode content = delta.get("content");
         if (content != null && !content.isNull()) {
             sink.next(new StreamEvent.ContentDelta(content.asString()));
-        }
-    }
-
-    private void emitThinkingDelta(JsonNode delta,
-                                   reactor.core.publisher.FluxSink<StreamEvent> sink) {
-        JsonNode reasoning = delta.get("reasoning_content");
-        if (reasoning != null && !reasoning.isNull()) {
-            sink.next(new StreamEvent.ThinkingDelta(reasoning.asString()));
         }
     }
 
@@ -225,29 +225,6 @@ public class OpenAiAdapter implements LlmAdapter {
         }
     }
 
-    private void applyOutputTokenLimit(ObjectNode root,
-                                       ChatCompletionRequest request) {
-        // Reasoning models (o1/o3) use max_completion_tokens.
-        // The ReasoningModelAdaptationStage nulls maxOutputTokens and
-        // stores the original value in auxiliaryFields.
-        String reasoningLimit = request.auxiliaryFields() != null
-                ? request.auxiliaryFields().get("reasoning.max_completion_tokens")
-                : null;
-        if (reasoningLimit != null) {
-            try {
-                root.put("max_completion_tokens",
-                        Integer.parseInt(reasoningLimit));
-            } catch (NumberFormatException e) {
-                log.warn("Invalid reasoning.max_completion_tokens: {}",
-                        reasoningLimit);
-            }
-            return;
-        }
-        if (request.maxOutputTokens() != null) {
-            root.put("max_tokens", request.maxOutputTokens());
-        }
-    }
-
     private void buildMessages(ObjectNode root,
                                List<MessageEntry> messages, boolean adaptedRoles) {
         ArrayNode messagesArray = root.putArray("messages");
@@ -256,8 +233,8 @@ public class OpenAiAdapter implements LlmAdapter {
         }
         for (MessageEntry entry : messages) {
             ObjectNode msg = messagesArray.addObject();
-            msg.put("role", entry.role() == LlmRole.DEVELOPER && !adaptedRoles
-                    ? "system"
+            msg.put("role", entry.role() == LlmRole.DEVELOPER || entry.role() == LlmRole.SYSTEM
+                    ? (adaptedRoles ? "developer" : "system")
                     : entry.role().name().toLowerCase(Locale.ROOT));
             if (entry.role() == LlmRole.TOOL) {
                 buildToolMessage(msg, entry);
@@ -272,8 +249,7 @@ public class OpenAiAdapter implements LlmAdapter {
                     msg.set("tool_calls",
                             objectMapper.readTree(entry.toolCalls()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool_calls JSON"
-                            + " in request translation", e);
+                    throw new IllegalArgumentException("Invalid tool history");
                 }
             }
         }
@@ -356,8 +332,7 @@ public class OpenAiAdapter implements LlmAdapter {
                     fn.set("parameters",
                             objectMapper.readTree(tool.parametersSchema()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool parameters schema: {}",
-                            e.getMessage());
+                    throw new IllegalArgumentException("Invalid tool schema");
                 }
             }
         }

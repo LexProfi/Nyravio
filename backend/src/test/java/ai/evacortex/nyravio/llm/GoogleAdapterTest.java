@@ -168,7 +168,8 @@ class GoogleAdapterTest {
                 .isEqualTo("get_weather");
         assertThat(decls.get(0).get("description").asString())
                 .isEqualTo("Get weather info");
-        assertThat(decls.get(0).get("parameters")
+        assertThat(decls.get(0).has("parameters")).isFalse();
+        assertThat(decls.get(0).get("parametersJsonSchema")
                 .get("type").asString())
                 .isEqualTo("object");
     }

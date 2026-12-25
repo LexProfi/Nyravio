@@ -106,7 +106,7 @@ class LocalAdapterTest {
                 List.of(new MessageEntry(
                         LlmRole.USER, "Hi", null, null)),
                 true, params, 1000, null, null, null,
-                null, null, null);
+                null, null, java.util.Map.of(PipelineRequestKeys.MODEL_CAPABILITIES, "LOCAL_TOP_K"));
 
         String json = adapter.translateRequest(request, testRoute());
         JsonNode node = objectMapper.readTree(json);
@@ -265,7 +265,7 @@ class LocalAdapterTest {
     }
 
     @Test
-    void translateStreamReasoningContentEmitsThinkingDelta() {
+    void translateStreamKeepsReasoningPrivate() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":"
                         + "{\"reasoning_content\":\"Let me think\"},"
@@ -280,8 +280,7 @@ class LocalAdapterTest {
 
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ThinkingDelta(
-                        "Let me think"))
+                .expectNext(StreamEvent.ProviderProgress.INSTANCE)
                 .expectNext(new StreamEvent.ContentDelta("Answer"))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))

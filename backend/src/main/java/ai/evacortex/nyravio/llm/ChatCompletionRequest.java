@@ -30,6 +30,13 @@ public record ChatCompletionRequest(
         RequestMetadata metadata,
         Map<String, String> auxiliaryFields
 ) {
+    boolean supports(ai.evacortex.nyravio.model.ModelCapability capability) {
+        if (auxiliaryFields == null) return false;
+        String registered = auxiliaryFields.get(PipelineRequestKeys.MODEL_CAPABILITIES);
+        return registered != null && java.util.Arrays.stream(registered.split(","))
+                .anyMatch(value -> capability.name().equalsIgnoreCase(value.strip()));
+    }
+
     /** Only the resolved registration can opt in. Raw routes and unknown capabilities use text. */
     public boolean supportsTools() {
         return !isBackgroundTask() && auxiliaryFields != null

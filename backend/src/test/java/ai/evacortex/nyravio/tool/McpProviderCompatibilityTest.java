@@ -65,7 +65,7 @@ class McpProviderCompatibilityTest {
                 false, structured, "complete");
     }
 
-    private ChatCompletionRequest request(String model) {
+    private ChatCompletionRequest request(String model, String... options) {
         var rich = McpToolOutputLimiter.boundedRich(rich());
         String fallback = McpToolOutputLimiter.normalize(rich);
         return new ChatCompletionRequest(model,
@@ -73,7 +73,8 @@ class McpProviderCompatibilityTest {
                         new MessageEntry(LlmRole.ASSISTANT, null, null, STORED_CALL),
                         new MessageEntry(LlmRole.TOOL, fallback,
                                 "call-one", null, rich)),
-                true, null, null, null, null, null, null, null, null);
+                true, null, null, null, null, null, null, null, java.util.Map.of(
+                        ai.evacortex.nyravio.llm.PipelineRequestKeys.MODEL_CAPABILITIES, String.join(",", options)));
     }
 
     @Test
@@ -92,9 +93,9 @@ class McpProviderCompatibilityTest {
     }
 
     @Test
-    void geminiThreeReceivesSupportedImageAndPdfFunctionResponseParts() {
+    void capableGeminiReceivesSupportedImageAndPdfFunctionResponseParts() {
         JsonNode root = mapper.readTree(new GoogleAdapter(mapper)
-                .translateRequest(request("gemini-3-pro"), null));
+                .translateRequest(request("registered-model", "MULTIMODAL_TOOL_RESULTS"), null));
         JsonNode response = root.path("contents").get(1).path("parts")
                 .get(0).path("functionResponse");
         assertThat(response.path("response").path("structuredContent")

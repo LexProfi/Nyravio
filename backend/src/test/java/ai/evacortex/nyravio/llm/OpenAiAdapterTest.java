@@ -80,7 +80,7 @@ class OpenAiAdapterTest {
         assertThat(node.get("frequency_penalty").asDouble()).isEqualTo(0.5);
         assertThat(node.get("presence_penalty").asDouble()).isEqualTo(-0.3);
         assertThat(node.get("seed").asLong()).isEqualTo(42L);
-        assertThat(node.get("max_tokens").asInt()).isEqualTo(1000);
+        assertThat(node.get("max_completion_tokens").asInt()).isEqualTo(1000);
     }
 
     @Test
@@ -148,7 +148,7 @@ class OpenAiAdapterTest {
     }
 
     @Test
-    void translateStreamThinkingDeltas() {
+    void translateStreamKeepsThinkingPrivate() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":{\"reasoning_content\":\"Let me think\"},\"index\":0}]}"),
                 chunk("{\"choices\":[{\"delta\":{\"content\":\"Answer\"},\"index\":0}]}"),
@@ -156,7 +156,7 @@ class OpenAiAdapterTest {
                 "data: [DONE]");
 
         StepVerifier.create(adapter.translateStream(testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ThinkingDelta("Let me think"))
+                .expectNext(StreamEvent.ProviderProgress.INSTANCE)
                 .expectNext(new StreamEvent.ContentDelta("Answer"))
                 .expectNext(new StreamEvent.FinishEvent(FinishReason.STOP, null))
                 .verifyComplete();

@@ -20,6 +20,9 @@ public sealed interface StreamEvent {
 
     record ContentDelta(String text) implements StreamEvent {}
 
+    /** Resets the idle watchdog without exposing private protocol data. */
+    enum ProviderProgress implements StreamEvent { INSTANCE }
+
     record ThinkingDelta(String text) implements StreamEvent {}
 
     record StatusEvent(String operationId, String label, String detail,

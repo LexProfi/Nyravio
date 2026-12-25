@@ -78,6 +78,7 @@ public class SseEventSerializer {
                     serializeIterationComplete(iterComplete);
             case StreamEvent.MemoryEvent memoryEvent ->
                     serializeMemoryEvent(memoryEvent);
+            case StreamEvent.ProviderProgress ignored -> null;
             case StreamEvent.AgentParentResolved ignored -> null;
             case StreamEvent.ValidatedToolsEvent ignored -> null;
             case StreamEvent.ValidatedAuxEvent validated -> {

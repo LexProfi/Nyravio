@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -63,7 +64,9 @@ public class LocalAdapter implements LlmAdapter {
         root.put("stream", request.streaming());
 
         buildMessages(root, request.messages());
-        applySamplingParameters(root, request);
+        if (!request.supports(ModelCapability.RESTRICTED_SAMPLING)) {
+            applySamplingParameters(root, request);
+        }
         applyTools(root, request.tools());
 
         if (request.maxOutputTokens() != null) {
@@ -178,8 +181,10 @@ public class LocalAdapter implements LlmAdapter {
 
         if (delta != null && !delta.isNull()) {
             if (!delta.isObject()) throw new IllegalStateException("Invalid delta");
+            if (!delta.path("reasoning_content").asString("").isEmpty()) {
+                sink.next(StreamEvent.ProviderProgress.INSTANCE);
+            }
             emitContentDelta(delta, sink);
-            emitThinkingDelta(delta, sink);
             emitToolCallDeltas(delta, sink);
         }
 
@@ -197,16 +202,6 @@ public class LocalAdapter implements LlmAdapter {
         if (content != null && !content.isNull()) {
             sink.next(new StreamEvent.ContentDelta(
                     content.asString()));
-        }
-    }
-
-    private void emitThinkingDelta(
-            JsonNode delta,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
-        JsonNode reasoning = delta.get("reasoning_content");
-        if (reasoning != null && !reasoning.isNull()) {
-            sink.next(new StreamEvent.ThinkingDelta(
-                    reasoning.asString()));
         }
     }
 
@@ -255,8 +250,7 @@ public class LocalAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     entry.toolCalls()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool_calls JSON"
-                            + " in request translation", e);
+                    throw new IllegalArgumentException("Invalid tool history");
                 }
             }
         }
@@ -274,7 +268,7 @@ public class LocalAdapter implements LlmAdapter {
         if (params.topP() != null) {
             root.put("top_p", params.topP());
         }
-        if (params.topK() != null) {
+        if (params.topK() != null && request.supports(ModelCapability.LOCAL_TOP_K)) {
             root.put("top_k", params.topK());
         }
         if (params.frequencyPenalty() != null) {
@@ -310,9 +304,7 @@ public class LocalAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     tool.parametersSchema()));
                 } catch (Exception e) {
-                    log.warn(
-                            "Failed to parse tool parameters schema: {}",
-                            e.getMessage());
+                    throw new IllegalArgumentException("Invalid tool schema");
                 }
             }
         }

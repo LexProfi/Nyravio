@@ -88,13 +88,16 @@ final class DispatchAuthorizationStage implements PipelineStage {
         Integer contextWindow = null;
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
+            if (aux.containsKey(PipelineRequestKeys.MODEL_CAPABILITIES)
+                    && !Objects.equals(aux.get(PipelineRequestKeys.MODEL_CAPABILITIES),
+                            Objects.toString(model.getCapabilities(), ""))) {
+                throw new IllegalStateException("Model capabilities changed during execution");
+            }
             contextWindow = model.getContextWindow();
             // A changed ceiling must not be bypassed by an in-flight tool continuation.
             Integer ceiling = model.getMaxOutputTokens();
             if (ceiling != null && ceiling > 0) {
-                String reasoning = aux.get("reasoning.max_completion_tokens");
-                int output = reasoning != null ? Integer.parseInt(reasoning)
-                        : Objects.requireNonNullElse(request.maxOutputTokens(), 0);
+                int output = Objects.requireNonNullElse(request.maxOutputTokens(), 0);
                 if (output <= 0 || output > ceiling) {
                     throw new IllegalStateException("Model output limit changed during execution");
                 }

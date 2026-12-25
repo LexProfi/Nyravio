@@ -90,16 +90,16 @@ class FinalRequestValidationStageTest {
         var route = new ProviderRoute(null, "tenant", "request");
         var disclosure = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
         var pipeline = new PromptPipeline(List.of(disclosure, new ContextEnginePipelineStage(props, assembler),
-                new ReasoningModelAdaptationStage(), new FinalRequestValidationStage(assembler, disclosure)));
+                new FinalRequestValidationStage(assembler, disclosure)));
         var request = new ChatCompletionRequest("o3", List.of(
                 new MessageEntry(LlmRole.SYSTEM, "Independent", null, null, null, "nyravio.platform"),
                 new MessageEntry(LlmRole.USER, "Question", null, null)),
                 false, null, 512, List.of(), null, null, null, new RequestMetadata("owner", null, "req"),
-                Map.of("chat_id", "thread"));
+                Map.of("chat_id", "thread", PipelineRequestKeys.MODEL_CAPABILITIES, "DEVELOPER_INSTRUCTIONS"));
         var prepared = pipeline.applyPreDispatch(request, route);
         var first = pipeline.validateFinalRequest(prepared, route);
         assertThat(first.messages()).extracting(MessageEntry::role)
-                .containsExactly(LlmRole.DEVELOPER, LlmRole.DEVELOPER, LlmRole.USER);
+                .containsExactly(LlmRole.SYSTEM, LlmRole.SYSTEM, LlmRole.USER);
         assertThat(first.messages().get(1).content()).isEqualTo("Independent");
         assertThat(pipeline.validateFinalRequest(first, route)).isEqualTo(first);
         var mapper = new tools.jackson.databind.ObjectMapper();
@@ -119,7 +119,7 @@ class FinalRequestValidationStageTest {
         var route = new ProviderRoute(null, "tenant", "request");
         var disclosure = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
         var pipeline = new PromptPipeline(List.of(disclosure, new ContextEnginePipelineStage(props, assembler),
-                new ReasoningModelAdaptationStage(), new FinalRequestValidationStage(assembler, disclosure)));
+                new FinalRequestValidationStage(assembler, disclosure)));
         var fields = new java.util.HashMap<>(Map.of("chat_id", "thread"));
         if (!capability.equals("unknown")) fields.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, capability);
         var selection = new MessageEntry(LlmRole.USER,
