@@ -740,7 +740,11 @@ test.describe('Related admin catalogs', () => {
 		await expect(page.locator('.provider-card')).toContainText(provider.baseUrl);
 		for (const enabled of [true, false, true]) {
 			await page.getByRole('button', { name: 'Add model' }).click();
-			await page.getByText('Provider', { exact: true }).click();
+			await expect(page.locator('#m-provider')).toBeVisible();
+			const toggle = page.getByRole('button', { name: 'Provider', exact: true });
+			await toggle.click();
+			await expect(page.locator('#m-provider')).toBeHidden();
+			await toggle.click();
 			await expect(page.locator('#m-provider option[value="7"]')).toHaveCount(enabled ? 1 : 0);
 			await page.getByRole('dialog').getByText('Cancel').click();
 			await page.locator('.provider-card input[type=checkbox]').click();
@@ -930,7 +934,7 @@ test.describe('Related admin catalogs', () => {
 		);
 		await goToAdminAndExpand(page, 'Background Tasks');
 		await page.getByRole('button', { name: 'Add model' }).click();
-		await page.getByText('Provider', { exact: true }).click();
+		await expect(page.locator('#m-provider')).toBeVisible();
 		const dialog = page.getByRole('dialog');
 		await expect(dialog.locator('#m-provider')).toBeDisabled();
 		await dialog.getByRole('button', { name: /Retry/ }).click();

@@ -70,7 +70,7 @@ test('first administrator configures a streaming model in one document', async (
 	await page.locator('#m-name').fill('Browser model');
 	await page.locator('#m-base').fill('test-model');
 	for (const name of ['Text input', 'Text output', 'Streaming']) await button(name).click();
-	await page.getByText('Provider', { exact: true }).click();
+	await expect(page.locator('#m-provider')).toBeVisible();
 	const select = page.locator('#m-provider');
 	await expect(select.locator('option[value="0"]')).toHaveText('LOCAL #0');
 	await select.selectOption('0');
