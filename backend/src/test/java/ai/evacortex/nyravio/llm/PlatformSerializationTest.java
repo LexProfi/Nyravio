@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.llm;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.ObjectMapper;
@@ -47,6 +48,61 @@ class PlatformSerializationTest {
                 assertThat(mapper.readTree(wire).has("tools")).isEqualTo(fc);
                 assertThat(wire.contains("\"data\"")).isEqualTo(fc);
                 assertThat(wire.contains("\"lookup\"")).isEqualTo(fc);
+            }
+        }
+    }
+
+    @Test
+    void nativeOutputContractsSurviveToolResultsWithoutChangingSamplingOrLimits() {
+        var mapper = new ObjectMapper();
+        String schema = """
+                {"type":"object","properties":{"total":{"type":"integer"}},"required":["total"],"additionalProperties":false}
+                """;
+        var messages = List.of(new MessageEntry(LlmRole.SYSTEM, "Return JSON.", null, null),
+                new MessageEntry(LlmRole.USER, "Sum the values", null, null),
+                new MessageEntry(LlmRole.ASSISTANT, null, null, """
+                        [{"id":"a","type":"function","function":{"name":"values","arguments":"{}"}}]
+                        """),
+                new MessageEntry(LlmRole.TOOL, "[1,2]", "a", null));
+        for (var adapter : List.of(new GoogleAdapter(mapper), new LocalAdapter(mapper),
+                new OpenAiAdapter(mapper), new AnthropicAdapter(mapper))) {
+            for (var type : ResponseFormatType.values()) {
+                for (boolean supported : List.of(true, false)) {
+                    var flags = java.util.EnumSet.of(ModelCapability.RESTRICTED_SAMPLING);
+                    if (supported) flags.add(type == ResponseFormatType.JSON_OBJECT
+                            ? ModelCapability.STRUCTURED_OUTPUT_JSON : ModelCapability.STRUCTURED_OUTPUT_SCHEMA);
+                    for (int count : List.of(2, 4)) {
+                        var input = new ChatCompletionRequest("example", messages.subList(0, count), true,
+                                new SamplingParameters(0.3, null, null, null, null, null), 512,
+                                List.of(new ToolDefinition("values", "Get values", "{\"type\":\"object\"}")),
+                                new ResponseFormatConstraint(type, type == ResponseFormatType.JSON_SCHEMA ? schema : null),
+                                null, null, new RequestMetadata("owner", null, "request").withCapabilities(flags), null);
+                        var body = mapper.readTree(adapter.translateRequest(input, null));
+                        assertThat(body.toString()).doesNotContain("temperature").contains("512");
+                        assertThat(body.has("tools")).isTrue();
+                        if (!supported || adapter instanceof AnthropicAdapter && type == ResponseFormatType.JSON_OBJECT) {
+                            assertThat(body.toString()).doesNotContain("responseMimeType", "output_config", "response_format");
+                            continue;
+                        }
+                        var actual = switch (adapter.providerType()) {
+                            case GOOGLE -> {
+                                assertThat(body.at("/generationConfig/responseMimeType").asString()).isEqualTo("application/json");
+                                yield body.at("/generationConfig/responseJsonSchema");
+                            }
+                            case ANTHROPIC -> {
+                                assertThat(body.at("/output_config/format/type").asString()).isEqualTo("json_schema");
+                                yield body.at("/output_config/format/schema");
+                            }
+                            default -> {
+                                assertThat(body.at("/response_format/type").asString())
+                                        .isEqualTo(type == ResponseFormatType.JSON_OBJECT ? "json_object" : "json_schema");
+                                yield body.at("/response_format/json_schema/schema");
+                            }
+                        };
+                        if (type == ResponseFormatType.JSON_SCHEMA) assertThat(actual).isEqualTo(mapper.readTree(schema));
+                        else assertThat(actual.isMissingNode()).isTrue();
+                    }
+                }
             }
         }
     }

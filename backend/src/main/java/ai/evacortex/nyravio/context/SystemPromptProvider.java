@@ -109,6 +109,13 @@ public class SystemPromptProvider implements PipelineStage {
                 ? List.of(new MessageEntry(LlmRole.SYSTEM, PLATFORM_BASE_PROMPT, null, null, null, SYSTEM_INSTRUCTIONS))
                 : resolve(context, model, thread, aux).messages();
         var messages = new ArrayList<>(instructions);
+        if (request.responseFormat() != null) {
+            String contract = switch (request.responseFormat().type()) {
+                case JSON_OBJECT -> "Return a single JSON object without prose or fences.";
+                case JSON_SCHEMA -> "Return only JSON conforming to the supplied schema.";
+            };
+            messages.add(1, new MessageEntry(LlmRole.DEVELOPER, contract, null, null));
+        }
         if (request.messages() != null) {
             messages.addAll(request.messages());
         }

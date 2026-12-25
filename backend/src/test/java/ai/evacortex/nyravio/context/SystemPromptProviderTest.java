@@ -1014,4 +1014,31 @@ class SystemPromptProviderTest {
             }
         }
     }
+
+    @Test
+    void schemaConsumesInputBudgetAndExcludesCanvasWithoutReducingOutput() {
+        var props = new ContextEngineProperties(true, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var asm = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+        var skills = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        var pipeline = new PromptPipeline(java.util.List.of(provider, skills, new ContextEnginePipelineStage(props, asm),
+                new FinalRequestValidationStage(asm, skills)));
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        String schema = """
+                {"type":"object","properties":{},"additionalProperties":false}
+                """;
+        var input = new ChatCompletionRequest(MODEL_ID,
+                java.util.List.of(new MessageEntry(LlmRole.USER, "Return an empty object", null, null)),
+                true, null, 512, java.util.List.of(), new ResponseFormatConstraint(ResponseFormatType.JSON_SCHEMA, schema),
+                null, null, new RequestMetadata(USER_ID, null, "request")
+                .withCapabilities(java.util.Set.of(ai.evacortex.nyravio.model.ModelCapability.STRUCTURED_OUTPUT_SCHEMA)),
+                java.util.Map.of("chat_id", CHAT_ID));
+        var result = pipeline.validateFinalRequest(pipeline.applyPreDispatch(input, route), route);
+        assertThat(asm.inputBudget(result, route)).isLessThan(8192 - 512 - TokenEstimator.estimate(schema));
+        assertThat(result.maxOutputTokens()).isEqualTo(512);
+        var wire = new OpenAiAdapter(mapper).translateRequest(result, route);
+        assertThat(wire).containsOnlyOnce("Return only JSON").doesNotContain("antArtifact", "read_skill");
+        assertThat(mapper.readTree(wire).at("/response_format/json_schema/schema")).isEqualTo(mapper.readTree(schema));
+    }
 }

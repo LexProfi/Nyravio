@@ -90,6 +90,7 @@ public class AnthropicAdapter implements LlmAdapter {
             applyThinking(root, request.thinkingBudget());
         }
 
+        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 

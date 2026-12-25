@@ -10,6 +10,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Model protocols and Canvas
 
+- Forward explicit JSON output constraints to compatible registered providers across tool rounds and account for schema input cost.
+
 - Keep organization policy ahead of Canvas guidance, preserve requested formats under context pressure and limit detailed skills to relevant formats. Separate web citation rules from search results.
 
 - Exclude expired memory writes and native provider fields from restored tool exchanges, including older conversations. Preserve unrelated parallel results and the original transcript.

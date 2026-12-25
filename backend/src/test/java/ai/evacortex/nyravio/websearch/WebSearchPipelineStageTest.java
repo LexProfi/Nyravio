@@ -136,6 +136,7 @@ class WebSearchPipelineStageTest {
         assertThat(result.messages().get(1).role()).isEqualTo(LlmRole.DEVELOPER);
         assertThat(result.messages().get(1).content()).contains("cite only supplied");
         assertThat(stage.preDispatch(result, providerRoute)).isSameAs(result);
+        ai.evacortex.nyravio.llm.EvidenceSerialization.assertUserData(result.messages(), "Result A");
         MessageEntry injected = result.messages().get(2);
         assertThat(injected.role()).isEqualTo(LlmRole.USER);
         assertThat(injected.content())

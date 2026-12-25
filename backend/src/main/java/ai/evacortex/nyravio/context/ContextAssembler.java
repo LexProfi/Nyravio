@@ -100,7 +100,7 @@ public class ContextAssembler {
                 baseTokens + currentTokens + runtimeNotesCost;
 
         int toolDescriptionTokens =
-                TokenEstimator.estimateToolDefinitions(request.tools());
+                TokenEstimator.estimateToolDefinitions(request.tools()) + formatTokens(request);
 
         Map<ContentClass, Integer> demandMap =
                 buildDemandMap(classified, context);
@@ -589,7 +589,7 @@ public class ContextAssembler {
         int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
                 context.contextWindow() - context.reservedOutputTokens()
                         - TokenEstimator.estimate(request.messages())
-                        - TokenEstimator.estimateToolDefinitions(request.tools()));
+                        - TokenEstimator.estimateToolDefinitions(request.tools()) - formatTokens(request));
         ContentProvider provider = budget > 0 ? findApplicableProvider(ContentClass.RETRIEVED_KNOWLEDGE, context) : null;
         if (provider == null) {
             return request;
@@ -640,7 +640,16 @@ public class ContextAssembler {
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
         return (int) Math.max(0L, (long) window - reserve(request, window)
-                - route.continuationTokens(TokenEstimator::estimate));
+                - route.continuationTokens(TokenEstimator::estimate) - formatTokens(request));
+    }
+
+    // Reserve the largest native envelope and the raw schema independently of output tokens.
+    private static int formatTokens(ChatCompletionRequest request) {
+        var format = request.responseFormat();
+        if (format == null) return 0;
+        return TokenEstimator.estimate("""
+                {"response_format":{"type":"json_schema","json_schema":{"name":"response","strict":true,"schema":{}}}}
+                """) + TokenEstimator.estimate(format.schema());
     }
 
     ChatCompletionRequest fitInput(ChatCompletionRequest request, int budget) {

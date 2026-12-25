@@ -76,7 +76,25 @@ tasks use their own output contracts. The admin preview reads packaged
 defaults, and clearing a task override resumes inheritance. Voice has no
 dedicated built-in task prompt.
 
+The trusted prefix starts with platform rules, mandatory policy and inherited
+organization defaults. Shared behavior and response composition precede the
+model profile or custom model text. Canvas syntax and tool guidance follow.
+The final request groups system and developer messages in their original
+relative order before conversation data. Adapters with one instruction field
+separate blocks with blank lines. Web results remain user data, with citation
+guidance supplied separately.
+
 Managed interactive requests pass through [skill disclosure](MODEL_TOOLS.md) after tool filtering. SkillSource supplies scoped manifests. SkillRegistry assigns trust on the server and rejects ambiguous names. Only packaged resources loaded at startup qualify as platform instructions. A successful built-in read returns an internal activation marker and a bounded receipt. Ordinary results remain tool data. Final validation rebuilds one platform block from retained activations and the actual tool set, spending spare input budget on details after accounting for schemas, messages and output reserve. Background requests bypass this stage.
+
+Internal callers can set a response format on the completion request. The
+input budget accounts for its schema separately from the output reserve.
+A structured request skips Canvas disclosure. With the matching registered
+capability, OpenAI-compatible and Local adapters send `response_format`,
+Google uses `generationConfig` and Anthropic uses `output_config.format`
+for JSON Schema. Use a raw schema object valid for the target provider.
+Anthropic has no separate JSON object mode here. Unsupported modes log a
+warning and leave formatting to the prompt. Ordinary chat text does not
+activate native constraints. Callers must validate results before using them.
 
 Workspace lookups recheck scope before execution and batch-check provenance on subsequent dispatch. Conversation search consent lives outside general settings imports. Result anchors expire with the execution. Artifact continuation requires a matching version.
 

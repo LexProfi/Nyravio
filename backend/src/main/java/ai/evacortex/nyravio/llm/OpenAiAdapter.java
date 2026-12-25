@@ -74,6 +74,7 @@ public class OpenAiAdapter implements LlmAdapter {
                     ? "max_completion_tokens" : "max_tokens", request.maxOutputTokens());
         }
 
+        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 

@@ -149,7 +149,7 @@ on a generated result.
 
 | Skill | Purpose |
 | --- | --- |
-| artifact-authoring | Decide between chat and Canvas, create and revise complete objects |
+| artifact-authoring | Revise existing artifacts and organize multiple files |
 | frontend-design | Standalone HTML pages and sandboxed interactive components |
 | document-authoring | Markdown reports and editable formatted prose |
 | data-visualization | Mermaid diagrams, JSON charts and record tables |

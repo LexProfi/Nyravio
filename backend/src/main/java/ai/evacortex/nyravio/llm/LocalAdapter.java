@@ -74,6 +74,7 @@ public class LocalAdapter implements LlmAdapter {
             root.put("max_tokens", request.maxOutputTokens());
         }
 
+        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 

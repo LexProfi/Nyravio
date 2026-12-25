@@ -154,6 +154,7 @@ class DurableUserFactsProviderTest {
         assertThat(content).contains(DEFAULT_OPENING);
         assertThat(content).contains("- [unknown, unconfirmed] Likes Java");
         assertThat(content).contains("- [unknown, unconfirmed] Lives in Berlin");
+        ai.evacortex.nyravio.llm.EvidenceSerialization.assertUserData(block.messages(), "Lives in Berlin");
     }
 
     @Test

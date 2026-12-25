@@ -81,6 +81,7 @@ public class GoogleAdapter implements LlmAdapter {
         buildGenerationConfig(root, request, flags);
         buildTools(root, request.tools(), route != null && nativeEndpoint(route.connection()));
 
+        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 
