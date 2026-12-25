@@ -458,6 +458,7 @@ export function createArtifactStore() {
 	}
 
 	function updateEditedContent(content: string): void {
+		if (editingArtifactId === null) return;
 		editedContent = content;
 	}
 

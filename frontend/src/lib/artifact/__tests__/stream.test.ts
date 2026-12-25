@@ -66,3 +66,13 @@ it('retains file trees without requiring a single-file body', async () => {
 	expect(await store.loadArtifactContent('one')).toBe('');
 	expect(store.getActiveArtifactFiles()?.[0].path).toBe('index.html');
 });
+
+it('ignores editor updates outside an active edit session', () => {
+	store.startEditing('draft', 'original');
+	store.updateEditedContent('revision');
+	expect(store.isDirty).toBe(true);
+	store.cancelEditing();
+	store.updateEditedContent('late notification');
+	expect(store.isDirty).toBe(false);
+	expect(store.editedContent).toBeNull();
+});

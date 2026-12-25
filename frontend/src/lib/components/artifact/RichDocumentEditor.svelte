@@ -107,7 +107,7 @@
 		const want = effectiveEditable;
 		const ed = editor;
 		if (ed && ed.isEditable !== want) {
-			ed.setEditable(want);
+			ed.setEditable(want, false);
 		}
 	});
 
