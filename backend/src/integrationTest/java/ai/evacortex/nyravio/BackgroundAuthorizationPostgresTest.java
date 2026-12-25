@@ -373,4 +373,39 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(revoked.supportsTools()).isFalse();
         assertThat(new LocalAdapter(mapper).translateRequest(revoked, route)).doesNotContain("read_skill");
     }
+    @Autowired ManagedConversationHistoryService history;
+    @Autowired ai.evacortex.nyravio.memory.PersonalMemoryService memory;
+
+    @Test
+    void switchingModelsAfterDeletionCannotReplayLegacyMemoryOperationsOverHttp() {
+        var result = memory.storeFact(new ai.evacortex.nyravio.memory.StoreFactCommand.UserDirect(
+                tenant, owner.getId(), "expired-value", "general", null, null, null, false));
+        var fact = ((ai.evacortex.nyravio.memory.MemoryOperationResult.Stored) result).fact();
+        var batch = new ChatMessage(thread.getId(), tenant, MessageRole.ASSISTANT, null, "text/plain");
+        batch.setModelId(task.getId());
+        batch.setToolCalls("""
+                [{"id":"legacy-save","name":"remember","args":{"content":"expired-value"}},
+                 {"id":"legacy-delete","name":"forget","input":{"ref":"expired-reference"}}]
+                """);
+        var previous = messages.save(batch);
+        assertThat(memory.forgetById(tenant, owner.getId(), fact.getId(), fact.getVersion()))
+                .isInstanceOf(ai.evacortex.nyravio.memory.MemoryOperationResult.Forgotten.class);
+        for (String id : List.of("legacy-save", "legacy-delete")) {
+            var response = new ChatMessage(thread.getId(), tenant, MessageRole.TOOL,
+                    id.equals("legacy-save") ? "stored" : "forgotten", "text/plain");
+            response.setParentMessageId(previous.getId());
+            response.setToolCallId(id);
+            previous = messages.save(response);
+        }
+        thread.setActiveHeadMessageId(previous.getId());
+        threads.save(thread);
+        var restored = history.forNewUserMessage(thread.getId(), tenant, owner.getId(), "Next question");
+        var request = new ChatCompletionRequest(chat.getId(), restored, true, null, 512, null, null, null,
+                null, new RequestMetadata(owner.getId(), null, "req", Role.USER), Map.of("chat_id", thread.getId()));
+        completions.complete(request).blockLast(java.time.Duration.ofSeconds(15));
+        assertThat(payloads).hasSize(1);
+        assertThat(payloads.getFirst().get("messages").toString()).contains("Next question")
+                .doesNotContain("expired-value", "expired-reference", "legacy-save", "legacy-delete");
+        assertThat(messages.findById(batch.getId()).orElseThrow().getToolCalls()).contains("expired-value");
+    }
 }
