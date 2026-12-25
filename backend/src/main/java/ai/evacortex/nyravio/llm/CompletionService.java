@@ -465,7 +465,7 @@ public class CompletionService {
         }
         safeAux.put(PipelineRequestKeys.MODEL_CAPABILITIES, java.util.Objects.toString(model.getCapabilities(), ""));
         safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
-                Boolean.toString(supportsFunctionCalling(model.getCapabilities())));
+                Boolean.toString(ModelCapability.allowsTools(ModelCapability.parse(model.getCapabilities()))));
         safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(ai.evacortex.nyravio.model.PromptProfile.resolve(model), ""));
         return new ChatCompletionRequest(
                 baseModelId,
@@ -508,13 +508,6 @@ public class CompletionService {
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(),
                 request.thinkingBudget(), null, request.metadata(), aux);
-    }
-
-    static boolean supportsFunctionCalling(String capabilities) {
-        return capabilities != null && java.util.Arrays.stream(capabilities.split(","))
-                    .map(String::trim)
-                    .anyMatch(capability -> capability.equalsIgnoreCase(ModelCapability.FUNCTION_CALLING.name())
-                            || capability.equalsIgnoreCase(ModelCapability.PARALLEL_FUNCTION_CALLING.name()));
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {

@@ -72,12 +72,13 @@ public class GoogleAdapter implements LlmAdapter {
                                    ProviderRoute route) {
         ProviderContinuation state = route == null ? null : route.continuation();
         if (state != null) state.check(route, request.modelIdentifier(), providerType());
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
 
         buildSystemInstruction(root, request.messages());
         buildContents(root, request.messages(), state,
-                request.supports(ModelCapability.MULTIMODAL_TOOL_RESULTS));
-        buildGenerationConfig(root, request);
+                flags.contains(ModelCapability.MULTIMODAL_TOOL_RESULTS));
+        buildGenerationConfig(root, request, flags);
         buildTools(root, request.tools(), route != null && nativeEndpoint(route.connection()));
 
         return root.toString();
@@ -472,8 +473,8 @@ public class GoogleAdapter implements LlmAdapter {
         }
     }
 
-    private void buildGenerationConfig(ObjectNode root,
-                                       ChatCompletionRequest request) {
+    private void buildGenerationConfig(ObjectNode root, ChatCompletionRequest request,
+                                       java.util.Set<ModelCapability> flags) {
         ObjectNode config = objectMapper.createObjectNode();
         boolean hasConfig = false;
 
@@ -484,11 +485,11 @@ public class GoogleAdapter implements LlmAdapter {
         }
 
         SamplingParameters params = request.samplingParameters();
-        if (request.thinkingBudget() != null && !request.supports(ModelCapability.THINKING_LEVEL)) {
+        if (request.thinkingBudget() != null && !flags.contains(ModelCapability.THINKING_LEVEL)) {
             config.putObject("thinkingConfig").put("thinkingBudget", request.thinkingBudget());
             hasConfig = true;
         }
-        if (params != null && !request.supports(ModelCapability.RESTRICTED_SAMPLING)) {
+        if (params != null && !flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
             if (params.temperature() != null) {
                 config.put("temperature", params.temperature());
                 hasConfig = true;

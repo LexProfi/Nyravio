@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 
@@ -30,11 +32,8 @@ public record ChatCompletionRequest(
         RequestMetadata metadata,
         Map<String, String> auxiliaryFields
 ) {
-    boolean supports(ai.evacortex.nyravio.model.ModelCapability capability) {
-        if (auxiliaryFields == null) return false;
-        String registered = auxiliaryFields.get(PipelineRequestKeys.MODEL_CAPABILITIES);
-        return registered != null && java.util.Arrays.stream(registered.split(","))
-                .anyMatch(value -> capability.name().equalsIgnoreCase(value.strip()));
+    Set<ModelCapability> capabilities() {
+        return ModelCapability.parse(auxiliaryFields == null ? null : auxiliaryFields.get(PipelineRequestKeys.MODEL_CAPABILITIES));
     }
 
     /** Only the resolved registration can opt in. Raw routes and unknown capabilities use text. */

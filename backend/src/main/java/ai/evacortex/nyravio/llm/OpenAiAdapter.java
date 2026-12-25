@@ -52,6 +52,7 @@ public class OpenAiAdapter implements LlmAdapter {
     @Override
     public String translateRequest(ChatCompletionRequest request,
                                    ProviderRoute route) {
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
@@ -61,15 +62,15 @@ public class OpenAiAdapter implements LlmAdapter {
             streamOptions.put("include_usage", true);
         }
 
-        buildMessages(root, request.messages(), request.supports(ModelCapability.DEVELOPER_INSTRUCTIONS));
-        if (!request.supports(ModelCapability.RESTRICTED_SAMPLING)) {
+        buildMessages(root, request.messages(), flags.contains(ModelCapability.DEVELOPER_INSTRUCTIONS));
+        if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
             applySamplingParameters(root, request);
         }
         applyTools(root, request.tools());
 
         if (request.maxOutputTokens() != null) {
             boolean official = route != null && route.connection() != null && route.connection().hasHost("api.openai.com");
-            root.put(official || request.supports(ModelCapability.COMPLETION_TOKEN_LIMIT)
+            root.put(official || flags.contains(ModelCapability.COMPLETION_TOKEN_LIMIT)
                     ? "max_completion_tokens" : "max_tokens", request.maxOutputTokens());
         }
 

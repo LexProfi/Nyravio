@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.llm;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -83,5 +84,16 @@ class ModelProtocolTest {
         assertThat(wire.at("/generationConfig/thinkingConfig/thinkingBudget").asInt()).isEqualTo(1024);
         assertThat(google.translateRequest(request("b", "THINKING_LEVEL", 1024), null))
                 .doesNotContain("thinkingBudget");
+    }
+
+    @Test
+    void capabilitySetsIgnoreOrderCaseDuplicatesAndUnknownFlags() {
+        var flags = ModelCapability.parse("text_input, FUNCTION_CALLING ,Text_input, future");
+        assertThat(flags).isEqualTo(ModelCapability.parse("function_calling,text_input"));
+        assertThat(ModelCapability.allowsTools(flags)).isTrue();
+        assertThat(ModelCapability.allowsTools(ModelCapability.parse("future"))).isFalse();
+        assertThat(ModelCapability.parse(null)).isEmpty();
+        assertThatThrownBy(flags::clear)
+                .isInstanceOf(UnsupportedOperationException.class);
     }
 }

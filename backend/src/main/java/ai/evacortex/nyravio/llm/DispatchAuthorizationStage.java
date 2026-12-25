@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.model.ModelCapability;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
@@ -90,8 +91,9 @@ final class DispatchAuthorizationStage implements PipelineStage {
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
             String capabilities = Objects.toString(model.getCapabilities(), "");
+            var current = ModelCapability.parse(capabilities);
             if (aux.containsKey(PipelineRequestKeys.MODEL_CAPABILITIES)
-                    && !capabilities.equals(aux.get(PipelineRequestKeys.MODEL_CAPABILITIES))) {
+                    && !current.equals(request.capabilities())) {
                 // A fresh turn can adopt the current wire format. Tool exchanges must keep their original protocol.
                 if (request.messages().stream().anyMatch(message -> message.role() == LlmRole.TOOL)) {
                     throw new IllegalStateException("Model capabilities changed during execution");
@@ -107,7 +109,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
                     throw new IllegalStateException("Model output limit changed during execution");
                 }
             }
-            supportsTools = request.supportsTools() && CompletionService.supportsFunctionCalling(model.getCapabilities());
+            supportsTools = request.supportsTools() && ModelCapability.allowsTools(current);
             if (route.connection() == null || !providers.getCatalogue().contains(route.connection())) {
                 throw new IllegalStateException("Provider configuration changed during execution");
             }

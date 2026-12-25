@@ -59,13 +59,14 @@ public class LocalAdapter implements LlmAdapter {
     @Override
     public String translateRequest(ChatCompletionRequest request,
                                    ProviderRoute route) {
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
 
         buildMessages(root, request.messages());
-        if (!request.supports(ModelCapability.RESTRICTED_SAMPLING)) {
-            applySamplingParameters(root, request);
+        if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
+            applySamplingParameters(root, request, flags);
         }
         applyTools(root, request.tools());
 
@@ -256,8 +257,8 @@ public class LocalAdapter implements LlmAdapter {
         }
     }
 
-    private void applySamplingParameters(ObjectNode root,
-                                         ChatCompletionRequest request) {
+    private void applySamplingParameters(ObjectNode root, ChatCompletionRequest request,
+                                         java.util.Set<ModelCapability> flags) {
         SamplingParameters params = request.samplingParameters();
         if (params == null) {
             return;
@@ -268,7 +269,7 @@ public class LocalAdapter implements LlmAdapter {
         if (params.topP() != null) {
             root.put("top_p", params.topP());
         }
-        if (params.topK() != null && request.supports(ModelCapability.LOCAL_TOP_K)) {
+        if (params.topK() != null && flags.contains(ModelCapability.LOCAL_TOP_K)) {
             root.put("top_k", params.topK());
         }
         if (params.frequencyPenalty() != null) {

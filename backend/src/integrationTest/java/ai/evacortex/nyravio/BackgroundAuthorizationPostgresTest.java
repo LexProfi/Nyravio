@@ -358,6 +358,11 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
                 assertThat(wire.toString()).containsOnlyOnce("<antArtifact ").doesNotContain("nyravio.skill.");
             }
         }
+        chat.setCapabilities(" function_calling ,TEXT_OUTPUT, text_input, FUNCTION_CALLING, FUTURE_FLAG"
+                + (reasoning ? ", developer_instructions" : ""));
+        models.save(chat);
+        assertThat(pipeline.validateFinalRequest(next, route)).isEqualTo(next);
+
         chat.setCapabilities("TEXT_OUTPUT");
         models.save(chat);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(next, route))

@@ -68,6 +68,7 @@ public class AnthropicAdapter implements LlmAdapter {
                                    ProviderRoute route) {
         ProviderContinuation state = route == null ? null : route.continuation();
         if (state != null) state.check(route, request.modelIdentifier(), providerType());
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
@@ -78,12 +79,12 @@ public class AnthropicAdapter implements LlmAdapter {
 
         buildSystemField(root, request.messages());
         buildMessages(root, request.messages(), state);
-        if (!request.supports(ModelCapability.RESTRICTED_SAMPLING) && request.thinkingBudget() == null
-                && !request.supports(ModelCapability.ADAPTIVE_THINKING)) {
+        if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING) && request.thinkingBudget() == null
+                && !flags.contains(ModelCapability.ADAPTIVE_THINKING)) {
             applySamplingParameters(root, request);
         }
         applyTools(root, request.tools());
-        if (request.supports(ModelCapability.ADAPTIVE_THINKING)) {
+        if (flags.contains(ModelCapability.ADAPTIVE_THINKING)) {
             root.putObject("thinking").put("type", "adaptive");
         } else {
             applyThinking(root, request.thinkingBudget());
