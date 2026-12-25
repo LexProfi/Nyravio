@@ -401,7 +401,7 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                     body.chatId(), claims.tenantId(), claims.subject(),
                     body.messages().stream().map(this::mapMessage).toList());
         } else {
-            messages = body.messages().stream().map(this::mapMessage).toList();
+            messages = ToolCallIntegrity.sanitizeStored(body.messages().stream().map(this::mapMessage).toList());
         }
         // Mapping failures after reservation must release the durable operation.
         // A failed duplicate reservation must NEVER release someone else's operation.

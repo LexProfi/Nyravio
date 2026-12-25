@@ -129,4 +129,21 @@ class ToolCallIntegrityTest {
         assertThat(result.publicContent()).doesNotContain("private-result");
         assertThat(new ToolCallResult.Success("edit", "remember", "stored").publicContent()).isEqualTo("stored");
     }
+
+    @Test
+    void portableReplayDropsPrivateMutationsAndNativeMetadataWithoutChangingLiveBatch() {
+        var batch = assistant("""
+                [{"id":"a","name":"remember","args":{"content":"obsolete"}},
+                 {"id":"b","type":"tool_use","name":"forget","input":{"ref":"temporary"}},
+                 {"id":"c","name":"lookup","args":{"n":1},"thoughtSignature":"sensitive"}]
+                """);
+        var history = List.of(batch, tool("c"), tool("b"), tool("a"));
+        var safe = ToolCallIntegrity.sanitizeStored(history);
+        assertThat(safe).hasSize(2);
+        assertThat(safe.getLast()).isEqualTo(tool("c"));
+        assertThat(safe.getFirst().toolCalls()).contains("lookup", "arguments")
+                .doesNotContain("obsolete", "temporary", "sensitive", "remember", "forget");
+        assertThat(ToolCallIntegrity.sanitizeStored(safe)).isEqualTo(safe);
+        assertThat(ToolCallIntegrity.sanitize(history)).isEqualTo(history);
+    }
 }

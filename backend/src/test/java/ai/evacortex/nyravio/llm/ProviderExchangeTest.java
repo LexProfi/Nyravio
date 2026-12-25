@@ -99,9 +99,19 @@ class ProviderExchangeTest {
             }, new ToolExecutionProperties(4, 5, 10, 60));
             var service = new CompletionService(null, null, List.of(adapter), mock(ProviderAuthenticator.class),
                     new PromptPipeline(List.of()), loop, null, null, null);
+            var recovered = ManagedConversationHistoryService.sanitizeToolHistory(List.of(
+                    new MessageEntry(LlmRole.ASSISTANT, null, null, """
+                            [{"id":"save","type":"function","function":{"name":"remember","arguments":{"content":"expired-value"}}},
+                             {"id":"erase","type":"tool_use","name":"forget","input":{"ref":"expired-reference"}}]
+                            """),
+                    new MessageEntry(LlmRole.TOOL, "stored", "save", null),
+                    new MessageEntry(LlmRole.TOOL, "forgotten", "erase", null)));
+            var history = new java.util.ArrayList<MessageEntry>();
+            history.add(new MessageEntry(LlmRole.SYSTEM, "Contract", null, null));
+            history.addAll(recovered);
+            history.add(new MessageEntry(LlmRole.USER, "Question", null, null));
             var request = new ChatCompletionRequest("registered",
-                    List.of(new MessageEntry(LlmRole.SYSTEM, "Contract", null, null),
-                            new MessageEntry(LlmRole.USER, "Question", null, null)),
+                    history,
                     true, null, 4096, List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")),
                     null, null, null, null, null);
             var result = loop.execute(request, route, adapter,
@@ -111,6 +121,7 @@ class ProviderExchangeTest {
             assertThat(result.toString()).doesNotContain("hidden", "opaque", "sealed");
             assertThat(calls).containsExactlyInAnyOrder("a", "b", "c", "d");
             assertThat(requests).hasSize(3);
+            assertThat(requests.toString()).doesNotContain("expired-value", "expired-reference", "remember", "forget");
             assertThat(requests.getFirst().toString()).containsOnlyOnce("Contract").contains("lookup");
             var next = requests.getLast();
             assertThat(next.toString()).containsOnlyOnce("result-c").containsOnlyOnce("result-d");

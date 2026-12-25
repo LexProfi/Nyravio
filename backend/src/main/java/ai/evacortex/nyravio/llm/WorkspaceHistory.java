@@ -26,8 +26,13 @@ public final class WorkspaceHistory {
 
     private WorkspaceHistory() {}
 
+    static boolean executionOnly(String name) {
+        String normalized = name.strip().toLowerCase(java.util.Locale.ROOT);
+        return LOOKUPS.contains(normalized) || "forget".equals(normalized) || "remember".equals(normalized);
+    }
+
     static String storedArguments(AccumulatedToolCall call) {
-        return LOOKUPS.contains(call.name()) || "forget".equals(call.name()) || "remember".equals(call.name())
+        return executionOnly(call.name())
                 ? "{}" : call.arguments();
     }
 }

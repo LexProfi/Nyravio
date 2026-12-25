@@ -90,9 +90,17 @@ public final class ToolCallIntegrity {
         // Gemini uses args, Anthropic input, OpenAI arguments. Missing input
         // denotes {} for legacy no-argument tools; present input must be an
         // object, not a scalar, list, or truncated JSON fragment.
+        return validArguments(arguments(fn));
+    }
+
+    private static JsonNode arguments(JsonNode fn) {
         JsonNode args = fn.get("args");
         if (args == null) args = fn.get("input");
         if (args == null) args = fn.get("arguments");
+        return args;
+    }
+
+    private static boolean validArguments(JsonNode args) {
         if (args == null) return true;
         if (args.isObject()) return true;
         if (!args.isString()) return false;
@@ -148,7 +156,7 @@ public final class ToolCallIntegrity {
         return clean;
     }
 
-    // Only a validated batch reaches this method. Remove each expired read
+    // Only a validated batch reaches this method. Remove each execution-scoped call
     // together with its own result, preserving independent parallel exchanges.
     private static void appendReplayable(List<MessageEntry> clean, MessageEntry assistant,
                                          List<MessageEntry> results, JsonNode calls) {
@@ -156,14 +164,23 @@ public final class ToolCallIntegrity {
         var ids = new LinkedHashSet<String>();
         for (var call : calls) {
             var function = call.has("function") ? call.get("function") : call;
-            if (!WorkspaceHistory.LOOKUPS.contains(function.get("name").asString())) {
-                retained.add(call);
-                ids.add(call.get("id").asString());
-            }
+            String name = function.get("name").asString();
+            if (WorkspaceHistory.executionOnly(name)) continue;
+
+            // Project only portable fields. Never forward provider extensions from persisted JSON.
+            String id = call.get("id").asString();
+            ids.add(id);
+            var entry = retained.addObject();
+            entry.put("id", id);
+            entry.put("type", "function");
+            var fn = entry.putObject("function");
+            fn.put("name", name);
+            JsonNode input = arguments(function);
+            String args = input == null ? "" : input.isString() ? input.asString() : input.toString();
+            fn.put("arguments", args.isBlank() ? "{}" : args);
         }
         if (retained.isEmpty()) return;
-        clean.add(retained.size() == results.size() ? normalizeToolMetadata(assistant)
-                : new MessageEntry(LlmRole.ASSISTANT, assistant.content(), null, retained.toString()));
+        clean.add(new MessageEntry(LlmRole.ASSISTANT, assistant.content(), null, retained.toString()));
         for (var result : results) {
             if (ids.contains(result.toolCallId())) clean.add(normalizeToolMetadata(result));
         }
