@@ -307,7 +307,8 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void redispatchPreservesPolicyAndVerifiedSkillsAcrossWireFormats(boolean reasoning) {
-        String base = reasoning ? "o3" : "chat";
+        String base = "registered-chat";
+        if (reasoning) chat.setCapabilities(chat.getCapabilities() + ",DEVELOPER_INSTRUCTIONS");
         chat.setBaseModelId(base);
         models.save(chat);
         var route = new ProviderRoute(catalogue.getCatalogue().getFirst(), tenant, "req");
@@ -315,6 +316,7 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         var request = new ChatCompletionRequest(base, List.of(new MessageEntry(LlmRole.USER, "Write a program", null, null)),
                 false, null, 512, null, null, null, null, metadata, Map.of("chat_id", thread.getId(),
                 PipelineRequestKeys.RESOLVED_MODEL_ID, chat.getId(), PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true",
+                PipelineRequestKeys.MODEL_CAPABILITIES, chat.getCapabilities(),
                 PipelineRequestKeys.MODEL_PROMPT, "Use concise explanations."));
         var first = pipeline.validateFinalRequest(pipeline.applyPreDispatch(request, route), route);
         assertThat(first.tools()).extracting(ToolDefinition::name).contains("read_skill");
