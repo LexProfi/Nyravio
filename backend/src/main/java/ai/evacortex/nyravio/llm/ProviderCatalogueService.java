@@ -74,6 +74,14 @@ public class ProviderCatalogueService implements ModelConnections {
 
     @Override
     @Transactional(readOnly = true)
+    public void validateCapabilities(String binding, java.util.Set<ai.evacortex.nyravio.model.ModelCapability> flags) {
+        if (binding == null || binding.isBlank() || flags.isEmpty()) return;
+        getCatalogue().stream().filter(conn -> Integer.toString(conn.connectionIndex()).equals(binding))
+                .findFirst().ifPresent(conn -> ProtocolOption.validate(conn.providerType(), flags));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Routes availableBindings() {
         Map<String, ProviderConnection> enabled = new LinkedHashMap<>();
         var catalogue = getCatalogue();

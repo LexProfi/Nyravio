@@ -43,12 +43,14 @@ public class ModelService {
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
     private final int maxModelsPerTenant;
+    private final ModelConnections connections;
 
     public ModelService(ModelRepository modelRepository,
                         GroupMemberRepository groupMemberRepository,
                         AuditService auditService,
                         AdvisoryLockService advisoryLockService,
-                        ModelProperties modelProperties) {
+                        ModelProperties modelProperties, ModelConnections connections) {
+        this.connections = connections;
         this.modelRepository = modelRepository;
         this.groupMemberRepository = groupMemberRepository;
         this.auditService = auditService;
@@ -79,6 +81,7 @@ public class ModelService {
         model.setProviderConnectionId(binding == null || binding.isBlank() ? null : binding);
         model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         model.setParameterOverrides(request.parameterOverrides());
+        connections.validateCapabilities(binding, ModelCapability.parse(request.capabilities()));
         model.setCapabilities(request.capabilities());
         model.setContextWindow(request.contextWindow());
         model.setMaxOutputTokens(request.maxOutputTokens());
@@ -209,6 +212,7 @@ public class ModelService {
         if (request.longDescription() != null) {
             model.setLongDescription(request.longDescription());
         }
+        String previousBinding = model.getProviderConnectionId();
         if (request.providerConnectionId() != null) {
             model.setProviderConnectionId(request.providerConnectionId().isBlank()
                     ? null : request.providerConnectionId());
@@ -218,6 +222,16 @@ public class ModelService {
         }
         if (request.parameterOverrides() != null) {
             model.setParameterOverrides(request.parameterOverrides());
+        }
+        if (request.capabilities() != null || !java.util.Objects.equals(previousBinding, model.getProviderConnectionId())) {
+            var flags = java.util.EnumSet.noneOf(ModelCapability.class);
+            flags.addAll(ModelCapability.parse(request.capabilities() == null
+                    ? model.getCapabilities() : request.capabilities()));
+            // Allow unrelated edits to legacy registrations without silently rewriting their flags.
+            if (java.util.Objects.equals(previousBinding, model.getProviderConnectionId())) {
+                flags.removeAll(ModelCapability.parse(model.getCapabilities()));
+            }
+            connections.validateCapabilities(model.getProviderConnectionId(), flags);
         }
         if (request.capabilities() != null) {
             model.setCapabilities(request.capabilities());

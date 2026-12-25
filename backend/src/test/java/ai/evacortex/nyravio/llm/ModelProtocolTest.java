@@ -96,4 +96,24 @@ class ModelProtocolTest {
         assertThatThrownBy(flags::clear)
                 .isInstanceOf(UnsupportedOperationException.class);
     }
+
+    @Test
+    void protocolHintsMatchSaveValidationAndDoNotEnableFeatures() {
+        for (var type : ProviderType.values()) {
+            var conn = new ProviderConnection(type, 0, "https://gateway.example", null,
+                    AuthStrategy.NONE, true, null, null, null, null);
+            var options = mapper.valueToTree(ProviderConnectionResponse.from(conn)).path("protocolOptions");
+            assertThat(options.size()).isEqualTo(7);
+            ProtocolOption.validate(type, java.util.Set.of());
+            for (var option : options) {
+                var flags = java.util.Set.of(ModelCapability.valueOf(option.path("flag").asString()));
+                if (option.path("protocols").toString().contains(type.name())) {
+                    ProtocolOption.validate(type, flags);
+                } else {
+                    assertThatThrownBy(() -> ProtocolOption.validate(type, flags))
+                            .isInstanceOf(IllegalArgumentException.class);
+                }
+            }
+        }
+    }
 }

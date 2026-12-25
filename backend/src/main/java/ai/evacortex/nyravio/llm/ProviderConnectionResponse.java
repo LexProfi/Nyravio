@@ -34,6 +34,11 @@ public record ProviderConnectionResponse(
         ConnectionTimeouts timeouts
 ) {
 
+    @com.fasterxml.jackson.annotation.JsonProperty("protocolOptions")
+    public List<ProtocolOption> protocolOptions() {
+        return ProtocolOption.OPTIONS;
+    }
+
     public static ProviderConnectionResponse from(ProviderConnection conn) {
         return new ProviderConnectionResponse(
                 conn.providerType(),

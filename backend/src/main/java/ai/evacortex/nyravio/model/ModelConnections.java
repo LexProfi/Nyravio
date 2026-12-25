@@ -25,4 +25,6 @@ public interface ModelConnections {
     }
 
     Routes availableBindings();
+
+    void validateCapabilities(String binding, java.util.Set<ModelCapability> flags);
 }
