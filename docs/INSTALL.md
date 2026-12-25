@@ -191,6 +191,21 @@ No data loss occurs during migration. After all deployed clients have initialize
 
 ## Upgrade
 
+### Review existing model connections
+
+In Admin → Model Management, edit each registration that previously relied
+on model name detection. Select the intended provider connection, then
+open **Advanced request options**. Check the required instruction role,
+token limit field and sampling controls with the endpoint operator.
+Use **Restore recommended options** to clear protocol overrides without
+changing functional capabilities. Save and try a short request before
+enabling tools. A successful connection test only checks reachability.
+
+No data migration is needed for these settings. Existing aliases, custom
+prompts and capability strings remain in place. When changing protocols,
+remove incompatible overrides explicitly. Legacy structured configuration
+is preserved and is not edited as a list of flags.
+
 ### Upgrade from source
 
 ```bash

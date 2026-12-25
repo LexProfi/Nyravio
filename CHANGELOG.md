@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Model protocols and Canvas
 
+- Exclude expired memory writes and native provider fields from restored tool exchanges, including older conversations. Preserve unrelated parallel results and the original transcript.
+- Compare capability sets independent of spelling case, order, whitespace and duplicates. Unknown flags grant no permissions.
+- Separate optional wire settings from functional model features. Review applicable options and restore recommended defaults in Model Management. See [upgrade guidance](docs/INSTALL.md#review-existing-model-connections).
+
 - Preserve native Gemini function identifiers, signed parts and Anthropic thinking blocks during a tool loop. Keep private reasoning off the client stream.
 - Select instruction roles, output fields, sampling restrictions, thinking modes and tool result formats in Model Management. Review registrations that depended on model-name detection. See [protocol settings](docs/ARCHITECTURE.md#native-completion-protocols).
 - Use Google's API key header and JSON Schema tool declarations on its native endpoint. Local top-k sampling now requires an explicit capability.

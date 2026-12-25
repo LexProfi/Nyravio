@@ -370,17 +370,22 @@ Model Management stores protocol capabilities with each registration. Use the
 provider's contract for the deployed endpoint and model version. Aliases and
 model names do not select a protocol. The server resolves the registration,
 strips unsolicited capabilities on unregistered routes and checks the snapshot
-again before each dispatch. A changed registration may require a new request.
+again before each dispatch. Capability snapshots use sets of known flags. Order, duplicates, case and
+whitespace do not change the effective registration. Unknown flags grant no
+authority. A change to known capabilities during a tool exchange requires
+a fresh turn. The provider catalogue exposes protocol options to the admin
+form. The same definitions validate newly selected flags and changes to the
+bound connection. Existing incompatible flags can be removed explicitly.
 
 | Capability | Effect |
 | --- | --- |
-| Developer role | Send instruction messages as developer in Chat Completions. The default is system. |
-| Completion token limit | Use max_completion_tokens on a compatible gateway. The official OpenAI host uses this field by default. |
-| Omit sampling parameters | Leave sampling to the provider, including seed and penalties. Use for deployments that reject sampling controls. |
+| Developer instructions | Send instruction messages as developer in Chat Completions. The default is system. |
+| Use max_completion_tokens | Use max_completion_tokens on a compatible gateway. The official OpenAI host uses this field by default. |
+| Omit sampling controls | Leave sampling to the provider, including seed and penalties. Use for deployments that reject sampling controls. |
 | Adaptive thinking | Ask Anthropic to allocate thinking dynamically. Manual thinking requires at least 1024 tokens and less than the output limit. Both modes omit sampling. |
-| Thinking level | Use the Gemini deployment's default level and omit numeric thinking budgets on level-only deployments. |
+| Use provider default thinking level | Use the Gemini deployment's default level and omit numeric thinking budgets on level-only deployments. |
 | Multimodal tool results | Allow supported inline Gemini tool result parts. Otherwise send the normalized text. |
-| Local top-k extension | Enable top_k only on local Chat Completions servers implementing this extension. |
+| Allow top_k sampling | Enable top_k only on local Chat Completions servers implementing this extension. |
 
 Recheck existing registrations that relied on implicit name matching. The
 default chat protocol stays Chat Completions. Configure developer roles,
@@ -404,8 +409,9 @@ Signatures are unavailable after the execution and are never recreated.
 Authorized workspace reads remain available to the live tool loop. The public
 result event and new durable history use a completion marker. Stored call
 arguments omit workspace queries and memory mutation inputs. On reload the
-model history drops expired reads and their corresponding results, including
-those in legacy records. Independent calls in a mixed batch retain their
+model history drops expired reads, memory mutations and their corresponding
+results, including those in legacy records. Replay reconstructs the portable
+call ID, function name and arguments and omits native provider extensions. Independent calls in a mixed batch retain their
 results. Existing database rows are not rewritten.
 
 ### Background generation
