@@ -125,8 +125,8 @@ the orchestrator.
 Server-owned instructions carry internal provenance through role adaptation.
 The final dispatch replaces the owned Canvas block using the authorized schemas
 and remaining budget. Matching a message name alone cannot establish ownership.
-Reasoning adaptation survives repeated validation. Each adapter maps the
-result to its native instruction fields. Tool descriptions from external
+Roles and output limits remain unchanged through final validation. Each
+adapter translates them at the wire boundary. Tool descriptions from external
 servers remain bounded schema metadata and carry no policy authority.
 
 `ToolLoopOrchestrator` depends on `llm.ToolDispatcher`. Spring wires
@@ -363,6 +363,43 @@ the selected connection again before sending, including tool continuations.
 A tenant with only deleted registrations still enforces model resolution.
 Missing explicit connections fail closed. Reassign a model with
 `PATCH /api/models/{id}` and a string `providerConnectionId`.
+
+### Native completion protocols
+
+Model Management stores protocol capabilities with each registration. Use the
+provider's contract for the deployed endpoint and model version. Aliases and
+model names do not select a protocol. The server resolves the registration,
+strips unsolicited capabilities on unregistered routes and checks the snapshot
+again before each dispatch. A changed registration may require a new request.
+
+| Capability | Effect |
+| --- | --- |
+| Developer role | Send instruction messages as developer in Chat Completions. The default is system. |
+| Completion token limit | Use max_completion_tokens on a compatible gateway. The official OpenAI host uses this field by default. |
+| Omit sampling parameters | Leave sampling to the provider, including seed and penalties. Use for deployments that reject sampling controls. |
+| Adaptive thinking | Ask Anthropic to allocate thinking dynamically. Manual thinking requires at least 1024 tokens and less than the output limit. Both modes omit sampling. |
+| Thinking level | Use the Gemini deployment's default level and omit numeric thinking budgets on level-only deployments. |
+| Multimodal tool results | Allow supported inline Gemini tool result parts. Otherwise send the normalized text. |
+| Local top-k extension | Enable top_k only on local Chat Completions servers implementing this extension. |
+
+Recheck existing registrations that relied on implicit name matching. The
+default chat protocol stays Chat Completions. Configure developer roles,
+completion limits and sampling independently. For Gemini API keys use Custom
+header on generativelanguage.googleapis.com. It selects x-goog-api-key and
+the JSON Schema form of function declarations. Custom header on gateways
+continues to use X-Api-Key. Bearer authentication remains available.
+
+A tool loop owns one private continuation per subscription. It binds native
+parts to the exact assistant message produced by the loop. Reconstructed
+history cannot claim these parts. The adapters preserve ordered Messages
+blocks and Gemini parts, including signatures. Only provider-issued Gemini
+IDs go back on function responses. Internal progress resets the idle watchdog
+without sending reasoning to the client. Cancellation, failure and completion
+release the state. The aggregate native SSE payload limit for these two
+adapters is 4 MiB per execution. Exceeding it fails the turn before incomplete
+calls can execute. Input budgeting includes an estimate for additional native
+content. Actual provider accounting, especially for signed blocks, can differ.
+Signatures are unavailable after the execution and are never recreated.
 
 ### Background generation
 
