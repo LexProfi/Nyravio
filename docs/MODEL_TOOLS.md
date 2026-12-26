@@ -176,6 +176,8 @@ flowchart LR
 ```
 ````
 
+Select an inline diagram or focus it and press Enter to enlarge it. Scroll within the diagram to inspect labels, then select it again to fit the message.
+
 Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback. Quote node labels containing punctuation. Common `$$...$$` math labels use a portable single-line representation of KaTeX output. Unsupported layouts fall back to source.
 
 Charts share the Canvas data format. Use unique series names and one label per row. For uneven numeric or time intervals, use `xAxis.scaleType` set to `linear` or `time` with ordered numeric or ISO date labels respectively. Above 10,000 plotted values, line and area previews share sampled row indices across series and preserve gap boundaries. When categories or gaps cannot fit safely the source remains available. Chart preview copy and download use the full CSV. Switch to Source for the original JSON. If a valid chart cannot be drawn, use the CSV and JSON tabs to copy or download all rows.

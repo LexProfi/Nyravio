@@ -36,6 +36,7 @@
 	} = $props();
 	let canvas = $state<HTMLCanvasElement>();
 	let root = $state<HTMLElement>();
+	let zoomed = $state(false);
 	let diagramWidth = $state<number>();
 	let source = $state(false),
 		loading = $state(true),
@@ -85,6 +86,7 @@
 		}
 		error = '';
 		svg = '';
+		zoomed = false;
 		status = '';
 		loading = true;
 		draw()
@@ -243,11 +245,20 @@
 		{#if chart}
 			<canvas bind:this={canvas} aria-label={chart.payload?.title || 'Chart'}></canvas>
 		{:else if svg}
-			<img
-				alt="Mermaid diagram"
-				width={diagramWidth && Math.ceil(diagramWidth)}
-				src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)}
-			/>
+			<button
+				type="button"
+				class="diagram"
+				class:zoomed
+				aria-label={zoomed ? 'Fit diagram' : 'Zoom in on diagram'}
+				title={zoomed ? 'Fit diagram' : 'Zoom in on diagram'}
+				onclick={() => (zoomed = !zoomed)}
+			>
+				<img
+					alt="Mermaid diagram"
+					width={diagramWidth && Math.ceil(diagramWidth * (zoomed ? 1.5 : 1))}
+					src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)}
+				/>
+			</button>
 		{/if}
 		{#if loading}<span class="loading">Rendering {label.toLowerCase()}…</span>{/if}
 	</div>
@@ -345,11 +356,27 @@
 		height: clamp(230px, 52cqi, 360px);
 		overflow: hidden;
 	}
-	img {
+	.diagram {
+		display: block;
+		width: 100%;
+		padding: 0;
+		background: transparent;
+		outline-offset: -2px;
+		cursor: zoom-in;
+	}
+	.diagram.zoomed {
+		width: max-content;
+		min-width: 100%;
+		cursor: zoom-out;
+	}
+	.diagram.zoomed img {
+		max-width: none;
+		max-height: none;
+	}
+	.diagram img {
 		display: block;
 		margin: auto;
-		/* Keep compact diagrams at their layout size. Allow scrolling for wide ones. */
-		max-width: max(100%, 26rem);
+		max-width: 100%;
 		height: auto;
 		max-height: 64rem;
 		object-fit: contain;
@@ -388,7 +415,8 @@
 		height: calc(100dvh - 6rem);
 		max-height: none;
 	}
-	:fullscreen img {
+	:fullscreen .diagram:not(.zoomed),
+	:fullscreen .diagram:not(.zoomed) img {
 		width: 100%;
 		height: 100%;
 		max-width: none;
@@ -398,7 +426,7 @@
 		button span {
 			display: none;
 		}
-		button {
+		.visual-header button {
 			padding: 0 0.32rem;
 		}
 	}

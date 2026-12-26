@@ -321,6 +321,26 @@ test('a compact state diagram fits in the message without nested scrolling', asy
 	expect(await preview.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
 });
 
+test('wide diagrams zoom within the message and return to fit on a phone', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await setupMathThread(
+		page,
+		'```mermaid\nflowchart LR\nA[Gateway] --> B[Order queue] --> C[Worker] --> D[Inventory]\n```'
+	);
+	await navigateToThread(page, 't-render');
+	const preview = page.locator('.inline-visual .preview');
+	const diagram = preview.locator('img');
+	await verifyDiagram(diagram, ['Gateway', 'Order queue', 'Worker', 'Inventory'], 3);
+	const overflow = () => preview.evaluate((el) => el.scrollWidth - el.clientWidth);
+	expect(await overflow()).toBe(0);
+	await page.getByRole('button', { name: 'Zoom in on diagram' }).press('Enter');
+	await expect.poll(overflow).toBeGreaterThan(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+	await preview.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+	await diagram.click();
+	await expect.poll(overflow).toBe(0);
+});
+
 test.describe('Mermaid diagram rendering', () => {
 	for (const [name, source, labels, edges] of [
 		['KaTeX math', MERMAID_DIAGRAM_SOURCE, ['E=mc²', 'Result', 'Final', 'energy'], 2],
