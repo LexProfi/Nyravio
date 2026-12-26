@@ -2935,6 +2935,39 @@ class ContextAssemblerTest {
     }
 
     @Test
+    void configuredGenerationTargetReachesEveryWireFormat() {
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        for (int[] row : List.of(
+                // window, target, registered ceiling, explicit request, expected wire limit
+                new int[]{128000, 0, 64000, 0, 4096},
+                new int[]{128000, 32768, 16384, 0, 16384},
+                new int[]{128000, 32768, 0, 0, 32768},
+                new int[]{128000, 64000, 64000, 0, 64000},
+                new int[]{128000, 64000, 65000, 0, 64000},
+                new int[]{8192, 32768, 0, 0, 4096},
+                new int[]{128000, 32768, 64000, 512, 512},
+                new int[]{128000, 16384, 64000, 48000, 48000})) {
+            var asm = assembler(new ContextEngineProperties(true, row[0], 0, 20, 5,
+                    0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600, row[1]));
+            var input = new ChatCompletionRequest("model", List.of(user("Question")), true,
+                    null, row[3] == 0 ? null : row[3], List.of(), null, null, null, null,
+                    row[2] == 0 ? Map.of() : Map.of(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, Integer.toString(row[2])));
+            for (var prepared : List.of(asm.assemble(input, route()), asm.assembleRetrievalOnly(input, route()))) {
+                assertThat(asm.inputBudget(prepared, route())).isEqualTo(row[0] - row[4]);
+                for (var adapter : List.of(new ai.evacortex.nyravio.llm.OpenAiAdapter(mapper),
+                        new ai.evacortex.nyravio.llm.GoogleAdapter(mapper),
+                        new ai.evacortex.nyravio.llm.AnthropicAdapter(mapper),
+                        new ai.evacortex.nyravio.llm.LocalAdapter(mapper))) {
+                    var wire = mapper.readTree(adapter.translateRequest(prepared, route()));
+                    var field = wire.has("generationConfig") ? "/generationConfig/maxOutputTokens"
+                            : wire.has("max_completion_tokens") ? "/max_completion_tokens" : "/max_tokens";
+                    assertThat(wire.at(field).asInt()).isEqualTo(row[4]);
+                }
+            }
+        }
+    }
+
+    @Test
     void adaptedReasoningRetainsThinkingAndHonorsTheValidatedWindow() {
         var p = new ContextEngineProperties(true, 128000, 0, 20, 5,
                 0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);

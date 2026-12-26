@@ -33,7 +33,8 @@ public record ContextEngineProperties(
         boolean cacheAwareOrderingEnabled,
         int toolDescriptionBudget,
         int telemetryMaxRecords,
-        long telemetryMaxAgeSeconds
+        long telemetryMaxAgeSeconds,
+        int defaultGenerationBudget
 ) {
 
     static final int DEFAULT_TOTAL_CONTEXT_BUDGET = 128_000;
@@ -60,10 +61,28 @@ public record ContextEngineProperties(
     }
 
     int automaticOutput(int window) {
+        // Keep at least half the window for input on mixed-size deployments.
+        if (defaultGenerationBudget > 0) return Math.min(defaultGenerationBudget, Math.max(1, window / 2));
+        // Preserve existing installations' automatic sizing until explicitly configured.
         return Math.min(Math.min(DEFAULT_RESERVED_OUTPUT_BUDGET, reservedOutputBudget()), Math.max(1, window / 4));
     }
 
+    public ContextEngineProperties(boolean enabled, int totalContextBudget, int reservedOutputBudget,
+            int recentHistoryTurnLimit, int referencedTurnsLimit, double softCompressionThreshold,
+            double hardCompressionThreshold, double emergencyThreshold, double minimumChatSnippetScore,
+            double minimumKnowledgeScore, double minimumDurableMemoryScore, int defaultImageTokenEstimate,
+            boolean cacheAwareOrderingEnabled, int toolDescriptionBudget, int telemetryMaxRecords,
+            long telemetryMaxAgeSeconds) {
+        this(enabled, totalContextBudget, reservedOutputBudget, recentHistoryTurnLimit,
+                referencedTurnsLimit, softCompressionThreshold, hardCompressionThreshold,
+                emergencyThreshold, minimumChatSnippetScore, minimumKnowledgeScore,
+                minimumDurableMemoryScore, defaultImageTokenEstimate, cacheAwareOrderingEnabled,
+                toolDescriptionBudget, telemetryMaxRecords, telemetryMaxAgeSeconds, 0);
+    }
+
+    @org.springframework.boot.context.properties.bind.ConstructorBinding
     public ContextEngineProperties {
+        if (defaultGenerationBudget < 0) throw new IllegalArgumentException("Negative generation budget");
         if (totalContextBudget <= 0) {
             totalContextBudget = DEFAULT_TOTAL_CONTEXT_BUDGET;
         }

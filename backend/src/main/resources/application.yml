@@ -96,6 +96,7 @@ nyravio:
   context-engine:
     enabled: true
     total-context-budget: 128000
+    default-generation-budget: ${NYRAVIO_DEFAULT_GENERATION_BUDGET:0}
     # Omit reserved-output-budget for automatic sizing. A positive override is a hard floor.
     recent-history-turn-limit: 20
     referenced-turns-limit: 5

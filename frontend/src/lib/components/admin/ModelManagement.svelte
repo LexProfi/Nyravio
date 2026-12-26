@@ -191,8 +191,14 @@
 		draft.metadata.trim() && !isValidJsonOrEmpty(draft.metadata) ? 'Invalid JSON' : ''
 	);
 
+	function validTokenLimit(value: string) {
+		const text = value.trim();
+		return !text || (/^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0);
+	}
 	const canSave = $derived(
-		draft.displayName.trim().length > 0 &&
+		validTokenLimit(draft.contextWindow) &&
+			validTokenLimit(draft.maxOutputTokens) &&
+			draft.displayName.trim().length > 0 &&
 			draft.baseModelId.trim().length > 0 &&
 			!paramsJsonError &&
 			!metadataJsonError
@@ -618,9 +624,17 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
+												aria-invalid={!validTokenLimit(draft.contextWindow)}
 												bind:value={draft.contextWindow}
 												placeholder="128000"
 											/>
+											{#if !validTokenLimit(draft.contextWindow)}<span class="form-error"
+													>Enter a positive whole number or leave blank.</span
+												>{/if}
+											<span class="form-hint"
+												>Total tokens for input and generation. The server context budget can lower
+												this window.</span
+											>
 										</div>
 										<div class="form-row">
 											<label class="form-label" for="m-out">Max output tokens</label>
@@ -629,9 +643,18 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
+												aria-invalid={!validTokenLimit(draft.maxOutputTokens)}
 												bind:value={draft.maxOutputTokens}
-												placeholder="4096"
+												placeholder="Provider ceiling"
 											/>
+											{#if !validTokenLimit(draft.maxOutputTokens)}<span class="form-error"
+													>Enter a positive whole number or leave blank.</span
+												>{/if}
+											<span class="form-hint"
+												>Maximum generation per request. Leave blank if unknown. Set the automatic
+												chat target with <code>NYRAVIO_DEFAULT_GENERATION_BUDGET</code> on the server.
+												A positive target uses at most half the context window.</span
+											>
 										</div>
 									</div>
 								</div>
@@ -1416,8 +1439,10 @@
 	}
 
 	.form-hint {
+		overflow-wrap: anywhere;
+		line-height: 1.5;
 		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
+		color: var(--color-text-secondary);
 	}
 
 	.form-error {
