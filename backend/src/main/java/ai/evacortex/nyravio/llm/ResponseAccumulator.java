@@ -23,6 +23,7 @@ public final class ResponseAccumulator {
     static final int MAX_CONTENT_LENGTH = 2_097_152; // 2 MB of chars
 
     private final StringBuilder content = new StringBuilder();
+    private int artifactChars;
     private final List<AccumulatedArtifact> artifacts = new ArrayList<>();
     private StreamEvent.UsageReport usageReport;
     private StreamEvent.FinishEvent finishEvent;
@@ -72,10 +73,12 @@ public final class ResponseAccumulator {
                 break;
             }
         }
-        requireCapacity(idx < 0 ? 0 : artifacts.get(idx).contentBuilder().length(),
-                event.content() == null ? 0 : event.content().length());
+        int incoming = event.content() == null ? 0 : event.content().length();
+        requireCapacity(artifactChars, incoming);
+        artifactChars += incoming;
         AccumulatedArtifact current;
         if (idx < 0) {
+            if (artifacts.size() >= 200) throw new IllegalStateException("Too many Canvas items");
             current = new AccumulatedArtifact(
                     event.artifactId(),
                     event.type() == null || event.type().isBlank() ? "code" : event.type(),

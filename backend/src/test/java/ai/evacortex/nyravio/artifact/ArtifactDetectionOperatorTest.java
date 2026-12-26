@@ -703,4 +703,30 @@ class ArtifactDetectionOperatorTest {
         var terminal = operator.apply(input).ofType(StreamEvent.FinishEvent.class).single().block();
         assertThat(terminal).isEqualTo(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INCOMPLETE_ARTIFACT));
     }
+
+    @Test void literalMarkupSurvivesEverySplitInsideAndOutsideCode() {
+        String escaped = "<\\antArtifact type=\"code\">example<\\/antArtifact>";
+        String literal = "<antArtifact type=\"code\">example</antArtifact>";
+        String input = escaped + "<antArtifact type=\"code\">" + escaped + "</antArtifact>";
+        for (int i = 0; i < input.length(); i++) {
+            var events = collectAll(Flux.just(delta(input.substring(0, i)), delta(input.substring(i))));
+            var body = new StringBuilder();
+            var prose = new StringBuilder();
+            for (var event : events) {
+                if (event instanceof StreamEvent.ContentDelta d) prose.append(d.text());
+                if (event instanceof StreamEvent.ArtifactEvent a && a.content() != null) body.append(a.content());
+            }
+            assertThat(body.toString()).isEqualTo(literal);
+            assertThat(prose.toString()).isEqualTo(literal);
+        }
+    }
+
+    @Test void rejectsMalformedMetadataAndBoundsAnUnterminatedOpening() {
+        for (String fields : List.of("type=code>", "type=\"unsupported\">", "type=\"code\" type=\"code\">",
+                "title=\"" + "a".repeat(501) + "\">", "language=\"" + "a".repeat(65) + "\">",
+                "identifier=\"" + "a".repeat(256) + "\">", "title=\"" + "x".repeat(1000000))) {
+            StepVerifier.create(operator.apply(Flux.just(delta("<antArtifact " + fields))))
+                    .expectError(ArtifactDetectionOperator.InvalidMarkup.class).verify();
+        }
+    }
 }

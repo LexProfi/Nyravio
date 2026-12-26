@@ -54,8 +54,8 @@ import reactor.core.publisher.FluxSink;
  *   <li>Tags split across chunk boundaries are reassembled via state buffers
  *       that carry over between chunks.</li>
  *   <li>Multiple artifacts in one stream are handled sequentially.</li>
- *   <li>An incomplete open tag at stream end is flushed as
- *       {@link StreamEvent.ContentDelta}.</li>
+ *   <li>A partial prefix is ordinary text. A recognized but incomplete
+ *       opening or body at STOP fails the response.</li>
  *   <li>Content inside an artifact that contains literal {@code <} characters
  *       (e.g. HTML/code) is handled: only the exact {@code </antArtifact>}
  *       sequence terminates the artifact.</li>
@@ -70,19 +70,17 @@ public class ArtifactDetectionOperator {
     /** The exact close tag sequence. */
     private static final String CLOSE_TAG = "</antArtifact>";
 
-    /**
-     * Pattern to extract the four supported attributes from a fully buffered
-     * open tag.  All attributes are optional; unrecognised attributes are
-     * silently ignored.
-     */
-    private static final Pattern ATTR_IDENTIFIER =
-            Pattern.compile("identifier\\s*=\\s*\"([^\"]*)\"");
-    private static final Pattern ATTR_TYPE =
-            Pattern.compile("type\\s*=\\s*\"([^\"]*)\"");
-    private static final Pattern ATTR_TITLE =
-            Pattern.compile("title\\s*=\\s*\"([^\"]*)\"");
-    private static final Pattern ATTR_LANGUAGE =
-            Pattern.compile("language\\s*=\\s*\"([^\"]*)\"");
+    private static final int MAX_OPEN_TAG = 2048;
+    private static final String LITERAL_OPEN = "<\\antArtifact";
+    private static final String LITERAL_CLOSE = "<\\/antArtifact>";
+    private static final Pattern ATTRIBUTE = Pattern.compile("\\s+([a-zA-Z]+)\\s*=\\s*\"([^\"\\x00]*)\"");
+    private static final java.util.Set<String> TYPES = java.util.Set.of(
+            "code", "document", "formatted_document", "rich_document", "data_table", "chart",
+            "diagram", "vector_graphic", "interactive_component", "image", "spreadsheet", "text", "text/html");
+
+    public static final class InvalidMarkup extends IllegalArgumentException {
+        InvalidMarkup() { super("Invalid Canvas markup"); }
+    }
 
     // -------------------------------------------------------------------------
     // Public API
@@ -97,8 +95,8 @@ public class ArtifactDetectionOperator {
     public Flux<StreamEvent> apply(Flux<StreamEvent> input) {
         return Flux.create(sink -> {
             StreamState state = new StreamState();
-            Disposable subscription = input.subscribe(
-                    event -> processEvent(state, event, sink),
+            Disposable subscription = input.doOnNext(event -> processEvent(state, event, sink)).subscribe(
+                    ignored -> {},
                     sink::error,
                     () -> {
                         flushOnComplete(state, sink);
@@ -117,10 +115,14 @@ public class ArtifactDetectionOperator {
                               FluxSink<StreamEvent> sink) {
         if (!(event instanceof StreamEvent.ContentDelta cd)) {
             if (event instanceof StreamEvent.FinishEvent finish) {
+                boolean incomplete = st.state == State.IN_ARTIFACT || st.state == State.CLOSE_TAG_BUFFER
+                        || st.state == State.TAG_BUFFER && st.tagBuffer.length() >= OPEN_TAG_PREFIX.length();
+                if (st.state == State.TAG_BUFFER && !incomplete) st.fence.text(st.tagBuffer.toString(), sink);
                 st.fence.finish(sink);
-                if (finish.reason() == FinishReason.STOP
-                        && (st.state == State.IN_ARTIFACT || st.state == State.CLOSE_TAG_BUFFER)) {
-                    // Prose preceding an unfinished artifact must not commit the turn.
+                st.state = State.PASSTHROUGH;
+                st.tagBuffer.setLength(0);
+                st.closeBuffer.setLength(0);
+                if (finish.reason() == FinishReason.STOP && incomplete) {
                     sink.next(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INCOMPLETE_ARTIFACT));
                     return;
                 }
@@ -161,6 +163,7 @@ public class ArtifactDetectionOperator {
                     }
                     // Start buffering from '<'
                     st.tagBuffer.setLength(0);
+                    st.quoted = false;
                     st.tagBuffer.append('<');
                     st.state = State.TAG_BUFFER;
                     i = ltPos + 1;
@@ -170,46 +173,30 @@ public class ArtifactDetectionOperator {
                     st.tagBuffer.append(c);
                     i++;
 
-                    String buf = st.tagBuffer.toString();
-
-                    if (buf.length() < OPEN_TAG_PREFIX.length()) {
-                        // Not enough chars yet — check if still a viable prefix.
-                        if (!OPEN_TAG_PREFIX.startsWith(buf)) {
-                            // Definitely not <antArtifact — flush as content.
-                            st.fence.text(buf, sink);
-                            st.tagBuffer.setLength(0);
+                    int size = st.tagBuffer.length();
+                    if (size > MAX_OPEN_TAG) throw new InvalidMarkup();
+                    if (size <= LITERAL_CLOSE.length()) {
+                        String prefix = st.tagBuffer.toString();
+                        if (LITERAL_OPEN.equals(prefix) || LITERAL_CLOSE.equals(prefix)) {
+                            st.fence.text(prefix.substring(0, 1) + prefix.substring(2), sink);
                             st.state = State.PASSTHROUGH;
+                            continue;
                         }
-                        // else: keep buffering
-                    } else if (buf.length() == OPEN_TAG_PREFIX.length()) {
-                        // We now have exactly "<antArtifact".
-                        if (buf.equals(OPEN_TAG_PREFIX)) {
-                            // Valid prefix matched; wait for next char
-                            // (space or '>') before deciding.
-                        } else {
-                            st.fence.text(buf, sink);
-                            st.tagBuffer.setLength(0);
+                        if (LITERAL_OPEN.startsWith(prefix) || LITERAL_CLOSE.startsWith(prefix)
+                                || OPEN_TAG_PREFIX.startsWith(prefix)) continue;
+                        if (!prefix.startsWith(OPEN_TAG_PREFIX)
+                                || !(Character.isWhitespace(prefix.charAt(OPEN_TAG_PREFIX.length()))
+                                || prefix.charAt(OPEN_TAG_PREFIX.length()) == '>')) {
+                            st.fence.text(prefix, sink);
                             st.state = State.PASSTHROUGH;
+                            continue;
                         }
-                    } else {
-                        // buf is longer than OPEN_TAG_PREFIX.
-                        // The extra char must be ' ' or '>' to be valid.
-                        char afterPrefix =
-                                buf.charAt(OPEN_TAG_PREFIX.length());
-                        if (afterPrefix != ' ' && afterPrefix != '\t'
-                                && afterPrefix != '\n' && afterPrefix != '\r'
-                                && afterPrefix != '>') {
-                            // Not <antArtifact — flush buffer as content.
-                            st.fence.text(buf, sink);
-                            st.tagBuffer.setLength(0);
-                            st.state = State.PASSTHROUGH;
-                        } else if (c == '>') {
-                            // Tag is complete.
-                            st.fence.artifact(sink);
-                            parseAndEmitOpenTag(st, buf, sink);
-                            st.state = State.IN_ARTIFACT;
-                        }
-                        // else: still accumulating tag body up to '>'
+                    }
+                    if (c == '"') st.quoted = !st.quoted;
+                    if (c == '>' && !st.quoted) {
+                        st.fence.artifact(sink);
+                        parseAndEmitOpenTag(st, st.tagBuffer.toString(), sink);
+                        st.state = State.IN_ARTIFACT;
                     }
                 }
 
@@ -236,25 +223,19 @@ public class ArtifactDetectionOperator {
 
                     String buf = st.closeBuffer.toString();
 
-                    if (buf.length() < CLOSE_TAG.length()) {
-                        // Still building up — check if still a valid prefix.
-                        if (!CLOSE_TAG.startsWith(buf)) {
-                            // Not the close tag — flush as artifact content.
-                            emitArtifactContent(st, buf, sink);
-                            st.closeBuffer.setLength(0);
-                            st.state = State.IN_ARTIFACT;
-                        }
-                        // else: keep buffering
-                    } else {
-                        // buf is exactly CLOSE_TAG.length() chars now.
-                        if (buf.equals(CLOSE_TAG)) {
-                            emitArtifactEnd(st, sink);
-                            st.state = State.PASSTHROUGH;
+                    if (buf.equals(CLOSE_TAG)) {
+                        emitArtifactEnd(st, sink);
+                        st.state = State.PASSTHROUGH;
+                    } else if (buf.equals(LITERAL_CLOSE) || buf.equals(LITERAL_OPEN)) {
+                        emitArtifactContent(st, "<" + buf.substring(2), sink);
+                        st.state = State.IN_ARTIFACT;
+                    } else if (!CLOSE_TAG.startsWith(buf) && !LITERAL_CLOSE.startsWith(buf)
+                            && !LITERAL_OPEN.startsWith(buf)) {
+                        if (c == '<') {
+                            emitArtifactContent(st, buf.substring(0, buf.length() - 1), sink);
+                            st.closeBuffer.setLength(1);
                         } else {
-                            // Matched enough to be suspicious but isn't close
-                            // tag. Flush and resume in-artifact scanning.
                             emitArtifactContent(st, buf, sink);
-                            st.closeBuffer.setLength(0);
                             st.state = State.IN_ARTIFACT;
                         }
                     }
@@ -302,14 +283,25 @@ public class ArtifactDetectionOperator {
     private void parseAndEmitOpenTag(StreamState st,
                                      String tagText,
                                      FluxSink<StreamEvent> sink) {
-        st.currentArtifactId = extractAttr(ATTR_IDENTIFIER, tagText);
-        // Keep all deltas addressable even when a provider omits the identifier.
+        var attrs = new java.util.HashMap<String, String>();
+        String raw = tagText.substring(OPEN_TAG_PREFIX.length(), tagText.length() - 1).stripTrailing();
+        Matcher fields = ATTRIBUTE.matcher(raw);
+        int pos = 0;
+        while (pos < raw.length()) {
+            if (!fields.region(pos, raw.length()).lookingAt()
+                    || attrs.putIfAbsent(fields.group(1), fields.group(2)) != null) throw new InvalidMarkup();
+            pos = fields.end();
+        }
+        st.currentArtifactId = attrs.get("identifier");
+        st.currentType = attrs.get("type");
+        st.currentTitle = attrs.get("title");
+        st.currentLanguage = attrs.get("language");
+        if (st.currentType != null && !TYPES.contains(st.currentType)
+                || tooLong(st.currentArtifactId, 255) || tooLong(st.currentTitle, 500)
+                || tooLong(st.currentLanguage, 64)) throw new InvalidMarkup();
         if (st.currentArtifactId == null || st.currentArtifactId.isBlank()) {
             st.currentArtifactId = java.util.UUID.randomUUID().toString();
         }
-        st.currentType       = extractAttr(ATTR_TYPE,       tagText);
-        st.currentTitle      = extractAttr(ATTR_TITLE,      tagText);
-        st.currentLanguage   = extractAttr(ATTR_LANGUAGE,   tagText);
 
         sink.next(new StreamEvent.ArtifactEvent(
                 st.currentArtifactId,
@@ -320,9 +312,8 @@ public class ArtifactDetectionOperator {
                 null));  // no versionId yet
     }
 
-    private static String extractAttr(Pattern pattern, String tagText) {
-        Matcher m = pattern.matcher(tagText);
-        return m.find() ? m.group(1) : null;
+    private static boolean tooLong(String value, int limit) {
+        return value != null && value.codePointCount(0, value.length()) > limit;
     }
 
     // -------------------------------------------------------------------------
@@ -485,6 +476,7 @@ public class ArtifactDetectionOperator {
     /** Per-subscription mutable state.  Never shared across streams. */
     private static final class StreamState {
         final Fence fence = new Fence();
+        boolean quoted;
         State state = State.PASSTHROUGH;
         final StringBuilder tagBuffer   = new StringBuilder();
         final StringBuilder closeBuffer = new StringBuilder();
