@@ -74,6 +74,7 @@ let renderCounter = 0;
 
 export interface DiagramRenderResult {
 	svg: string | null;
+	width?: number;
 	error: string | null;
 }
 
@@ -174,7 +175,8 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 					))
 			)
 		]).finally(() => clearTimeout(timeout));
-		const svg = DOMPurify.sanitize(result.svg, {
+		const body = DOMPurify.sanitize(result.svg, {
+			RETURN_DOM: true,
 			USE_PROFILES: { svg: true, svgFilters: true },
 			FORBID_TAGS: [
 				'foreignObject',
@@ -188,12 +190,16 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 			],
 			FORBID_ATTR: ['href', 'xlink:href']
 		});
+		if (!body) return { svg: null, error: 'Invalid diagram' };
+		const svg = body.innerHTML;
 		if (
 			!svg.startsWith('<svg') ||
 			/@import|url\(/i.test(svg.replace(/url\(\s*['"]?#[\w:.-]+['"]?\s*\)/gi, ''))
 		)
 			return { svg: null, error: 'Unsafe diagram resource' };
-		return { svg, error: null };
+		const box = body.firstElementChild?.getAttribute('viewBox')?.trim().split(/[ ,]+/);
+		const width = Number(box?.[2]);
+		return { svg, width: Number.isFinite(width) && width > 0 ? width : undefined, error: null };
 	} catch (e) {
 		return { svg: null, error: e instanceof Error ? e.message : 'Failed to render diagram' };
 	}

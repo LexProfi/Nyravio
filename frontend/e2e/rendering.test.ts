@@ -12,6 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockAuthenticatedApi, navigateToThread } from './helpers';
 
@@ -52,16 +53,6 @@ function threadMessages(content: string, opts?: { messageId?: string; contentTyp
 	return {
 		content: [
 			{
-				id: 'm-user',
-				threadId: 't-render',
-				role: 'USER',
-				content: 'Show me rendering',
-				contentType: 'text/plain',
-				createdAt: new Date(Date.now() - 120_000).toISOString(),
-				edited: false,
-				editCount: 0
-			},
-			{
 				id: opts?.messageId ?? 'm-asst',
 				threadId: 't-render',
 				role: 'ASSISTANT',
@@ -71,6 +62,16 @@ function threadMessages(content: string, opts?: { messageId?: string; contentTyp
 				edited: false,
 				editCount: 0,
 				modelId: 'test-model-1'
+			},
+			{
+				id: 'm-user',
+				threadId: 't-render',
+				role: 'USER',
+				content: 'Show me rendering',
+				contentType: 'text/plain',
+				createdAt: new Date(Date.now() - 120_000).toISOString(),
+				edited: false,
+				editCount: 0
 			}
 		],
 		totalPages: 1,
@@ -114,16 +115,6 @@ async function setupMathThread(page: import('@playwright/test').Page, content = 
 	);
 }
 
-/**
- * Setup thread with a diagram artifact.
- *
- * The Mermaid rendering path in Nyravio:
- *   artifact (type: 'diagram') → ArtifactCanvas → DiagramArtifactRenderer
- *   → diagram-service.ts → mermaid.render() → SVG in .diagram-svg-wrapper
- *
- * Mermaid code blocks in chat messages render as syntax-highlighted CodeBlock,
- * NOT as diagrams. Only the Artifact system triggers real mermaid rendering.
- */
 async function setupArtifactThread(
 	page: import('@playwright/test').Page,
 	type = 'diagram',
@@ -310,6 +301,26 @@ async function verifyDiagram(image: Locator, labels: string[], edges: number) {
 	expect(result.labels).not.toContain('$$');
 }
 
+test('a compact state diagram fits in the message without nested scrolling', async ({ page }) => {
+	await setupMathThread(
+		page,
+		[
+			'```mermaid',
+			'stateDiagram-v2',
+			'[*] --> Ready',
+			'Ready --> Running: start',
+			'Running --> Done: finish',
+			'Done --> [*]',
+			'```'
+		].join('\n')
+	);
+	await navigateToThread(page, 't-render');
+	const diagram = page.locator('.inline-visual img');
+	await verifyDiagram(diagram, ['Ready', 'Running', 'Done', 'start', 'finish'], 4);
+	const preview = page.locator('.inline-visual .preview');
+	expect(await preview.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});
+
 test.describe('Mermaid diagram rendering', () => {
 	for (const [name, source, labels, edges] of [
 		['KaTeX math', MERMAID_DIAGRAM_SOURCE, ['E=mc²', 'Result', 'Final', 'energy'], 2],
@@ -423,6 +434,21 @@ test.describe('Canvas previews', () => {
 				const file = await downloaded;
 				expect(file.suggestedFilename()).toMatch(/\.png$/);
 				expect(await file.failure()).toBeNull();
+				const png = await readFile(await file.path());
+				expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+				const painted = await page.evaluate(
+					async (bytes) => {
+						const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+						const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+						ctx.drawImage(bitmap, 0, 0);
+						bitmap.close();
+						const pixels = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+						return pixels.some((channel, i) => channel !== pixels[i % 4]);
+					},
+					[...png]
+				);
+				expect(painted).toBe(true);
+				expect(errors).toEqual([]);
 			}
 			if (type === 'chart') {
 				await expect

@@ -36,6 +36,7 @@
 	} = $props();
 	let canvas = $state<HTMLCanvasElement>();
 	let root = $state<HTMLElement>();
+	let diagramWidth = $state<number>();
 	let source = $state(false),
 		loading = $state(true),
 		busy = $state(false);
@@ -76,7 +77,10 @@
 				if (controller.signal.aborted) return;
 				const result = await renderDiagram(text);
 				if (!result.svg) throw new Error('Diagram unavailable');
-				if (!controller.signal.aborted) svg = result.svg;
+				if (!controller.signal.aborted) {
+					diagramWidth = result.width;
+					svg = result.svg;
+				}
 			}
 		}
 		error = '';
@@ -241,6 +245,7 @@
 		{:else if svg}
 			<img
 				alt="Mermaid diagram"
+				width={diagramWidth && Math.ceil(diagramWidth)}
 				src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)}
 			/>
 		{/if}
@@ -343,7 +348,9 @@
 	img {
 		display: block;
 		margin: auto;
+		/* Keep compact diagrams at their layout size. Allow scrolling for wide ones. */
 		max-width: max(100%, 26rem);
+		height: auto;
 		max-height: 64rem;
 		object-fit: contain;
 	}
