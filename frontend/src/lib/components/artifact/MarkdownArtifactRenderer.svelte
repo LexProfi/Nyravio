@@ -374,6 +374,8 @@
 
 	.markdown-header {
 		display: flex;
+		flex-wrap: wrap;
+		row-gap: var(--space-1);
 		align-items: center;
 		justify-content: space-between;
 		padding: var(--space-2) var(--space-3);
@@ -390,6 +392,8 @@
 
 	.header-actions {
 		display: flex;
+		flex-wrap: wrap;
+		row-gap: var(--space-1);
 		align-items: center;
 		gap: var(--space-1);
 	}
@@ -488,6 +492,12 @@
 		color: var(--color-text-secondary);
 	}
 
+	.markdown-content :global(ul) {
+		list-style: disc;
+	}
+	.markdown-content :global(ol) {
+		list-style: decimal;
+	}
 	.markdown-content :global(ul),
 	.markdown-content :global(ol) {
 		margin: var(--space-2) 0;

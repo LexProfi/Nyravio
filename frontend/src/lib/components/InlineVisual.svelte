@@ -185,7 +185,7 @@
 	<div class="visual-header">
 		<div class="tabs">
 			<button
-				aria-pressed={!source}
+				aria-pressed={!source && (!error || !!chart?.payload)}
 				disabled={!!error && !chart?.payload}
 				onclick={() => {
 					source = false;
@@ -254,7 +254,7 @@
 
 <style>
 	.inline-visual {
-		margin: 1.1rem 0;
+		margin: 0.75rem 0;
 		min-width: 0;
 		container-type: inline-size;
 		color: var(--color-text-primary);
@@ -268,10 +268,16 @@
 		gap: 0.25rem;
 	}
 	.visual-header {
-		margin-bottom: 0.65rem;
+		margin-bottom: 0.25rem;
 		flex-wrap: wrap;
 	}
 	@media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+		.visual-header button {
+			min-height: 26px;
+		}
+		.visual-header {
+			margin-bottom: 0;
+		}
 		.inline-visual:not(.fallback, :hover, :focus-within, :fullscreen)
 			.visual-header:not(:has([aria-pressed='true']:last-child)) {
 			opacity: 0;

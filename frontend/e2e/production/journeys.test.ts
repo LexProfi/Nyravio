@@ -856,6 +856,8 @@ base(
 		const binding = page.locator('#m-provider');
 		await expect(binding).toHaveValue(String(a));
 		await expect(binding.locator('option:checked')).toBeDisabled();
+		await page.locator('#m-out').evaluate((el) => el.scrollIntoView({ block: 'center' }));
+		await expect(page.getByRole('dialog').getByText('Save changes')).toBeInViewport();
 		await captureViewport(page, 'model-settings');
 		await binding.selectOption(String(b));
 		const saved = page.waitForResponse(
@@ -1320,6 +1322,11 @@ test('Operational analysis preserves visual order and readable actions across vi
 				.toBe(true);
 			await expect(body.locator('[aria-busy=true],figcaption')).toHaveCount(0);
 			await expect(body.getByRole('button', { name: 'Open in Canvas' })).toHaveCount(2);
+			await expect
+				.poll(() =>
+					body.locator('.markdown-table').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+				)
+				.toBe(true);
 			await captureViewport(page, 'report-' + colorScheme + '-' + width);
 		}
 	}
@@ -1383,6 +1390,10 @@ test('Capacity plan keeps a versioned document and an isolated interactive calcu
 	await expect(preview).toContainText('600 requests per second');
 	await button(page, 'Open version history').click();
 	await expect(page.locator('.version-item')).toHaveCount(2);
+	await expect
+		.poll(() => preview.evaluate((el) => el.clientWidth >= el.parentElement!.clientWidth - 1))
+		.toBe(true);
+	await expect(preview.getByText('Capacity forecast')).toBeInViewport();
 	await captureViewport(page, 'capacity-history');
 	await button(page, 'Close canvas').click();
 	await send(page, reply.id + ' build calculator');

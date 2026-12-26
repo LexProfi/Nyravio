@@ -1069,6 +1069,7 @@
 
 <style>
 	.canvas-panel {
+		container: canvas / inline-size;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -1234,12 +1235,20 @@
 	}
 
 	.canvas-body {
+		min-height: 0;
 		flex: 1;
 		display: flex;
 		overflow: hidden;
 	}
 
+	@container canvas (max-width: 40rem) {
+		.canvas-body.with-version-panel {
+			flex-direction: column;
+		}
+	}
 	.canvas-content {
+		min-height: 0;
+		min-width: 0;
 		position: relative;
 		flex: 1;
 		overflow: hidden;

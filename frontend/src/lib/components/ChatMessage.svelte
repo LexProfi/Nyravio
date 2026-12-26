@@ -729,6 +729,19 @@
 		height: auto;
 	}
 
+	.message-content :global(.markdown-table),
+	.message-content :global(.code-block) {
+		margin-block: 0.75rem;
+	}
+	.message-content :global(.markdown-table table) {
+		width: 100%;
+		border-collapse: collapse;
+		font-variant-numeric: tabular-nums;
+	}
+	.message-content :global(.markdown-table tr:not(:last-child)),
+	.message-content :global(.markdown-table thead) {
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
 	.message-content :global(th),
 	.message-content :global(td) {
 		padding: var(--space-1_5) var(--space-2);
@@ -736,6 +749,14 @@
 		vertical-align: top;
 	}
 
+	@media (max-width: 480px) {
+		/* Compact comparisons fit on phones. Preserve the scrolling grid for wide tables. */
+		.message-content :global(.markdown-table table:not(:has(th:nth-child(5))) :is(th, td)) {
+			min-width: 0;
+			padding-inline: var(--space-1);
+			font-size: var(--font-size-sm);
+		}
+	}
 	.message-content :global(h1) {
 		font-size: var(--font-size-xl);
 	}
@@ -777,6 +798,12 @@
 		color: var(--color-text-secondary);
 	}
 
+	.message-content :global(ul) {
+		list-style: disc;
+	}
+	.message-content :global(ol) {
+		list-style: decimal;
+	}
 	.message-content :global(ul),
 	.message-content :global(ol) {
 		margin: var(--space-2) 0;

@@ -1359,6 +1359,7 @@
 		width: 100%;
 		max-width: 640px;
 		max-height: 85vh;
+		scroll-padding-block: var(--space-4) 5rem;
 		overflow-y: auto;
 		box-shadow: var(--shadow-lg);
 	}
@@ -1451,6 +1452,13 @@
 	}
 
 	.form-actions {
+		position: sticky;
+		bottom: calc(-1 * var(--space-5));
+		margin: 0 calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+		padding: var(--space-3) var(--space-5);
+		background: var(--color-surface);
+		border-top: 1px solid var(--color-border-subtle);
+		z-index: 1;
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-2);
