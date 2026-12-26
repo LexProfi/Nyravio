@@ -158,6 +158,16 @@ class ProviderExchangeTest {
             assertThat(result.toString()).doesNotContain("hidden", "opaque", "sealed");
             assertThat(calls).containsExactlyInAnyOrder("a", "b", "c", "d");
             assertThat(requests).hasSize(3);
+            var limit = switch (protocol) {
+                case GOOGLE -> "/generationConfig/maxOutputTokens";
+                case OPENAI_COMPATIBLE -> structured ? "/max_completion_tokens" : "/max_tokens";
+                default -> "/max_tokens";
+            };
+            for (var payload : requests) {
+                assertThat(payload.at(limit).asInt()).isEqualTo(4096);
+                assertThat(payload.toString()).containsOnlyOnce("Contract").containsOnlyOnce("Question")
+                        .doesNotContain("budget_tokens", "thinkingBudget");
+            }
             if (structured) {
                 var finalAnswer = new ResponseAccumulator();
                 result.forEach(finalAnswer::observe);

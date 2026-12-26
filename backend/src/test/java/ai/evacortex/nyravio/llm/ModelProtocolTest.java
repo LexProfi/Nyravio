@@ -76,7 +76,12 @@ class ModelProtocolTest {
         var adaptive = mapper.readTree(messages.translateRequest(request("a", "ADAPTIVE_THINKING", null), null));
         assertThat(adaptive.at("/thinking/type").asString()).isEqualTo("adaptive");
         assertThat(adaptive.toString()).doesNotContain("budget_tokens", "temperature", "top_p", "top_k");
-        for (int budget : List.of(0, 1023, 2048)) {
+        for (int budget : List.of(1024, 2047)) {
+            var manual = mapper.readTree(messages.translateRequest(request("a", "", budget), null));
+            assertThat(manual.at("/thinking/budget_tokens").asInt()).isEqualTo(budget);
+            assertThat(manual.path("max_tokens").asInt()).isEqualTo(2048);
+        }
+        for (int budget : List.of(0, 1023, 2048, 2049)) {
             assertThatThrownBy(() -> messages.translateRequest(request("a", "", budget), null))
                     .isInstanceOf(IllegalArgumentException.class);
         }
