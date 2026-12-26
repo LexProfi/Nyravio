@@ -226,7 +226,7 @@
 					Data
 				{/if}
 			</button>
-			{#if parsed?.payload}
+			{#if parsed?.payload && (!showSource || renderError)}
 				<div class="export-wrapper">
 					<button
 						type="button"
@@ -442,14 +442,16 @@
 	}
 
 	.chart-label {
-		color: var(--color-text-tertiary);
-		flex-shrink: 0;
+		color: var(--color-text-secondary);
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
 	.header-actions {
+		flex-shrink: 0;
+		max-width: 100%;
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);
