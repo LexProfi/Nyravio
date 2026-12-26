@@ -154,6 +154,20 @@ test.describe('Chat settings — toggle & radio interactions', () => {
 		await mockRealisticPreferences(page);
 	});
 
+	test('language fallback preserves script and can return to Auto', async ({ page }) => {
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /chat/i }).click();
+		const input = page.getByLabel('Response language', { exact: true });
+		await expect(input).toHaveAccessibleDescription(/Auto follows/);
+		for (const value of ['zh-Hant', 'pt-BR', '']) {
+			const saved = page.waitForRequest(
+				(r) => r.url().includes('/api/preferences') && r.method() === 'PUT'
+			);
+			await input.fill(value);
+			expect((await saved).postDataJSON().preferredResponseLanguage).toBe(value || null);
+		}
+	});
+
 	test('all Chat behavior toggles are clickable without blank screen', async ({ page }) => {
 		const errors: string[] = [];
 		page.on('pageerror', (err) => errors.push(err.message));

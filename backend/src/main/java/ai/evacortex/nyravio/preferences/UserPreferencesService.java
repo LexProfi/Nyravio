@@ -42,7 +42,7 @@ public class UserPreferencesService {
     static final String DEFAULT_FORMALITY_FORMAL = "Use precise, professional language.";
     static final String DEFAULT_CODE_STYLE_MINIMAL = "Keep code lean while preserving required setup and error handling.";
     static final String DEFAULT_CODE_STYLE_VERBOSE = "Document interfaces and non-obvious logic. Include useful types and error handling.";
-    static final String DEFAULT_LANGUAGE_TEMPLATE = "Prefer {language} unless the task calls for another language.";
+    static final String DEFAULT_LANGUAGE_TEMPLATE = "{language}.";
 
     private final UserPreferencesRepository repository;
     private final AdminConfigService adminConfigService;
@@ -130,7 +130,7 @@ public class UserPreferencesService {
             prefs.setCodeStyle(codeStyle);
         }
         if (languageProvided) {
-            prefs.setPreferredResponseLanguage(preferredResponseLanguage);
+            prefs.setPreferredResponseLanguage(preferredResponseLanguage == null ? null : preferredResponseLanguage.strip());
         }
         if (autoRoutingProvided) {
             prefs.setAutoRoutingEnabled(autoRoutingEnabled);
@@ -301,7 +301,12 @@ public class UserPreferencesService {
         if (normalized.length() > 64) {
             return false;
         }
-        return normalized.matches("[a-zA-Z]{2,8}(-[a-zA-Z0-9]{1,8})*");
+        try {
+            new java.util.Locale.Builder().setLanguageTag(normalized);
+            return true;
+        } catch (java.util.IllformedLocaleException invalid) {
+            return false;
+        }
     }
 
     static String escapeJson(String value) {

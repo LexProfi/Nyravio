@@ -181,15 +181,17 @@ public class UserPreferencesPipelineStage implements PipelineStage {
     private void appendLanguageDirective(List<String> fragments, UserPreferences prefs,
                                          Optional<JsonNode> adminConfig) {
         String lang = prefs.getPreferredResponseLanguage();
-        if (lang == null || lang.isBlank()) {
+        if (!UserPreferencesService.isValidLanguageTag(lang)) {
             return;
         }
 
         String languageName = resolveLanguageName(lang);
         String template = preferencesService.resolveTemplateFromConfig(
                 adminConfig, "language", UserPreferencesService.DEFAULT_LANGUAGE_TEMPLATE);
-        String directive = template.replace("{language}", languageName);
-        fragments.add(directive);
+        if (!template.isBlank()) {
+            fragments.add("Fallback only when the request, standing instructions and conversation leave the language unclear: "
+                    + template.replace("{language}", languageName));
+        }
     }
 
     private String resolveVerbosityTemplate(Verbosity verbosity, Optional<JsonNode> adminConfig) {
@@ -256,17 +258,11 @@ public class UserPreferencesPipelineStage implements PipelineStage {
     }
 
     static String resolveLanguageName(String tag) {
-        if (tag == null || tag.isBlank()) {
-            return tag;
-        }
-        try {
-            Locale locale = Locale.forLanguageTag(tag);
-            String displayName = locale.getDisplayLanguage(Locale.ENGLISH);
-            if (!displayName.isBlank() && !displayName.equals(tag)) {
-                return displayName;
-            }
-        } catch (Exception ignored) {
-        }
-        return tag;
+        if (!UserPreferencesService.isValidLanguageTag(tag)) return null;
+        String value = tag.strip();
+        Locale locale = new Locale.Builder().setLanguageTag(value).build();
+        String name = locale.getDisplayLanguage(Locale.ENGLISH);
+        if (name.isBlank() || name.equalsIgnoreCase(locale.getLanguage())) return value;
+        return value.contains("-") ? name + " (" + value + ")" : name;
     }
 }

@@ -303,11 +303,19 @@
 
 		<section class="settings-section">
 			<h2 class="section-label">Response language</h2>
-			<p class="section-description">Preferred language for AI responses (IETF tag).</p>
+			<p class="section-description" id="response-language-help">
+				Auto follows your request and keeps the conversation language for short replies. Set a
+				fallback language tag for ambiguous conversations. You can always request a different
+				language for a reply or document.
+			</p>
 			<input
 				type="text"
 				class="language-input"
-				placeholder="e.g., en, ru, de"
+				placeholder="Auto · en-GB, pt-BR, zh-Hant"
+				maxlength="64"
+				autocomplete="off"
+				spellcheck="false"
+				aria-describedby="response-language-help"
 				value={prefs.preferredResponseLanguage ?? ''}
 				oninput={handleLanguageInput}
 				aria-label="Response language"
@@ -534,7 +542,7 @@
 	}
 
 	.language-input {
-		max-width: 200px;
+		width: min(100%, 20rem);
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
