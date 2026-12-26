@@ -1636,6 +1636,23 @@ class ToolLoopOrchestratorTest {
         assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
     }
 
+    @Test
+    void onlyIndependentReadsFromTheValidatedParallelRegistrationCanOverlap() {
+        var dispatcher = mock(ToolDispatcher.class);
+        when(dispatcher.canRunConcurrently("lookup")).thenReturn(true);
+        var loop = new ToolLoopOrchestrator(dispatcher, defaultProperties());
+        var reads = List.of(new AccumulatedToolCall(0, "a", "lookup", "{}"),
+                new AccumulatedToolCall(1, "b", "lookup", "{}"));
+        var parallel = new ChatCompletionRequest("registered", List.of(), true, null, null, null,
+                null, null, null, new RequestMetadata("user", null, "request").withCapabilities(
+                        Set.of(ai.evacortex.nyravio.model.ModelCapability.PARALLEL_FUNCTION_CALLING)), null);
+        assertThat(loop.dispatchConcurrency(reads, parallel)).isGreaterThan(1);
+        assertThat(loop.dispatchConcurrency(reads, minimalRequest())).isEqualTo(1);
+        assertThat(loop.dispatchConcurrency(reads, null)).isEqualTo(1);
+        assertThat(loop.dispatchConcurrency(List.of(reads.getFirst(),
+                new AccumulatedToolCall(1, "b", "external", "{}")), parallel)).isEqualTo(1);
+    }
+
     private static ToolLoopOrchestrator defaultOrchestrator() {
         var ledger = mock(ToolExecutionLedger.class);
         when(ledger.reserve(any(), any())).thenReturn(

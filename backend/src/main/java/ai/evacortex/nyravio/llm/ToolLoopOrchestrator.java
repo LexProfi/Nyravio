@@ -300,7 +300,8 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                withinToolWindow(dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline, snapshot), deadline)
+                withinToolWindow(dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline,
+                        snapshot, accumulator.validatedRequest()), deadline)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
@@ -382,23 +383,22 @@ public class ToolLoopOrchestrator {
         }
     }
 
-    private static final java.util.Set<String> MEMORY_TOOL_NAMES =
-            java.util.Set.of("remember", "forget");
+    int dispatchConcurrency(List<AccumulatedToolCall> calls, ChatCompletionRequest validated) {
+        if (validated == null || !validated.capabilities().contains(
+                ai.evacortex.nyravio.model.ModelCapability.PARALLEL_FUNCTION_CALLING)) return 1;
+        return calls.stream().allMatch(call -> dispatcher.canRunConcurrently(call.name()))
+                ? properties.maxConcurrentCalls() : 1;
+    }
 
     private Mono<List<ToolCallResult>> dispatchInitialCalls(
             List<AccumulatedToolCall> calls,
             ToolDispatchContext context,
             long perCallTimeout,
             Instant deadline,
-            AsyncContextSnapshot snapshot) {
+            AsyncContextSnapshot snapshot,
+            ChatCompletionRequest validated) {
 
-        // Memory tools must execute strictly in declaration order to
-        // maintain causal consistency (e.g., supersession after remember).
-        // When memory tools are present, reduce concurrency to 1.
-        boolean hasMemoryTools = calls.stream()
-                .anyMatch(c -> MEMORY_TOOL_NAMES.contains(c.name()));
-        int concurrency = hasMemoryTools ? 1 : properties.maxConcurrentCalls();
-
+        int concurrency = dispatchConcurrency(calls, validated);
         return Flux.fromIterable(calls)
                 .flatMapSequential(call -> Mono.defer(() -> {
                     if (!Instant.now().isBefore(deadline)

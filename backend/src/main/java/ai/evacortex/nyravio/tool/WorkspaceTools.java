@@ -311,6 +311,8 @@ class WorkspaceTools implements PipelineStage {
         Lookup(ToolDefinition definition) { this.definition = definition; }
         @Override public ToolDefinition toolDefinition() { return definition; }
         @Override public String toolName() { return definition.name(); }
+        @Override public boolean canRunConcurrently() { return true; }
+
         @Override public ToolExecutionType executionType() { return ToolExecutionType.RESULT_BACK; }
 
         @Override

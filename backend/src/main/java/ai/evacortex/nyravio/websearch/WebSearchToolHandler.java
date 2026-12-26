@@ -66,6 +66,8 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
         return DEFINITION;
     }
 
+    @Override public boolean canRunConcurrently() { return true; }
+
     @Override
     public ToolExecutionType executionType() {
         return ToolExecutionType.RESULT_BACK;

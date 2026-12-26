@@ -39,6 +39,8 @@ final class ReadSkillTool implements BuiltInToolHandler {
     }
 
     @Override public String toolName() { return NAME; }
+    @Override public boolean canRunConcurrently() { return true; }
+
     @Override public ToolExecutionType executionType() { return ToolExecutionType.RESULT_BACK; }
 
     @Override

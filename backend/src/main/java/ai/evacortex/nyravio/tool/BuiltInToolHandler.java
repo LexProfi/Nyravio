@@ -43,6 +43,8 @@ public interface BuiltInToolHandler {
         return isAvailable();
     }
 
+    default boolean canRunConcurrently() { return false; }
+
     default boolean isAvailable() { return true; }
 
     CompletableFuture<ToolCallResult> execute(
