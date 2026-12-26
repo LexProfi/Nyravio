@@ -107,14 +107,15 @@ class SkillDisclosureTest {
         var receipt = new MessageEntry(LlmRole.TOOL, "Use the platform guidance for frontend-design.",
                 "call", null, null, ReadSkillTool.ACTIVATION + skill.name());
         var input = request(true, List.of(question, receipt));
-        int minimum = TokenEstimator.estimate(stage.preDispatch(input, route).messages())
-                + TokenEstimator.estimateToolDefinitions(input.tools());
+        int minimum = TokenEstimator.estimate(input.messages()) + TokenEstimator.estimateMessage(
+                new MessageEntry(LlmRole.SYSTEM, builtIns.canvas, null, null)) + 8;
         var unavailable = stage.render(input, route, minimum);
         assertThat(unavailable.messages().getLast().content()).contains("Unavailable");
         assertThat(unavailable.tools()).doesNotContain(tool.toolDefinition());
         assertThat(stage.render(unavailable, route, minimum)).isEqualTo(unavailable);
         assertThat(unavailable.messages().getFirst().content()).contains(builtIns.canvas, "antArtifact");
-        int budget = minimum + TokenEstimator.estimate(skill.compact()) + 8;
+        int budget = TokenEstimator.estimate(stage.preDispatch(input, route).messages())
+                + TokenEstimator.estimateToolDefinitions(input.tools()) + TokenEstimator.estimate(skill.compact()) + 8;
         var compact = stage.render(input, route, budget);
         assertThat(compact.messages().getFirst().content()).contains(skill.compact()).doesNotContain(skill.instructions());
         assertThat(compact.messages().getLast().content()).contains("Compact");
@@ -141,22 +142,19 @@ class SkillDisclosureTest {
     }
 
     @Test
-    void previousChartGetsPriorityWhenOnlyOneFormatFits() {
+    void closedCanvasRemainsInHistoryWithoutActivatingDetailedGuidance() {
         var previous = new MessageEntry(LlmRole.ASSISTANT,
-                "<antArtifact identifier=\"sales\" type=\"chart\">...</antArtifact>", null, null);
-        var input = request(false, List.of(previous, question));
-        var initial = stage.render(request(false, List.of(question)), route, 8192);
-        assertThat(stage.render(input, route, 8192).messages().getFirst().content())
-                .startsWith(builtIns.canvas).contains("one value per label");
-        assertThat(initial.messages().getFirst().content()).doesNotContain("one value per label");
-        var chart = registry.resolve(null, "data-visualization").orElseThrow();
-        String core = stage.preDispatch(input, route).messages().getFirst().content();
-        int budget = TokenEstimator.estimate(input.messages()) + TokenEstimator.estimateMessage(
-                new MessageEntry(LlmRole.SYSTEM, core + "\n\n" + chart.compact(), null, null));
-        var output = stage.render(input, route, budget);
-        assertThat(output.messages().getFirst().content()).contains(chart.compact())
-                .doesNotContain(registry.resolve(null, "frontend-design").orElseThrow().compact());
-        assertThat(TokenEstimator.estimate(output.messages())).isLessThanOrEqualTo(budget);
+                "<antArtifact identifier=\"web\" type=\"document\">...</antArtifact>", null, null);
+        for (boolean tools : List.of(true, false)) {
+            var baseline = stage.render(request(tools, List.of(question)), route, 8192);
+            var output = stage.render(request(tools, List.of(previous, question)), route, 8192);
+            assertThat(output.messages()).containsExactly(baseline.messages().getFirst(), previous, question);
+            var selection = new MessageEntry(LlmRole.USER, previous.content(), null, null, null,
+                    "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS);
+            var edited = stage.render(request(tools, List.of(previous, selection, question)), route, 8192);
+            assertThat(edited.messages().getFirst().content())
+                    .containsOnlyOnce(registry.resolve(null, "frontend-design").orElseThrow().instructions());
+        }
     }
 
     @Test
@@ -208,7 +206,9 @@ class SkillDisclosureTest {
                 + TokenEstimator.estimateToolDefinitions(input.tools()) + 24;
         var output = stage.render(input, route, budget);
         assertThat(output.tools()).isEmpty();
-        assertThat(output.messages().getLast().content()).contains("Unavailable");
+        assertThat(output.messages().getLast().content()).isIn("Compact.", "Loaded.");
+        assertThat(output.messages().getFirst().content()).containsOnlyOnce(
+                registry.resolve(null, "frontend-design").orElseThrow().compact());
         assertThat(stage.render(output, route, budget)).isEqualTo(output);
         assertThat(TokenEstimator.estimate(output.messages())).isLessThanOrEqualTo(budget);
     }

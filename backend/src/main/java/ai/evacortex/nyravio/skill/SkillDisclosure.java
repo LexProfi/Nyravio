@@ -85,7 +85,7 @@ public final class SkillDisclosure implements PipelineStage {
         if (repeated && tools != null) tools = withoutDiscovery(tools);
         StringBuilder instructions = new StringBuilder(builtIns.canvas);
         int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
-        String previous = latestArtifact(messages);
+        String selection = selectedArtifact(messages);
         int catalogStart = instructions.length();
         if (discovery) {
             instructions.append("\n\n").append(builtIns.discovery);
@@ -102,30 +102,30 @@ public final class SkillDisclosure implements PipelineStage {
             discovery = false;
         }
         boolean inline = !discovery && active.isEmpty();
-        int catalogEnd = instructions.length();
+
         var delivered = new HashMap<String, String>();
         var candidates = skills.stream()
                 .filter(s -> !unavailable.contains(s.name()))
-                .filter(s -> active.contains(s.name()) || matchesArtifact(s, previous)
+                .filter(s -> active.contains(s.name()) || matchesArtifact(s, selection)
                         || inline && !s.name().equals("artifact-authoring"))
                 .sorted(Comparator.comparing((SkillSource.Skill s) -> !active.contains(s.name()))
-                        .thenComparing(s -> !matchesArtifact(s, previous)))
+                        .thenComparing(s -> !matchesArtifact(s, selection)))
                 .toList();
-        // Cover all applicable formats before spending spare capacity on refinements.
-        for (var skill : candidates) {
-            if (append(instructions, skill.compact(), room)) {
-                delivered.put(skill.name(), "Compact.");
+        // If discovery crowds out a requested contract, reclaim both the catalog
+        // and its tool schema, then allocate compact contracts again before detail.
+        while (true) {
+            for (var skill : candidates) {
+                if (append(instructions, skill.compact(), room)) delivered.put(skill.name(), "Compact.");
             }
-        }
-        // Release the schema and catalog before allocating detail. A retry of final
-        // validation must not upgrade a compact receipt just because that space is now free.
-        if (budget > 0 && discovery && !delivered.keySet().containsAll(active)) {
+            if (budget <= 0 || !discovery || delivered.keySet().containsAll(active)) break;
+            discovery = false;
             tools = withoutDiscovery(tools);
-            instructions.delete(catalogStart, catalogEnd);
+            instructions.setLength(catalogStart);
+            delivered.clear();
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         }
         for (var skill : candidates) {
-            if ((active.contains(skill.name()) || matchesArtifact(skill, previous))
+            if ((active.contains(skill.name()) || matchesArtifact(skill, selection))
                     && delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
                 delivered.put(skill.name(), "Loaded.");
             }
@@ -173,18 +173,11 @@ public final class SkillDisclosure implements PipelineStage {
         return new MessageEntry(LlmRole.TOOL, status, message.toolCallId(), null, null, message.name());
     }
 
-    private static String latestArtifact(List<MessageEntry> messages) {
+    private static String selectedArtifact(List<MessageEntry> messages) {
         for (var message : messages) {
             if (message.origin() != MessageEntry.InstructionOrigin.CANVAS) continue;
             String text = message.content();
             int start = text.indexOf("<antArtifact ");
-            int end = text.indexOf('>', start);
-            if (start >= 0 && end > start) return text.substring(start, end);
-        }
-        for (var message : messages.reversed()) {
-            if (message.role() != LlmRole.ASSISTANT || message.content() == null) continue;
-            String text = message.content();
-            int start = text.lastIndexOf("<antArtifact ");
             int end = text.indexOf('>', start);
             if (start >= 0 && end > start) return text.substring(start, end);
         }
