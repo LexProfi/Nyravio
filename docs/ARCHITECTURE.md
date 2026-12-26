@@ -653,3 +653,18 @@ Tool failure and denial set the optional `tool_result.failed` flag on SSE
 and use the existing `error` finish reason on the tool message. The result
 remains paired with its call. Its text need not encode the execution status.
 Earlier records retain their existing interpretation.
+
+## Managed turn cancellation
+
+Authenticated clients can send `Prefer: settle-turn` with
+`POST /api/chat/turns/{requestId}/cancel` for a canonical request UUID.
+A 204 confirms cancellation, including a request that has yet to enter
+admission. A 200 with `{"status":"completed"}` means the reply was committed.
+On 409 or transport failure, keep the turn pending and check the same UUID
+again. Refresh history after confirmation. Cancellation cannot undo external
+tool effects. Clients without the preference retain the original contract.
+
+Migration V97 permits inactive failed turn records without a thread. These
+records reserve the request ID when cancellation wins the race with creation
+of the first chat. They contain no prompt or attachment data. Deploy the
+backend before switching clients to the new cancellation preference.

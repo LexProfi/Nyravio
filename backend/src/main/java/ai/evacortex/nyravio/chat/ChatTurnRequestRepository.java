@@ -20,6 +20,14 @@ import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest, String> {
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query(value = """
+            INSERT INTO chat_turn_requests (id, tenant_id, owner_id, status, created_at, updated_at)
+            VALUES (:id, :tenant, :owner, 'FAILED', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+            ON CONFLICT DO NOTHING
+            """, nativeQuery = true)
+    int preventAdmission(String id, String tenant, String owner);
+
     List<ChatTurnRequest> findAllByStatus(String status);
 
     Optional<ChatTurnRequest> findFirstByThreadIdAndStatusOrderByCreatedAtDesc(

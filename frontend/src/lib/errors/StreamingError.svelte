@@ -18,12 +18,18 @@
 
 	interface Props {
 		error: StreamingErrorInfo;
-		onretry: () => void;
+		onretry?: () => void;
 		onkeeppartial?: () => void;
 	}
 
 	let { error, onretry, onkeeppartial }: Props = $props();
 </script>
+
+{#snippet retry()}
+	{#if onretry}<button type="button" class="action-btn action-retry" onclick={onretry}>Retry</button
+		>
+	{:else}<span>Tools may have run. Check their results before sending a new instruction.</span>{/if}
+{/snippet}
 
 {#if error.phase === 'mid-stream'}
 	<div class="streaming-error mid-stream" role="alert">
@@ -51,7 +57,7 @@
 			<CorrelationId correlationId={error.correlationId} />
 		{/if}
 		<div class="error-actions">
-			<button type="button" class="action-btn action-retry" onclick={onretry}>Retry</button>
+			{@render retry()}
 			{#if onkeeppartial}
 				<button type="button" class="action-btn action-keep" onclick={onkeeppartial}>
 					Keep partial
@@ -84,7 +90,7 @@
 			<CorrelationId correlationId={error.correlationId} />
 		{/if}
 		<div class="error-actions">
-			<button type="button" class="action-btn action-retry" onclick={onretry}>Retry</button>
+			{@render retry()}
 		</div>
 	</div>
 {/if}

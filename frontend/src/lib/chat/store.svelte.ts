@@ -104,6 +104,7 @@ class Conversation {
 	}
 	unseenError = $state(false);
 	cancelling = $state(false);
+	pendingStop = $state<string | null>(null);
 	streamStoppedByUser: boolean = $state(false);
 	streamingToolCalls: ToolCallInfo[] = $state([]);
 	lastUsage: UsageInfo | null = $state(null);
@@ -122,11 +123,12 @@ class Conversation {
 
 	lastSentContent: string | null = null;
 	lastSentThreadId: string | null = null;
+	submittedFiles: typeof uploadStore.files = [];
 	lastSentFileIds: string[] | undefined = undefined;
 	lastSentExpectedHeadId: string | null = null;
 	lastSentBranch: { action: 'edit'; targetId: string; expectedHeadId: string | null } | null = null;
 	lastRegenerateMessageId: string | null = null;
-	lastAttemptHadToolActivity = false;
+	lastAttemptHadToolActivity = $state(false);
 	setPhase(next: ResponsePhase) {
 		if (this.waitTimer !== undefined) {
 			clearTimeout(this.waitTimer);
@@ -152,6 +154,7 @@ function pruneConversations() {
 		if (conversations.size <= 24) break;
 		if (
 			entry.busy ||
+			entry.pendingStop ||
 			entry.artifacts.isDirty ||
 			entry.artifacts.saving ||
 			id === activeThreadId ||
@@ -252,8 +255,9 @@ async function markVisible(id: string, answerId: string) {
 }
 async function retrySync() {
 	const run = active;
-	if (!activeThreadId || run.responsePhase !== 'sync_failed') return;
-	await reconcileStream(run, activeThreadId, run.streamRevision);
+	if (!activeThreadId || run.cancelling || run.responsePhase !== 'sync_failed') return;
+	if (run.pendingStop) await settleStop(run, activeThreadId, run.streamRevision);
+	else await reconcileStream(run, activeThreadId, run.streamRevision);
 }
 function beginTask(run: Conversation, taskId: string, state: string) {
 	if (!run.running || run.activeTaskId === taskId) return;
@@ -611,6 +615,13 @@ async function setActiveThread(threadId: string, refresh = false): Promise<boole
 	changeConversation(threadId);
 	const revision = navigationRevision;
 	if (active.busy) return true;
+	if (active.pendingStop) return true;
+	const pending = storedStop(threadId);
+	if (pending) {
+		active.pendingStop = pending;
+		await settleStop(active, threadId, active.streamRevision);
+		return true;
+	}
 	if (active.responsePhase === 'sync_failed') refresh = true;
 	const loaded = await loadMessages(threadId, refresh);
 	if (loaded && revision === navigationRevision && active.deferredThread?.id !== threadId) {
@@ -702,6 +713,7 @@ async function sendMessage(
 	if (!targetThreadId || targetThreadId !== activeThreadId)
 		throw new Error('Conversation is no longer active');
 	if (active.busy) throw new Error('A message is already being streamed');
+	if (active.pendingStop) throw new Error('Confirm the previous stop before sending.');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	// Reconciliation can fail while offline. A local placeholder must never
 	// be sent as the expected head of a persisted conversation.
@@ -795,6 +807,9 @@ async function sendMessage(
 	run.lastSentContent = content;
 	run.lastSentThreadId = targetThreadId;
 	run.lastSentFileIds = fileIds;
+	run.submittedFiles = fileIds?.length
+		? uploadStore.files.filter((f) => f.serverId && fileIds.includes(f.serverId))
+		: [];
 	run.lastSentExpectedHeadId = expectedHeadId;
 	run.lastSentBranch = branch ?? null;
 	run.lastRegenerateMessageId = null;
@@ -883,6 +898,7 @@ async function reconcileStream(
 		void refreshThreadTitle(threadId);
 	if (canvas) await canvas;
 	if (revision !== run.streamRevision) return;
+	if (!run.streamingError || run.lastAttemptHadToolActivity) run.submittedFiles = [];
 	releaseStream(run, loaded ? 'idle' : 'sync_failed');
 }
 function startStream(run: Conversation, capturedThreadId: string, request: CompletionRequest) {
@@ -1020,11 +1036,18 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 		onFinish() {
 			// Finalize only after [DONE] confirms backend persistence.
 		},
+		onInterrupted(error) {
+			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
+			run.pendingStop = run.activeManagedRequestId;
+			storedStop(capturedThreadId, run.pendingStop);
+			callbacks.onError(error);
+		},
 		onError(error: Error) {
 			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
 			finalized = true;
 			run.artifacts.discardStreamingArtifacts(capturedThreadId);
-			if (run.artifacts.hasArtifacts) void run.artifacts.loadArtifacts(capturedThreadId);
+			if (!run.pendingStop && run.artifacts.hasArtifacts)
+				void run.artifacts.loadArtifacts(capturedThreadId);
 			run.unseenError = true;
 			run.activeTaskState = null;
 			run.activeTaskId = null;
@@ -1083,7 +1106,10 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			run.streamingContent = '';
 			run.streamingThinking = '';
 			run.streamingToolCalls = [];
-			void reconcileStream(run, capturedThreadId, revision);
+			if (run.pendingStop) {
+				releaseStream(run);
+				void settleStop(run, capturedThreadId, revision);
+			} else void reconcileStream(run, capturedThreadId, revision);
 		}
 	};
 
@@ -1097,6 +1123,59 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			callbacks.onError(err instanceof Error ? err : new Error(String(err)));
 		});
 }
+// Persist only the opaque request ID so a reload can finish an interrupted Stop.
+function storedStop(threadId: string, value?: string | null): string | null {
+	const user = authService.user;
+	if (!user) return null;
+	const key = 'nyravio_stop_' + JSON.stringify([user.id, threadId]);
+	try {
+		if (value === undefined) return sessionStorage.getItem(key);
+		if (value) sessionStorage.setItem(key, value);
+		else sessionStorage.removeItem(key);
+	} catch {
+		// Restricted storage still permits in-memory recovery.
+	}
+	return null;
+}
+
+async function settleStop(run: Conversation, threadId: string, revision: number) {
+	const requestId = run.pendingStop;
+	run.cancelling = true;
+	try {
+		if (requestId) {
+			const result = await api.post<{ status: 'completed' } | undefined>(
+				`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`,
+				{},
+				false,
+				{ Prefer: 'settle-turn' }
+			);
+			if (revision !== run.streamRevision) return;
+			if (result?.status === 'completed') {
+				run.streamingError = null;
+				run.streamStoppedByUser = false;
+			}
+		}
+		const loaded = await loadMessages(threadId, true, true);
+		if (revision !== run.streamRevision) return;
+		if (loaded) {
+			if (!run.deferredThread) void run.artifacts.loadArtifacts(threadId);
+			if (
+				run.lastAttemptHadToolActivity ||
+				(messagesCache.get(threadId)?.at(-1)?.id ?? null) !== run.lastSentExpectedHeadId
+			)
+				run.submittedFiles = [];
+			run.pendingStop = null;
+			storedStop(threadId, null);
+			run.setPhase('idle');
+		} else run.setPhase('sync_failed');
+	} catch {
+		// A readable transcript alone cannot establish a terminal operation.
+		if (revision === run.streamRevision) run.setPhase('sync_failed');
+	} finally {
+		if (revision === run.streamRevision) run.cancelling = false;
+	}
+}
+
 function stopStreaming(): void {
 	const run = active;
 	if (run.abortController && !run.abortController.signal.aborted) {
@@ -1118,27 +1197,11 @@ function stopStreaming(): void {
 		// after cancellation, never an optimistic message or a concurrent reload.
 		run.cancelling = !!threadId;
 		releaseStream(run);
-		const acknowledgement = requestId
-			? api.post<void>(`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`, {})
-			: Promise.resolve();
-		void acknowledgement
-			.catch(() => {
-				if (revision !== run.streamRevision) return;
-				run.streamingError = {
-					phase: 'mid-stream',
-					message:
-						'Cancellation could not be confirmed with the server. Reload the conversation before continuing.'
-				};
-			})
-			.then(() => {
-				if (threadId && revision === run.streamRevision) return loadMessages(threadId, true, true);
-				return false;
-			})
-			.then((loaded) => {
-				if (revision !== run.streamRevision) return;
-				run.cancelling = false;
-				if (threadId && !loaded) run.setPhase('sync_failed');
-			});
+		if (threadId) {
+			run.pendingStop = requestId;
+			storedStop(threadId, requestId);
+			void settleStop(run, threadId, revision);
+		}
 	}
 	run.followUpSuggestions = [];
 }
@@ -1378,7 +1441,13 @@ function recentThreads(): ThreadSummary[] {
 const branchChanges = new SvelteMap<string, symbol>();
 
 async function switchToBranch(threadId: string, targetMessageId: string): Promise<void> {
-	if (threadId !== activeThreadId || active.busy || branchChanges.has(threadId)) return;
+	if (
+		threadId !== activeThreadId ||
+		active.busy ||
+		active.responsePhase === 'sync_failed' ||
+		branchChanges.has(threadId)
+	)
+		return;
 	const run = active;
 	if (run.artifacts.saving) return;
 	if (run.artifacts.isDirty && !window.confirm('Discard unsaved changes?')) return;
@@ -1501,7 +1570,7 @@ function clearStreamingError(): void {
 
 async function retryLastMessage(): Promise<string | void> {
 	const run = active;
-	if (run.busy || run.responsePhase === 'sync_failed') return;
+	if (run.busy || run.responsePhase === 'sync_failed' || !run.streamingError) return;
 	const revision = navigationRevision;
 	// Stream cancellation cannot undo an external MCP action that already ran.
 	// Block one-click replay after observed tool activity; the user must first
@@ -1561,7 +1630,11 @@ async function retryLastMessage(): Promise<string | void> {
 	if (savedUserIndex >= 0) {
 		if (activeThreadId !== run.lastSentThreadId) return;
 		const generatedReply = subsequent.slice(savedUserIndex + 1).find((m) => m.role === 'assistant');
-		return regenerateFrom(generatedReply?.id ?? subsequent[savedUserIndex].id);
+		if (generatedReply) {
+			clearStreamingError();
+			return;
+		}
+		return regenerateFrom(subsequent[savedUserIndex].id);
 	}
 	if (subsequent.length > 0) {
 		throw new Error('Conversation changed during the failed request; reload before retry');
@@ -1723,10 +1796,16 @@ export const chatStore = {
 		return active.lastUsage;
 	},
 	// Only recover input if reconciliation found no committed user turn.
+	recoverAttachments() {
+		if (!active.submittedFiles.length || chatStore.unsentContent === null) return;
+		uploadStore.restoreReady(active.submittedFiles);
+		active.submittedFiles = [];
+	},
 	get unsentContent() {
 		if (
 			active.busy ||
-			active.streamingError?.phase !== 'pre-stream' ||
+			(!active.streamStoppedByUser && active.streamingError?.phase !== 'pre-stream') ||
+			active.pendingStop ||
 			active.lastSentThreadId !== activeThreadId ||
 			active.lastRegenerateMessageId ||
 			active.lastSentBranch ||
@@ -1739,6 +1818,17 @@ export const chatStore = {
 	},
 	get streamingError(): StreamingErrorInfo | null {
 		return active.streamingError;
+	},
+	get isStopping() {
+		return active.cancelling;
+	},
+	get stopUnconfirmed() {
+		return !!active.pendingStop;
+	},
+	get canRetryStream() {
+		return (
+			!active.lastAttemptHadToolActivity && !active.busy && active.responsePhase !== 'sync_failed'
+		);
 	},
 	get isSynchronizing() {
 		return active.cancelling || active.responsePhase === 'syncing';

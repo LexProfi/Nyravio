@@ -94,6 +94,16 @@ class NyravioApplicationTests {
     }
 
     @Test
+    @org.springframework.transaction.annotation.Transactional
+    void embeddedDatabasePreservesEarlyStopAcrossRepeatedRequests(
+            @Autowired ai.evacortex.nyravio.llm.ManagedConversationHistoryService history) {
+        String id = UUID.randomUUID().toString();
+        assertThat(history.settleTurn(id, "embedded", "user")).hasToString("STOPPED");
+        assertThat(history.settleTurn(id, "embedded", "user")).hasToString("STOPPED");
+        assertThat(history.settleTurn(id, "embedded", "different")).hasToString("UNCONFIRMED");
+    }
+
+    @Test
     void contextLoads() {
         // Verifies that the Spring application context starts successfully
     }

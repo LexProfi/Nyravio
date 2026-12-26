@@ -532,6 +532,27 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void stopBeforeAdmissionBlocksLateRequestsAndPreservesCommittedAnswers() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String owner = thread.getOwnerId();
+        String id = UUID.randomUUID().toString();
+        assertThat(history.settleTurn(id, tenant, owner)).hasToString("STOPPED");
+        assertThat(history.settleTurn(id, tenant, owner)).hasToString("STOPPED");
+        assertThat(history.settleTurn(id, tenant, "other")).hasToString("UNCONFIRMED");
+        assertThatThrownBy(() -> prepare(thread, id)).hasMessageContaining("Duplicate request_id");
+        assertThatThrownBy(() -> turns.saveAndFlush(new ai.evacortex.nyravio.chat.ChatTurnRequest(
+                id, thread.getId(), tenant, owner)))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("FAILED");
+        String next = UUID.randomUUID().toString();
+        prepare(thread, next);
+        history.finishTurn(next, tenant, owner, true);
+        assertThat(history.settleTurn(next, tenant, owner)).hasToString("COMPLETED");
+        assertThat(history.settleTurn(next, "other", owner)).hasToString("UNCONFIRMED");
+    }
+
+    @Test
     void rolledBackCompletionAllowsCancellationAndRejectsLateFlushedAnswer() {
         var thread = fixture();
         String tenant = thread.getTenantId();

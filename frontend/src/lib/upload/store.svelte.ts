@@ -114,6 +114,16 @@ function clearAll(): void {
 	files = [];
 }
 
+function restoreReady(submitted: FileAttachment[]): void {
+	if (files.length) return;
+	files = submitted
+		.filter((f) => f.state === 'ready' && f.serverId)
+		.map((f) => ({
+			...f,
+			thumbnailUrl: isImageType(f.contentType) ? URL.createObjectURL(f.file) : null
+		}));
+}
+
 function getReadyFileIds(): string[] {
 	return files.filter((f) => f.state === 'ready' && f.serverId).map((f) => f.serverId!);
 }
@@ -195,5 +205,6 @@ export const uploadStore = {
 	retryFile,
 	clearAll,
 	clearOnLogout: clearAll,
+	restoreReady,
 	getReadyFileIds
 };

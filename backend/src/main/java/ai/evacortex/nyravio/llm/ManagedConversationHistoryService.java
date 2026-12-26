@@ -446,6 +446,23 @@ public class ManagedConversationHistoryService {
                 restoredFileIds);
     }
 
+    public enum StopOutcome { STOPPED, COMPLETED, UNCONFIRMED }
+
+    /** Resolve Stop against the same unique request ID used by admission. */
+    @Transactional
+    public StopOutcome settleTurn(String id, String tenant, String owner) {
+        try {
+            if (id == null || !UUID.fromString(id).toString().equals(id)) return StopOutcome.UNCONFIRMED;
+        } catch (IllegalArgumentException invalid) {
+            return StopOutcome.UNCONFIRMED;
+        }
+        if (operations.preventAdmission(id, tenant, owner) == 1 || cancelTurn(id, tenant, owner)) {
+            return StopOutcome.STOPPED;
+        }
+        return operations.existsByIdAndTenantIdAndOwnerIdAndStatus(id, tenant, owner, "COMPLETED")
+                ? StopOutcome.COMPLETED : StopOutcome.UNCONFIRMED;
+    }
+
     /**
      * Confirmed cancellation. Unlike best-effort stream cleanup, this must not
      * report success for an unknown request (e.g. Stop raced with admission)
@@ -463,6 +480,7 @@ public class ManagedConversationHistoryService {
                 || !ownerId.equals(operation.getOwnerId())) {
             return false;
         }
+        if (operation.getThreadId() == null) return "FAILED".equals(operation.getStatus());
         var threadOpt = threadRepository.lockOwned(
                 operation.getThreadId(), tenantId, ownerId);
         if (threadOpt.isEmpty()) {
@@ -496,6 +514,7 @@ public class ManagedConversationHistoryService {
         ChatTurnRequest operation = existing.get();
         if (!operation.getTenantId().equals(tenantId)
                 || !operation.getOwnerId().equals(ownerId)) return;
+        if (operation.getThreadId() == null) return;
         // Match lock ordering with prepareTurn. This also prevents an
         // unsuccessful operation from restoring messages over a newer turn.
         ChatThread finishThread = null;

@@ -39,6 +39,7 @@
 		onstop,
 		draftContext = '',
 		unsentContent = null,
+		onrecover,
 		oncanceledit,
 		isStreaming = false,
 		disabled = false,
@@ -55,6 +56,7 @@
 		onstop?: () => void;
 		draftContext?: string;
 		unsentContent?: string | null;
+		onrecover?: () => void;
 		oncanceledit?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
@@ -80,7 +82,8 @@
 	$effect(() => {
 		const content = unsentContent;
 		untrack(() => {
-			if (content && !value) {
+			if (content !== null && !value) {
+				onrecover?.();
 				recovered = content;
 				value = content;
 			} else if (!content && recovered) {

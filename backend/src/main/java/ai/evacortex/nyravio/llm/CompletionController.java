@@ -85,11 +85,18 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
      * It provides a reliable frontend reconciliation boundary after SSE abort.
      */
     @PostMapping("/api/chat/turns/{requestId}/cancel")
-    public ResponseEntity<Void> cancelTurn(@PathVariable String requestId,
+    public ResponseEntity<?> cancelTurn(@PathVariable String requestId,
                                            HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(401).build();
+        }
+        if ("settle-turn".equals(request.getHeader("Prefer"))) {
+            return switch (managedHistory.settleTurn(requestId, claims.tenantId(), claims.subject())) {
+                case STOPPED -> ResponseEntity.noContent().build();
+                case COMPLETED -> ResponseEntity.ok(java.util.Map.of("status", "completed"));
+                case UNCONFIRMED -> ResponseEntity.status(409).build();
+            };
         }
         if (!managedHistory.cancelTurn(
                 requestId, claims.tenantId(), claims.subject())) {

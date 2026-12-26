@@ -34,6 +34,7 @@ export interface StreamCallbacks {
 	}): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
+	onInterrupted?(error: Error): void;
 	onApprovalRequired?(request: {
 		approvalId: string;
 		toolCallId?: string;
@@ -270,7 +271,9 @@ export async function streamCompletion(
 		});
 	} catch (err) {
 		if (signal.aborted) return;
-		callbacks.onError(err instanceof Error ? err : new Error('Network request failed'));
+		(callbacks.onInterrupted ?? callbacks.onError)(
+			err instanceof Error ? err : new Error('Network request failed')
+		);
 		return;
 	}
 
@@ -315,7 +318,7 @@ export async function streamCompletion(
 	}
 
 	if (!response.body) {
-		callbacks.onError(new Error('Response body is not readable'));
+		(callbacks.onInterrupted ?? callbacks.onError)(new Error('Response body is not readable'));
 		return;
 	}
 
@@ -375,13 +378,17 @@ export async function streamCompletion(
 			}
 		}
 		if (!combinedSignal.aborted && !terminalEventSeen) {
-			cancelInterruptedTurn(request, combinedSignal);
-			callbacks.onError(new Error('Response interrupted before completion'));
+			if (!callbacks.onInterrupted) cancelInterruptedTurn(request, combinedSignal);
+			(callbacks.onInterrupted ?? callbacks.onError)(
+				new Error('Response interrupted before completion')
+			);
 		}
 	} catch (err) {
 		if (combinedSignal.aborted) return;
-		cancelInterruptedTurn(request, combinedSignal);
-		callbacks.onError(err instanceof Error ? err : new Error('Stream reading failed'));
+		if (!callbacks.onInterrupted) cancelInterruptedTurn(request, combinedSignal);
+		(callbacks.onInterrupted ?? callbacks.onError)(
+			err instanceof Error ? err : new Error('Stream reading failed')
+		);
 	} finally {
 		try {
 			await reader.cancel();

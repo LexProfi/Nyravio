@@ -322,6 +322,25 @@ class CompletionControllerTest {
     }
 
     @Test
+    void explicitSettlementDistinguishesCommitFromCancellationAndUnconfirmedStop() {
+        var history = mock(ManagedConversationHistoryService.class);
+        var controller = new CompletionController(noopService(), serializer, sseProperties,
+                mock(ChatCompletionHandler.class), mock(ai.evacortex.nyravio.chat.ThreadService.class),
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class), history,
+                mock(ai.evacortex.nyravio.corpus.AttachmentContextResolver.class));
+        var request = (StubHttpServletRequest) requestWithClaims();
+        request.addHeader("Prefer", "settle-turn");
+        String id = UUID.randomUUID().toString();
+        when(history.settleTurn(id, "test-tenant", "user-1")).thenReturn(
+                ManagedConversationHistoryService.StopOutcome.STOPPED,
+                ManagedConversationHistoryService.StopOutcome.COMPLETED,
+                ManagedConversationHistoryService.StopOutcome.UNCONFIRMED);
+        assertThat(controller.cancelTurn(id, request).getStatusCode().value()).isEqualTo(204);
+        assertThat(controller.cancelTurn(id, request).getBody()).isEqualTo(java.util.Map.of("status", "completed"));
+        assertThat(controller.cancelTurn(id, request).getStatusCode().value()).isEqualTo(409);
+    }
+
+    @Test
     void keepAliveDoesNotExtendAbsoluteSseStreamDeadline() {
         CompletionController controller = controllerWith(
                 stubService(Flux.never()), new SseProperties(1, 1));

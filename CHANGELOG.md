@@ -8,6 +8,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Conversation recovery
+
+- Stop now covers requests still waiting for admission. If confirmation is lost, check Stop and reload history before sending another message. A reply saved just before Stop stays visible.
+- Avoid one-click retries after observed tool activity. Recover unsubmitted text and ready attachments in the current session when the conversation head is unchanged.
+
 ### Generation and visualization controls
 
 - Configure the default generation target independently of the context reserve. Model registration explains the input window and output ceiling.

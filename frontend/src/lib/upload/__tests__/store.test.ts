@@ -111,6 +111,14 @@ describe('upload store', () => {
 
 		const ids = uploadStore.getReadyFileIds();
 		expect(ids).toEqual(['server-file-1']);
+		const submitted = [...uploadStore.files];
+		uploadStore.clearAll();
+		uploadStore.restoreReady(submitted);
+		expect(uploadStore.getReadyFileIds()).toEqual(ids);
+		uploadStore.clearAll();
+		uploadStore.addFiles([makeFile('next.txt', 30)]);
+		uploadStore.restoreReady(submitted);
+		expect(uploadStore.files.map((f) => f.name)).toEqual(['next.txt']);
 	});
 
 	it('generates thumbnail URLs for image files', () => {

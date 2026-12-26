@@ -27,13 +27,24 @@ import java.util.List;
 /** Durable idempotency and lifecycle record for one managed LLM operation. */
 @Entity
 @Table(name = "chat_turn_requests")
-public class ChatTurnRequest {
+public class ChatTurnRequest implements org.springframework.data.domain.Persistable<String> {
+    // Assigned IDs must use INSERT on admission. A merge could overwrite
+    // a cancellation committed between the duplicate check and the flush.
+    @jakarta.persistence.Transient
+    private boolean fresh = true;
+
+    @Override
+    public boolean isNew() { return fresh; }
+
+    @jakarta.persistence.PostLoad
+    @jakarta.persistence.PostPersist
+    void loaded() { fresh = false; }
+
     @Id
     @Column(length = 36, nullable = false)
     private String id;
 
-    @NotNull
-    @Column(name = "thread_id", length = 255, nullable = false)
+    @Column(name = "thread_id", length = 255)
     private String threadId;
 
     @NotNull

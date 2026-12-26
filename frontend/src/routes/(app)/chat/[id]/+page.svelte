@@ -760,20 +760,13 @@
 								/>
 							</div>
 						{/if}
-						{#if chatStore.synchronizationFailed}
-							<div role="alert">
-								Could not synchronize conversation history. <button
-									type="button"
-									onclick={() => chatStore.retrySync()}>Reload history</button
-								>
-							</div>
-						{/if}
-						{#if chatStore.streamingError}
+						{#if chatStore.streamingError && !chatStore.isSynchronizing && !chatStore.synchronizationFailed}
 							<div class="streaming-error-container" in:messageTransition>
 								<StreamingError
 									error={chatStore.streamingError}
-									onretry={handleStreamingRetry}
-									onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
+									onretry={chatStore.canRetryStream ? handleStreamingRetry : undefined}
+									onkeeppartial={chatStore.streamingError.phase === 'mid-stream' &&
+									chatStore.messages.at(-1)?.optimistic
 										? handleKeepPartial
 										: undefined}
 								/>
@@ -796,6 +789,18 @@
 
 		<div class="chat-footer">
 			<div class="footer-inner">
+				{#if chatStore.isStopping}
+					<div class="sync-status" role="status">Stopping generation and checking history…</div>
+				{:else if chatStore.synchronizationFailed}
+					<div class="sync-status" role="alert">
+						{chatStore.stopUnconfirmed
+							? 'Stop could not be verified. Check your connection before continuing.'
+							: 'Could not synchronize conversation history.'}
+						<button type="button" onclick={() => chatStore.retrySync()}
+							>{chatStore.stopUnconfirmed ? 'Check stop and reload' : 'Reload history'}</button
+						>
+					</div>
+				{/if}
 				{#if !editMessageId && chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
 					<SuggestionChips
 						suggestions={chatStore.followUpSuggestions}
@@ -812,6 +817,7 @@
 							onsend={handleSend}
 							onstop={handleStop}
 							draftContext={editMessageId ? '' : data.threadId}
+							onrecover={chatStore.recoverAttachments}
 							unsentContent={!editMessageId && chatStore.activeThreadId === data.threadId
 								? chatStore.unsentContent
 								: null}
@@ -1076,6 +1082,20 @@
 		padding: 0 var(--space-4);
 	}
 
+	.sync-status {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+		padding-block: var(--space-2);
+	}
+	.sync-status button {
+		color: var(--color-accent);
+		text-decoration: underline;
+		cursor: pointer;
+	}
 	.chat-footer {
 		flex-shrink: 0;
 		padding: 0 0 max(var(--space-2), env(safe-area-inset-bottom));

@@ -623,3 +623,48 @@ for (const width of [390, 1440]) {
 		}
 	);
 }
+
+test('a lost Stop acknowledgement survives navigation and reload without replaying tools', async ({
+	page
+}) => {
+	const { send, open, emit, turns, saved } = await workspace(page);
+	const attempts: string[] = [];
+	await page.route('**/api/chat/turns/*/cancel', (route) => {
+		expect(route.request().headers().prefer).toBe('settle-turn');
+		attempts.push(route.request().url());
+		if (attempts.length === 1) return route.abort('failed');
+		if (attempts.length === 2) return route.fulfill({ status: 409 });
+		saved.set('alpha', 'Committed before Stop');
+		return route.fulfill({ json: { status: 'completed' } });
+	});
+	await send('alpha');
+	await emit('alpha', {
+		choices: [
+			{
+				index: 0,
+				delta: {
+					tool_calls: [{ index: 0, id: 'c', function: { name: 'lookup', arguments: '{}' } }]
+				}
+			}
+		]
+	});
+	await expect(page.locator('.tool-call-block')).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	const recover = page.getByRole('button', { name: 'Check stop and reload' });
+	await expect(recover).toBeVisible();
+	await expect(page.getByRole('button', { name: /^(Retry|Keep partial)$/ })).toHaveCount(0);
+	const input = page.getByLabel('Message input', { exact: true });
+	await expect(input).toBeDisabled();
+	await open('beta');
+	await expect(input).toBeEditable();
+	await open('alpha');
+	await expect(recover).toBeVisible();
+	await recover.click();
+	await expect.poll(() => attempts.length).toBe(2);
+	await expect(recover).toBeVisible();
+	await page.reload();
+	await expect(page.getByText('Committed before Stop', { exact: true })).toHaveCount(1);
+	await expect(input).toBeEditable();
+	expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
+	expect(turns).toEqual(['alpha']);
+});

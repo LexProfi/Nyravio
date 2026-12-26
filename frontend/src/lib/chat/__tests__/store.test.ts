@@ -914,3 +914,53 @@ it('retains reasoning and one task step across navigation, then ignores late tas
 	chatStore.clearOnLogout();
 	stream.mockRestore();
 });
+
+it.each([409, 'network', 'timeout'])(
+	'keeps Stop pending after %s even when history is readable',
+	async (failure) => {
+		const { chatStore } = await import('../store.svelte');
+		const stream = vi
+			.spyOn(await import('../streaming'), 'streamCompletion')
+			.mockImplementation(() => new Promise(() => {}));
+		const attempts: string[] = [];
+		fetchMock.mockImplementation(async (url: string) => {
+			if (url.endsWith('/cancel')) {
+				attempts.push(url);
+				if (attempts.length === 1) {
+					if (failure === 'network') throw new TypeError('offline');
+					if (failure === 'timeout') throw new DOMException('timeout', 'TimeoutError');
+					return new Response(null, { status: 409 });
+				}
+				return mockFetch204();
+			}
+			return mockFetchJson(mockPageResponse([]));
+		});
+		try {
+			await chatStore.setActiveThread('one');
+			await chatStore.sendMessage('report', 'one');
+			const callbacks = stream.mock.calls[0][1];
+			callbacks.onContent('unfinished');
+			chatStore.stopStreaming();
+			chatStore.stopStreaming();
+			await vi.waitFor(() => expect(chatStore.synchronizationFailed).toBe(true));
+			expect(chatStore.streamingError).toBeNull();
+			await expect(chatStore.sendMessage('next', 'one')).rejects.toThrow();
+			await chatStore.setActiveThread('two');
+			expect(chatStore.synchronizationFailed).toBe(false);
+			await chatStore.setActiveThread('one');
+			expect(chatStore.synchronizationFailed).toBe(true);
+			expect(attempts).toHaveLength(1);
+			await chatStore.retrySync();
+			expect(attempts).toEqual([attempts[0], attempts[0]]);
+			expect(chatStore.synchronizationFailed).toBe(false);
+			expect(chatStore.messages).toHaveLength(0);
+			await chatStore.sendMessage('next', 'one');
+			callbacks.onContent('late');
+			expect(chatStore.streamingContent).toBe('');
+			expect(stream).toHaveBeenCalledTimes(2);
+		} finally {
+			chatStore.clearOnLogout();
+			stream.mockRestore();
+		}
+	}
+);
