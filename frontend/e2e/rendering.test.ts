@@ -12,7 +12,7 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockAuthenticatedApi, navigateToThread } from './helpers';
 
 /**
@@ -132,6 +132,7 @@ async function setupArtifactThread(
 	reply = 'Here is the diagram.'
 ) {
 	await mockAuthenticatedApi(page);
+	await page.route('**/api/folders', (r) => r.fulfill({ json: [] }));
 
 	const artifactSummary = {
 		id: 'art-summary-1',
@@ -251,51 +252,76 @@ test.describe('KaTeX math rendering', () => {
 	});
 });
 
-test.describe('Mermaid diagram rendering', () => {
-	test('diagram artifact renders Mermaid SVG with KaTeX math', async ({ page }) => {
-		// Capture page errors before any navigation
-		const errors: string[] = [];
-		page.on('pageerror', (err) => errors.push(err.message));
-
-		await setupArtifactThread(page);
-		await navigateToThread(page, 't-render');
-
-		// Click the artifact reference card to open the canvas
-		const artifactCard = page.locator('.artifact-ref-card');
-		await expect(artifactCard).toBeVisible({ timeout: 15_000 });
-		await artifactCard.click();
-
-		// Wait for the diagram to render inside .diagram-svg-wrapper
-		// This is the actual DiagramArtifactRenderer container
-		const svgWrapper = page.locator('.diagram-svg-wrapper');
-		await expect(svgWrapper).toBeVisible({ timeout: 20_000 });
-
-		// Verify that a real Mermaid SVG was produced (not an error state)
-		const diagramSvg = svgWrapper.locator('svg');
-		await expect(diagramSvg).toBeVisible({ timeout: 10_000 });
-
-		// The error container must NOT be present
-		const errorContainer = page.locator('.error-container');
-		await expect(errorContainer).toHaveCount(0);
-
-		// Verify the diagram contains expected node labels from the source
-		// "Result" and "Final" are plain-text labels in the Mermaid source
-		await expect(svgWrapper.getByText('Result')).toBeVisible();
-		await expect(svgWrapper.getByText('Final')).toBeVisible();
-
-		// Verify securityLevel:'strict' is active — Mermaid marks strict SVGs
-		// with an accessible role or specific attributes
-		const svgElement = diagramSvg;
-		const svgHtml = await svgElement.innerHTML();
-		// Mermaid strict mode produces SVGs without script tags
-		expect(svgHtml).not.toContain('<script');
-
-		// No unhandled page errors from mermaid or katex
-		const renderErrors = errors.filter(
-			(e) => e.toLowerCase().includes('mermaid') || e.toLowerCase().includes('katex')
-		);
-		expect(renderErrors).toHaveLength(0);
+function browserErrors(page: Page) {
+	const errors: string[] = [];
+	page.on('pageerror', (err) => errors.push(err.message));
+	page.on('console', (msg) => {
+		if (msg.type() === 'error') errors.push(msg.text());
 	});
+	return errors;
+}
+
+async function verifyDiagram(image: Locator, labels: string[], edges: number) {
+	await expect(image).toBeVisible({ timeout: 20000 });
+	const result = await image.evaluate(async (el: HTMLImageElement) => {
+		await el.decode();
+		if (!el.src.startsWith('data:image/svg+xml')) throw Error('Expected isolated SVG');
+		const source = decodeURIComponent(el.src.slice(el.src.indexOf(',') + 1));
+		const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
+		const svg = doc.documentElement;
+		const unsafe =
+			doc.querySelector('parsererror,script,foreignObject,image,iframe,animate,set,a,use') ||
+			Array.from(doc.querySelectorAll('*')).some((n) =>
+				Array.from(n.attributes).some((a) => /^on|href$/i.test(a.name))
+			) ||
+			/@import|url\(/i.test(source.replace(/url\(\s*['"]?#[\w:.-]+['"]?\s*\)/gi, ''));
+		return {
+			decoded: el.naturalWidth > 0 && el.naturalHeight > 0,
+			unsafe: !!unsafe,
+			root: svg.localName,
+			labels: Array.from(doc.querySelectorAll('text'), (t) => t.textContent).join(' '),
+			shapes: doc.querySelectorAll('rect,polygon,circle,ellipse,path[d]').length,
+			edges: doc.querySelectorAll(
+				'path[marker-end],line[marker-end],path[marker-start],line[marker-start]'
+			).length
+		};
+	});
+	expect(result.decoded).toBe(true);
+	expect(result.root).toBe('svg');
+	expect(result.unsafe).toBe(false);
+	expect(result.shapes).toBeGreaterThanOrEqual(labels.length);
+	expect(result.edges).toBeGreaterThanOrEqual(edges);
+	for (const label of labels) expect(result.labels).toContain(label);
+	expect(result.labels).not.toContain('$$');
+}
+
+test.describe('Mermaid diagram rendering', () => {
+	for (const [name, source, labels, edges] of [
+		['KaTeX math', MERMAID_DIAGRAM_SOURCE, ['E=mc²', 'Result', 'Final', 'energy'], 2],
+		[
+			'Unicode labels',
+			'flowchart LR\nA["R&D"] --> B["Sales & Marketing"] --> C["x < y"] --> D["Данные"]',
+			['R&D', 'Sales & Marketing', 'x < y', 'Данные'],
+			3
+		],
+		['class inheritance', 'classDiagram\nVehicle <|-- Truck', ['Vehicle', 'Truck'], 1],
+		[
+			'entity relationship',
+			'erDiagram\nCUSTOMER ||--o{ ORDER : places',
+			['CUSTOMER', 'ORDER', 'places'],
+			1
+		]
+	] as const) {
+		test('diagram artifact renders Mermaid SVG with ' + name, async ({ page }) => {
+			const errors = browserErrors(page);
+			await setupArtifactThread(page, 'diagram', source);
+			await navigateToThread(page, 't-render');
+			await page.locator('.artifact-ref-card').click();
+			await verifyDiagram(page.locator('.diagram-svg-wrapper img'), [...labels], edges);
+			await expect(page.locator('.error-container')).toHaveCount(0);
+			expect(errors).toEqual([]);
+		});
+	}
 });
 
 test('opening a historical document citation reloads access and clears a revoked excerpt', async ({
@@ -354,9 +380,10 @@ test.describe('Canvas previews', () => {
 			'.vector-svg-wrapper svg'
 		],
 		['document', '<h1>Orbital flight</h1>', 'iframe'],
-		['diagram', 'flowchart LR\nA[Start] --> B[End]', '.diagram-svg-wrapper svg']
+		['diagram', 'flowchart LR\nA[Start] --> B[End]', '.diagram-svg-wrapper img']
 	]) {
 		test('renders ' + type, async ({ page }) => {
+			const errors = browserErrors(page);
 			await setupArtifactThread(page, type, content);
 			await navigateToThread(page, 't-render');
 			await page.locator('.artifact-ref-card').click();
@@ -369,6 +396,11 @@ test.describe('Canvas previews', () => {
 				await expect(preview).toHaveCSS('width', '390px');
 				await page.getByLabel('Preview width').selectOption({ label: 'Tablet · 768' });
 				await expect(preview).toHaveCSS('width', '768px');
+			}
+			if (type === 'diagram') {
+				await verifyDiagram(preview, ['Start', 'End'], 1);
+				await expect(page.locator('.error-container')).toHaveCount(0);
+				expect(errors).toEqual([]);
 			}
 			if (type === 'diagram' || type === 'vector_graphic') {
 				const downloaded = page.waitForEvent('download');

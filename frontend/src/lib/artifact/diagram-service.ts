@@ -79,6 +79,72 @@ export interface DiagramRenderResult {
 
 const RENDER_TIMEOUT_MS = 5000;
 
+// SVG images cannot inherit the page's KaTeX fonts or embed HTML. Use KaTeX's
+// semantic tree to lay out portable single-line labels before Mermaid measures them.
+async function mathLabels(source: string) {
+	if (!source.includes('$$')) return source;
+	const { default: katex } = await import('katex');
+	let count = 0;
+	function linear(node: Element): string {
+		if (node.localName === 'annotation') return '';
+		const parts = Array.from(node.children, linear);
+		switch (node.localName) {
+			case 'msqrt':
+				return '√(' + parts.join('') + ')';
+			case 'mfrac':
+				return '(' + parts[0] + ')/(' + parts[1] + ')';
+			case 'msup':
+			case 'msub': {
+				const digits = node.localName === 'msup' ? '⁰¹²³⁴⁵⁶⁷⁸⁹' : '₀₁₂₃₄₅₆₇₈₉';
+				return (
+					parts[0] +
+					(/^\d+$/.test(parts[1])
+						? parts[1].replace(/\d/g, (d) => digits[Number(d)])
+						: (node.localName === 'msup' ? '^(' : '_(') + parts[1] + ')')
+				);
+			}
+			case 'mi':
+			case 'mn':
+			case 'mo':
+			case 'mtext':
+				return node.textContent ?? '';
+			case 'mrow':
+			case 'math':
+			case 'semantics':
+			case 'mstyle':
+				return parts.join('');
+			default:
+				throw new Error('Unsupported math layout');
+		}
+	}
+	const result = source.replace(/\$\$([^\n]*?)\$\$/g, (_, tex: string) => {
+		if (++count > 64 || tex.length > 512) throw new Error('Math label too complex');
+		const doc = new DOMParser().parseFromString(
+			katex.renderToString(tex, { output: 'mathml', trust: false, maxExpand: 100, maxSize: 10 }),
+			'text/html'
+		);
+		const label = linear(doc.querySelector('math')!);
+		// Never let TeX output introduce new diagram syntax.
+		if (!label || /["'\x60<>;&{}[\]\\|\r\n@#]/.test(label))
+			throw new Error('Unsupported math label');
+		return label;
+	});
+	if (result.length > strictConfig.maxTextSize || result.includes('$$'))
+		throw new Error('Invalid math label');
+	return result;
+}
+
+function hasParallelEdges(source: string) {
+	if (!source.includes('&')) return false;
+	// Only flowcharts allow node lists on either side of an edge. Remove
+	// quoted labels, rectangular node bodies and edge labels before checking.
+	if (!/^\s*(graph|flowchart)\b/im.test(source)) return false;
+	return source.split('\n').some((line) => {
+		const syntax = line.replace(/"[^"\n]*"|\[[^\]\n]*\]|\|[^|\n]*\|/g, '');
+		return syntax.includes('&') && /--|==|-\.-|~~/.test(syntax);
+	});
+}
+
 export async function renderDiagram(source: string, id?: string): Promise<DiagramRenderResult> {
 	// Bound work before loading the synchronous parser/layout engine. Directives
 	// could change the rendering policy. Reject multiplicative flow edges as well.
@@ -86,11 +152,8 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 		!source.trim() ||
 		source.length > strictConfig.maxTextSize ||
 		source.split(/[\n;]/).length > 300 ||
-		(source.includes('&') &&
-			source
-				.split('\n')
-				.some((line) => line.includes('&') && (line.includes('--') || line.includes('==')))) ||
-		/%%\s*\{|^\s*---|^\s*(?:click|linkStyle|style|classDef|cssClass)\s|<\s*\/?[a-z]|@\{/im.test(
+		hasParallelEdges(source) ||
+		/%%\s*\{|^\s*---|^\s*(?:click|linkStyle|style|classDef|cssClass)\s|<\/?[a-z][\w:-]*(?:\s[^<>\n]*)?\/?>|@\{/im.test(
 			source
 		) ||
 		(source.match(/--|==|->|\b(?:subgraph|loop|state|alt|opt|par)\b/g)?.length ?? 0) > 400
@@ -98,10 +161,11 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 		return { svg: null, error: 'Unsupported markup or diagram too complex' };
 	const renderId = id ?? `mermaid-${++renderCounter}`;
 	try {
+		const definition = await mathLabels(source);
 		const mermaid = await getMermaid();
 		let timeout: ReturnType<typeof setTimeout> | undefined;
 		const result = await Promise.race([
-			mermaid.render(renderId, source),
+			mermaid.render(renderId, definition),
 			new Promise<never>(
 				(_, reject) =>
 					(timeout = setTimeout(

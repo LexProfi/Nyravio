@@ -119,3 +119,19 @@ it('filters active SVG content and rejects remote CSS resources', async () => {
 	});
 	expect((await renderDiagram('graph LR')).svg).toBeNull();
 });
+
+it('separates labels from parallel edge syntax and keeps math portable', async () => {
+	mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+	await renderDiagram(
+		'graph LR\nA["R&D"] --> B["Sales & Marketing"] --> C["x < y"] --> D["$$E=mc^2$$"]'
+	);
+	expect(mockRender).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('E=mc²'));
+	for (const source of [
+		'graph LR\nA & B --> C & D',
+		'graph TD\nA["<script>alert(1)</script>"]',
+		'graph TD\nA["$$\\badcommand$$"]'
+	]) {
+		expect((await renderDiagram(source)).svg).toBeNull();
+	}
+	expect(mockRender).toHaveBeenCalledTimes(1);
+});
