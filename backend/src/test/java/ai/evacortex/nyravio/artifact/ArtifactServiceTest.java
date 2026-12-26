@@ -51,7 +51,8 @@ class ArtifactServiceTest {
     @BeforeEach
     void setUp() {
         service = new ArtifactService(artifactRepository, auditService,
-                org.mockito.Mockito.mock(ai.evacortex.nyravio.chat.ThreadRepository.class));
+                org.mockito.Mockito.mock(ai.evacortex.nyravio.chat.ThreadRepository.class),
+                org.mockito.Mockito.mock(ai.evacortex.nyravio.chat.MessageRepository.class));
     }
 
     // ---- saveArtifact ----

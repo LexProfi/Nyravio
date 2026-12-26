@@ -18,6 +18,8 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.chat.MessageRepository;
+import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.llm.MessageEntry.CanvasRange;
 import java.util.List;
@@ -33,15 +35,71 @@ public class ArtifactService {
     private final ArtifactRepository artifactRepository;
     private final AuditService auditService;
     private final ThreadRepository threads;
+    private final MessageRepository messages;
     public static final class RevisionConflict extends IllegalStateException {
         public RevisionConflict() { super("Canvas source changed or was incomplete"); }
     }
 
     public ArtifactService(ArtifactRepository artifactRepository, AuditService auditService,
-                           ThreadRepository threads) {
+                           ThreadRepository threads, MessageRepository messages) {
+        this.messages = messages;
         this.threads = threads;
         this.artifactRepository = artifactRepository;
         this.auditService = auditService;
+    }
+
+    private static final java.util.regex.Pattern OPEN = java.util.regex.Pattern.compile(
+            " {0,3}(`{3,}|~{3,})[ \\t]*(mermaid|chart)[ \\t]*", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** A line and its exact body identify a closed block in the persisted assistant message.
+     * Serialize promotion with revision writes so retries return the same handle. */
+    @Transactional
+    public Artifact promote(String threadId, String tenant, String owner, String messageId, int line, String source) {
+        if (line < 0 || source == null || source.isBlank() || source.length() > 2_000_000) {
+            throw new IllegalArgumentException("Invalid visualization");
+        }
+        threads.lockOwned(threadId, tenant, owner).filter(thread -> !thread.isArchived())
+                .orElseThrow(RevisionConflict::new);
+        var message = messages.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> tenant.equals(m.getTenantId()) && !m.isTruncated()
+                        && m.getRole() == MessageRole.ASSISTANT && m.getContent() != null)
+                .orElseThrow(RevisionConflict::new);
+        var lines = message.getContent().lines().skip(line).iterator();
+        if (!lines.hasNext()) throw new RevisionConflict();
+        var match = OPEN.matcher(lines.next());
+        if (!match.matches()) throw new RevisionConflict();
+        String delimiter = match.group(1);
+        int offset = 0;
+        boolean closed = false;
+        boolean first = true;
+        while (lines.hasNext()) {
+            String row = lines.next();
+            String stripped = row.strip();
+            if (stripped.startsWith(delimiter) && row.indexOf(stripped) <= 3
+                    && stripped.chars().allMatch(c -> c == delimiter.charAt(0))) {
+                closed = true;
+                break;
+            }
+            if (!first && (offset >= source.length() || source.charAt(offset++) != '\n')) throw new RevisionConflict();
+            if (!source.startsWith(row, offset)) throw new RevisionConflict();
+            offset += row.length();
+            first = false;
+        }
+        if (!closed || offset != source.length()) throw new RevisionConflict();
+        boolean chart = match.group(2).equalsIgnoreCase("chart");
+        String type = chart ? "chart" : "diagram";
+        String key = String.join("\n", tenant, threadId, messageId, Integer.toString(line), type, source);
+        String handle = java.util.UUID.nameUUIDFromBytes(key.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+        var original = getArtifactVersion(handle, tenant, 1);
+        if (original != null) {
+            if (!threadId.equals(original.getThreadId()) || !messageId.equals(original.getMessageId())
+                    || !source.equals(original.getContent()) || !type.equals(original.getType())) {
+                throw new RevisionConflict();
+            }
+            return getLatestArtifact(handle, tenant);
+        }
+        return store(threadId, tenant, owner, messageId, handle, "inline-" + handle, type,
+                chart ? "Chart" : "Diagram", chart ? "json" : "mermaid", source);
     }
 
     @Transactional

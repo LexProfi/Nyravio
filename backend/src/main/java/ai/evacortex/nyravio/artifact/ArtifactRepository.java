@@ -108,6 +108,7 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
             select a.modelIdentifier as identifier, a.type as type, a.version as version, length(a.content) as total,
                 case when lower(a.type) = 'image' then null else substring(a.content, 1, 8192) end as body
             from Artifact a where a.threadId = :threadId and a.tenantId = :tenantId and a.messageId = :anchor
+              and not (a.version=1 and a.modelIdentifier=concat('inline-',a.artifactId))
               and a.version = (select max(b.version) from Artifact b where b.tenantId = a.tenantId
                   and b.threadId = a.threadId and b.messageId = a.messageId and b.artifactId = a.artifactId)
             order by a.createdAt desc, a.id

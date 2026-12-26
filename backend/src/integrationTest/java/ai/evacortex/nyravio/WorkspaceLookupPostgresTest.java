@@ -409,4 +409,38 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
             }
         }
     }
+
+    @Test void promotionRequiresTheExactVisibleAssistantSourceAndReusesEditedVersions() {
+        String owner = user(), thread = chat(owner, "Inline");
+        String body = "flowchart LR\n A-->B";
+        String answer = message(thread, "Text\r\n~~~mermaid\r\n" + body + "\r\n~~~\nMore");
+        assertThatThrownBy(() -> artifacts.promote(thread, tenant, owner, answer, 1, body))
+                .isInstanceOf(ArtifactService.RevisionConflict.class);
+        jdbc.update("update chat_messages set role='ASSISTANT' where id=?", answer);
+        String foreign = user();
+        assertThatThrownBy(() -> artifacts.promote(thread, tenant, foreign, answer, 1, body))
+                .isInstanceOf(ArtifactService.RevisionConflict.class);
+        assertThatThrownBy(() -> artifacts.promote(thread, id(), owner, answer, 1, body))
+                .isInstanceOf(ArtifactService.RevisionConflict.class);
+        assertThatThrownBy(() -> artifacts.promote(thread, tenant, owner, answer, 1, "changed"))
+                .isInstanceOf(ArtifactService.RevisionConflict.class);
+        var original = artifacts.promote(thread, tenant, owner, answer, 1, body);
+        assertThat(original.getType()).isEqualTo("diagram");
+        assertThat(artifacts.recentSources(thread, tenant, List.of(answer))).isEmpty();
+        artifacts.saveEdit(original, owner, "graph TD; X-->Y");
+        var again = artifacts.promote(thread, tenant, owner, answer, 1, body);
+        assertThat(again.getArtifactId()).isEqualTo(original.getArtifactId());
+        assertThat(again.getVersion()).isEqualTo(2);
+        assertThat(again.getContent()).contains("X-->Y");
+        String next = message(thread, "Edit");
+        jdbc.update("update chat_messages set role='ASSISTANT' where id=?", next);
+        var revision = artifacts.saveGenerated(thread, tenant, owner, next, original.getArtifactId(),
+                original.getModelIdentifier(), "diagram", "Updated", "mermaid", "graph TD; Y-->Z", 2);
+        assertThat(artifacts.promote(thread, tenant, owner, answer, 1, body).getId()).isEqualTo(revision.getId());
+        assertThat(jdbc.queryForObject("select content from chat_messages where id=?", String.class, answer))
+                .contains(body).doesNotContain("X-->Y");
+        jdbc.update("update chat_messages set truncated=true where id=?", answer);
+        assertThatThrownBy(() -> artifacts.promote(thread, tenant, owner, answer, 1, body))
+                .isInstanceOf(ArtifactService.RevisionConflict.class);
+    }
 }
