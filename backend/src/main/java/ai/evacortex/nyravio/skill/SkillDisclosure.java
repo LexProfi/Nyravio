@@ -64,7 +64,6 @@ public final class SkillDisclosure implements PipelineStage {
         var active = new LinkedHashSet<String>();
         var unavailable = new LinkedHashSet<String>();
         LlmRole role = LlmRole.SYSTEM;
-        boolean repeated = false;
         for (var message : request.messages()) {
             if (message.origin() == MessageEntry.InstructionOrigin.PLATFORM
                     && (message.role() == LlmRole.SYSTEM || message.role() == LlmRole.DEVELOPER)) {
@@ -73,7 +72,7 @@ public final class SkillDisclosure implements PipelineStage {
             }
             String name = activation(message);
             if (name != null) {
-                repeated |= !active.add(name);
+                active.add(name);
                 // Reserve the longest outcome before deciding which guidance fits.
                 if (UNAVAILABLE.equals(message.content())) unavailable.add(name);
                 if (budget > 0) message = receipt(message, UNAVAILABLE);
@@ -81,8 +80,11 @@ public final class SkillDisclosure implements PipelineStage {
             messages.add(message);
         }
         List<ToolDefinition> tools = request.supportsTools() ? request.tools() : List.of();
-        boolean discovery = !repeated && tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
-        if (repeated && tools != null) tools = withoutDiscovery(tools);
+        boolean discovery = tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
+        if (discovery && skills.stream().allMatch(skill -> active.contains(skill.name()))) {
+            tools = withoutDiscovery(tools);
+            discovery = false;
+        }
         StringBuilder instructions = new StringBuilder(builtIns.canvas);
         int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         String selection = selectedArtifact(messages);

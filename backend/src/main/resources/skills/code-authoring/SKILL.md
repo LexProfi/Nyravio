@@ -2,8 +2,8 @@
 name: code-authoring
 title: Source files
 description: Source files (code).
-version: 7
+version: 8
 ---
-For type="code" set language to the source language. Include required imports and entry point.
+For type="code" set language to the source language. Include required imports and entry point where applicable.
 
-Follow runtime conventions and preserve public interfaces. Validate inputs, handle errors and release resources. Check empty and boundary cases, overflow, unsafe operations and cost at the intended scale. Keep dependencies minimal. Place invocation instructions outside the file.
+Match the surrounding architecture, runtime and dependency versions. Prefer the simplest complete solution. Preserve public contracts and user changes. Keep state ownership clear and validate inputs at trust boundaries. Handle cancellation, errors, cleanup and concurrent updates where relevant. Consider memory, latency and cost at realistic sizes. Avoid new dependencies for small tasks. Check representative inputs, empty and boundary cases, failure paths and compatibility. Separate tests actually run from suggested verification. Put invocation notes outside the file unless the requested format excludes them.

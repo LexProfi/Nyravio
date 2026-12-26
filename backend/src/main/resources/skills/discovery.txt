@@ -1,1 +1,1 @@
-Use read_skill only for missing Canvas guidance. Reuse what is already supplied.
+Use read_skill for missing guidance on deliverables or supported inline visuals. Request each specialty once.

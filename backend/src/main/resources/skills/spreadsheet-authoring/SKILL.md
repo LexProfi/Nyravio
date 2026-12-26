@@ -2,8 +2,8 @@
 name: spreadsheet-authoring
 title: Spreadsheets
 description: Editable grid (spreadsheet).
-version: 7
+version: 8
 ---
 For type="spreadsheet" language="json" supply a rectangular array of arrays with unique headers. Use strings for padded IDs and numbers for quantities and computed results. No executable formulas.
 
-Use one record per row. Include units and order keys, inputs and outputs for editing and CSV export. Keep dates, currencies and precision consistent. Check row widths, duplicates and missing cells. Reconcile totals and check denominators before rounding. Separate summaries from inputs to avoid double counting. Include samples only on request.
+Use one record per row, up to 10,000 data rows and 500 columns. Keep keys, inputs and calculated outputs distinct. Give dates an unambiguous format and identify currency, units and percentage basis in headers. Distinguish missing cells from zero. Reconcile duplicate keys, signs, subtotals and row widths. Check denominators and round only at the agreed precision. Keep summaries out of input totals. Explain calculations externally when useful. Values are snapshots. Check CSV readability and protect identifiers from conversion by downstream readers.

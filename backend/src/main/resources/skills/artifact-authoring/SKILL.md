@@ -1,9 +1,11 @@
 ---
 name: artifact-authoring
 title: Canvas
-description: Revisions and multi-file delivery.
-version: 8
+description: Delivery and revisions.
+version: 9
 ---
-For a revision, apply the requested change to the latest supplied body. Preserve unrelated behavior and check that the complete replacement fits.
+Keep supporting explanations and visuals in chat. Create a revision only for a substantive change. Return the entire updated body.
 
-Keep independent outputs separate. Check identifiers, titles, language and closing tags. Put usage notes outside the body only when useful. Do not repeat the artifact in chat.
+For edits, confirm the selected identifier, version and format. Read any missing ranges of that same revision in order, continuing at the returned offset. Stop on gaps or version changes. Integrate the user's edits and check references, unchanged sections and the end of the file. If a full replacement will not fit, agree on a smaller deliverable first.
+
+Give independent outputs distinct identifiers and descriptive titles. Reconcile shared names, data and assumptions across them. Check attribute values and closing tags. Keep usage notes outside the body and avoid repeating the result in chat.

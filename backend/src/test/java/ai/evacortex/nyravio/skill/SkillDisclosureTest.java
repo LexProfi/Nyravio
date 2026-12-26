@@ -81,7 +81,17 @@ class SkillDisclosureTest {
             messages.add(new MessageEntry(LlmRole.TOOL, result.content(), "id", null, null, result.serverTag()));
         }
         var output = stage.render(request(true, messages), route, 8192);
-        assertThat(output.tools()).doesNotContain(tool.toolDefinition());
+        assertThat(output.tools()).containsExactly(tool.toolDefinition());
+        assertThat(output.messages().getFirst().content()).contains("document-authoring")
+                .doesNotContain("frontend-design —", "data-visualization —");
+        var continued = new java.util.ArrayList<>(output.messages());
+        continued.add(new MessageEntry(LlmRole.TOOL, "Pending", "next", null, null,
+                ReadSkillTool.ACTIVATION + "document-authoring"));
+        var next = stage.render(request(true, continued), route, 8192);
+        assertThat(next.messages().getLast().content()).isEqualTo("Loaded.");
+        for (String id : List.of("frontend-design", "data-visualization", "document-authoring")) {
+            assertThat(next.messages().getFirst().content()).containsOnlyOnce(registry.resolve(null, id).orElseThrow().instructions());
+        }
         assertThat(output.messages().getFirst().content()).containsOnlyOnce("zero and boundary")
                 .containsOnlyOnce("one value per label").doesNotContain("rectangular array");
         assertThat(stage.render(output, route, 8192)).isEqualTo(output);
@@ -211,5 +221,20 @@ class SkillDisclosureTest {
                 registry.resolve(null, "frontend-design").orElseThrow().compact());
         assertThat(stage.render(output, route, budget)).isEqualTo(output);
         assertThat(TokenEstimator.estimate(output.messages())).isLessThanOrEqualTo(budget);
+    }
+
+    @Test
+    void exhaustedCatalogRetiresOnlyDiscovery() {
+        var messages = new java.util.ArrayList<>(List.of(question));
+        for (var skill : builtIns.available(null)) {
+            messages.add(new MessageEntry(LlmRole.TOOL, "Pending", skill.name(), null, null,
+                    ReadSkillTool.ACTIVATION + skill.name()));
+        }
+        var result = stage.render(request(true, messages), route, 8192);
+        assertThat(result.tools()).isEmpty();
+        assertThat(result.messages().getFirst().content()).doesNotContain(builtIns.discovery);
+        assertThat(result.messages().stream().filter(m -> m.role() == LlmRole.TOOL))
+                .hasSize(7).allMatch(m -> m.content().equals("Loaded."));
+        assertThat(stage.render(result, route, 8192)).isEqualTo(result);
     }
 }
