@@ -13,9 +13,12 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import ConversationActivity from '#lib/components/ConversationActivity.svelte';
+
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupByDate, formatRelativeShort } from '#lib/chat/dateGroups.ts';
@@ -51,6 +54,7 @@
 	let unbindingCorpusId: string | null = $state(null);
 	const SYSTEM_PROMPT_MAX_CHARS = 32768;
 
+	let resolvedId = $state('');
 	const project = $derived(projectStore.projects.find((p) => p.id === data.projectId));
 	const isOwner = $derived(authService.user?.id === project?.ownerId);
 	const members = $derived(projectStore.getMembers(data.projectId));
@@ -59,6 +63,7 @@
 	const dateGroups = $derived(groupByDate(projectThreads));
 	const projectCorpora = $derived(projectStore.projectCorpora);
 	const boundCorpora = $derived(projectStore.boundCorpora);
+	const canManageCollections = $derived(isOwner && !project?.archived);
 	const boundCorpusIds = $derived(boundCorpora.map((c) => c.id));
 
 	const tabs = [
@@ -68,25 +73,35 @@
 		{ id: 'settings', label: 'Settings' }
 	];
 
-	onMount(() => {
-		if (project) {
-			projectStore.setContext({
-				type: 'project',
-				projectId: project.id,
-				projectName: project.name
+	$effect(() => {
+		const id = data.projectId;
+		let current = true;
+		untrack(() => {
+			resolvedId = '';
+			chatStore.beginNewConversation();
+			void projectStore.loadProject(id).then((result) => {
+				if (!current) return;
+				resolvedId = id;
+				if (!result && !project) return;
+				void projectStore.loadMembers(id);
+				void projectStore.loadProjectThreads(id);
+				void projectStore.loadProjectCorpora(id);
+				void projectStore.loadBoundCorpora(id);
 			});
-			editName = project.name;
-			editDescription = project.description ?? '';
-			editSystemPrompt = project.systemPrompt ?? '';
-		}
-		projectStore.loadMembers(data.projectId);
-		projectStore.loadProjectThreads(data.projectId);
-		projectStore.loadProjectCorpora(data.projectId);
-		projectStore.loadBoundCorpora(data.projectId);
+		});
+		return () => {
+			current = false;
+		};
 	});
 
 	$effect(() => {
-		if (project) {
+		if (project && resolvedId === data.projectId) {
+			if (!project.archived)
+				projectStore.setContext({
+					type: 'project',
+					projectId: project.id,
+					projectName: project.name
+				});
 			editName = project.name;
 			editDescription = project.description ?? '';
 			editSystemPrompt = project.systemPrompt ?? '';
@@ -107,7 +122,7 @@
 	}
 
 	async function handleCreateCollection() {
-		if (isCreatingCollection || !newCollectionName.trim()) return;
+		if (!canManageCollections || isCreatingCollection || !newCollectionName.trim()) return;
 		isCreatingCollection = true;
 		try {
 			const corpus = await createCorpusApi({
@@ -128,6 +143,7 @@
 	}
 
 	async function handleBind(corpusId: string) {
+		if (!canManageCollections) return;
 		const ok = await projectStore.bindCorpus(data.projectId, corpusId);
 		if (ok) {
 			toast.success('Collection linked');
@@ -138,7 +154,7 @@
 	}
 
 	async function handleUnbind(corpusId: string) {
-		if (unbindingCorpusId) return;
+		if (!canManageCollections || unbindingCorpusId) return;
 		unbindingCorpusId = corpusId;
 		try {
 			const ok = await projectStore.unbindCorpus(data.projectId, corpusId);
@@ -220,9 +236,14 @@
 </script>
 
 <div class="project-page">
-	{#if !project}
+	{#if resolvedId !== data.projectId}
 		<div class="loading-state">
 			<Spinner size="lg" />
+		</div>
+	{:else if !project}
+		<div class="unavailable">
+			<h1>Project unavailable</h1>
+			<Button onclick={handleBack}>Back to conversations</Button>
 		</div>
 	{:else}
 		<ProjectHeader {project} onback={handleBack} />
@@ -237,8 +258,10 @@
 					{:else if projectThreads.length === 0}
 						<EmptyState
 							heading="No conversations yet"
-							description="Start a conversation while this project is selected to see it here."
-							actionLabel="New conversation"
+							description={project.archived
+								? 'This project is archived.'
+								: 'Start a conversation while this project is selected to see it here.'}
+							actionLabel={project.archived ? undefined : 'New conversation'}
 							onaction={startNewConversation}
 						/>
 					{:else}
@@ -247,9 +270,11 @@
 								<span class="conversations-count">
 									{projectThreads.length} conversation{projectThreads.length !== 1 ? 's' : ''}
 								</span>
-								<Button variant="primary" size="sm" onclick={startNewConversation}>
-									New conversation
-								</Button>
+								{#if !project.archived}
+									<Button variant="primary" size="sm" onclick={startNewConversation}>
+										New conversation
+									</Button>
+								{/if}
 							</div>
 
 							{#each dateGroups as group (group.label)}
@@ -266,6 +291,9 @@
 													<span class="thread-title">
 														{thread.title || 'New conversation'}
 													</span>
+													<ConversationActivity
+														state={chatStore.activityFor?.(thread.id, thread)}
+													/>
 													<time
 														class="thread-time"
 														datetime={thread.updatedAt}
@@ -283,6 +311,21 @@
 					{/if}
 				</div>
 			{:else if activeTab === 'collections'}
+				{#snippet createCollection()}<Button
+						variant="primary"
+						size="sm"
+						onclick={() => (showCreateCollection = true)}
+					>
+						New collection
+					</Button>{/snippet}
+				{#snippet linkCollection()}<Button
+						variant="secondary"
+						size="sm"
+						onclick={() => (showBindDialog = true)}
+					>
+						Link collection
+					</Button>{/snippet}
+				{#snippet collectionActions()}{@render createCollection()}{@render linkCollection()}{/snippet}
 				<div id="tabpanel-collections" role="tabpanel" aria-labelledby="tab-collections">
 					{#if projectStore.isLoadingProjectCorpora}
 						<div class="loading-state">
@@ -291,11 +334,10 @@
 					{:else if projectCorpora.length === 0 && boundCorpora.length === 0 && !showCreateCollection && !projectStore.isLoadingBoundCorpora}
 						<EmptyState
 							heading="No collections yet"
-							description={isOwner
-								? 'Create a collection to organize knowledge for this project.'
+							description={canManageCollections
+								? 'Create a collection or link a shared one to this project.'
 								: 'This project has no collections yet.'}
-							actionLabel={isOwner ? 'New collection' : undefined}
-							onaction={isOwner ? () => (showCreateCollection = true) : undefined}
+							actions={canManageCollections ? collectionActions : undefined}
 						/>
 					{:else}
 						<div class="project-collections">
@@ -304,14 +346,12 @@
 									{projectStore.projectCorporaTotalElements}
 									collection{projectStore.projectCorporaTotalElements !== 1 ? 's' : ''}
 								</span>
-								{#if isOwner}
-									<Button variant="primary" size="sm" onclick={() => (showCreateCollection = true)}>
-										New collection
-									</Button>
+								{#if canManageCollections}
+									{@render createCollection()}
 								{/if}
 							</div>
 
-							{#if showCreateCollection && isOwner}
+							{#if showCreateCollection && canManageCollections}
 								<form
 									class="create-collection-form"
 									onsubmit={(e) => {
@@ -376,13 +416,11 @@
 								</button>
 							{/each}
 
-							{#if boundCorpora.length > 0 || isOwner}
+							{#if boundCorpora.length > 0 || canManageCollections}
 								<div class="bound-section-header">
 									<span class="bound-section-label">Linked collections</span>
-									{#if isOwner}
-										<Button variant="secondary" size="sm" onclick={() => (showBindDialog = true)}>
-											Link collection
-										</Button>
+									{#if canManageCollections}
+										{@render linkCollection()}
 									{/if}
 								</div>
 
@@ -416,7 +454,7 @@
 													<span>{formatFileSize(corpus.totalSizeBytes)}</span>
 												</div>
 											</button>
-											{#if isOwner}
+											{#if canManageCollections}
 												<button
 													type="button"
 													class="unlink-btn"
@@ -506,7 +544,7 @@
 									<div class="danger-info">
 										<span class="danger-label">Archive project</span>
 										<span class="danger-desc">
-											Hide this project from the sidebar. It can be restored later.
+											Keep existing conversations available to read and prevent new ones.
 										</span>
 									</div>
 									<Button variant="secondary" size="sm" onclick={handleArchive}>Archive</Button>
@@ -566,7 +604,7 @@
 />
 
 <BindCollectionDialog
-	open={showBindDialog}
+	open={showBindDialog && canManageCollections}
 	{boundCorpusIds}
 	onclose={() => (showBindDialog = false)}
 	onbind={handleBind}
@@ -574,11 +612,21 @@
 
 <style>
 	.project-page {
+		width: 100%;
+		min-width: 0;
 		max-width: 720px;
 		margin: 0 auto;
 		padding: var(--space-6) var(--space-6) var(--space-12);
 		height: 100%;
 		overflow-y: auto;
+	}
+
+	.unavailable {
+		display: grid;
+		justify-items: center;
+		gap: var(--space-4);
+		padding: var(--space-8) var(--space-4);
+		text-align: center;
 	}
 
 	.loading-state {
@@ -598,6 +646,8 @@
 	}
 
 	.conversations-header {
+		flex-wrap: wrap;
+		gap: var(--space-2);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;

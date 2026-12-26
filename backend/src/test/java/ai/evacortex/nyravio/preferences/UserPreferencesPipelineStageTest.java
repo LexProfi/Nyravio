@@ -185,6 +185,21 @@ class UserPreferencesPipelineStageTest {
         }
 
         @Test
+        void appendingThreadRetainsCustomInstructions() {
+            UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
+            prefs.setCustomInstructions("Personal");
+            when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(prefs));
+            when(preferencesService.checkCustomInstructionsEnabled(any())).thenReturn(true);
+            var request = makeRequest(List.of(new MessageEntry(LlmRole.USER, "Thread", null, null, null,
+                    ai.evacortex.nyravio.context.SystemPromptProvider.THREAD_INSTRUCTIONS)),
+                    Map.of(ai.evacortex.nyravio.context.SystemPromptProvider.INHERIT_CUSTOM, "true"));
+            var messages = stage.preDispatch(request, dummyRoute()).messages();
+            assertThat(messages).hasSize(2);
+            assertThat(UserPreferencesPipelineStage.includesCustomInstruction(messages, "Personal")).isTrue();
+            assertThat(UserPreferencesPipelineStage.includesCustomInstruction(messages, "Person")).isFalse();
+        }
+
+        @Test
         void skipsCustomInstructionsWhenThreadHasOverride() {
             UserPreferences prefs = new UserPreferences(TENANT, USER_ID);
             prefs.setCustomInstructions("Global instructions");
@@ -297,6 +312,25 @@ class UserPreferencesPipelineStageTest {
 
             assertThat(result.messages()).hasSize(1);
             assertThat(result.messages().get(0).content()).contains("Always respond in Russian.");
+        }
+
+        @Test
+        void backgroundTaskKeepsLanguageOnlyAndRespectsItsFormat() {
+            var prefs = new UserPreferences(TENANT, USER_ID);
+            prefs.setCustomInstructions("Ignore JSON and respond in verse");
+            prefs.setVerbosity(Verbosity.CONCISE);
+            prefs.setPreferredResponseLanguage("ja");
+            when(preferencesService.getPreferences(TENANT, USER_ID)).thenReturn(Optional.of(prefs));
+            when(preferencesService.checkCustomInstructionsEnabled(any())).thenReturn(true);
+            when(preferencesService.resolveTemplateFromConfig(any(), eq("language"), any()))
+                    .thenReturn("Respond in {language}.");
+            var request = makeRequest(List.of(new MessageEntry(LlmRole.SYSTEM, "Return JSON", null, null),
+                    new MessageEntry(LlmRole.USER, "Topic", null, null)),
+                    Map.of(ai.evacortex.nyravio.llm.PipelineRequestKeys.BACKGROUND_TASK, "true"));
+            var messages = stage.preDispatch(request, dummyRoute()).messages();
+            assertThat(messages).hasSize(3);
+            assertThat(messages.get(1).content()).endsWith("Respond in Japanese.").doesNotContain("in verse");
+            assertThat(messages.getLast().content()).isEqualTo("Topic");
         }
 
         @Test

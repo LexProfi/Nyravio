@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -65,6 +66,9 @@ public class AnthropicAdapter implements LlmAdapter {
     @Override
     public String translateRequest(ChatCompletionRequest request,
                                    ProviderRoute route) {
+        ProviderContinuation state = route == null ? null : route.continuation();
+        if (state != null) state.check(route, request.modelIdentifier(), providerType());
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
@@ -74,10 +78,18 @@ public class AnthropicAdapter implements LlmAdapter {
         root.put("max_tokens", maxTokens);
 
         buildSystemField(root, request.messages());
-        buildMessages(root, request.messages());
-        applySamplingParameters(root, request);
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildMessages(root, messages, state);
+        if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING) && request.thinkingBudget() == null
+                && !flags.contains(ModelCapability.ADAPTIVE_THINKING)) {
+            applySamplingParameters(root, request);
+        }
         applyTools(root, request.tools());
-        applyThinking(root, request.thinkingBudget());
+        if (flags.contains(ModelCapability.ADAPTIVE_THINKING)) {
+            root.putObject("thinking").put("type", "adaptive");
+        } else {
+            applyThinking(root, request.thinkingBudget());
+        }
 
         return root.toString();
     }
@@ -86,6 +98,8 @@ public class AnthropicAdapter implements LlmAdapter {
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
         return LlmAdapter.normalizeTurn(Flux.<StreamEvent>create(sink -> {
+            ProviderContinuation state = route == null ? null : route.continuation();
+            var blocks = state == null ? null : new Blocks();
             // Cancelling a Reactor subscription must also interrupt a blocking
             // SSE read. Checking isCancelled() after readLine() is too late
             // when a provider stops sending bytes.
@@ -113,7 +127,9 @@ public class AnthropicAdapter implements LlmAdapter {
                     }
                     String payload =
                             line.substring(DATA_PREFIX.length()).trim();
-                    if (parseAndEmit(payload, sink)) {
+                    if (state != null) state.charge(payload);
+                    if (parseAndEmit(payload, sink, blocks)) {
+                        if (state != null) state.stage(blocks.completed);
                         terminated = true;
                         break;
                     }
@@ -133,9 +149,66 @@ public class AnthropicAdapter implements LlmAdapter {
         }));
     }
 
+    /** Messages streams delimit each block explicitly, including redacted blocks. */
+    private final class Blocks {
+        final ArrayNode completed = objectMapper.createArrayNode();
+        ObjectNode current;
+        int toolIndex = -1;
+        final StringBuilder value = new StringBuilder();
+        final StringBuilder signature = new StringBuilder();
+
+        void accept(String type, JsonNode chunk) {
+            if ("message_stop".equals(type) && current != null) throw new IllegalStateException("Incomplete block");
+            if (!type.startsWith("content_block_")) return;
+            if (LlmAdapter.toolIndex(chunk) != completed.size()) throw new IllegalStateException("Invalid block order");
+            if ("content_block_start".equals(type) && current == null) {
+                current = (ObjectNode) chunk.get("content_block");
+                if ("tool_use".equals(current.path("type").asString())) toolIndex++;
+                return;
+            }
+            if (current == null) throw new IllegalStateException("Missing block");
+            if ("content_block_delta".equals(type)) {
+                var delta = chunk.path("delta");
+                String expected = switch (current.path("type").asString()) {
+                    case "text" -> "text_delta";
+                    case "tool_use" -> "input_json_delta";
+                    case "thinking" -> "thinking_delta";
+                    default -> throw new IllegalStateException("Unexpected block delta");
+                };
+                String kind = delta.path("type").asString();
+                if (!expected.equals(kind) && !("thinking_delta".equals(expected) && "signature_delta".equals(kind))) {
+                    throw new IllegalStateException("Inconsistent block delta");
+                }
+                switch (kind) {
+                    case "text_delta" -> value.append(delta.get("text").asString());
+                    case "thinking_delta" -> value.append(delta.get("thinking").asString());
+                    case "input_json_delta" -> value.append(delta.get("partial_json").asString());
+                    case "signature_delta" -> signature.append(delta.get("signature").asString());
+                    default -> throw new IllegalStateException("Unsupported block delta");
+                }
+                return;
+            }
+            if (!"content_block_stop".equals(type)) throw new IllegalStateException("Invalid block boundary");
+            String kind = current.path("type").asString();
+            if ("thinking".equals(kind) || "text".equals(kind)) {
+                current.put(kind, current.path(kind).asString("") + value);
+            } else if ("tool_use".equals(kind) && !value.isEmpty()) {
+                current.set("input", objectMapper.readTree(value.toString()));
+            }
+            if (!signature.isEmpty()) current.put("signature", signature.toString());
+            if ("thinking".equals(kind) && current.path("signature").asString("").isBlank()) {
+                throw new IllegalStateException("Missing block signature");
+            }
+            completed.add(current);
+            value.setLength(0);
+            signature.setLength(0);
+            current = null;
+        }
+    }
+
     private boolean parseAndEmit(
             String json,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink, Blocks blocks) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
             if (chunk == null || !chunk.isObject() || chunk.has("error")) {
@@ -146,14 +219,15 @@ public class AnthropicAdapter implements LlmAdapter {
             if (type == null) {
                 throw new IllegalStateException("Missing event type");
             }
+            if (blocks != null) blocks.accept(type, chunk);
             switch (type) {
                 case "error" -> throw new IllegalStateException("Provider error event");
                 case "message_start" ->
                         emitMessageStartUsage(chunk, sink);
                 case "content_block_start" ->
-                        emitContentBlockStart(chunk, sink);
+                        emitContentBlockStart(chunk, sink, blocks);
                 case "content_block_delta" ->
-                        emitContentBlockDelta(chunk, sink);
+                        emitContentBlockDelta(chunk, sink, blocks);
                 case "message_delta" ->
                         emitMessageDelta(chunk, sink);
                 case "message_stop" -> { return true; }
@@ -188,15 +262,18 @@ public class AnthropicAdapter implements LlmAdapter {
 
     private void emitContentBlockStart(
             JsonNode chunk,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink, Blocks blocks) {
         JsonNode block = chunk.get("content_block");
         if (block == null || !block.isObject()) {
             throw new IllegalStateException("Invalid content block");
         }
         String blockType = block.has("type")
                 ? block.get("type").asString() : null;
+        if ("text".equals(blockType) && !block.path("text").asString("").isEmpty()) {
+            sink.next(new StreamEvent.ContentDelta(block.get("text").asString()));
+        }
         if ("tool_use".equals(blockType)) {
-            int index = LlmAdapter.toolIndex(chunk);
+            int index = blocks == null ? LlmAdapter.toolIndex(chunk) : blocks.toolIndex;
             String id = block.has("id")
                     ? LlmAdapter.toolString(block, "id") : null;
             String name = block.has("name")
@@ -213,7 +290,7 @@ public class AnthropicAdapter implements LlmAdapter {
 
     private void emitContentBlockDelta(
             JsonNode chunk,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink, Blocks blocks) {
         JsonNode delta = chunk.get("delta");
         if (delta == null || !delta.isObject()) {
             throw new IllegalStateException("Invalid content delta");
@@ -231,15 +308,13 @@ public class AnthropicAdapter implements LlmAdapter {
                     sink.next(new StreamEvent.ContentDelta(text));
                 }
             }
-            case "thinking_delta" -> {
-                String thinking = delta.has("thinking")
-                        ? delta.get("thinking").asString() : null;
-                if (thinking != null) {
-                    sink.next(new StreamEvent.ThinkingDelta(thinking));
+            case "thinking_delta", "signature_delta" -> {
+                if (!delta.path("thinking").asString("").isEmpty() || !delta.path("signature").asString("").isEmpty()) {
+                    sink.next(StreamEvent.ProviderProgress.INSTANCE);
                 }
             }
             case "input_json_delta" -> {
-                int index = LlmAdapter.toolIndex(chunk);
+                int index = blocks == null ? LlmAdapter.toolIndex(chunk) : blocks.toolIndex;
                 String partial = delta.has("partial_json")
                         ? LlmAdapter.toolString(delta, "partial_json") : null;
                 if (partial == null) throw new IllegalStateException("Missing tool arguments delta");
@@ -294,7 +369,7 @@ public class AnthropicAdapter implements LlmAdapter {
     }
 
     private void buildMessages(ObjectNode root,
-                               List<MessageEntry> messages) {
+                               List<MessageEntry> messages, ProviderContinuation state) {
         ArrayNode messagesArray = root.putArray("messages");
         if (messages == null) return;
         ArrayNode toolResultBlocks = null;
@@ -319,6 +394,7 @@ public class AnthropicAdapter implements LlmAdapter {
                 ObjectNode block = toolResultBlocks.addObject();
                 block.put("type", "tool_result");
                 block.put("tool_use_id", entry.toolCallId());
+                if (state != null && state.failed(entry)) block.put("is_error", true);
                 if (entry.richToolContent() == null) {
                     if (entry.content() != null) {
                         block.put("content", entry.content());
@@ -333,6 +409,11 @@ public class AnthropicAdapter implements LlmAdapter {
             msg.put("role", entry.role() == LlmRole.ASSISTANT
                     ? "assistant" : "user");
             if (entry.toolCalls() != null) {
+                ArrayNode original = state == null ? null : state.parts(entry);
+                if (original != null) {
+                    msg.set("content", original);
+                    continue;
+                }
                 ArrayNode blocks = msg.putArray("content");
                 if (entry.content() != null && !entry.content().isBlank()) {
                     ObjectNode text = blocks.addObject();
@@ -438,8 +519,7 @@ public class AnthropicAdapter implements LlmAdapter {
         }
         if (params.temperature() != null) {
             root.put("temperature", params.temperature());
-        }
-        if (params.topP() != null) {
+        } else if (params.topP() != null) {
             root.put("top_p", params.topP());
         }
         if (params.topK() != null) {
@@ -459,15 +539,7 @@ public class AnthropicAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 toolNode.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    toolNode.set("input_schema",
-                            objectMapper.readTree(
-                                    tool.parametersSchema()));
-                } catch (Exception e) {
-                    log.warn("Failed to parse tool input schema");
-                }
-            }
+            toolNode.set("input_schema", tool.parameters());
         }
     }
 
@@ -475,6 +547,9 @@ public class AnthropicAdapter implements LlmAdapter {
                                Integer thinkingBudget) {
         if (thinkingBudget == null) {
             return;
+        }
+        if (thinkingBudget < 1024 || thinkingBudget >= root.path("max_tokens").asInt()) {
+            throw new IllegalArgumentException("Thinking budget must be at least 1024 and below the output limit");
         }
         ObjectNode thinking = root.putObject("thinking");
         thinking.put("type", "enabled");

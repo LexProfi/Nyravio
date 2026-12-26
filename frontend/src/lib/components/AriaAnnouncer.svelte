@@ -13,17 +13,18 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 
 	let politeMessage = $state('');
 	let assertiveMessage = $state('');
 
-	let prevIsStreaming = $state(false);
-	let prevThinking = $state('');
-	let prevToolCallCount = $state(0);
-	let prevErrorMessage = $state('');
-	let prevApprovalCount = $state(0);
-	let prevActiveThreadId = $state<string | null>(null);
+	let prevIsStreaming = false;
+	let prevThinking = false;
+	let prevToolCallCount = 0;
+	let prevErrorMessage = '';
+	let prevApprovalCount = 0;
+	let prevActiveThreadId: string | null = null;
 
 	$effect(() => {
 		const streaming = chatStore.isStreaming;
@@ -34,46 +35,41 @@
 		const messages = chatStore.messages;
 		const threadId = chatStore.activeThreadId;
 
-		if (streaming && !prevIsStreaming) {
-			politeMessage = 'Assistant is responding';
-		} else if (!streaming && prevIsStreaming) {
-			if (chatStore.streamStoppedByUser) {
-				assertiveMessage = 'Generation stopped';
-			} else {
-				politeMessage = 'Response complete';
+		const switched = threadId !== prevActiveThreadId;
+		const started = streaming && (!prevIsStreaming || switched);
+		if (switched || started) {
+			politeMessage = '';
+			assertiveMessage = '';
+			if (started) politeMessage = 'Assistant is responding';
+			else if (threadId && messages.length > 0) {
+				const title = chatStore.threads.find((t) => t.id === threadId)?.title ?? 'Untitled';
+				politeMessage = `Conversation: ${title}. ${messages.length} messages.`;
 			}
 		}
-
-		if (thinking && !prevThinking) {
-			politeMessage = 'Assistant is thinking';
-		} else if (!thinking && prevThinking && streaming) {
-			politeMessage = 'Reasoning complete. Answer follows.';
+		if (!switched && error) {
+			politeMessage = '';
+			if (error.message !== prevErrorMessage) assertiveMessage = `Error: ${error.message}`;
+		} else if (!switched && !streaming && prevIsStreaming) {
+			politeMessage = '';
+			assertiveMessage = '';
+			if (chatStore.streamStoppedByUser) assertiveMessage = 'Generation stopped';
+			else if (errorStore.isRateLimited) assertiveMessage = 'Rate limit reached';
+			else politeMessage = 'Response complete';
+		} else if (streaming) {
+			if (thinking && (!prevThinking || started)) politeMessage = 'Assistant is thinking';
+			else if (!thinking && prevThinking && !started)
+				politeMessage = 'Reasoning complete. Answer follows.';
+			if (toolCalls.length > (started ? 0 : prevToolCallCount)) {
+				const name = toolCalls.at(-1)?.name ?? 'tool';
+				politeMessage = `Using ${name}`;
+			}
+			if (approvals.length > (started ? 0 : prevApprovalCount)) {
+				const name = approvals.at(-1)?.toolName ?? 'tool';
+				assertiveMessage = `Tool ${name} requires approval`;
+			}
 		}
-
-		if (toolCalls.length > prevToolCallCount) {
-			const latest = toolCalls[toolCalls.length - 1];
-			const name = latest?.name ?? 'tool';
-			politeMessage = `Using ${name}`;
-		}
-
-		if (approvals.length > prevApprovalCount) {
-			const latest = approvals[approvals.length - 1];
-			const name = latest?.toolName ?? 'tool';
-			assertiveMessage = `Tool ${name} requires approval`;
-		}
-
-		if (error && error.message !== prevErrorMessage) {
-			assertiveMessage = `Error: ${error.message}`;
-		}
-
-		if (threadId && threadId !== prevActiveThreadId && messages.length > 0) {
-			const thread = chatStore.threads.find((t) => t.id === threadId);
-			const title = thread?.title ?? 'Untitled';
-			politeMessage = `Conversation: ${title}. ${messages.length} messages.`;
-		}
-
 		prevIsStreaming = streaming;
-		prevThinking = thinking;
+		prevThinking = Boolean(thinking);
 		prevToolCallCount = toolCalls.length;
 		prevErrorMessage = error?.message ?? '';
 		prevApprovalCount = approvals.length;

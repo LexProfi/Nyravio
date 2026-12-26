@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -58,12 +59,16 @@ public class LocalAdapter implements LlmAdapter {
     @Override
     public String translateRequest(ChatCompletionRequest request,
                                    ProviderRoute route) {
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
 
-        buildMessages(root, request.messages());
-        applySamplingParameters(root, request);
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildMessages(root, messages);
+        if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
+            applySamplingParameters(root, request, flags);
+        }
         applyTools(root, request.tools());
 
         if (request.maxOutputTokens() != null) {
@@ -91,6 +96,7 @@ public class LocalAdapter implements LlmAdapter {
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
                 boolean terminated = false;
+                boolean refused = false;
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (sink.isCancelled()) {
@@ -108,33 +114,37 @@ public class LocalAdapter implements LlmAdapter {
                         terminated = true;
                         break;
                     }
-                    parseAndEmit(payload, sink);
+                    refused = parseAndEmit(payload, sink, refused);
                 }
                 if (!terminated && !sink.isCancelled()) {
                     throw new IllegalStateException("Missing provider terminal marker");
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
-                    log.warn("Stream read error from LOCAL provider");
-                    sink.next(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR,
-                            "Stream interrupted"));
+                    log.warn("Local stream interrupted [correlationId={}, type={}]",
+                            route == null ? null : route.correlationId(), e.getClass().getSimpleName());
+                    if (e instanceof java.net.SocketTimeoutException) {
+                        // The dispatch watchdog owns first-output versus idle classification.
+                        sink.error(e);
+                        return;
+                    }
+                    sink.next(new StreamEvent.FinishEvent(FinishReason.ERROR, "Stream interrupted"));
                 }
             }
             sink.complete();
         }));
     }
 
-    private void parseAndEmit(
+    private boolean parseAndEmit(
             String json,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink, boolean refused) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
             if (chunk == null || !chunk.isObject() || chunk.has("error")) {
                 throw new IllegalStateException("Invalid provider response");
             }
             emitUsage(chunk, sink);
-            emitChoiceEvents(chunk, sink);
+            return emitChoiceEvents(chunk, sink, refused);
         } catch (Exception e) {
             throw new IllegalStateException("Malformed provider response");
         }
@@ -158,15 +168,15 @@ public class LocalAdapter implements LlmAdapter {
                 nullableInt(usage, "cache_write_tokens")));
     }
 
-    private void emitChoiceEvents(
+    private boolean emitChoiceEvents(
             JsonNode chunk,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
+            reactor.core.publisher.FluxSink<StreamEvent> sink, boolean refused) {
         JsonNode choices = chunk.get("choices");
         if (choices != null && !choices.isArray()) {
             throw new IllegalStateException("Invalid choices");
         }
         if (choices == null || choices.isEmpty()) {
-            return;
+            return refused;
         }
         JsonNode choice = choices.get(0);
         if (!choice.isObject()) throw new IllegalStateException("Invalid choice");
@@ -174,16 +184,27 @@ public class LocalAdapter implements LlmAdapter {
 
         if (delta != null && !delta.isNull()) {
             if (!delta.isObject()) throw new IllegalStateException("Invalid delta");
-            emitContentDelta(delta, sink);
-            emitThinkingDelta(delta, sink);
-            emitToolCallDeltas(delta, sink);
+            if (!delta.path("reasoning_content").asString("").isEmpty()) {
+                sink.next(StreamEvent.ProviderProgress.INSTANCE);
+            }
+            var refusal = delta.get("refusal");
+            if (refusal != null && !refusal.isNull()) {
+                if (!refusal.isString()) throw new IllegalStateException("Invalid refusal");
+                refused |= !refusal.asString().isEmpty();
+            }
+            if (!refused) {
+                emitContentDelta(delta, sink);
+                emitToolCallDeltas(delta, sink);
+            }
         }
 
         JsonNode finishReason = choice.get("finish_reason");
         if (finishReason != null && !finishReason.isNull()) {
+            var reason = mapFinishReason(finishReason.asString());
             sink.next(new StreamEvent.FinishEvent(
-                    mapFinishReason(finishReason.asString()), null));
+                    refused && reason != FinishReason.ERROR ? FinishReason.CONTENT_FILTER : reason, null));
         }
+        return refused;
     }
 
     private void emitContentDelta(
@@ -193,16 +214,6 @@ public class LocalAdapter implements LlmAdapter {
         if (content != null && !content.isNull()) {
             sink.next(new StreamEvent.ContentDelta(
                     content.asString()));
-        }
-    }
-
-    private void emitThinkingDelta(
-            JsonNode delta,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
-        JsonNode reasoning = delta.get("reasoning_content");
-        if (reasoning != null && !reasoning.isNull()) {
-            sink.next(new StreamEvent.ThinkingDelta(
-                    reasoning.asString()));
         }
     }
 
@@ -251,15 +262,14 @@ public class LocalAdapter implements LlmAdapter {
                             objectMapper.readTree(
                                     entry.toolCalls()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool_calls JSON"
-                            + " in request translation", e);
+                    throw new IllegalArgumentException("Invalid tool history");
                 }
             }
         }
     }
 
-    private void applySamplingParameters(ObjectNode root,
-                                         ChatCompletionRequest request) {
+    private void applySamplingParameters(ObjectNode root, ChatCompletionRequest request,
+                                         java.util.Set<ModelCapability> flags) {
         SamplingParameters params = request.samplingParameters();
         if (params == null) {
             return;
@@ -270,7 +280,7 @@ public class LocalAdapter implements LlmAdapter {
         if (params.topP() != null) {
             root.put("top_p", params.topP());
         }
-        if (params.topK() != null) {
+        if (params.topK() != null && flags.contains(ModelCapability.LOCAL_TOP_K)) {
             root.put("top_k", params.topK());
         }
         if (params.frequencyPenalty() != null) {
@@ -300,17 +310,7 @@ public class LocalAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 fn.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    fn.set("parameters",
-                            objectMapper.readTree(
-                                    tool.parametersSchema()));
-                } catch (Exception e) {
-                    log.warn(
-                            "Failed to parse tool parameters schema: {}",
-                            e.getMessage());
-                }
-            }
+            fn.set("parameters", tool.parameters());
         }
     }
 

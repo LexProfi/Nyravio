@@ -42,17 +42,14 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "search_knowledge";
 
     static final String DESCRIPTION =
-            "Search the organization's knowledge base for relevant documents "
-            + "and information. Use this tool when you need to find specific "
-            + "facts, procedures, policies, or technical details that may be "
-            + "stored in uploaded document collections. Returns the most "
-            + "relevant text passages ranked by similarity to your query.";
+            "Find document evidence in permitted collections. Cite only supplied passages. "
+            + "Flag gaps and distinguish assumptions.";
 
     static final String PARAMETERS_SCHEMA = """
-            {"type":"object","properties":{"query":{"type":"string",\
-            "description":"Natural language search query"},\
+            {"type":"object","properties":{"query":{"type":"string","minLength":1,\
+            "description":"Focused question about uploaded sources"},\
             "collection_id":{"type":"string",\
-            "description":"Optional collection identifier to restrict search"}},\
+            "description":"Known collection ID only, omit to search available sources"}},\
             "required":["query"]}""";
 
     private static final ToolDefinition DEFINITION =
@@ -122,7 +119,7 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode queryNode = args.get("query");
-            if (queryNode == null || queryNode.isNull() || queryNode.asString().isBlank()) {
+            if (queryNode == null || !queryNode.isString() || queryNode.asString().isBlank()) {
                 return new ToolCallResult.Failure(
                         call.toolCallId(), call.name(),
                         "Missing required parameter: query");
@@ -130,6 +127,9 @@ public class SearchKnowledgeToolHandler implements BuiltInToolHandler {
 
             String query = queryNode.asString();
             JsonNode collectionNode = args.get("collection_id");
+            if (collectionNode != null && !collectionNode.isString()) {
+                return new ToolCallResult.Failure(call.toolCallId(), call.name(), "Invalid collection_id");
+            }
             String collectionId = collectionNode != null && !collectionNode.isNull()
                     ? collectionNode.asString() : null;
 

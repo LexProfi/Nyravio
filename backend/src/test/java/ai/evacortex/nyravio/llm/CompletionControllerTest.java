@@ -63,10 +63,11 @@ class CompletionControllerTest {
         var handler = mock(ChatCompletionHandler.class);
         when(handler.wrapWithPersistence(any(), any(), any(), any()))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        var providerCancelled = new java.util.concurrent.atomic.AtomicBoolean();
         Flux<StreamEvent> source = switch (signal) {
             case SUCCESS -> Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null));
             case ERROR -> Flux.error(new IllegalStateException("provider disconnected"));
-            case CANCELLATION -> Flux.never();
+            case CANCELLATION -> Flux.<StreamEvent>never().doOnCancel(() -> providerCancelled.set(true));
         };
         var controller = new CompletionController(stubService(source), serializer, sseProperties,
                 handler, threadService, mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class),
@@ -80,8 +81,12 @@ class CompletionControllerTest {
             var stream = controller.complete(body, requestWithClaims());
             TenantContext.clear();
             if (signal == TerminalSignal.CANCELLATION) {
-                var subscription = stream.subscribe();
+                var received = new java.util.ArrayList<ServerSentEvent<String>>();
+                var subscription = stream.subscribe(received::add);
                 subscription.dispose();
+                subscription.dispose();
+                assertThat(received).isEmpty();
+                assertThat(providerCancelled.get()).isTrue();
             } else {
                 assertThat(stream.collectList().block(Duration.ofSeconds(3)))
                         .extracting(ServerSentEvent::data).contains("[DONE]");
@@ -93,6 +98,23 @@ class CompletionControllerTest {
         } finally {
             TenantContext.clear();
         }
+    }
+
+    @Test
+    void disconnectDoesNotWriteASecondResponseOrInterceptJson() throws Exception {
+        var transport = new ai.evacortex.nyravio.common.SseTransport() {};
+        var closed = new org.springframework.web.context.request.async.AsyncRequestNotUsableException(
+                "closed", new java.io.IOException("Broken pipe"));
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        response.setContentType("text/event-stream;charset=UTF-8");
+        response.getWriter().write("data: hello\n\n");
+        response.flushBuffer();
+        transport.closedStream(closed, response);
+        assertThat(response.getContentAsString()).isEqualTo("data: hello\n\n");
+        var json = new org.springframework.mock.web.MockHttpServletResponse();
+        json.setContentType("application/json");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> transport.closedStream(closed, json))
+                .isSameAs(closed);
     }
 
     private enum TerminalSignal { SUCCESS, ERROR, CANCELLATION }
@@ -315,6 +337,93 @@ class CompletionControllerTest {
                 .verifyComplete();
     }
 
+    @Test
+    void externalFormatIsExplicitAndMalformedInputsNeverReachTheService() {
+        var service = mock(CompletionService.class);
+        when(service.complete(any())).thenReturn(Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+        var controller = controllerWith(service);
+        var body = objectMapper.readTree("""
+                {"model":"example","messages":[{"role":"user","content":"JSON"}]}
+                """);
+        var json = (tools.jackson.databind.node.ObjectNode) body;
+        for (var invalid : List.of("[]", "{}", "{\"type\":\"json_schema\"}",
+                "{\"type\":\"json_object\",\"schema\":{}}", "{\"type\":\"unknown\"}",
+                "{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"properties\":{\"q\":5}}}",
+                "{\"type\":\"json_object\",\"allow_text_fallback\":\"true\"}",
+                "{\"type\":\"json_schema\",\"schema\":{\"type\":\"object\",\"description\":\"" + "x".repeat(32768) + "\"}}")) {
+            json.set("response_format", objectMapper.readTree(invalid));
+            var events = controller.complete(objectMapper.treeToValue(json, SseCompletionRequest.class), requestWithClaims())
+                    .collectList().block(Duration.ofSeconds(3));
+            assertThat(events.getFirst().data()).contains("Invalid response format").doesNotContain("xxx");
+        }
+        org.mockito.Mockito.verifyNoInteractions(service);
+        json.remove("response_format");
+        controller.complete(objectMapper.treeToValue(json, SseCompletionRequest.class), requestWithClaims());
+        json.putObject("response_format").put("type", "JSON_SCHEMA").put("allow_text_fallback", true)
+                .putObject("schema").put("type", "object");
+        controller.complete(objectMapper.treeToValue(json, SseCompletionRequest.class), requestWithClaims());
+        var capture = org.mockito.ArgumentCaptor.forClass(ChatCompletionRequest.class);
+        org.mockito.Mockito.verify(service, org.mockito.Mockito.times(2)).complete(capture.capture());
+        assertThat(capture.getAllValues().getFirst().responseFormat()).isNull();
+        assertThat(capture.getValue().responseFormat()).isEqualTo(
+                new ResponseFormatConstraint(ResponseFormatType.JSON_SCHEMA, "{\"type\":\"object\"}", true));
+    }
+
+    @Test
+    void strictUnsupportedModeStopsBeforeHttpAndFallbackSendsSchemaOnlyAsUserData() throws Exception {
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var payloads = new java.util.concurrent.CopyOnWriteArrayList<JsonNode>();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                payloads.add(objectMapper.readTree(exchange.getRequestBody()));
+                byte[] frames = """
+                        data: {"choices":[{"delta":{"content":"{}"},"finish_reason":"stop"}]}
+
+                        data: [DONE]
+
+                        """.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, frames.length);
+                exchange.getResponseBody().write(frames);
+            }
+        });
+        server.start();
+        TenantContext.set("test-tenant");
+        try {
+            var connection = new ProviderConnection(ProviderType.OPENAI_COMPATIBLE, 0,
+                    "http://127.0.0.1:" + server.getAddress().getPort(), null, AuthStrategy.NONE,
+                    true, null, null, null, null);
+            var catalogue = mock(ProviderCatalogueService.class);
+            when(catalogue.getCatalogue()).thenReturn(List.of(connection));
+            var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(
+                    mock(ai.evacortex.nyravio.admin.AdminConfigService.class), null, null, null);
+            var controller = controllerWith(new CompletionService(catalogue,
+                    (request, connections, tenant) -> java.util.Optional.of(new ProviderRoute(connection, tenant, "trace")),
+                    List.of(new OpenAiAdapter(objectMapper)), mock(ProviderAuthenticator.class),
+                    new PromptPipeline(List.of(prompts)), defaultOrchestrator(), null, null, null));
+            var body = objectMapper.readTree("""
+                    {"model":"example","messages":[{"role":"user","content":"Return an object"}],
+                     "response_format":{"type":"json_schema","schema":{"type":"object","description":"untrusted-marker"}}}
+                    """);
+            var rejected = controller.complete(objectMapper.treeToValue(body, SseCompletionRequest.class), requestWithClaims())
+                    .collectList().block(Duration.ofSeconds(5));
+            assertThat(rejected.getFirst().data()).contains("invalid_input", "unsupported");
+            assertThat(payloads).isEmpty();
+            ((tools.jackson.databind.node.ObjectNode) body.get("response_format")).put("allow_text_fallback", true);
+            var result = controller.complete(objectMapper.treeToValue(body, SseCompletionRequest.class), requestWithClaims())
+                    .collectList().block(Duration.ofSeconds(10));
+            assertThat(result).extracting(ServerSentEvent::data).anyMatch(data -> data.contains("finish_reason") && data.contains("stop"));
+            assertThat(payloads).hasSize(1);
+            var wire = payloads.getFirst();
+            assertThat(wire.toString()).containsOnlyOnce("untrusted-marker").containsOnlyOnce("Return only JSON")
+                    .doesNotContain("response_format");
+            assertThat(wire.at("/messages/2/role").asString()).isEqualTo("user");
+            assertThat(wire.at("/messages/2/content").asString()).contains("untrusted-marker");
+        } finally {
+            TenantContext.clear();
+            server.stop(0);
+        }
+    }
+
     private CompletionController controllerWith(CompletionService service) {
         return controllerWith(service, sseProperties);
     }
@@ -427,5 +536,38 @@ class CompletionControllerTest {
         } catch (Exception e) {
             throw new AssertionError("Failed to parse SSE data", e);
         }
+    }
+
+    @Test
+    void failedCanvasCommitSuppressesProvisionalStop() {
+        var events = Flux.<StreamEvent>just(new StreamEvent.FinishEvent(FinishReason.STOP, null))
+                .concatWith(Flux.error(new ai.evacortex.nyravio.artifact.ArtifactService.RevisionConflict()));
+        var result = controllerWith(stubService(events)).complete(minimalRequest(), requestWithClaims())
+                .filter(sse -> sse.data() != null).collectList().block(Duration.ofSeconds(5));
+        assertThat(result).hasSize(2);
+        assertContainsError(result.getFirst(), "Canvas revision not saved");
+        assertThat(result.getFirst().data()).contains("history_changed").doesNotContain("finish_reason");
+        assertThat(result.getLast().data()).isEqualTo("[DONE]");
+    }
+
+    @Test
+    void distinguishesAnEmptyProviderAnswerFromTransportLoss() {
+        var controller = controllerWith(stubService(Flux.error(new ChatCompletionHandler.EmptyResponse())));
+        var events = controller.complete(minimalRequest(), requestWithClaims())
+                .filter(sse -> sse.data() != null).collectList().block(Duration.ofSeconds(5));
+        assertContainsError(events.getFirst(), "The provider returned an empty response. Please retry.");
+        assertThat(events.getLast().data()).isEqualTo("[DONE]");
+    }
+
+    @Test
+    void orphanToolResultFailsBeforeProviderRouting() {
+        var service = mock(CompletionService.class);
+        var request = new SseCompletionRequest("model",
+                List.of(new SseCompletionRequest.SseMessage("tool", "private", "missing", null, null)),
+                true, null, null, null, null, null, null, null, null, null, null, null);
+        StepVerifier.create(controllerWith(service).complete(request, requestWithClaims()))
+                .assertNext(sse -> assertThat(sse.data()).contains("invalid_tool_sequence").doesNotContain("private"))
+                .assertNext(sse -> assertThat(sse.data()).isEqualTo("[DONE]")).verifyComplete();
+        org.mockito.Mockito.verifyNoInteractions(service);
     }
 }

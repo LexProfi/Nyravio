@@ -22,6 +22,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
 import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.SessionRepository;
@@ -55,6 +57,7 @@ class AdminConfigControllerTest {
     @Autowired private SessionRepository sessionRepository;
     @Autowired private TokenRevocationRepository revocationRepository;
     @Autowired private AdminConfigRepository configRepository;
+    @Autowired private AuditService auditService;
     @Autowired private ObjectMapper objectMapper;
 
     private MockMvc mockMvc;
@@ -432,6 +435,11 @@ class AdminConfigControllerTest {
 
     // --- History ---
 
+    private void awaitHistory(String key, int count) {
+        org.awaitility.Awaitility.await().until(() ->
+                auditService.recentHistory("test-tenant", AuditResourceType.SETTING, key).size() == count);
+    }
+
     @Test
     void historyReturnsEmptyListForKeyWithNoAuditEntries() throws Exception {
         String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
@@ -453,8 +461,7 @@ class AdminConfigControllerTest {
                         .content("{\"value\":{\"x\":1}}"))
                 .andExpect(status().isOk());
 
-        // Audit is async — wait briefly for the worker to flush
-        Thread.sleep(200);
+        awaitHistory("history.test", 1);
 
         mockMvc.perform(get("/api/admin/config/history.test/history")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -483,7 +490,7 @@ class AdminConfigControllerTest {
                         .content("{\"value\":{\"v\":2}}"))
                 .andExpect(status().isOk());
 
-        Thread.sleep(200);
+        awaitHistory("multi.history", 2);
 
         mockMvc.perform(get("/api/admin/config/multi.history/history")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
@@ -506,7 +513,7 @@ class AdminConfigControllerTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNoContent());
 
-        Thread.sleep(200);
+        awaitHistory("del.history", 2);
 
         mockMvc.perform(get("/api/admin/config/del.history/history")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))

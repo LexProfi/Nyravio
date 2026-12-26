@@ -30,6 +30,10 @@ export default defineConfig({
 			})
 		})
 	],
+	build: {
+		// Local font URLs are required by the application's font-src policy.
+		assetsInlineLimit: (path) => (/[/\\]katex[/\\].*\.woff2?$/i.test(path) ? false : undefined)
+	},
 	server: {
 		proxy: {
 			'/api': {

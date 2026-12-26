@@ -19,6 +19,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Set;
 import org.slf4j.Logger;
@@ -28,10 +29,9 @@ import org.springframework.stereotype.Service;
 /**
  * Resolves conflicts between contradictory facts before budget selection.
  *
- * <p>Conflict detection requires structural evidence — only near-identical
- * facts (same normalized content) across different scopes trigger
- * scope-precedence resolution. All other active facts are independent
- * assertions and are included without suppression.</p>
+ * <p>Only a user-supplied single-value key authorizes comparing different
+ * values. A category, inferred similarity or shared words cannot establish
+ * that two statements are mutually exclusive.</p>
  *
  * <p>Resolution rules when a structural conflict is detected:
  * <ol>
@@ -45,6 +45,59 @@ import org.springframework.stereotype.Service;
 public class MemoryConflictResolver {
 
     private static final Logger log = LoggerFactory.getLogger(MemoryConflictResolver.class);
+
+    /**
+     * Check even contenders absent from the scored shortlist. An unscored
+     * winner can suppress an obsolete result but cannot enter the prompt.
+     */
+    public static List<UserFact> currentValues(UserFactRepository repository, String tenant,
+                                                String owner, String project, List<UserFact> candidates) {
+        var keys = candidates.stream().map(UserFact::getSingleValueKey)
+                .filter(java.util.Objects::nonNull).distinct().toList();
+        if (keys.isEmpty()) return candidates;
+        var winners = new java.util.HashMap<String, Integer>();
+        for (var winner : uniqueCandidates(repository.findContenders(tenant, owner, project, keys), project)) {
+            winners.put(winner.getId(), winner.getVersion());
+        }
+        return candidates.stream().filter(f -> f.getSingleValueKey() == null
+                || Integer.valueOf(f.getVersion()).equals(winners.get(f.getId()))).toList();
+    }
+
+    private record Identity(String key, String content) {}
+
+    /** Collapse only identical evidence before top-K selection, preserving scope precedence. */
+    static List<UserFact> uniqueCandidates(List<UserFact> facts, String projectId) {
+        var unique = new LinkedHashMap<Identity, UserFact>();
+        for (var fact : facts) {
+            unique.merge(new Identity(fact.getSingleValueKey(), normalize(fact.getContent())), fact, (a, b) -> {
+                if (projectId != null && isConflicting(a, b)) return a.getId().equals(resolveConflict(a, b)) ? b : a;
+                boolean aUser = a.getLastModifiedBy() == ActorType.USER;
+                boolean bUser = b.getLastModifiedBy() == ActorType.USER;
+                if (aUser != bUser) return aUser ? a : b;
+                return a.getId().compareTo(b.getId()) <= 0 ? a : b;
+            });
+        }
+        // Compare all members with the strongest assertion. If another member
+        // has equal authority within the ambiguity interval, omit the whole key.
+        var groups = new LinkedHashMap<String, List<UserFact>>();
+        for (var fact : unique.values()) {
+            if (fact.getSingleValueKey() != null) {
+                groups.computeIfAbsent(fact.getSingleValueKey(), ignored -> new ArrayList<>()).add(fact);
+            }
+        }
+        if (groups.isEmpty()) return List.copyOf(unique.values());
+        var excluded = new HashSet<String>();
+        for (var group : groups.values()) {
+            if (group.size() < 2) continue;
+            group.sort(java.util.Comparator.comparing((UserFact f) -> f.getProjectId() != null)
+                    .thenComparing(f -> f.getLastModifiedBy() == ActorType.USER)
+                    .thenComparing(f -> f.getUpdatedAt() == null ? f.getCreatedAt() : f.getUpdatedAt(),
+                            java.util.Comparator.nullsFirst(java.util.Comparator.naturalOrder())).reversed());
+            int start = resolveConflict(group.getFirst(), group.get(1)) == null ? 0 : 1;
+            for (int i = start; i < group.size(); i++) excluded.add(group.get(i).getId());
+        }
+        return unique.values().stream().filter(f -> !excluded.contains(f.getId())).toList();
+    }
 
     static final Duration RECENCY_THRESHOLD = Duration.ofMinutes(5);
 
@@ -106,6 +159,7 @@ public class MemoryConflictResolver {
      * content AND differ in scope (one project-scoped, one global).
      */
     static boolean isConflicting(UserFact a, UserFact b) {
+        if (!java.util.Objects.equals(a.getSingleValueKey(), b.getSingleValueKey())) return false;
         String normalizedA = normalize(a.getContent());
         String normalizedB = normalize(b.getContent());
         if (normalizedA.isEmpty() || normalizedB.isEmpty()) {
@@ -157,6 +211,6 @@ public class MemoryConflictResolver {
         if (content == null || content.isBlank()) {
             return "";
         }
-        return content.strip().toLowerCase(Locale.ROOT);
+        return java.text.Normalizer.normalize(content.strip(), java.text.Normalizer.Form.NFC).toLowerCase(Locale.ROOT);
     }
 }

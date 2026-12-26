@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import AuthHeading from '../AuthHeading.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -294,7 +295,7 @@
 {:else}
 	<div class="login-card">
 		<div class="login-header">
-			<h1 class="login-title">Nyravio</h1>
+			<AuthHeading title="Nyravio" />
 			<p class="login-subtitle">Sign in to your workspace</p>
 		</div>
 

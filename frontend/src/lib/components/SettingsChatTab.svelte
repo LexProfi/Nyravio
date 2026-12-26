@@ -248,7 +248,7 @@
 		<section class="settings-section">
 			<h2 class="section-label">Custom instructions</h2>
 			<p class="section-description">
-				Tell the AI about your preferences, role, or how it should respond.
+				Personal instructions apply across chats unless conversation instructions replace them.
 			</p>
 			<div class="textarea-wrapper">
 				<textarea

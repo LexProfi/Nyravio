@@ -254,6 +254,27 @@ class ModelRegistryIntegrationTest {
     }
 
     @Test
+    void modelPromptIsPrivateAndSelectingProfileClearsCustomText() throws Exception {
+        String url = "/api/models/" + createTestModel("Visible", "text");
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customSystemPrompt\":\"Internal instructions\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customSystemPrompt").value("Internal instructions"));
+        mockMvc.perform(get(url).header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customSystemPrompt").doesNotExist());
+        mockMvc.perform(get("/api/admin/config/prompts/builtins").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"promptProfile\":\"WRITING\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customSystemPrompt").doesNotExist())
+                .andExpect(jsonPath("$.promptProfile").value("WRITING"));
+    }
+
+    @Test
     void updateModelPartialPatch() throws Exception {
         String modelId = createTestModel("Original", "gpt-4o");
 

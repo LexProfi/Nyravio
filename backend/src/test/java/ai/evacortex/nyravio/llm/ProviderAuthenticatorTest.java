@@ -25,6 +25,20 @@ class ProviderAuthenticatorTest {
     private final ProviderAuthenticator authenticator = new ProviderAuthenticator();
 
     @Test
+    void googleApiKeyHeaderIsSpecificToTheNativeEndpoint() {
+        for (String host : java.util.List.of("generativelanguage.googleapis.com", "gateway.test")) {
+            var builder = baseBuilder();
+            var connection = new ProviderConnection(ProviderType.GOOGLE, 0, "https://" + host,
+                    "test-value", AuthStrategy.CUSTOM_HEADER, true, null, null, null, null);
+            authenticator.apply(builder, connection, null, null);
+            var headers = builder.build().headers();
+            assertThat(headers.firstValue(host.equals("gateway.test") ? "X-Api-Key" : "x-goog-api-key"))
+                    .hasValue("test-value");
+            assertThat(headers.map()).hasSize(1);
+        }
+    }
+
+    @Test
     void bearerTokenSetsAuthorizationHeader() {
         HttpRequest.Builder builder = baseBuilder();
         ProviderConnection connection = connection(

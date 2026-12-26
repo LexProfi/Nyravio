@@ -35,8 +35,9 @@
 
 	let dialogRef: HTMLDivElement | undefined = $state(undefined);
 	let previouslyFocused: Element | null = $state(null);
-	let isCreatingLink = $state(false);
-	let isRevoking = $state(false);
+	const pending = $derived(thread ? chatStore.shareOperation(thread.id) : undefined);
+	const isCreatingLink = $derived(pending === 'create');
+	const isRevoking = $derived(pending === 'revoke');
 	let copied = $state(false);
 	let revoked = $state(false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -91,14 +92,11 @@
 	});
 
 	async function createShareLink() {
-		if (!thread || isCreatingLink) return;
-		isCreatingLink = true;
+		if (!thread || shareId || pending) return;
 		try {
 			await chatStore.shareThread(thread.id);
 		} catch {
 			toast.error('Failed to create share link');
-		} finally {
-			isCreatingLink = false;
 		}
 	}
 
@@ -118,15 +116,13 @@
 	}
 
 	async function revokeLink() {
-		if (!thread || isRevoking) return;
-		isRevoking = true;
+		if (!thread || !shareId || pending) return;
+		const id = thread.id;
 		try {
-			await chatStore.revokeShare(thread.id);
-			revoked = true;
+			await chatStore.revokeShare(id);
+			if (thread?.id === id) revoked = true;
 		} catch {
 			toast.error('Failed to revoke share link');
-		} finally {
-			isRevoking = false;
 		}
 	}
 

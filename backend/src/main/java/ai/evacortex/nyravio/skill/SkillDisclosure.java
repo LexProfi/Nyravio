@@ -1,0 +1,200 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio.skill;
+
+import ai.evacortex.nyravio.context.TokenEstimator;
+import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineStage;
+import ai.evacortex.nyravio.llm.ProviderRoute;
+import ai.evacortex.nyravio.llm.StageCategory;
+import ai.evacortex.nyravio.llm.ToolDefinition;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import org.springframework.stereotype.Service;
+
+@Service
+public final class SkillDisclosure implements PipelineStage {
+    private static final String UNAVAILABLE = "Unavailable. Do not retry.";
+    static final String BLOCK = "nyravio.platform";
+    private final SkillRegistry registry;
+    private final BuiltInSkills builtIns;
+
+    SkillDisclosure(SkillRegistry registry, BuiltInSkills builtIns) {
+        this.registry = registry;
+        this.builtIns = builtIns;
+    }
+
+    @Override public int priority() { return 13; }
+    @Override public StageCategory category() { return StageCategory.REQUIRED; }
+
+    static boolean interactive(ChatCompletionRequest request) {
+        return request.responseFormat() == null && !request.isBackgroundTask() && request.metadata() != null && request.metadata().userId() != null
+                && request.auxiliaryFields() != null && request.auxiliaryFields().get("chat_id") != null;
+    }
+
+    @Override
+    public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute route) {
+        return interactive(request) ? render(request, route, 0) : request;
+    }
+
+    public ChatCompletionRequest render(ChatCompletionRequest request, ProviderRoute route, int budget) {
+        if (!interactive(request)) return request;
+        var scope = new SkillSource.Scope(route.tenantId(), request.metadata().userId(),
+                request.metadata().projectId(), request.auxiliaryFields().get("chat_id"));
+        var skills = registry.available(scope).stream().filter(e -> e.trust() == SkillRegistry.Trust.PLATFORM)
+                .map(SkillRegistry.Entry::skill).toList();
+        var messages = new ArrayList<MessageEntry>();
+        var active = new LinkedHashSet<String>();
+        var unavailable = new LinkedHashSet<String>();
+        LlmRole role = LlmRole.SYSTEM;
+        boolean repeated = false;
+        for (var message : request.messages()) {
+            if (message.origin() == MessageEntry.InstructionOrigin.PLATFORM
+                    && (message.role() == LlmRole.SYSTEM || message.role() == LlmRole.DEVELOPER)) {
+                role = message.role();
+                continue;
+            }
+            String name = activation(message);
+            if (name != null) {
+                repeated |= !active.add(name);
+                // Reserve the longest outcome before deciding which guidance fits.
+                if (UNAVAILABLE.equals(message.content())) unavailable.add(name);
+                if (budget > 0) message = receipt(message, UNAVAILABLE);
+            }
+            messages.add(message);
+        }
+        List<ToolDefinition> tools = request.supportsTools() ? request.tools() : List.of();
+        boolean discovery = !repeated && tools != null && tools.stream().anyMatch(t -> ReadSkillTool.NAME.equals(t.name()));
+        if (repeated && tools != null) tools = withoutDiscovery(tools);
+        StringBuilder instructions = new StringBuilder(builtIns.canvas);
+        int room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+        String selection = selectedArtifact(messages);
+        int catalogStart = instructions.length();
+        if (discovery) {
+            instructions.append("\n\n").append(builtIns.discovery);
+            for (var skill : skills) {
+                if (!active.contains(skill.name())) {
+                    instructions.append("\n").append(skill.name()).append(" — ").append(skill.description());
+                }
+            }
+        }
+        if (budget > 0 && discovery && !fits(instructions.toString(), room)) {
+            tools = withoutDiscovery(tools);
+            instructions.setLength(catalogStart);
+            room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+            discovery = false;
+        }
+        boolean inline = !discovery && active.isEmpty();
+
+        var delivered = new HashMap<String, String>();
+        var candidates = skills.stream()
+                .filter(s -> !unavailable.contains(s.name()))
+                .filter(s -> active.contains(s.name()) || matchesArtifact(s, selection)
+                        || inline && !s.name().equals("artifact-authoring"))
+                .sorted(Comparator.comparing((SkillSource.Skill s) -> !active.contains(s.name()))
+                        .thenComparing(s -> !matchesArtifact(s, selection)))
+                .toList();
+        // If discovery crowds out a requested contract, reclaim both the catalog
+        // and its tool schema, then allocate compact contracts again before detail.
+        while (true) {
+            for (var skill : candidates) {
+                if (append(instructions, skill.compact(), room)) delivered.put(skill.name(), "Compact.");
+            }
+            if (budget <= 0 || !discovery || delivered.keySet().containsAll(active)) break;
+            discovery = false;
+            tools = withoutDiscovery(tools);
+            instructions.setLength(catalogStart);
+            delivered.clear();
+            room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
+        }
+        for (var skill : candidates) {
+            if ((active.contains(skill.name()) || matchesArtifact(skill, selection))
+                    && delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
+                delivered.put(skill.name(), "Loaded.");
+            }
+        }
+        messages.replaceAll(message -> {
+            String name = activation(message);
+            return name != null && delivered.containsKey(name) ? receipt(message, delivered.get(name)) : message;
+        });
+        return withBlock(request, role, messages, instructions, tools);
+    }
+
+    private static List<ToolDefinition> withoutDiscovery(List<ToolDefinition> tools) {
+        return tools.stream().filter(t -> !ReadSkillTool.NAME.equals(t.name())).toList();
+    }
+
+    private static ChatCompletionRequest withBlock(ChatCompletionRequest request, LlmRole role, List<MessageEntry> messages,
+                                                    StringBuilder instructions, List<ToolDefinition> tools) {
+        int index = 0;
+        while (index < messages.size() && messages.get(index).role() == LlmRole.SYSTEM) index++;
+        messages.add(index, new MessageEntry(role, instructions.toString(), null, null, null, BLOCK, null,
+                MessageEntry.InstructionOrigin.PLATFORM));
+        return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), tools, request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private static boolean fits(String instructions, int room) {
+        return TokenEstimator.estimateMessage(new MessageEntry(LlmRole.SYSTEM, instructions, null, null)) <= room;
+    }
+
+    private static boolean append(StringBuilder block, String text, int room) {
+        String addition = "\n\n" + text;
+        if (room <= 0 || !fits(block.toString() + addition, room)) return false;
+        block.append(addition);
+        return true;
+    }
+
+    private static String activation(MessageEntry message) {
+        return message.role() == LlmRole.TOOL && message.name() != null
+                && message.name().startsWith(ReadSkillTool.ACTIVATION)
+                ? message.name().substring(ReadSkillTool.ACTIVATION.length()) : null;
+    }
+
+    private static MessageEntry receipt(MessageEntry message, String status) {
+        return new MessageEntry(LlmRole.TOOL, status, message.toolCallId(), null, null, message.name());
+    }
+
+    private static String selectedArtifact(List<MessageEntry> messages) {
+        for (var message : messages) {
+            if (message.origin() != MessageEntry.InstructionOrigin.CANVAS) continue;
+            String text = message.content();
+            int start = text.indexOf("<antArtifact ");
+            int end = text.indexOf('>', start);
+            if (start >= 0 && end > start) return text.substring(start, end);
+        }
+        return "";
+    }
+
+    private static boolean matchesArtifact(SkillSource.Skill skill, String tag) {
+        if (tag.isEmpty()) return false;
+        return switch (skill.name()) {
+            case "frontend-design" -> tag.contains("type=\"document\"") || tag.contains("type=\"interactive_component\"");
+            case "visual-design" -> tag.contains("type=\"vector_graphic\"") || tag.contains("type=\"image\"");
+            case "data-visualization" -> tag.contains("type=\"chart\"") || tag.contains("type=\"diagram\"")
+                    || tag.contains("type=\"data_table\"");
+            case "document-authoring" -> tag.contains("type=\"rich_document\"") || tag.contains("type=\"formatted_document\"");
+            case "spreadsheet-authoring" -> tag.contains("type=\"spreadsheet\"");
+            case "code-authoring" -> tag.contains("type=\"code\"");
+            default -> false;
+        };
+    }
+}

@@ -828,10 +828,11 @@
 		padding: var(--space-1) var(--space-2);
 		border-right: 1px solid var(--color-border-subtle);
 		border-bottom: 1px solid var(--color-border-subtle);
-		white-space: nowrap;
+		white-space: pre-wrap;
+		min-width: 10ch;
+		overflow-wrap: break-word;
 		max-width: 300px;
-		overflow: hidden;
-		text-overflow: ellipsis;
+
 		cursor: default;
 		color: var(--color-text-primary);
 	}

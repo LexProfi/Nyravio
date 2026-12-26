@@ -13,15 +13,12 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
-	import type {
-		AdminModelResponse,
-		ModelVisibility,
-		ModelOrigin,
-		ProviderConnectionResponse
-	} from '#lib/admin/types.ts';
+	import type { AdminModelResponse, ModelVisibility, ModelOrigin } from '#lib/admin/types.ts';
 	import {
 		modelDraft,
 		parseCapabilities,
@@ -33,6 +30,8 @@
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
+
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
 
 	const CAPABILITY_LABELS: Record<string, string> = {
 		TEXT_INPUT: 'Text input',
@@ -68,11 +67,10 @@
 		IMPORTED: 'Imported'
 	};
 
-	let models = $state<AdminModelResponse[]>([]);
-	let providers = $state<ProviderConnectionResponse[]>([]);
-	let loading = $state(true);
-	let error = $state('');
-
+	const models = $derived(catalogs.models.items);
+	const providers = $derived(catalogs.providers.items);
+	const loading = $derived(catalogs.models.loading);
+	const error = $derived(catalogs.models.error);
 	let showForm = $state(false);
 	let editingId = $state<string | null>(null);
 	let saving = $state(false);
@@ -82,6 +80,25 @@
 
 	let draft = $state(modelDraft());
 	const formCapabilities = new SvelteSet<string>();
+	const selectedProvider = $derived(
+		providers.find((p) => String(p.connectionIndex) === draft.providerConnectionId)
+	);
+	const options = $derived(providers[0]?.protocolOptions ?? []);
+	const settings = $derived(
+		options.filter((o) => selectedProvider && o.protocols.includes(selectedProvider.providerType))
+	);
+	const legacy = $derived(draft.originalCapabilities?.trimStart().startsWith('{'));
+	const incompatible = $derived(
+		options.filter((o) => selectedProvider && formCapabilities.has(o.flag) && !settings.includes(o))
+	);
+	const unknown = $derived(
+		[...formCapabilities].filter(
+			(flag) => !ALL_CAPABILITIES.includes(flag) && !options.some((o) => o.flag === flag)
+		)
+	);
+	function restoreProtocol() {
+		for (const option of options) formCapabilities.delete(option.flag);
+	}
 
 	let expandedGroups = new SvelteSet<string>(['capabilities']);
 
@@ -109,26 +126,20 @@
 		});
 	});
 
+	let builtins = $state<import('#lib/admin/api.ts').PromptDefaults>();
 	onMount(() => {
-		loadModels();
+		void adminApi
+			.promptDefaults?.()
+			.then((v) => (builtins = v))
+			.catch(() => toast.error('Cannot load prompt defaults'));
+		void catalogs.models.ensure();
+		void catalogs.providers.ensure();
 	});
 
-	async function loadModels() {
-		loading = true;
-		error = '';
-		try {
-			const [modelsResult, providersResult] = await Promise.all([
-				adminApi.listModels(),
-				adminApi.listLlmProviders().catch(() => [] as ProviderConnectionResponse[])
-			]);
-			models = modelsResult;
-			providers = providersResult;
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load models';
-		} finally {
-			loading = false;
-		}
-	}
+	const missingProvider = $derived(
+		Boolean(draft.providerConnectionId) &&
+			!providers.some((p) => p.enabled && String(p.connectionIndex) === draft.providerConnectionId)
+	);
 
 	function openAdd() {
 		draft = modelDraft();
@@ -136,6 +147,7 @@
 		editingId = null;
 		expandedGroups.clear();
 		expandedGroups.add('capabilities');
+		expandedGroups.add('provider');
 		showForm = true;
 	}
 
@@ -153,6 +165,7 @@
 			expandedGroups.add('pricing');
 		expandedGroups.add('display');
 		if (
+			model.promptProfile ||
 			model.customSystemPrompt ||
 			model.parameterOverrides ||
 			model.longDescription ||
@@ -178,8 +191,14 @@
 		draft.metadata.trim() && !isValidJsonOrEmpty(draft.metadata) ? 'Invalid JSON' : ''
 	);
 
+	function validTokenLimit(value: string) {
+		const text = value.trim();
+		return !text || (/^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0);
+	}
 	const canSave = $derived(
-		draft.displayName.trim().length > 0 &&
+		validTokenLimit(draft.contextWindow) &&
+			validTokenLimit(draft.maxOutputTokens) &&
+			draft.displayName.trim().length > 0 &&
 			draft.baseModelId.trim().length > 0 &&
 			!paramsJsonError &&
 			!metadataJsonError
@@ -194,15 +213,18 @@
 					editingId,
 					buildUpdateRequest(draft, formCapabilities)
 				);
-				models = models.map((m) => (m.id === editingId ? updated : m));
+				if (!catalogs.valid()) return;
+				catalogs.saveModel(updated);
 				toast.success('Model updated');
 			} else {
 				const created = await adminApi.createModel(buildCreateRequest(draft, formCapabilities));
-				models = [...models, created];
+				if (!catalogs.valid()) return;
+				catalogs.saveModel(created);
 				toast.success('Model created');
 			}
 			closeForm();
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to save model');
 		} finally {
 			saving = false;
@@ -220,9 +242,11 @@
 		deleteTargetId = null;
 		try {
 			await adminApi.deleteModel(id);
-			models = models.map((m) => (m.id === id ? { ...m, deleted: true } : m));
+			if (!catalogs.valid()) return;
+			catalogs.deleteModel(id);
 			toast.success('Model deleted');
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to delete model');
 		}
 	}
@@ -231,13 +255,11 @@
 		settingDefaultId = model.id;
 		try {
 			const updated = await adminApi.setDefaultModel(model.id);
-			models = models.map((m) => {
-				if (m.id === updated.id) return updated;
-				if (m.defaultModel) return { ...m, defaultModel: false };
-				return m;
-			});
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 			toast.success(`${model.displayName} set as default`);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to set default model');
 		} finally {
 			settingDefaultId = null;
@@ -247,8 +269,10 @@
 	async function handleTogglePin(model: AdminModelResponse) {
 		try {
 			const updated = await adminApi.updateModel(model.id, { pinned: !model.pinned });
-			models = models.map((m) => (m.id === model.id ? updated : m));
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to update model');
 		}
 	}
@@ -256,8 +280,10 @@
 	async function handleToggleLock(model: AdminModelResponse) {
 		try {
 			const updated = await adminApi.updateModel(model.id, { locked: !model.locked });
-			models = models.map((m) => (m.id === model.id ? updated : m));
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to update model');
 		}
 	}
@@ -265,9 +291,11 @@
 	async function handleRestore(model: AdminModelResponse) {
 		try {
 			const updated = await adminApi.restoreModel(model.id);
-			models = models.map((m) => (m.id === model.id ? updated : m));
+			if (!catalogs.valid()) return;
+			catalogs.saveModel(updated);
 			toast.success(`${model.displayName} restored`);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to restore model');
 		}
 	}
@@ -289,7 +317,9 @@
 	}
 
 	function getCapabilityLabels(raw: string | null): string[] {
-		return parseCapabilities(raw).map((s) => CAPABILITY_LABELS[s] ?? s);
+		return parseCapabilities(raw).map(
+			(s) => CAPABILITY_LABELS[s] ?? options.find((o) => o.flag === s)?.label ?? s
+		);
 	}
 
 	function formatTokens(n: number): string {
@@ -305,7 +335,7 @@
 	{:else if error}
 		<div class="error-state">
 			<p>{error}</p>
-			<Button variant="secondary" size="sm" onclick={loadModels}>Retry</Button>
+			<Button variant="secondary" size="sm" onclick={() => catalogs.models.load()}>Retry</Button>
 		</div>
 	{:else}
 		<div class="section-toolbar">
@@ -315,20 +345,18 @@
 			<Button variant="primary" size="sm" onclick={openAdd}>Add model</Button>
 		</div>
 
-		{#if models.length > 1}
-			<div class="filter-row">
-				<input
-					type="search"
-					class="search-input"
-					placeholder="Search by name or base model…"
-					bind:value={search}
-				/>
-				<label class="filter-toggle">
-					<input type="checkbox" bind:checked={showDeleted} />
-					<span>Deleted</span>
-				</label>
-			</div>
-		{/if}
+		<div class="filter-row">
+			<input
+				type="search"
+				class="search-input"
+				placeholder="Search by name or base model…"
+				bind:value={search}
+			/>
+			<label class="filter-toggle">
+				<input type="checkbox" bind:checked={showDeleted} />
+				<span>Deleted</span>
+			</label>
+		</div>
 
 		{#if displayModels.length === 0}
 			<p class="empty-text">
@@ -424,14 +452,17 @@
 						{/if}
 
 						<div class="model-actions">
-							<button type="button" class="action-link" onclick={() => openEdit(model)}>Edit</button
-							>
+							{#if !model.deleted}<button
+									type="button"
+									class="action-link"
+									onclick={() => openEdit(model)}>Edit</button
+								>{/if}
 							{#if !model.defaultModel && !model.deleted}
 								<button
 									type="button"
 									class="action-link"
 									onclick={() => handleSetDefault(model)}
-									disabled={settingDefaultId === model.id}
+									disabled={settingDefaultId !== null}
 								>
 									{settingDefaultId === model.id ? 'Setting\u2026' : 'Set default'}
 								</button>
@@ -468,12 +499,7 @@
 				aria-modal="true"
 				aria-label={editingId ? 'Edit model' : 'Add model'}
 				tabindex="-1"
-				onclick={(e) => {
-					if (e.target === e.currentTarget) closeForm();
-				}}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') closeForm();
-				}}
+				use:modalOverlay={closeForm}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit model' : 'Add model'}</h3>
@@ -553,31 +579,43 @@
 							</button>
 							{#if expandedGroups.has('capabilities')}
 								<div class="form-group-fields">
-									<div class="cap-grid-header">
-										<button
-											type="button"
-											class="cap-action"
-											onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c))}
-											>Select all</button
+									{#if legacy}
+										<span class="form-hint"
+											>This registration uses a legacy configuration. Its capability data will be
+											preserved.</span
 										>
-										<button
-											type="button"
-											class="cap-action"
-											onclick={() => formCapabilities.clear()}>Clear</button
-										>
-									</div>
-									<div class="capability-grid">
-										{#each ALL_CAPABILITIES as cap (cap)}
+									{:else}
+										{#if unknown.length}<span class="form-hint"
+												>Unrecognized options are preserved without enabling features.</span
+											>{/if}
+										<div class="cap-grid-header">
 											<button
 												type="button"
-												class="cap-toggle"
-												class:cap-active={formCapabilities.has(cap)}
-												onclick={() => toggleCapability(cap)}
+												class="cap-action"
+												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c))}
+												>Select all</button
 											>
-												{CAPABILITY_LABELS[cap]}
-											</button>
-										{/each}
-									</div>
+											<button
+												type="button"
+												class="cap-action"
+												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.delete(c))}
+												>Clear</button
+											>
+										</div>
+										<div class="capability-grid">
+											{#each ALL_CAPABILITIES as cap (cap)}
+												<button
+													type="button"
+													class="cap-toggle"
+													aria-pressed={formCapabilities.has(cap)}
+													class:cap-active={formCapabilities.has(cap)}
+													onclick={() => toggleCapability(cap)}
+												>
+													{CAPABILITY_LABELS[cap]}
+												</button>
+											{/each}
+										</div>
+									{/if}
 									<div class="form-row-pair">
 										<div class="form-row">
 											<label class="form-label" for="m-ctx">Context window</label>
@@ -586,9 +624,17 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
+												aria-invalid={!validTokenLimit(draft.contextWindow)}
 												bind:value={draft.contextWindow}
 												placeholder="128000"
 											/>
+											{#if !validTokenLimit(draft.contextWindow)}<span class="form-error"
+													>Enter a positive whole number or leave blank.</span
+												>{/if}
+											<span class="form-hint"
+												>Total tokens for input and generation. The server context budget can lower
+												this window.</span
+											>
 										</div>
 										<div class="form-row">
 											<label class="form-label" for="m-out">Max output tokens</label>
@@ -597,9 +643,18 @@
 												type="text"
 												inputmode="numeric"
 												class="form-input"
+												aria-invalid={!validTokenLimit(draft.maxOutputTokens)}
 												bind:value={draft.maxOutputTokens}
-												placeholder="4096"
+												placeholder="Provider ceiling"
 											/>
+											{#if !validTokenLimit(draft.maxOutputTokens)}<span class="form-error"
+													>Enter a positive whole number or leave blank.</span
+												>{/if}
+											<span class="form-hint"
+												>Maximum generation per request. Leave blank if unknown. Set the automatic
+												chat target with <code>NYRAVIO_DEFAULT_GENERATION_BUDGET</code> on the server.
+												A positive target uses at most half the context window.</span
+											>
 										</div>
 									</div>
 								</div>
@@ -635,12 +690,29 @@
 								<div class="form-group-fields">
 									<div class="form-row">
 										<label class="form-label" for="m-provider">Provider connection</label>
+										{#if catalogs.providers.error}
+											<p role="alert">{catalogs.providers.error}</p>
+											<Button
+												variant="secondary"
+												size="sm"
+												type="button"
+												onclick={() => catalogs.providers.load()}>Retry</Button
+											>
+										{:else if catalogs.providers.loading}
+											<Spinner size="sm" />
+										{:else if missingProvider}
+											<p role="alert">The assigned connection is disabled or missing.</p>
+										{/if}
 										<select
+											disabled={!catalogs.providers.loaded}
 											id="m-provider"
 											class="form-input"
 											bind:value={draft.providerConnectionId}
 										>
 											<option value="">None (use default routing)</option>
+											{#if missingProvider}<option disabled value={draft.providerConnectionId}
+													>Unavailable #{draft.providerConnectionId}</option
+												>{/if}
 											{#each providers.filter((p) => p.enabled) as p (p.connectionIndex)}
 												<option value={String(p.connectionIndex)}>
 													{p.providerType} #{p.connectionIndex}{p.credentialHint
@@ -649,6 +721,62 @@
 												</option>
 											{/each}
 										</select>
+										{#if !legacy}
+											{#if editingId}
+												<span class="form-hint"
+													>Upgrading? Model names no longer select request options. Review the
+													instruction role, token limit and sampling before using an existing
+													registration.</span
+												>
+											{/if}
+											{#if incompatible.length}
+												<div class="form-error" role="alert">
+													Unsupported on this connection. Remove before switching or return to the
+													previous connection.
+													{#each incompatible as o (o.flag)}<button
+															type="button"
+															class="cap-action"
+															onclick={() => formCapabilities.delete(o.flag)}
+															>Remove {o.label}</button
+														>{/each}
+												</div>
+											{/if}
+											{#if selectedProvider && settings.length}
+												<details class="protocol-settings">
+													<summary>Advanced request options</summary>
+													<p class="form-hint">
+														Leave optional overrides off unless the model supports them. Unsupported
+														fields can cause a request to fail.
+													</p>
+													{#each [false, true] as compat (compat)}
+														{@const group = settings.filter((o) => o.compatibility === compat)}
+														{#if group.length}
+															<strong class="form-label"
+																>{compat ? 'Compatibility' : 'Protocol'}</strong
+															>
+															{#each group as option (option.flag)}
+																<label class="protocol-option">
+																	<input
+																		type="checkbox"
+																		checked={formCapabilities.has(option.flag)}
+																		onchange={() => toggleCapability(option.flag)}
+																	/>
+																	<span>{option.label}<small>{option.hint}</small></span></label
+																>
+															{/each}
+														{/if}
+													{/each}
+													<button type="button" class="cap-action" onclick={restoreProtocol}
+														>Restore recommended options</button
+													>
+												</details>
+											{:else if !selectedProvider}
+												<span class="form-hint"
+													>Choose a connection to review protocol options. Default routing retains
+													existing overrides.</span
+												>
+											{/if}
+										{/if}
 									</div>
 								</div>
 							{/if}
@@ -855,11 +983,38 @@
 							{#if expandedGroups.has('advanced')}
 								<div class="form-group-fields">
 									<div class="form-row">
+										<label class="form-label" for="m-profile">Model profile</label>
+										<select
+											class="form-select"
+											id="m-profile"
+											value={draft.promptProfile}
+											onchange={(e) => {
+												draft.promptProfile = e.currentTarget.value;
+												draft.customSystemPrompt = '';
+											}}
+										>
+											<option value="">Custom / inherit</option>
+											{#each builtins?.profiles ?? [] as profile (profile.id)}<option
+													value={profile.id}>{profile.label}</option
+												>{/each}
+										</select>
+										<p class="form-hint">
+											{draft.promptProfile
+												? 'Built-in · editing creates a custom copy'
+												: draft.customSystemPrompt
+													? 'Custom · select a profile to restore it'
+													: 'Inherited · platform behavior only'}
+										</p>
 										<label class="form-label" for="m-sys">Custom system prompt</label>
 										<textarea
 											id="m-sys"
 											class="form-textarea"
-											bind:value={draft.customSystemPrompt}
+											value={builtins?.profiles.find((p) => p.id === draft.promptProfile)?.text ??
+												draft.customSystemPrompt}
+											oninput={(e) => {
+												draft.promptProfile = '';
+												draft.customSystemPrompt = e.currentTarget.value;
+											}}
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
@@ -914,7 +1069,8 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
+							>
 							<Button
 								variant="primary"
 								size="sm"
@@ -1203,6 +1359,7 @@
 		width: 100%;
 		max-width: 640px;
 		max-height: 85vh;
+		scroll-padding-block: var(--space-4) 5rem;
 		overflow-y: auto;
 		box-shadow: var(--shadow-lg);
 	}
@@ -1240,7 +1397,6 @@
 
 	.form-row-pair {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
 		gap: var(--space-3);
 	}
 
@@ -1284,8 +1440,10 @@
 	}
 
 	.form-hint {
+		overflow-wrap: anywhere;
+		line-height: 1.5;
 		font-size: var(--font-size-xs);
-		color: var(--color-text-disabled);
+		color: var(--color-text-secondary);
 	}
 
 	.form-error {
@@ -1294,6 +1452,13 @@
 	}
 
 	.form-actions {
+		position: sticky;
+		bottom: calc(-1 * var(--space-5));
+		margin: 0 calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+		padding: var(--space-3) var(--space-5);
+		background: var(--color-surface);
+		border-top: 1px solid var(--color-border-subtle);
+		z-index: 1;
 		display: flex;
 		justify-content: flex-end;
 		gap: var(--space-2);
@@ -1359,6 +1524,30 @@
 
 	/* --- Capability grid (form) --- */
 
+	.protocol-settings {
+		font-size: var(--font-size-sm);
+		margin-top: var(--space-2);
+	}
+	.protocol-settings summary {
+		cursor: pointer;
+	}
+	.protocol-settings strong {
+		display: block;
+		margin-top: var(--space-3);
+	}
+	.protocol-option {
+		display: flex;
+		align-items: flex-start;
+		gap: var(--space-2);
+		margin-block: var(--space-2);
+		cursor: pointer;
+	}
+	.protocol-option small {
+		display: block;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-xs);
+		line-height: 1.5;
+	}
 	.cap-grid-header {
 		display: flex;
 		justify-content: flex-end;

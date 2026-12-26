@@ -51,7 +51,7 @@ class SemanticRecallIntegrationTest {
 
     private static final MemoryModuleConfig ACTIVE_CONFIG = new MemoryModuleConfig(
             MemoryModuleConfig.ConfigState.ACTIVE,
-            true, true, 500, 10, 0.0, true,
+            true, true, 500, 10, 0.5, true,
             "instruction", "opening", "");
 
     private UserFactRepository repository;
@@ -88,6 +88,7 @@ class SemanticRecallIntegrationTest {
         vectorRepository = mock(MemoryFactVectorRepository.class);
         embeddingResolver = mock(EmbeddingAdapterResolver.class);
         adapter = mock(EmbeddingAdapter.class);
+        when(adapter.encode(anyString(), org.mockito.ArgumentMatchers.anyLong(), any())).thenCallRealMethod();
         factRepositoryForVector = mock(UserFactRepository.class);
         txManager = mock(PlatformTransactionManager.class);
         when(txManager.getTransaction(any()))
@@ -114,7 +115,7 @@ class SemanticRecallIntegrationTest {
 
         vectorService = new MemoryVectorService(
                 vectorRepository, embeddingResolver, factRepositoryForVector,
-                advisoryLockService, txManager);
+                advisoryLockService, txManager, Runnable::run, java.time.Duration.ofSeconds(5));
         service = new PersonalMemoryService(
                 repository, correctionRepository, auditService,
                 advisoryLockService, configResolver, projectAccessPolicy,
@@ -169,7 +170,8 @@ class SemanticRecallIntegrationTest {
                 MemoryVectorService.vectorToBytes(new float[]{0.95f, 0.05f, 0.0f}),
                 MODEL_ID, 3, 1);
         when(vectorRepository.findAllByFactIdIn(any())).thenReturn(List.of(staleVec));
-        // Re-index stub for recovery path
+        when(factRepositoryForVector.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(any(), any(), any()))
+                .thenReturn(List.of(fact));
         when(factRepositoryForVector.findById(fact.getId())).thenReturn(Optional.of(fact));
         when(adapter.encode(fact.getContent())).thenReturn(new float[]{0.9f, 0.1f, 0.0f});
 
@@ -179,6 +181,7 @@ class SemanticRecallIntegrationTest {
         // Stale vector excluded; fact may still appear via lexical scoring
         // but NOT via semantic scoring (which is the point of version filtering)
         // The recovery path should trigger re-indexing
+        verify(vectorRepository).findAllByFactIdIn(any());
         verify(factRepositoryForVector).findById(fact.getId());
     }
 
@@ -309,14 +312,17 @@ class SemanticRecallIntegrationTest {
 
         when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
                 eq(TENANT), eq(USER), any(Pageable.class)))
-                .thenReturn(List.of(first, duplicate));
+                .thenReturn(List.of(first, duplicate))
+                .thenReturn(List.of(duplicate, first));
 
-        List<UserFact> results = service.retrieveForContext(
-                TENANT, USER, null, null, 10, "conv-1");
-
-        // Should deduplicate: only the first occurrence
-        assertThat(results).hasSize(1);
-        assertThat(results.getFirst()).isSameAs(first);
+        // Equal authority and scope use the same stable ID tie-break as SQL.
+        UserFact expected = first.getId().compareTo(duplicate.getId()) < 0 ? first : duplicate;
+        for (int order = 0; order < 2; order++) {
+            List<UserFact> results = service.retrieveForContext(
+                    TENANT, USER, null, null, 10, "conv-1");
+            assertThat(results).hasSize(1);
+            assertThat(results.getFirst()).isSameAs(expected);
+        }
     }
 
     @Test

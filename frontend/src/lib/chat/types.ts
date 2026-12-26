@@ -14,6 +14,8 @@
  */
 
 export interface ThreadSummary {
+	unreadAnswerId?: string | null;
+	readRevision?: number;
 	id: string;
 	projectId: string | null;
 	title: string | null;
@@ -74,6 +76,7 @@ export interface ReactionInfo {
 }
 
 export interface ChatMessage {
+	siblingIds?: string[];
 	optimistic?: boolean;
 	id: string;
 	threadId: string;
@@ -161,6 +164,8 @@ export interface StreamDelta {
 }
 
 export interface StreamChunk {
+	/** Server-authorized registration. The envelope model can be the original request. */
+	resolved_model_id?: string;
 	id?: string;
 	object?: string;
 	model?: string;
@@ -179,6 +184,7 @@ export interface StreamChunk {
 	status?: { id: string; label: string; phase: string };
 	approval_required?: {
 		approval_id: string;
+		tool_call_id?: string;
 		tool_name: string;
 		tool_description: string | null;
 		arguments: string;
@@ -191,7 +197,7 @@ export interface StreamChunk {
 		title?: string;
 		language?: string;
 		content_delta?: string;
-		version?: number;
+		version?: number | 'complete';
 	};
 	task?: {
 		id: string;
@@ -210,6 +216,7 @@ export interface StreamChunk {
 		duration_ms?: number;
 	};
 	tool_result?: {
+		failed?: boolean;
 		tool_call_id: string;
 		content: string;
 	};
@@ -240,3 +247,16 @@ export function getThinkingDelta(chunk: StreamChunk): string | null {
 	if (!chunk.choices || chunk.choices.length === 0) return null;
 	return chunk.choices[0].delta.reasoning_content ?? null;
 }
+
+export type ResponsePhase =
+	| 'idle'
+	| 'syncing'
+	| 'sync_failed'
+	| 'approval'
+	| 'waiting'
+	| 'slow'
+	| 'text'
+	| 'thinking'
+	| 'tools'
+	| 'artifact'
+	| 'task';

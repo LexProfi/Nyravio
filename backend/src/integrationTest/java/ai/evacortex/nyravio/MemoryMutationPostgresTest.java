@@ -57,6 +57,7 @@ import static org.mockito.Mockito.*;
 
 class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     private PersonalMemoryService memory;
+    private PersonalMemoryService fallback;
     @Autowired UserFactRepository facts;
     @Autowired FactCorrectionRepository corrections;
     @Autowired MemoryFactVectorRepository vectors;
@@ -65,6 +66,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired UserRepository users;
     @Autowired ProjectRepository projects;
     @Autowired ThreadRepository threads;
+    @Autowired ai.evacortex.nyravio.chat.ThreadService threadService;
     @Autowired MessageRepository messages;
     @Autowired AdminConfigRepository settings;
     @Autowired TransactionTemplate transaction;
@@ -77,6 +79,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ProjectAccessPolicy access;
     @Autowired MemoryOperationPolicy policy;
     @Autowired MemoryGroundingService grounding;
+    @Autowired MemoryCandidates candidates;
 
     private final String tenant = "memory-" + UUID.randomUUID();
     private final EmbeddingAdapter encoder = mock(EmbeddingAdapter.class);
@@ -93,12 +96,16 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         // A separate Spring test context would clean the shared PostgreSQL schema.
         // Apply the normal transaction advice to a local instance with a deterministic encoder.
         var adapters = mock(EmbeddingAdapterResolver.class);
-        var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager());
-        var service = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
+        var index = new MemoryVectorService(vectors, adapters, facts, locks, transaction.getTransactionManager(), Runnable::run, java.time.Duration.ofSeconds(5));
+        fallback = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
                 policy, grounding, ledger, index);
+        var service = new PersonalMemoryService(facts, corrections, audit, locks, config, access,
+                policy, grounding, ledger, index, candidates);
         memory = (PersonalMemoryService) beans.initializeBean(service, "memoryWithLocalEncoder");
         when(adapters.resolve(tenant)).thenReturn(Optional.of(encoder));
         when(encoder.modelId()).thenReturn("local");
+        when(encoder.dimensions()).thenReturn(2);
+        when(encoder.encode(anyString(), org.mockito.ArgumentMatchers.anyLong(), any())).thenCallRealMethod();
         when(encoder.encode(anyString())).thenReturn(new float[]{1, 0});
         when(encoder.encodeBatch(anyList())).thenAnswer(call ->
                 Collections.nCopies(call.<List<String>>getArgument(0).size(), new float[]{1, 0}));
@@ -118,6 +125,23 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         entry.setConfigValue(json);
         entry.setUpdatedAt(Instant.now());
         settings.save(entry);
+    }
+
+    @Test
+    void extractionDefaultAppliesAtCreationAndNeverOverridesExistingChoices() {
+        var original = threadService.createThread(tenant, user, null, null, null, null);
+        assertThat(original.isMemoryExtractionEnabled()).isTrue();
+        var draft = threadService.draftThread(tenant, user, null);
+        configure("{\"perConversationMemoryExtractionDefault\":false}");
+        assertThat(threadService.draftThread(tenant, user, null).isMemoryExtractionEnabled()).isFalse();
+        assertThat(threadService.createThread(tenant, user, null, null, null, null)
+                .isMemoryExtractionEnabled()).isFalse();
+        transaction.executeWithoutResult(status ->
+                threadService.insertFirstTurnThread(draft.getId(), tenant, user, null));
+        assertThat(threadService.getThread(draft.getId(), tenant, user).isMemoryExtractionEnabled()).isFalse();
+        assertThat(threadService.getThread(original.getId(), tenant, user).isMemoryExtractionEnabled()).isTrue();
+        threadService.updateThread(draft.getId(), tenant, user, null, null, null, null, true);
+        assertThat(threadService.getThread(draft.getId(), tenant, user).isMemoryExtractionEnabled()).isTrue();
     }
 
     private MemoryExportEntry entry(String content, String project) {
@@ -200,7 +224,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Tea", "Coffee");
         assertThat(memory.storeFact(tool("Water", INDEPENDENT, null, null))).isEqualTo(new QuotaExceeded(2, 2));
         for (var relation : List.of(INDEPENDENT, EQUIVALENT)) {
-            var match = (NoChange) memory.storeFact(tool("Tea", relation, null, null));
+            var match = (NoChange) memory.storeFact(tool("Tea", relation, "Tea", null), null, java.util.Map.of(first.getId(), first.getVersion()));
             assertThat(match.existingFact().getId()).isEqualTo(first.getId());
         }
         assertThat(memory.storeFact(tool("Different", EQUIVALENT, null, null))).isInstanceOf(ConservativeSkip.class);
@@ -215,7 +239,10 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(old.getOperationId()).isNotBlank();
         assertThat(vectors.existsById(old.getId())).isTrue();
         var change = tool("Coffee", SUPERSEDES, "Tea", null);
-        var result = (Superseded) memory.storeFact(change);
+        assertThat(memory.storeFact(change)).isInstanceOf(NotFound.class);
+        assertThat(memory.storeFact(change, null, java.util.Map.of(old.getId(), old.getVersion() + 1)))
+                .isInstanceOf(NotFound.class);
+        var result = (Superseded) memory.storeFact(change, null, java.util.Map.of(old.getId(), old.getVersion()));
         var next = facts.findById(result.successor().getId()).orElseThrow();
         assertThat(result.predecessorId()).isEqualTo(old.getId());
         assertThat(next.getContent()).isEqualTo("Coffee");
@@ -252,7 +279,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var change = tool("Coffee", SUPERSEDES, "Tea", null);
         transaction.executeWithoutResult(status -> {
             assertThat(load(entry("Water", null)).imported()).isOne();
-            assertThat(memory.storeFact(change)).isInstanceOf(Superseded.class);
+            assertThat(memory.storeFact(change, null, java.util.Map.of(old.getId(), old.getVersion()))).isInstanceOf(Superseded.class);
             assertThat(vectors.existsById(old.getId())).isFalse();
             assertThat(active()).extracting(UserFact::getContent).containsExactlyInAnyOrder("Water", "Coffee");
             status.setRollbackOnly();
@@ -271,7 +298,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var fact = store("Tea");
         assertThat(memory.updateFact(tenant, user, fact.getId(), "Green tea", "general", fact.getVersion()))
                 .isInstanceOf(Edited.class);
-        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Green tea", null)))
+        assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Green tea", null), null, java.util.Map.of(fact.getId(), facts.findById(fact.getId()).orElseThrow().getVersion())))
                 .isInstanceOf(UserCorrectionProtected.class);
         assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, " ", null))).isInstanceOf(InvalidInput.class);
         assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, null, null))).isInstanceOf(InvalidInput.class);
@@ -291,7 +318,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         var scoped = (Stored) memory.storeFact(tool("Tea", INDEPENDENT, null, mine.getId()));
         assertThat(memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null))).isInstanceOf(NotFound.class);
         var global = store("Tea");
-        var change = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", mine.getId()));
+        var change = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", mine.getId()), null, java.util.Map.of(scoped.fact().getId(), scoped.fact().getVersion()));
         assertThat(change.predecessorId()).isEqualTo(scoped.fact().getId());
         var replacement = facts.findById(change.successor().getId()).orElseThrow();
         assertThat(replacement.getProjectId()).isEqualTo(mine.getId());
@@ -303,7 +330,7 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     void replacementReusesExistingSuccessorAndKeepsItsIdentity() {
         var old = store("Tea");
         var existing = store("Coffee");
-        var result = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null));
+        var result = (Superseded) memory.storeFact(tool("Coffee", SUPERSEDES, "Tea", null), null, java.util.Map.of(old.getId(), old.getVersion()));
         assertThat(result.successor().getId()).isEqualTo(existing.getId());
         assertThat(result.predecessorId()).isEqualTo(old.getId());
         assertThat(active()).containsExactly(existing);
@@ -425,7 +452,11 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
             assertThat(load(entry("Tea", null)).imported()).isOne();
             facts.flush();
-            jdbc.update("insert into user_facts select * from user_facts where tenant_id = ? and user_id = ?",
+            jdbc.update("""
+                    insert into user_facts (id, tenant_id, user_id, content, category, source, forgotten, created_at, updated_at)
+                    select id, tenant_id, user_id, content, category, source, forgotten, created_at, updated_at
+                    from user_facts where tenant_id = ? and user_id = ?
+                    """,
                     tenant, user);
         })).isInstanceOf(DuplicateKeyException.class);
         assertThat(active()).isEmpty();
@@ -441,5 +472,228 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(result.imported()).isOne();
         assertThat(active()).extracting(UserFact::getContent).containsExactly("Tea");
         verify(encoder).encodeBatch(List.of("Tea"));
+    }
+
+    @Test
+    void boundedCandidatesIncludeOldTechnicalTermsAndExcludeForeignOrStaleVectors() {
+        configure("{\"minRelevanceScore\":0.5}");
+        var old = store("C++ firmware");
+        jdbc.update("""
+                insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
+                select ? || n, ?, ?, 'item ' || n,'general','ai',false,now(),now()
+                from generate_series(1, 700) n
+                """, UUID.randomUUID().toString(), tenant, user);
+        facts.save(new UserFact(tenant, addUser("other"), "C++ firmware foreign", "general", null, null, null));
+        when(encoder.encode("C++")).thenReturn(new float[]{0, 1});
+        assertThat(memory.retrieveForContext(tenant, user, null, "C++", 5, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+        verify(encoder).encode("C++");
+        assertThat(vectors.findAllByTenantId(tenant)).hasSize(6);
+        configure("{\"minRelevanceScore\":0.95}");
+        jdbc.update("update memory_fact_vectors set embedding='[0,1]' where fact_id=?", old.getId());
+        when(encoder.encode("device development")).thenReturn(new float[]{0, 1});
+        assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+        jdbc.update("update memory_fact_vectors set model_id='other encoder' where fact_id=?", old.getId());
+        assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
+                .isEmpty();
+        jdbc.update("update memory_fact_vectors set model_id='local',fact_version=0 where fact_id=?", old.getId());
+        assertThat(memory.retrieveForContext(tenant, user, null, "device development", 5, source.getThreadId()))
+                .isEmpty();
+    }
+
+    @Test
+    void failedBatchYieldsToOlderUnattemptedWorkOnNextRecall() {
+        configure("{\"minRelevanceScore\":0.5}");
+        jdbc.update("""
+                insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
+                select ? || n, ?, ?, 'item ' || n,'general','ai',false,now(),now()
+                from generate_series(1, 10) n
+                """, UUID.randomUUID().toString(), tenant, user);
+        when(encoder.encodeBatch(anyList())).thenThrow(new IllegalStateException("unavailable"));
+        for (int expected : List.of(5, 10)) {
+            memory.retrieveForContext(tenant, user, null, "item", 3, source.getThreadId());
+            assertThat(jdbc.queryForObject("select count(*) from user_facts where tenant_id=? "
+                    + "and index_attempt_at is not null", Integer.class, tenant)).isEqualTo(expected);
+        }
+        assertThat(vectors.findAllByTenantId(tenant)).isEmpty();
+    }
+
+    @Test
+    void routedTextColumnWithInstalledExtensionAndNativeVectorsReturnTheSameFacts() {
+        var target = store("Résumé C++");
+        configure("{\"minRelevanceScore\":0.92}");
+        when(encoder.encode("profile")).thenReturn(new float[]{1, 0});
+        transaction.executeWithoutResult(status -> {
+            for (String type : List.of("vector", "text")) {
+                if ("text".equals(type)) {
+                    jdbc.execute("alter table memory_fact_vectors alter column embedding type text using embedding::text");
+                }
+                assertThat(memory.retrieveForContext(tenant, user, null, "profile", 3, source.getThreadId()))
+                        .extracting(UserFact::getId).containsExactly(target.getId());
+                when(encoder.encode("Résumé")).thenReturn(new float[]{0, 1});
+                assertThat(memory.retrieveForContext(tenant, user, null, "Résumé", 3, source.getThreadId()))
+                        .extracting(UserFact::getId).containsExactly(target.getId());
+            }
+            status.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void noVisibleFactsSkipEmbeddingEvenWhenAnotherUserHasMemory() {
+        facts.save(new UserFact(tenant, addUser("other"), "Private note", "general", null, null, null));
+        assertThat(memory.retrieveForContext(tenant, user, null, "note", 5, source.getThreadId())).isEmpty();
+        verify(encoder, never()).encode(anyString());
+    }
+
+    @Test
+    void overriddenMatchesCannotSaturateTheLexicalShortlist() {
+        var project = projects.save(new Project(tenant, user, "Scoped", null));
+        for (int n = 0; n < 34; n++) {
+            String key = "field" + n;
+            memory.storeFact(new StoreFactCommand.UserDirect(
+                    tenant, user, "PostgreSQL Redis " + n, null, null, null, key, false));
+            memory.storeFact(new StoreFactCommand.UserDirect(
+                    tenant, user, "MariaDB " + n, null, project.getId(), null, key, false));
+        }
+        var valid = store("PostgreSQL");
+        assertThat(memory.retrieveForContext(tenant, user, project.getId(),
+                "PostgreSQL Redis", 1, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(valid.getId());
+    }
+
+    @Test
+    void projectOverrideOutsideLexicalCandidatesSuppressesObsoleteGlobalValue() {
+        var project = projects.save(new Project(tenant, user, "Mine", null));
+        var old = store("PostgreSQL");
+        var scoped = (Stored) memory.storeFact(tool("MariaDB", INDEPENDENT, null, project.getId()));
+        jdbc.update("update user_facts set single_value_key='primary' where tenant_id=? and user_id=?", tenant, user);
+        when(encoder.encode("PostgreSQL")).thenReturn(null);
+        assertThat(memory.retrieveForContext(tenant, user, project.getId(), "PostgreSQL", 1, source.getThreadId()))
+                .isEmpty();
+        assertThat(memory.retrieveForContext(tenant, user, null, "PostgreSQL", 1, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+        jdbc.update("update user_facts set forgotten=true where id=?", scoped.fact().getId());
+        assertThat(memory.retrieveForContext(tenant, user, project.getId(), "PostgreSQL", 1, source.getThreadId()))
+                .extracting(UserFact::getId).containsExactly(old.getId());
+    }
+
+    @Test
+    void persistentSelectionIsExplicitScopedVersionedAndIndependentOfQueryEncoding() {
+        var project = projects.save(new Project(tenant, user, "Local", null));
+        var global = (Stored) memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Compact", "preference", null, null, "format", true));
+        var local = (Stored) memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Detailed", "preference", project.getId(), null, "format", true));
+        var ordinary = store("Ordinary");
+        assertThat(ordinary.isPersistentPreference()).isFalse();
+        String thread = source.getThreadId();
+        org.mockito.Mockito.clearInvocations(encoder);
+        assertThat(memory.persistentPreferences(tenant, user, null, thread, 1))
+                .extracting(UserFact::getId).containsExactly(global.fact().getId());
+        assertThat(memory.persistentPreferences(tenant, user, project.getId(), thread, 1))
+                .extracting(UserFact::getId).containsExactly(local.fact().getId());
+        org.mockito.Mockito.verifyNoInteractions(encoder);
+        var fact = global.fact();
+        assertThat(memory.updateFact(tenant, user, fact.getId(), fact.getContent(), fact.getCategory(),
+                fact.getVersion(), false, null)).isInstanceOf(MemoryOperationResult.Edited.class);
+        assertThat(memory.persistentPreferences(tenant, user, null, thread, 1)).isEmpty();
+        assertThat(memory.updateFact(tenant, user, fact.getId(), fact.getContent(), fact.getCategory(),
+                fact.getVersion(), true, null)).isInstanceOf(MemoryOperationResult.VersionConflict.class);
+    }
+
+    @Test
+    void uncalibratedSemanticLeadNeedsIntentionalSearchAndFreshToolPermission() {
+        var original = store("Tea");
+        String chat = source.getThreadId();
+        when(encoder.encode("refreshments")).thenReturn(new float[]{0.4f, 0.9f});
+        assertThat(memory.retrieveForContext(tenant, user, null, "refreshments", 5, chat)).isEmpty();
+        verify(encoder, org.mockito.Mockito.never()).encode("refreshments");
+        configure("{\"autoInjectionEnabled\":false,\"toolExposureEnabled\":true}");
+        var lead = memory.search(tenant, user, null, "refreshments", chat);
+        assertThat(lead.status()).isEqualTo(ai.evacortex.nyravio.memory.RecallResult.Status.POTENTIAL);
+        assertThat(lead.facts()).isEmpty();
+        configure("{\"autoInjectionEnabled\":false,\"toolExposureEnabled\":true,\"minRelevanceScore\":0.01}");
+        assertThat(memory.search(tenant, user, null, "refreshments", chat).facts())
+                .extracting(UserFact::getId).containsExactly(original.getId());
+        configure("{\"toolExposureEnabled\":false}");
+        assertThat(memory.search(tenant, user, null, "refreshments", chat).facts()).isEmpty();
+        verify(encoder, org.mockito.Mockito.times(2)).encode("refreshments");
+    }
+
+    @Test
+    void nativeTextAndFallbackAgreeOnScopedTiesAndTechnicalTokens() {
+        var project = projects.save(new Project(tenant, user, "Workspace", null));
+        String scope = project.getId();
+        var thread = source.getThreadId();
+        memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Java 21", null, null, null, "runtime", false));
+        memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "Java 25", null, scope, null, "runtime", false));
+        for (String value : List.of("Résumé C++", "C# .NET", "JavaScript", "Spring Boot", "Среда PostgreSQL")) {
+            store(value);
+        }
+        transaction.executeWithoutResult(status -> {
+            for (String type : List.of("vector", "text")) {
+                if ("text".equals(type)) {
+                    jdbc.execute("alter table memory_fact_vectors alter column embedding type text using embedding::text");
+                }
+                for (double floor : List.of(0.0, 0.8)) {
+                    configure("{\"minRelevanceScore\":" + floor + "}");
+                    for (String query : List.of("Résumé", "Java", "C++", ".NET", "Среда", "profile")) {
+                        var expected = fallback.retrieveForContext(tenant, user, scope, query, 3, thread);
+                        assertThat(memory.retrieveForContext(tenant, user, scope, query, 3, thread))
+                                .as("%s %s %s", type, floor, query).extracting(UserFact::getId)
+                                .containsExactlyElementsOf(expected.stream().map(UserFact::getId).toList());
+                    }
+                }
+            }
+            status.setRollbackOnly();
+        });
+    }
+
+    @Test
+    void deletionRequiresUniqueScopeAndCurrentDispatchProof() {
+        var statement = store("My workstation runs Linux");
+        var chat = source.getThreadId();
+        String key = UUID.randomUUID().toString();
+        assertThat(memory.forgetByDescription(tenant, user, null, "Linux", key, chat))
+                .isInstanceOf(NeedsClarification.class);
+        assertThat(memory.forgetByDescription(tenant, user, null, statement.getContent(), key, chat))
+                .isInstanceOf(NeedsClarification.class);
+        var proof = java.util.Map.of(statement.getId(), statement.getVersion());
+        assertThat(memory.forgetByDescription(tenant, user, null, statement.getContent(), key, chat, null, proof))
+                .isInstanceOf(Forgotten.class);
+        assertThat(active()).isEmpty();
+        store("A second workstation");
+        store("Third workstation");
+        assertThat(memory.forgetByDescription(tenant, user, null, "workstation"))
+                .isInstanceOf(NeedsClarification.class);
+        assertThat(active()).hasSize(2);
+    }
+
+    @Test
+    void duplicateSaturationCannotHideDistinctMatches() {
+        var project = projects.save(new Project(tenant, user, "Scope", null)).getId();
+        jdbc.update("""
+                insert into user_facts (id,tenant_id,user_id,content,category,source,forgotten,created_at,updated_at)
+                select ? || n, ?, ?, 'Résumé shared', 'general','ai',false,now(),now()
+                from generate_series(1, 40) n
+                """, UUID.randomUUID().toString(), tenant, user);
+        store("Résumé");
+        store("Résumé shared separate");
+        String chat = source.getThreadId();
+        transaction.executeWithoutResult(status -> {
+            for (String type : List.of("vector", "text")) {
+                if ("text".equals(type)) {
+                    jdbc.execute("alter table memory_fact_vectors alter column embedding type text using embedding::text");
+                }
+                var expected = fallback.retrieveForContext(tenant, user, project, "Résumé shared", 3, chat);
+                assertThat(expected).hasSize(3);
+                assertThat(memory.retrieveForContext(tenant, user, project, "Résumé shared", 3, chat))
+                        .extracting(UserFact::getId).containsExactlyElementsOf(expected.stream().map(UserFact::getId).toList());
+            }
+            status.setRollbackOnly();
+        });
     }
 }

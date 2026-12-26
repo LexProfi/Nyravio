@@ -66,6 +66,10 @@ public class ImageGenerationService {
         this.backgroundTaskService = backgroundTaskService;
     }
 
+    boolean enabled() {
+        return ImageGenerationConfig.resolve(adminConfigService, objectMapper).enabled();
+    }
+
     public ImageGenerationServiceResult generateImages(
             ImageGenerationServiceRequest req) {
 
@@ -109,7 +113,7 @@ public class ImageGenerationService {
         String effectivePrompt = req.prompt();
         try {
             String enhanced = backgroundTaskService.generateImagePrompt(
-                    req.prompt(), req.tenantId(), null);
+                    req.prompt(), req.tenantId(), req.userId(), null, req.threadId());
             if (enhanced != null && !enhanced.isBlank()) {
                 effectivePrompt = enhanced;
             }

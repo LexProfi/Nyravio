@@ -96,3 +96,42 @@ describe('updateMermaidTheme', () => {
 		expect(mockInitialize).toHaveBeenCalledWith(expect.objectContaining({ theme: 'default' }));
 	});
 });
+
+it('rejects oversized input, resource directives and unsafe markup before layout', async () => {
+	for (const input of [
+		'x'.repeat(16001),
+		'flowchart LR\n' + 'A-->B\n'.repeat(310),
+		'%%{init: {}}%%\nflowchart LR',
+		'graph TD; A[<img src=x>]'
+	]) {
+		expect((await renderDiagram(input)).svg).toBeNull();
+	}
+	expect(mockRender).not.toHaveBeenCalled();
+});
+
+it('filters active SVG content and rejects remote CSS resources', async () => {
+	mockRender.mockResolvedValueOnce({
+		svg: '<svg onload="bad()"><script>bad()</script><image href="https://example.org"/></svg>'
+	});
+	expect((await renderDiagram('graph LR')).svg).toBe('<svg></svg>');
+	mockRender.mockResolvedValueOnce({
+		svg: '<svg><style>path{fill:url(https://example.org)}</style></svg>'
+	});
+	expect((await renderDiagram('graph LR')).svg).toBeNull();
+});
+
+it('separates labels from parallel edge syntax and keeps math portable', async () => {
+	mockRender.mockResolvedValue({ svg: '<svg></svg>' });
+	await renderDiagram(
+		'graph LR\nA["R&D"] --> B["Sales & Marketing"] --> C["x < y"] --> D["$$E=mc^2$$"]'
+	);
+	expect(mockRender).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('E=mc²'));
+	for (const source of [
+		'graph LR\nA & B --> C & D',
+		'graph TD\nA["<script>alert(1)</script>"]',
+		'graph TD\nA["$$\\badcommand$$"]'
+	]) {
+		expect((await renderDiagram(source)).svg).toBeNull();
+	}
+	expect(mockRender).toHaveBeenCalledTimes(1);
+});

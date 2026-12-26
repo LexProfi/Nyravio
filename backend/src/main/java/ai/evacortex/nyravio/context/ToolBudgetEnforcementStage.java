@@ -73,7 +73,9 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
 
         int budget = properties.toolDescriptionBudget();
         ToolBudgetEnforcer.EnforcementResult result =
-                ToolBudgetEnforcer.enforce(tools, budget);
+                ToolBudgetEnforcer.enforce(tools, budget, request.auxiliaryFields() != null
+                        && "true".equals(request.auxiliaryFields().get(
+                                ai.evacortex.nyravio.llm.PipelineRequestKeys.CONVERSATION_HIT)));
 
         if (result.excludedToolNames().isEmpty()) {
             return request;
@@ -111,7 +113,8 @@ public class ToolBudgetEnforcementStage implements PipelineStage {
         String note = EXCLUDED_TOOLS_PREFIX
                 + String.join(", ", sanitized) + ".";
         MessageEntry noteMessage = new MessageEntry(
-                LlmRole.DEVELOPER, note, null, null);
+                LlmRole.DEVELOPER, note, null, null, null, null, null,
+                MessageEntry.InstructionOrigin.TOOL_EXCLUSIONS);
 
         List<MessageEntry> result = new ArrayList<>();
         boolean injected = false;

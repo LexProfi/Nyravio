@@ -33,6 +33,7 @@
 		ToolTrustPreference,
 		TrustLevel
 	} from '#lib/personalToolServers/types.ts';
+	import ConversationSearchSetting from './ConversationSearchSetting.svelte';
 	import Spinner from './Spinner.svelte';
 	import Button from './Button.svelte';
 	import ConfirmDialog from './ConfirmDialog.svelte';
@@ -344,6 +345,7 @@
 </script>
 
 <div class="tools-tab">
+	<ConversationSearchSetting />
 	<div class="tools-intro">
 		<p class="intro-text">
 			Connect your own tool servers to extend the AI with custom integrations. Personal servers are

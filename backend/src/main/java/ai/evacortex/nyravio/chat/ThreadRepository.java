@@ -32,6 +32,13 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
     Optional<ChatThread> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
 
+    // A receipt is not a conversation edit. Avoid the entity's updatedAt callback.
+    @Modifying
+    @Query("update ChatThread t set t.unreadAnswerId = null, t.readRevision = t.readRevision + 1 "
+            + "where t.id = :id and t.tenantId = :tenant and t.ownerId = :owner and t.unreadAnswerId = :answer")
+    int acknowledge(@Param("id") String id, @Param("tenant") String tenant,
+                    @Param("owner") String owner, @Param("answer") String answer);
+
     /** Serialize managed turns for a thread across browser tabs and servers. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT t FROM ChatThread t WHERE t.id = :id AND t.tenantId = :tenantId AND t.ownerId = :ownerId")

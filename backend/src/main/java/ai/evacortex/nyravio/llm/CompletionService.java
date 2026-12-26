@@ -199,6 +199,9 @@ public class CompletionService {
 
         ChatCompletionRequest prepared =
                 pipeline.applyPreDispatch(resolved, route);
+        if (prepared.responseFormat() != null) {
+            prepared.responseFormat().requireSupport(prepared, adapter.providerType());
+        }
 
         log.info("Dispatching completion (model={}, provider={}, connection={})",
                 prepared.modelIdentifier(),
@@ -213,9 +216,9 @@ public class CompletionService {
         var evidence = new DispatchedDocumentEvidence();
         Flux<StreamEvent> raw = agentMode
                 ? agentOrchestrator.execute(
-                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence))
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence, toolContext.dispatchedFacts()))
                 : orchestrator.execute(
-                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence));
+                        prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence, toolContext.dispatchedFacts()));
 
         return pipeline.wrapStream(raw);
     }
@@ -223,11 +226,12 @@ public class CompletionService {
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
                                ProviderRoute route,
                                LlmAdapter adapter) {
-        return dispatch(request, route, adapter, new DispatchedDocumentEvidence());
+        return dispatch(request, route, adapter, new DispatchedDocumentEvidence(), new ToolDispatchContext.DispatchedFacts());
     }
 
     private Flux<StreamEvent> dispatch(ChatCompletionRequest request, ProviderRoute route,
-                                       LlmAdapter adapter, DispatchedDocumentEvidence evidence) {
+                                       LlmAdapter adapter, DispatchedDocumentEvidence evidence,
+                                       ToolDispatchContext.DispatchedFacts facts) {
         // Capture authoritative tenant/MDC/security context on the calling
         // thread before the Reactor scheduler switch. The snapshot is
         // installed inside the callable so that pipeline validation,
@@ -235,7 +239,14 @@ public class CompletionService {
         AsyncContextSnapshot snapshot = AsyncContextSnapshot.capture();
         return Flux.defer(() -> {
             var responseOwner = reactor.core.Disposables.swap();
-            var completed = new java.util.concurrent.atomic.AtomicBoolean();
+            var exchange = reactor.core.Disposables.swap();
+            ConnectionTimeouts overrides = route.connection().timeouts();
+            Duration readTimeout = timeout(overrides == null ? null : overrides.readSeconds(),
+                    completionProperties.defaultReadTimeoutSeconds());
+            Duration idle = timeout(overrides == null ? null : overrides.streamSeconds(), readTimeout.toSeconds());
+            Duration connect = timeout(overrides == null ? null : overrides.connectSeconds(),
+                    completionProperties.defaultConnectTimeoutSeconds());
+            var watchdog = new ProviderActivity(readTimeout, idle);
             return Mono.fromCallable(snapshot.wrap(() -> {
             try {
                 ChatCompletionRequest validated = pipeline.validateFinalRequest(evidence.exclude(request), route);
@@ -270,7 +281,12 @@ public class CompletionService {
                         } catch (NumberFormatException ignored) { }
                     }
                 }
-                String body = adapter.translateRequest(validated, route);
+                String body;
+                try {
+                    body = adapter.translateRequest(validated, route);
+                } catch (IllegalArgumentException invalidPayload) {
+                    return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INVALID_INPUT));
+                }
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
 
@@ -284,7 +300,6 @@ public class CompletionService {
                     endpointValidator.validate(url, allowPrivate);
                 }
 
-                Duration readTimeout = resolveReadTimeout(route.connection());
                 HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                         .uri(URI.create(url))
                         .timeout(readTimeout)
@@ -305,7 +320,9 @@ public class CompletionService {
                 HttpResponse<InputStream> response;
                 if (transport != null) {
                     response = transport.send(
-                            requestBuilder.build(), readTimeout, allowPrivate);
+                            requestBuilder.build(), connect,
+                            readTimeout.compareTo(idle) >= 0 ? readTimeout : idle, allowPrivate,
+                            abort -> exchange.update(abort::run));
                 } else {
                     response = httpClient.send(
                             requestBuilder.build(),
@@ -331,6 +348,7 @@ public class CompletionService {
                 }
 
                 evidence.record(validated);
+                facts.record(validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
                 Flux<StreamEvent> stream = LlmAdapter.normalizeTurn(adapter.translateStream(route, responseBody));
@@ -341,6 +359,8 @@ public class CompletionService {
                         stream.doFinally(signal -> closeQuietly(responseBody)));
             } catch (java.util.concurrent.CancellationException e) {
                 throw e;
+            } catch (PromptPipeline.BudgetExceeded exceeded) {
+                return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.CONTEXT_LIMIT));
             } catch (IllegalStateException e) {
                 log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
                         route.connection().providerType(),
@@ -365,16 +385,18 @@ public class CompletionService {
                 log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
                         route.connection().connectionIndex());
-                return Flux.just(new StreamEvent.FinishEvent(
-                        FinishReason.ERROR,
-                        "Model provider is currently unavailable"));
+                return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.PROVIDER_UNAVAILABLE));
             }
         })).<StreamEvent>flatMapMany(flux -> flux)
                 .subscribeOn(Schedulers.boundedElastic())
-                .doOnComplete(() -> completed.set(true))
-                .take(resolveReadTimeout(route.connection()))
-                .concatWith(Flux.defer(() -> completed.get() ? Flux.empty() : Flux.just(
-                        new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"))))
+                // Abort before the adapter closes its stream. A graceful HC5
+                // entity close can drain a chunked body awaiting the next token.
+                .doOnCancel(exchange::dispose)
+                .onErrorResume(java.net.SocketTimeoutException.class, ignored -> Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message())))
+                .timeout(watchdog.remaining(), watchdog::after, Flux.defer(() -> Flux.just(
+                        new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message()))))
+                .filter(event -> !(event instanceof StreamEvent.ProviderProgress))
                 .doFinally(signal -> responseOwner.dispose());
         });
     }
@@ -392,7 +414,7 @@ public class CompletionService {
         // identifiers are not an authorization bypass. An apparently unknown
         // ID must fail closed rather than select an arbitrary enabled route.
         RequestMetadata principal = request.metadata();
-        boolean hasCatalogue = modelRepository.existsByTenantIdAndDeletedFalse(tenantId);
+        boolean hasCatalogue = modelRepository.existsByTenantId(tenantId);
         if (!hasCatalogue) {
             return withoutUntrustedRouting(request);
         }
@@ -445,16 +467,14 @@ public class CompletionService {
                 request.auxiliaryFields() != null ? request.auxiliaryFields() : java.util.Map.of());
         safeAux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         safeAux.put(PipelineRequestKeys.RESOLVED_MODEL_ID, model.getId());
-        String capabilities = model.getCapabilities();
-        if (capabilities != null && !capabilities.isBlank()) {
-            boolean supportsTools = java.util.Arrays.stream(capabilities.split(","))
-                    .map(String::trim)
-                    .anyMatch(capability -> capability.equalsIgnoreCase(ModelCapability.FUNCTION_CALLING.name())
-                            || capability.equalsIgnoreCase(ModelCapability.PARALLEL_FUNCTION_CALLING.name()));
-            safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
-                    Boolean.toString(supportsTools));
+        safeAux.remove(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
+        if (model.getMaxOutputTokens() != null && model.getMaxOutputTokens() > 0) {
+            safeAux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, model.getMaxOutputTokens().toString());
         }
-        safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(model.getCustomSystemPrompt(), ""));
+        var flags = ModelCapability.parse(model.getCapabilities());
+        safeAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS,
+                Boolean.toString(ModelCapability.allowsTools(flags)));
+        safeAux.put(PipelineRequestKeys.MODEL_PROMPT, java.util.Objects.toString(ai.evacortex.nyravio.model.PromptProfile.resolve(model), ""));
         return new ChatCompletionRequest(
                 baseModelId,
                 request.messages(),
@@ -465,31 +485,36 @@ public class CompletionService {
                 request.responseFormat(),
                 request.thinkingBudget(),
                 hints,
-                request.metadata(),
+                principal.withCapabilities(flags),
                 java.util.Map.copyOf(safeAux));
     }
 
     private static ChatCompletionRequest withoutUntrustedRouting(
             ChatCompletionRequest request) {
         var aux = request.auxiliaryFields();
-        if (aux != null && (aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
+        if (aux != null && (aux.containsKey(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS)
+                || aux.containsKey(PipelineRequestKeys.RESOLVED_MODEL_ID)
+                || aux.containsKey(PipelineRequestKeys.MODEL_OUTPUT_LIMIT)
                 || aux.containsKey(PipelineRequestKeys.MODEL_PROMPT)
                 || aux.containsKey(DocumentEvidence.REJECTED_AUX_KEY)
                 || aux.containsKey(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED))) {
             aux = new java.util.HashMap<>(aux);
+            aux.remove(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS);
             aux.remove(PipelineRequestKeys.RESOLVED_MODEL_ID);
+            aux.remove(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
             aux.remove(PipelineRequestKeys.MODEL_PROMPT);
             aux.remove(DocumentEvidence.REJECTED_AUX_KEY);
             aux.remove(DispatchedDocumentEvidence.RESULT_BUDGET_EXHAUSTED);
         }
-        if (request.routingHints() == null && aux == request.auxiliaryFields()) {
+        if (request.routingHints() == null && aux == request.auxiliaryFields() && request.capabilities().isEmpty()) {
             return request;
         }
         return new ChatCompletionRequest(
                 request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), request.maxOutputTokens(),
                 request.tools(), request.responseFormat(),
-                request.thinkingBudget(), null, request.metadata(), aux);
+                request.thinkingBudget(), null, request.metadata() == null ? null
+                        : request.metadata().withCapabilities(java.util.Set.of()), aux);
     }
 
     private static boolean isAgentMode(ChatCompletionRequest request) {
@@ -542,7 +567,8 @@ public class CompletionService {
                         : route.correlationId(),
                 preparedMessageId,
                 preparedMessageRevision,
-                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID));
+                request.auxiliaryFields() == null ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID),
+                new ToolDispatchContext.DispatchedFacts());
     }
 
     /** Headers that custom provider configuration must never override. */
@@ -556,8 +582,9 @@ public class CompletionService {
         Map<String, String> customHeaders = connection.customHeaders();
         if (customHeaders != null) {
             customHeaders.forEach((name, value) -> {
-                if (BLOCKED_CUSTOM_HEADERS.contains(
-                        name.toLowerCase(java.util.Locale.ROOT))) {
+                if (BLOCKED_CUSTOM_HEADERS.contains(name.toLowerCase(java.util.Locale.ROOT))
+                        || ((name.equalsIgnoreCase("x-api-key") || name.equalsIgnoreCase("x-goog-api-key"))
+                        && connection.authStrategy() != AuthStrategy.NONE)) {
                     log.warn("Blocked custom header override attempt: {}", name);
                 } else {
                     builder.header(name, value);
@@ -566,13 +593,54 @@ public class CompletionService {
         }
     }
 
-    private Duration resolveReadTimeout(ProviderConnection connection) {
-        ConnectionTimeouts timeouts = connection.timeouts();
-        if (timeouts != null && timeouts.readSeconds() != null
-                && timeouts.readSeconds() > 0) {
-            return Duration.ofSeconds(timeouts.readSeconds());
+    private static Duration timeout(Long seconds, long fallback) {
+        return Duration.ofSeconds(seconds != null && seconds > 0 ? seconds : fallback);
+    }
+
+    // One clock per provider turn. Validation metadata and empty deltas
+    // neither start the streaming phase nor buy more time for a stalled peer.
+    private static final class ProviderActivity {
+        private final Duration idle;
+        private final reactor.core.scheduler.Scheduler clock = Schedulers.parallel();
+        private long deadline;
+        private volatile boolean started;
+
+        ProviderActivity(Duration first, Duration idle) {
+            this.idle = idle;
+            deadline = now() + first.toMillis();
         }
-        return Duration.ofSeconds(completionProperties.defaultReadTimeoutSeconds());
+
+        private long now() {
+            return clock.now(java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        Mono<Long> remaining() {
+            return Mono.delay(Duration.ofMillis(Math.max(0, deadline - now())), clock);
+        }
+
+        Mono<Long> after(StreamEvent event) {
+            boolean progress = switch (event) {
+                case StreamEvent.ContentDelta delta -> present(delta.text());
+                case StreamEvent.ProviderProgress ignored -> true;
+                case StreamEvent.ThinkingDelta delta -> present(delta.text());
+                case StreamEvent.ToolCallDelta delta -> present(delta.argumentFragment())
+                        || present(delta.name()) || present(delta.toolCallId());
+                default -> false;
+            };
+            if (progress) {
+                started = true;
+                deadline = now() + idle.toMillis();
+            }
+            return remaining();
+        }
+
+        private static boolean present(String text) {
+            return text != null && !text.isEmpty();
+        }
+
+        String message() {
+            return started ? "Provider stream idle timeout" : "Provider first response timed out";
+        }
     }
 
     private static void closeQuietly(InputStream stream) {

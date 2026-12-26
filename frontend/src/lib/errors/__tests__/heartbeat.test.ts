@@ -254,3 +254,51 @@ describe('heartbeat service', () => {
 		heartbeatService.stop();
 	});
 });
+
+describe('connection recovery', () => {
+	it('keeps the banner until the server answers and distinguishes a server outage', async () => {
+		const { heartbeatService: service } = await import('../heartbeat.svelte.ts');
+		const { errorStore } = await import('../store.svelte.ts');
+		service.start();
+		for (const healthy of [false, true]) {
+			windowListeners.offline[0]();
+			expect(errorStore.isOffline).toBe(true);
+			mockHealthResponse(healthy);
+			windowListeners.online[0]();
+			expect(errorStore.isOffline).toBe(true);
+			await vi.advanceTimersByTimeAsync(0);
+			expect(errorStore.isServerUnreachable).toBe(!healthy);
+			if (!healthy) {
+				mockHealthResponse(true);
+				await vi.advanceTimersByTimeAsync(5000);
+			}
+			expect(errorStore.isOffline).toBe(false);
+		}
+		service.stop();
+	});
+	it('ignores health checks superseded by disconnect or logout', async () => {
+		const { heartbeatService: service } = await import('../heartbeat.svelte.ts');
+		const { errorStore } = await import('../store.svelte.ts');
+		service.start();
+		for (const logout of [false, true]) {
+			const stale = Promise.withResolvers<Response>();
+			fetchMock.mockReturnValueOnce(stale.promise);
+			windowListeners.online[0]();
+			if (logout) {
+				service.stop();
+				errorStore.clearOnLogout();
+				service.start();
+			}
+			windowListeners.offline[0]();
+			stale.resolve(new Response());
+			await vi.advanceTimersByTimeAsync(0);
+			expect(errorStore.isOffline).toBe(true);
+			mockHealthResponse(true);
+			windowListeners.online[0]();
+			await vi.advanceTimersByTimeAsync(0);
+			expect(errorStore.isOffline).toBe(false);
+		}
+		expect(fetchMock).toHaveBeenCalledTimes(4);
+		service.stop();
+	});
+});

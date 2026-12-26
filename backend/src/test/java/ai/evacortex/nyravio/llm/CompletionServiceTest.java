@@ -66,7 +66,7 @@ class CompletionServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "thread", "project", "disabled", "missing", "other-tenant"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "provider", "thread", "project", "disabled", "missing", "other-tenant", "ceiling", "capabilities"})
     void dispatchRechecksModelProjectAndConversationBeforeSendingAContinuation(String revoked) throws Exception {
         var models = mock(ai.evacortex.nyravio.model.ModelRepository.class);
         var modelService = mock(ai.evacortex.nyravio.model.ModelService.class);
@@ -103,7 +103,7 @@ class CompletionServiceTest {
                     .thenReturn(thread).thenThrow(new IllegalStateException("Conversation unavailable"));
         }
         var pipeline = new PromptPipeline(List.of(
-                new DispatchAuthorizationStage(models, modelService, threads, projects, users)));
+                new DispatchAuthorizationStage(models, modelService, threads, projects, users, catalogueService)));
         var http = mock(java.net.http.HttpClient.class);
         when(http.send(any(), any())).thenAnswer(invocation -> {
             var response = mock(java.net.http.HttpResponse.class);
@@ -117,8 +117,9 @@ class CompletionServiceTest {
         var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
                 "http://localhost:11434", null, AuthStrategy.NONE, true, null, null, null, null),
                 "test-tenant", "test-request");
+        catalogueService.saveCatalogue(List.of(route.connection()), "user");
         var initial = new ChatCompletionRequest("provider-model",
-                List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, null, List.of(),
+                List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 4096, List.of(),
                 null, null, null, new RequestMetadata("user", "project", "test-request", ai.evacortex.nyravio.identity.Role.ADMIN),
                 java.util.Map.of("chat_id", "thread", PipelineRequestKeys.RESOLVED_MODEL_ID, "model"));
 
@@ -129,13 +130,16 @@ class CompletionServiceTest {
         var continuation = defaultOrchestrator().buildFollowUpRequest(initial,
                 List.of(new AccumulatedToolCall(0, "call", "lookup", "{}")),
                 List.of(new ToolCallResult.Success("call", "lookup", "result")));
+        if ("ceiling".equals(revoked)) model.setMaxOutputTokens(1024);
+        if ("capabilities".equals(revoked)) model.setCapabilities("STRUCTURED_OUTPUT_JSON");
+        if ("provider".equals(revoked)) catalogueService.saveCatalogue(List.of(), "user");
         StepVerifier.create(service.dispatch(continuation, route, adapter))
                 .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
                         && finish.reason() == FinishReason.ERROR)
                 .verifyComplete();
         org.mockito.Mockito.verify(http).send(any(), any());
         boolean rejectedPrincipal = List.of("disabled", "missing", "other-tenant").contains(revoked);
-        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times("model".equals(revoked) || rejectedPrincipal ? 1 : 2))
+        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times(List.of("model", "provider", "ceiling", "capabilities").contains(revoked) || rejectedPrincipal ? 1 : 2))
                 .getThread("thread", "test-tenant", "user");
         org.mockito.Mockito.verify(modelService, org.mockito.Mockito.times(rejectedPrincipal ? 1 : 2))
                 .getModel("model", "test-tenant", "user", ai.evacortex.nyravio.identity.Role.USER);
@@ -146,7 +150,7 @@ class CompletionServiceTest {
         var users = mock(ai.evacortex.nyravio.identity.UserRepository.class);
         var stage = new DispatchAuthorizationStage(mock(ai.evacortex.nyravio.model.ModelRepository.class),
                 mock(ai.evacortex.nyravio.model.ModelService.class), mock(ai.evacortex.nyravio.chat.ThreadService.class),
-                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class), users);
+                mock(ai.evacortex.nyravio.project.ProjectAccessPolicy.class), users, catalogueService);
         var request = new ChatCompletionRequest("internal-model",
                 List.of(new MessageEntry(LlmRole.USER, "Summarize", null, null)), true,
                 null, null, List.of(), null, null, null, null, null);
@@ -233,7 +237,98 @@ class CompletionServiceTest {
     }
 
     @Test
-    void continuousOutputCannotExtendProviderCompletionTimeout() throws Exception {
+    void activeProviderOutlivesReadTimeout() {
+        var delta = new StreamEvent.ContentDelta("html");
+        var finish = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        StepVerifier.withVirtualTime(() -> timedDispatch(() -> reactor.core.publisher.Flux
+                        .interval(java.time.Duration.ofSeconds(50)).take(3)
+                        .map(i -> (StreamEvent) delta).concatWithValues(finish), 120, 60))
+                .thenAwait(java.time.Duration.ofSeconds(151))
+                .expectNext(delta, delta, delta, finish)
+                .expectComplete().verify(java.time.Duration.ofSeconds(5));
+    }
+
+    @Test
+    void socketDeadlineWinningTheRaceUsesTheSameProgressAsTheWatchdog() {
+        var failure = reactor.core.publisher.Flux.<StreamEvent>error(
+                new java.net.SocketTimeoutException("private endpoint"));
+        var delta = new StreamEvent.ContentDelta("started");
+        StepVerifier.create(timedDispatch(() -> failure, 5, 30))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider first response timed out"))
+                .verifyComplete();
+        StepVerifier.create(timedDispatch(() -> failure.startWith(delta), 5, 30))
+                .expectNext(delta, new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider stream idle timeout"))
+                .verifyComplete();
+    }
+
+    @Test
+    void firstOutputTimeoutIgnoresEmptyDeltasAndAllowsFreshRetry() {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        var empty = new StreamEvent.ContentDelta("");
+        var success = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        StepVerifier.withVirtualTime(() -> {
+            var dispatch = timedDispatch(() -> attempts.incrementAndGet() == 1
+                    ? reactor.core.publisher.Flux.just((StreamEvent) empty)
+                            .delayElements(java.time.Duration.ofSeconds(4))
+                            .concatWith(reactor.core.publisher.Flux.never())
+                            .doOnCancel(() -> cancelled.set(true))
+                    : reactor.core.publisher.Flux.just(success), 5, 30);
+            return dispatch.concatWith(dispatch);
+        }).thenAwait(java.time.Duration.ofSeconds(6))
+                .expectNext(empty, new StreamEvent.FinishEvent(FinishReason.ERROR,
+                        "Provider first response timed out"), success)
+                .expectComplete().verify(java.time.Duration.ofSeconds(5));
+        assertThat(cancelled).isTrue();
+        assertThat(attempts).hasValue(2);
+    }
+
+    @Test
+    void streamIdleDeadlineStartsWithReasoningAndResetsOnToolProgress() {
+        var reasoning = new StreamEvent.ThinkingDelta("thinking");
+        var tool = new StreamEvent.ToolCallDelta(0, "id", "lookup", "{");
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        StepVerifier.withVirtualTime(() -> timedDispatch(() -> reactor.core.publisher.Flux
+                        .<StreamEvent>just(reasoning, tool).delayElements(java.time.Duration.ofSeconds(4))
+                        .concatWith(reactor.core.publisher.Flux.never()).doOnCancel(() -> cancelled.set(true)),
+                        30, 5))
+                .thenAwait(java.time.Duration.ofSeconds(8)).expectNext(reasoning, tool)
+                .expectNoEvent(java.time.Duration.ofSeconds(4))
+                .thenAwait(java.time.Duration.ofSeconds(2))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider stream idle timeout"))
+                .expectComplete().verify(java.time.Duration.ofSeconds(5));
+        assertThat(cancelled).isTrue();
+    }
+
+    private reactor.core.publisher.Flux<StreamEvent> timedDispatch(
+            java.util.function.Supplier<reactor.core.publisher.Flux<StreamEvent>> output,
+            long read, long idle) {
+        var response = mock(java.net.http.HttpResponse.class);
+        when(response.body()).thenReturn(java.io.InputStream.nullInputStream());
+        when(response.statusCode()).thenReturn(200);
+        var http = mock(java.net.http.HttpClient.class);
+        try {
+            when(http.send(any(), any())).thenReturn(response);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+        var adapter = new StubLlmAdapter() {
+            @Override public reactor.core.publisher.Flux<StreamEvent> translateStream(ProviderRoute route,
+                    java.io.InputStream stream) {
+                return output.get();
+            }
+        };
+        var service = new CompletionService(catalogueService, router, List.of(adapter), authenticator,
+                new PromptPipeline(List.of()), defaultOrchestrator(), null, null, null, http);
+        var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
+                "http://localhost:11434", null, AuthStrategy.NONE, true,
+                null, null, null, new ConnectionTimeouts(1L, read, idle)), "test-tenant", "timeout");
+        return service.dispatch(minimalRequest(), route, adapter)
+                .filter(e -> !(e instanceof StreamEvent.ValidatedToolsEvent || e instanceof StreamEvent.ValidatedAuxEvent));
+    }
+
+    @Test
+    void continuousOutputCannotExtendGenerationDeadlineOrLeakResponse() throws Exception {
         var cancelled = new java.util.concurrent.CountDownLatch(1);
         var closed = new java.util.concurrent.CountDownLatch(1);
         var body = new java.io.ByteArrayInputStream(new byte[0]) {
@@ -257,11 +352,64 @@ class CompletionServiceTest {
         var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
                 "http://localhost:11434", null, AuthStrategy.NONE, true,
                 null, null, null, new ConnectionTimeouts(1L, 1L, null)), "test-tenant", "timeout");
-        var events = service.dispatch(minimalRequest(), route, adapter).collectList().block(java.time.Duration.ofSeconds(5));
+        var events = defaultOrchestrator().execute(minimalRequest(), route, adapter,
+                new ToolDispatchContext("test-tenant", "user-1", null, "corr-1", null),
+                service::dispatch, new ToolLoopLimits(5, 5, 10, 1))
+                .collectList().block(java.time.Duration.ofSeconds(5));
         assertThat(events).anyMatch(event -> event instanceof StreamEvent.ContentDelta);
-        assertThat(events.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.ERROR, "Provider completion timed out"));
+        assertThat(events.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.LIMIT_REACHED, "Execution deadline exceeded"));
         assertThat(cancelled.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         assertThat(closed.await(2, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void cancellationAbortsAChunkedExchangeWithoutWaitingForAnotherToken() throws Exception {
+        try (var listener = new java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1"));
+             var transport = new ai.evacortex.nyravio.net.SsrfSafeTransport()) {
+            listener.setSoTimeout(5000);
+            var adapter = new LocalAdapter(new tools.jackson.databind.ObjectMapper());
+            var service = new CompletionService(catalogueService, router, List.of(adapter), authenticator,
+                    new PromptPipeline(List.of()), defaultOrchestrator(), null, null, null,
+                    null, null, transport, null, null);
+            var route = new ProviderRoute(new ProviderConnection(ProviderType.LOCAL, 0,
+                    "http://127.0.0.1:" + listener.getLocalPort(), null, AuthStrategy.NONE, true,
+                    null, null, null, null), "test-tenant", "cancel-stream");
+            var received = new java.util.concurrent.CountDownLatch(1);
+            var subscription = service.dispatch(minimalRequest(), route, adapter)
+                    .ofType(StreamEvent.ContentDelta.class)
+                    .subscribe(event -> received.countDown());
+            try (var peer = listener.accept()) {
+                peer.setSoTimeout(5000);
+                var input = new java.io.BufferedReader(new java.io.InputStreamReader(
+                        peer.getInputStream(), java.nio.charset.StandardCharsets.ISO_8859_1));
+                int length = -1;
+                for (String line; !(line = input.readLine()).isEmpty();) {
+                    if (line.regionMatches(true, 0, "Content-Length:", 0, 15)) {
+                        length = Integer.parseInt(line.substring(15).trim());
+                    }
+                }
+                assertThat(length).isPositive();
+                for (int i = 0; i < length; i++) assertThat(input.read()).isNotNegative();
+                String token = "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"first\"}}]}\n\n";
+                String response = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                        + Integer.toHexString(token.length()) + "\r\n" + token + "\r\n";
+                peer.getOutputStream().write(response.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                assertThat(received.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                // Leave the body open. Even if dispose blocks on a graceful
+                // drain, the peer must be able to time out and release it.
+                var cancellation = Thread.startVirtualThread(subscription::dispose);
+                try {
+                    assertThat(input.read()).isEqualTo(-1);
+                } catch (java.net.SocketException reset) {
+                    // An abortive close signals RST instead of EOF. A read timeout
+                    // is a SocketTimeoutException and still fails this test.
+                    assertThat(reset.getMessage()).containsIgnoringCase("reset");
+                }
+                assertThat(cancellation.join(java.time.Duration.ofSeconds(5))).isTrue();
+            } finally {
+                subscription.dispose();
+            }
+        }
     }
 
     @Test

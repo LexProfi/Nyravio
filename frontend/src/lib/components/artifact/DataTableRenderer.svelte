@@ -439,6 +439,7 @@
 
 	.table-header {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		padding: var(--space-2) var(--space-3);
@@ -457,6 +458,7 @@
 
 	.header-actions {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: var(--space-1);
 	}
@@ -671,9 +673,10 @@
 		padding: var(--space-1_5) var(--space-2);
 		border-bottom: 1px solid var(--color-border-subtle);
 		color: var(--color-text-primary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		white-space: pre-wrap;
+		min-width: 10ch;
+		overflow-wrap: break-word;
+
 		max-width: 300px;
 	}
 

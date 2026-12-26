@@ -36,13 +36,13 @@ public class UserPreferencesService {
 
     static final String ADMIN_CONFIG_KEY = "user-preferences";
 
-    static final String DEFAULT_VERBOSITY_CONCISE = "Keep your responses short and to the point. Avoid unnecessary elaboration.";
-    static final String DEFAULT_VERBOSITY_DETAILED = "Provide thorough explanations, include examples, and cover edge cases.";
-    static final String DEFAULT_FORMALITY_CASUAL = "Use a conversational, informal tone.";
-    static final String DEFAULT_FORMALITY_FORMAL = "Use a professional, precise tone.";
-    static final String DEFAULT_CODE_STYLE_MINIMAL = "When writing code, omit comments, docstrings, and boilerplate unless explicitly requested.";
-    static final String DEFAULT_CODE_STYLE_VERBOSE = "When writing code, include thorough comments, docstrings, error handling, and type annotations.";
-    static final String DEFAULT_LANGUAGE_TEMPLATE = "Always respond in {language}.";
+    static final String DEFAULT_VERBOSITY_CONCISE = "Prefer concise answers while retaining essential details.";
+    static final String DEFAULT_VERBOSITY_DETAILED = "Explain in depth, using examples and edge cases where useful.";
+    static final String DEFAULT_FORMALITY_CASUAL = "Use a relaxed conversational tone.";
+    static final String DEFAULT_FORMALITY_FORMAL = "Use precise, professional language.";
+    static final String DEFAULT_CODE_STYLE_MINIMAL = "Keep code lean while preserving required setup and error handling.";
+    static final String DEFAULT_CODE_STYLE_VERBOSE = "Document interfaces and non-obvious logic. Include useful types and error handling.";
+    static final String DEFAULT_LANGUAGE_TEMPLATE = "Prefer {language} unless the task calls for another language.";
 
     private final UserPreferencesRepository repository;
     private final AdminConfigService adminConfigService;

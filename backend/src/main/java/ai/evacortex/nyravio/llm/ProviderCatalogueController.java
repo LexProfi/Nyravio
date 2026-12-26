@@ -27,10 +27,7 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
-import java.util.OptionalInt;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
@@ -63,17 +60,20 @@ public class ProviderCatalogueController {
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(10);
 
     private final ProviderCatalogueService catalogueService;
+    private final ProviderCatalogueEditor editor;
     private final ProviderAuthenticator authenticator;
     private final AuditService auditService;
     private final OutboundEndpointValidator endpointValidator;
     private final SsrfSafeTransport transport;
 
     public ProviderCatalogueController(ProviderCatalogueService catalogueService,
+                                       ProviderCatalogueEditor editor,
                                        ProviderAuthenticator authenticator,
                                        AuditService auditService,
                                        OutboundEndpointValidator endpointValidator,
                                        SsrfSafeTransport transport) {
         this.catalogueService = catalogueService;
+        this.editor = editor;
         this.authenticator = authenticator;
         this.auditService = auditService;
         this.endpointValidator = endpointValidator;
@@ -105,15 +105,8 @@ public class ProviderCatalogueController {
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
 
-        List<ProviderConnection> catalogue = new ArrayList<>(catalogueService.getCatalogue());
-        int nextIndex = catalogue.stream()
-                .mapToInt(ProviderConnection::connectionIndex)
-                .max()
-                .orElse(-1) + 1;
-
-        ProviderConnection newConn = toConnection(body, nextIndex);
-        catalogue.add(newConn);
-        catalogueService.saveCatalogue(catalogue, claims.subject());
+        ProviderConnection newConn = editor.create(body, claims.subject());
+        int nextIndex = newConn.connectionIndex();
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.CREATED,
                         AuditResourceType.PROVIDER)
@@ -133,37 +126,10 @@ public class ProviderCatalogueController {
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
 
-        List<ProviderConnection> catalogue = new ArrayList<>(catalogueService.getCatalogue());
-        int pos = findPositionByIndex(catalogue, index);
-        if (pos < 0) {
+        var updated = editor.update(index, body, claims.subject());
+        if (updated.isEmpty()) {
             return ResponseEntity.notFound().build();
         }
-
-        ProviderConnection existing = catalogue.get(pos);
-        // null = keep existing, "" = clear, non-empty = new value.
-        // A masked hint (e.g. "****abcd") echoed back by the UI must be
-        // treated as "keep existing" — never store a mask as a real credential.
-        String credential = resolveCredentialUpdate(body.credential(), existing.credential());
-        // null = keep existing, non-null (including empty map) = full replacement.
-        // Same mask rule applies to header values.
-        Map<String, String> customHeaders = resolveHeadersUpdate(
-                body.customHeaders(), existing.customHeaders());
-
-        ProviderConnection updated = new ProviderConnection(
-                body.providerType(),
-                index,
-                body.baseUrl(),
-                credential,
-                body.authStrategy(),
-                body.enabled(),
-                body.allowedModels(),
-                body.tags(),
-                customHeaders,
-                body.timeouts()
-        );
-
-        catalogue.set(pos, updated);
-        catalogueService.saveCatalogue(catalogue, claims.subject());
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.UPDATED,
                         AuditResourceType.PROVIDER)
@@ -172,7 +138,7 @@ public class ProviderCatalogueController {
                 .sourceAddress(request.getRemoteAddr())
                 .build());
 
-        return ResponseEntity.ok(ProviderConnectionResponse.from(updated));
+        return ResponseEntity.ok(ProviderConnectionResponse.from(updated.get()));
     }
 
     @DeleteMapping("/{index}")
@@ -181,14 +147,9 @@ public class ProviderCatalogueController {
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
 
-        List<ProviderConnection> catalogue = new ArrayList<>(catalogueService.getCatalogue());
-        int pos = findPositionByIndex(catalogue, index);
-        if (pos < 0) {
+        if (!editor.delete(index, claims.subject())) {
             return ResponseEntity.notFound().build();
         }
-
-        catalogue.remove(pos);
-        catalogueService.saveCatalogue(catalogue, claims.subject());
 
         auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DELETED,
                         AuditResourceType.PROVIDER)
@@ -241,70 +202,6 @@ public class ProviderCatalogueController {
         return catalogueService.getCatalogue().stream()
                 .filter(c -> c.connectionIndex() == index)
                 .findFirst();
-    }
-
-    private static int findPositionByIndex(List<ProviderConnection> catalogue, int index) {
-        for (int i = 0; i < catalogue.size(); i++) {
-            if (catalogue.get(i).connectionIndex() == index) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private static ProviderConnection toConnection(ProviderConnectionRequest body, int index) {
-        return new ProviderConnection(
-                body.providerType(),
-                index,
-                body.baseUrl(),
-                body.credential(),
-                body.authStrategy(),
-                body.enabled(),
-                body.allowedModels(),
-                body.tags(),
-                body.customHeaders(),
-                body.timeouts()
-        );
-    }
-
-    private static final String MASK_PREFIX = "****";
-
-    /**
-     * Determines the credential to persist on update.
-     * {@code null} → keep existing, {@code ""} → clear,
-     * masked hint (starts with "****") → keep existing,
-     * anything else → new real value.
-     */
-    private static String resolveCredentialUpdate(String submitted, String existing) {
-        if (submitted == null) {
-            return existing;
-        }
-        if (submitted.startsWith(MASK_PREFIX)) {
-            return existing;
-        }
-        return submitted;
-    }
-
-    /**
-     * Applies the same mask-aware rule to custom header values.
-     * A {@code null} map means "keep existing headers".
-     */
-    private static Map<String, String> resolveHeadersUpdate(
-            Map<String, String> submitted, Map<String, String> existing) {
-        if (submitted == null) {
-            return existing;
-        }
-        if (existing == null || existing.isEmpty()) {
-            return submitted;
-        }
-        Map<String, String> resolved = new java.util.LinkedHashMap<>(submitted);
-        resolved.replaceAll((key, value) -> {
-            if (value != null && value.startsWith(MASK_PREFIX)) {
-                return existing.getOrDefault(key, value);
-            }
-            return value;
-        });
-        return resolved;
     }
 
     private static TokenClaims requireClaims(HttpServletRequest request) {

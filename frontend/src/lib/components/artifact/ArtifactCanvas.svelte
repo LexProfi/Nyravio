@@ -14,7 +14,8 @@
  -->
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import { artifactStore } from '#lib/artifact/store.svelte.ts';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
+	const artifactStore = $derived(chatStore.artifacts);
 	import type { ArtifactSummary, StreamingArtifact } from '#lib/artifact/store.svelte.ts';
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
@@ -31,10 +32,14 @@
 	import SpreadsheetRenderer from './SpreadsheetRenderer.svelte';
 	import MultiFileRenderer from './MultiFileRenderer.svelte';
 	import DiffViewer from './DiffViewer.svelte';
-	import { artifactDownload, getArtifactTypeLabel } from './artifact-format';
+	import {
+		artifactDownload,
+		getArtifactTypeLabel,
+		artifactPreview,
+		MAX_DISPLAY_SIZE
+	} from './artifact-format';
 	import VersionHistoryPanel from './VersionHistoryPanel.svelte';
 
-	const MAX_DISPLAY_SIZE = 512_000;
 	let { threadId, streamActive }: { threadId: string | null; streamActive: boolean } = $props();
 
 	// All artifacts (persisted + streaming) for this thread
@@ -44,13 +49,21 @@
 	const activeEntry = $derived.by((): (ArtifactSummary | StreamingArtifact) | null => {
 		const id = artifactStore.activeArtifactId;
 		if (!id) return allArtifacts.length > 0 ? allArtifacts[allArtifacts.length - 1] : null;
-		return allArtifacts.find((a) => a.artifactId === id) ?? null;
+		const item = allArtifacts.find((a) => a.artifactId === id);
+		if (!item) return null;
+		if ('version' in item) {
+			const reference = item.earlierMessages?.find(
+				(ref) => ref.version === artifactStore.selectedVersion
+			);
+			if (reference) return { ...item, ...reference, version: item.version };
+		}
+		return item;
 	});
 
 	// Whether the active entry is currently streaming
 	const isStreaming = $derived.by(() => {
 		if (!activeEntry) return false;
-		return 'isComplete' in activeEntry && !activeEntry.isComplete;
+		return 'isComplete' in activeEntry;
 	});
 
 	// Content: streaming content or cached persisted content
@@ -62,6 +75,7 @@
 
 	$effect(() => {
 		const entry = activeEntry;
+		if (artifactStore.selectedVersion !== null) return;
 		if (!entry) {
 			loadedContent = null;
 			loadError = false;
@@ -179,8 +193,6 @@
 		const ver = diffCompareVer;
 		const artId = activeArtifactIdForVersions;
 		if (ver === null || !artId) return null;
-		// If compare version is the current version, use the live content
-		if (ver === currentVersion) return displayContent || null;
 		return artifactStore.getVersionContent(artId, ver);
 	});
 
@@ -209,16 +221,13 @@
 	$effect(() => {
 		// Reset full content display when switching artifacts
 		void activeArtifactIdForVersions;
+		void selectedVersion;
 		showFullContent = false;
 	});
 
+	const source = $derived(artifactStore.editedContent ?? rawEffectiveContent);
 	const effectiveContent = $derived(
-		isTruncated && !showFullContent
-			? rawEffectiveContent.slice(
-					0,
-					rawEffectiveContent.lastIndexOf('\n', MAX_DISPLAY_SIZE) + 1 || MAX_DISPLAY_SIZE
-				)
-			: rawEffectiveContent
+		isTruncated && !showFullContent ? artifactPreview(rawEffectiveContent) : rawEffectiveContent
 	);
 	const isViewingHistory = $derived(selectedVersion !== null);
 	const showVersionBtn = $derived(
@@ -233,10 +242,20 @@
 
 	function handleTabSelect(artifactId: string) {
 		if (!confirmDiscardIfDirty()) return;
-		artifactStore.setActiveArtifact(artifactId);
+		if (
+			threadId &&
+			activeEntry &&
+			'messageId' in activeEntry &&
+			activeEntry.messageId &&
+			isViewingHistory
+		) {
+			artifactStore.openMessageArtifact(threadId, activeEntry.messageId, artifactId);
+		} else artifactStore.setActiveArtifact(artifactId);
 	}
 
 	function handleMinimize() {
+		if (!confirmDiscardIfDirty()) return;
+		if (isEditingActive) artifactStore.cancelEditing();
 		artifactStore.minimizeCanvas();
 	}
 
@@ -287,24 +306,25 @@
 		if (!activeEntry || isStreaming || isViewingHistory || isEditingActive) return;
 		saveFailed = false;
 		const content = displayContent;
-		editBaseVersion = currentVersion;
-		artifactStore.startEditing(activeEntry.artifactId, content);
+
+		artifactStore.startEditing(activeEntry.artifactId, content, currentVersion);
 	}
 
 	function handleEditContentChange(content: string) {
 		artifactStore.updateEditedContent(content);
 	}
 
-	let editBaseVersion = $state(1);
-	let saving = $state(false);
+	const saving = $derived(artifactStore.saving);
 	let saveFailed = $state(false);
 
 	async function handleSave() {
 		if (!editingArtifactId || saving) return;
-		saving = true;
-		const success = await artifactStore.saveEditedContent(editingArtifactId, editBaseVersion);
+
+		const store = artifactStore;
+		const success = await store.saveEditedContent(editingArtifactId, currentVersion);
+		if (artifactStore !== store) return;
 		saveFailed = !success;
-		saving = false;
+
 		if (success) {
 			// Refresh displayed content from cache
 			loadedContent = artifactStore.getActiveArtifactContent();
@@ -312,6 +332,7 @@
 	}
 
 	function handleCancelEdit() {
+		if (saving) return;
 		if (editIsDirty) {
 			const confirmed = window.confirm('Discard unsaved changes?');
 			if (!confirmed) return;
@@ -319,12 +340,12 @@
 		artifactStore.cancelEditing();
 	}
 
-	const canSendToChat = $derived(activeEntry != null && !isStreaming);
+	const canSendToChat = $derived(activeEntry != null && !isStreaming && !editIsDirty && !saving);
 
 	function handleSendToChat() {
 		if (!activeEntry) return;
 		const title = activeEntry.title ?? 'Untitled artifact';
-		const version = 'version' in activeEntry ? activeEntry.version : 1;
+		const version = selectedVersion ?? currentVersion;
 		composerBridge.prefill(`[${title} v${version}] `);
 	}
 
@@ -348,14 +369,14 @@
 	}
 
 	function handleCopyContent() {
-		if (!rawEffectiveContent) return;
-		navigator.clipboard.writeText(rawEffectiveContent);
+		if (!source) return;
+		navigator.clipboard.writeText(source);
 	}
 
 	function handleDownloadContent() {
-		if (!rawEffectiveContent || !activeEntry) return;
+		if (!source || !activeEntry) return;
 		const { filename, mime } = artifactDownload(activeTitle, activeType, activeLanguage);
-		const blob = new Blob([rawEffectiveContent], { type: mime });
+		const blob = new Blob([source], { type: mime });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
@@ -736,7 +757,9 @@
 			</div>
 		</div>
 
-		{#if canSendToChat}
+		{#if editIsDirty || saving}
+			<div role="status">Save or discard your edits before sending this Canvas to chat.</div>
+		{:else if canSendToChat}
 			<div class="canvas-actions" role="toolbar" aria-label="Artifact actions">
 				<button type="button" class="action-btn" onclick={handleSendToChat} title="Send to chat">
 					<svg
@@ -755,7 +778,13 @@
 					</svg>
 					<span>Send to chat</span>
 				</button>
-				<button type="button" class="action-btn" onclick={handleAskToModify} title="Ask to modify">
+				<button
+					type="button"
+					class="action-btn"
+					disabled={isViewingHistory}
+					onclick={handleAskToModify}
+					title="Ask to modify"
+				>
 					<svg
 						width="14"
 						height="14"
@@ -790,7 +819,13 @@
 					</svg>
 					<span>Explain</span>
 				</button>
-				<button type="button" class="action-btn" onclick={handleContinue} title="Continue">
+				<button
+					type="button"
+					class="action-btn"
+					disabled={isViewingHistory}
+					onclick={handleContinue}
+					title="Continue"
+				>
 					<svg
 						width="14"
 						height="14"
@@ -835,7 +870,7 @@
 						onclose={handleDiffClose}
 					/>
 				{:else if activeEntry}
-					{#if loadError && !isViewingHistory}
+					{#if (loadError && !isViewingHistory) || artifactStore.versionLoadFailed}
 						<div class="empty-canvas">
 							<span>Failed to load artifact content.</span>
 						</div>
@@ -855,6 +890,8 @@
 										? 'Building preview'
 										: 'Generating artifact'}
 						/>
+					{:else if !isStreaming && !isEditingActive && !isMultiFile && !effectiveContent.trim()}
+						<div class="empty-canvas"><span>This version has no content.</span></div>
 					{:else if isMultiFile && activeFiles}
 						<MultiFileRenderer
 							files={activeFiles}
@@ -863,6 +900,7 @@
 					{:else if isCode}
 						<CodeArtifactRenderer
 							code={effectiveContent}
+							{source}
 							language={activeLanguage}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}
@@ -871,6 +909,7 @@
 						/>
 					{:else if isMarkdown}
 						<MarkdownArtifactRenderer
+							{source}
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							type={activeType ?? 'document'}
@@ -945,12 +984,9 @@
 						</div>
 					{/if}
 
-					{#if isTruncated && !showFullContent}
+					{#if isTruncated && !showFullContent && !isEditingActive}
 						<div class="truncation-notice">
-							<span
-								>Content truncated — {(rawEffectiveContent.length / 1024).toFixed(0)} KB total, showing
-								first {(MAX_DISPLAY_SIZE / 1024).toFixed(0)} KB.</span
-							>
+							<span>Preview shortened. Edit, copy and download use the full source.</span>
 							<button
 								type="button"
 								class="truncation-expand-btn"
@@ -1033,6 +1069,7 @@
 
 <style>
 	.canvas-panel {
+		container: canvas / inline-size;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -1198,12 +1235,20 @@
 	}
 
 	.canvas-body {
+		min-height: 0;
 		flex: 1;
 		display: flex;
 		overflow: hidden;
 	}
 
+	@container canvas (max-width: 40rem) {
+		.canvas-body.with-version-panel {
+			flex-direction: column;
+		}
+	}
 	.canvas-content {
+		min-height: 0;
+		min-width: 0;
 		position: relative;
 		flex: 1;
 		overflow: hidden;

@@ -36,7 +36,7 @@ The `main` branch contains integrated development changes. Stable releases are i
 
 Changes are integrated through pull requests. Direct changes to `main` are not part of the development workflow.
 
-For setup instructions, see [README.md](README.md). For architectural context, see [Architecture](docs/ARCHITECTURE.md) and [Repository layout](docs/REPOSITORY_LAYOUT.md).
+For setup instructions, see [README.md](README.md). See [Browser regression testing](docs/TESTING.md) for local and Docker-based checks. For architectural context, see [Architecture](docs/ARCHITECTURE.md) and [Repository layout](docs/REPOSITORY_LAYOUT.md).
 
 ## Engineering standards
 

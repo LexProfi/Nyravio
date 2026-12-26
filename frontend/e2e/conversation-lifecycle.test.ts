@@ -1,0 +1,625 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { mockAuthenticatedApi } from './helpers';
+
+async function workspace(page: Page) {
+	await mockAuthenticatedApi(page);
+	const now = new Date().toISOString();
+	const turns: string[] = [];
+	const cancels: string[] = [];
+	const saved = new Map<string, string>();
+	const reads: string[] = [];
+	const summary = (id: string) => ({
+		id,
+		title: 'Conversation ' + id,
+		updatedAt: now,
+		readRevision: reads.includes(id) ? 2 : saved.has(id) ? 1 : 0,
+		unreadAnswerId: saved.has(id) && !reads.includes(id) ? 'm1' : null
+	});
+	await page.route(/\/api\/threads\/(alpha|beta|gamma)$/, (r) =>
+		r.fulfill({ json: summary(r.request().url().split('/').pop()!) })
+	);
+	await page.route('**/api/threads/*/read/*', (r) => {
+		const id = new URL(r.request().url()).pathname.split('/')[3];
+		reads.push(id);
+		return r.fulfill({ json: summary(id) });
+	});
+	const open = async (id: string) => {
+		await page.getByText('Conversation ' + id, { exact: true }).click();
+		await expect(page).toHaveURL(new RegExp('/chat/' + id + '$'));
+	};
+	await page.route(/\/api\/threads(\?|$)/, (r) =>
+		r.fulfill({
+			json: {
+				content: ['alpha', 'beta', 'gamma'].map(summary),
+				totalPages: 1,
+				totalElements: 3,
+				number: 0
+			}
+		})
+	);
+	await page.route('**/api/threads/*/messages?*', (r) => {
+		const id = new URL(r.request().url()).pathname.split('/')[3];
+		const content = saved.has(id)
+			? ['question', saved.get(id)].map((content, i) => ({
+					id: 'm' + i,
+					threadId: id,
+					role: i ? 'ASSISTANT' : 'USER',
+					content,
+					createdAt: now
+				}))
+			: [];
+		return r.fulfill({
+			json: { content, totalPages: 1, totalElements: content.length, number: 0 }
+		});
+	});
+	await page.route('**/api/chat/turns/*/cancel', (r) => {
+		cancels.push(r.request().url());
+		return r.fulfill({ status: 204 });
+	});
+	await page.route('**/api/v1/chat/completions', (r) => {
+		const body = r.request().postDataJSON();
+		turns.push(body.chat_id);
+		return r.fulfill({
+			headers: { 'Content-Type': 'text/event-stream', 'X-Test-Thread': body.chat_id },
+			body: ''
+		});
+	});
+	// Gate the response body while keeping real browser requests and abort signals observable.
+	await page.addInitScript(() => {
+		const original = window.fetch.bind(window);
+		window.fetch = async (input, init) => {
+			const response = await original(input, init);
+			const id = response.headers.get('X-Test-Thread');
+			if (!id) return response;
+			const channel = 'test-stream-' + id;
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					const emit = (event: Event) => {
+						const data = (event as CustomEvent<string>).detail;
+						controller.enqueue(new TextEncoder().encode('data: ' + data + '\n\n'));
+						if (data === '[DONE]') {
+							controller.close();
+							window.removeEventListener(channel, emit);
+						}
+					};
+					window.addEventListener(channel, emit);
+					init?.signal?.addEventListener(
+						'abort',
+						() => {
+							window.removeEventListener(channel, emit);
+							document.body.dataset['aborted' + id] = 'yes';
+							console.debug('request-aborted:' + id);
+							controller.close();
+						},
+						{ once: true }
+					);
+					document.body.dataset['ready' + id] = 'yes';
+				}
+			});
+			return new Response(stream, { headers: response.headers });
+		};
+	});
+	const emit = (id: string, chunk: unknown) =>
+		page.evaluate(
+			([id, data]) => {
+				window.dispatchEvent(new CustomEvent('test-stream-' + id, { detail: data }));
+			},
+			[id, chunk === '[DONE]' ? '[DONE]' : JSON.stringify(chunk)]
+		);
+	const send = async (id: string) => {
+		await page.getByLabel('Message input', { exact: true }).fill('question');
+		await page.getByRole('button', { name: 'Send message' }).click();
+		await expect(page.locator('body')).toHaveAttribute('data-ready' + id, 'yes');
+	};
+	await page.goto('/');
+	await open('alpha');
+	return { turns, cancels, emit, send, open, saved, reads };
+}
+
+test('waiting, tool progress, streaming text and completion survive repeated navigation', async ({
+	page
+}) => {
+	const { turns, cancels, emit, send, open, saved } = await workspace(page);
+	await send('alpha');
+	for (let i = 0; i < 3; i++) {
+		await open('beta');
+		await expect(page.getByText('Waiting for model...')).toBeHidden();
+		await open('alpha');
+	}
+	await expect(page.getByText(/Waiting for model/)).toBeVisible();
+	await emit('alpha', {
+		choices: [
+			{
+				index: 0,
+				delta: {
+					tool_calls: [{ index: 0, id: 'c', function: { name: 'lookup', arguments: '{}' } }]
+				}
+			}
+		]
+	});
+	await expect(page.locator('.tool-call-block')).toBeVisible();
+	await open('beta');
+	await expect(page.locator('.tool-call-block')).toHaveCount(0);
+	await open('alpha');
+	await expect(page.locator('.tool-call-block')).toContainText('lookup');
+	await emit('alpha', { choices: [{ index: 0, delta: { content: 'First part' } }] });
+	await expect(page.getByText('First part')).toBeVisible();
+	await open('beta');
+	await emit('alpha', { choices: [{ index: 0, delta: { content: ' and more' } }] });
+	await expect(page.getByText(/First part/)).toHaveCount(0);
+	await open('alpha');
+	await expect(page.getByText('First part and more')).toBeVisible();
+	await open('beta');
+	saved.set('alpha', 'Saved final answer');
+	await emit('alpha', { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await emit('alpha', '[DONE]');
+	await expect(page.getByText('Saved final answer')).toHaveCount(0);
+	await open('alpha');
+	await expect(page.getByText('Saved final answer')).toHaveCount(1);
+	expect(turns).toEqual(['alpha']);
+	expect(cancels).toHaveLength(0);
+});
+test('same artifact handle in two simultaneous streams, manual close, stop and background timeout', async ({
+	page
+}) => {
+	const { turns, cancels, emit, send, open } = await workspace(page);
+	const artifact = (title: string) => ({
+		artifact: { id: 'shared', title, type: 'code', language: 'js', content_delta: title }
+	});
+	await send('alpha');
+	await emit('alpha', artifact('Alpha file'));
+	await expect(page.getByText('Alpha file').first()).toBeVisible();
+	await open('beta');
+	await expect(page.getByText('Alpha file')).toHaveCount(0);
+	await send('beta');
+	await emit('beta', artifact('Beta file'));
+	await expect(page.getByText('Beta file').first()).toBeVisible();
+	await open('alpha');
+	await expect(page.getByText('Alpha file').first()).toBeVisible();
+	await page.getByRole('button', { name: 'Close canvas', exact: true }).click();
+	await open('beta');
+	await emit('alpha', artifact('More'));
+	await expect(page.getByText('Beta file').first()).toBeVisible();
+	await open('alpha');
+	await expect(page.getByRole('button', { name: 'Close canvas', exact: true })).toHaveCount(0);
+	expect(cancels).toHaveLength(0);
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	await expect.poll(() => cancels.length).toBe(1);
+	await expect(page.locator('body')).toHaveAttribute('data-abortedalpha', 'yes');
+	await emit('beta', { error: { message: 'Provider timed out', type: 'provider_error' } });
+	await expect(page.getByText('Provider timed out')).toHaveCount(0);
+	await expect(page.locator('[data-activity=error]')).toHaveCount(1);
+	await open('beta');
+	await expect(page.getByText('Provider timed out', { exact: true })).toBeVisible();
+	await expect(page.locator('[data-activity=error]')).toHaveCount(0);
+	expect(turns).toEqual(['alpha', 'beta']);
+	expect(cancels).toHaveLength(1);
+});
+test('sign out aborts hidden and visible requests', async ({ page }) => {
+	const aborted: string[] = [];
+	page.on('console', (m) => {
+		if (m.text().startsWith('request-aborted:')) aborted.push(m.text().split(':')[1]);
+	});
+	const { send, open } = await workspace(page);
+	await send('alpha');
+	await open('beta');
+	await send('beta');
+	await page.route('**/api/auth/logout', (r) => r.fulfill({ json: {} }));
+	await page.route('**/api/auth/refresh', (r) => r.fulfill({ status: 401, json: {} }));
+	await page.getByRole('button', { name: 'Sign out' }).click();
+	await expect(page).toHaveURL(/\/login/);
+	await expect.poll(() => aborted.sort()).toEqual(['alpha', 'beta']);
+});
+test('all conversation actions have visible icon geometry', async ({ page }) => {
+	await workspace(page);
+	await page.getByLabel('Thread actions for Conversation alpha').click();
+	const items = page.getByRole('menuitem');
+	await expect(items.filter({ hasText: 'Move to folder' })).toBeVisible();
+	for (const item of await items.all()) {
+		await item.hover();
+		await item.focus();
+		await expect(item).toBeFocused();
+		expect(
+			await item.locator('svg').evaluate((svg) => (svg as SVGSVGElement).getBBox().width)
+		).toBeGreaterThan(0);
+	}
+});
+
+test('reopening an earlier artifact sends its handle and version after switching', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1800, height: 1000 });
+	const { open, send } = await workspace(page);
+	const now = new Date().toISOString();
+	const records = ['Page draft', 'Sales line'].map((title, i) => ({
+		id: 'row' + i,
+		threadId: 'beta',
+		messageId: 'msg' + i,
+		artifactId: 'handle' + i,
+		title,
+		version: i ? 1 : 3,
+		type: i ? 'chart' : 'document',
+		language: i ? 'json' : 'html',
+		createdAt: now
+	}));
+	await page.route('**/api/threads/beta/messages?*', (r) =>
+		r.fulfill({
+			json: {
+				content: records.map((a) => ({
+					id: a.messageId,
+					threadId: 'beta',
+					role: 'ASSISTANT',
+					content: 'Ready',
+					createdAt: now
+				})),
+				number: 0,
+				totalPages: 1,
+				totalElements: 2
+			}
+		})
+	);
+	await page.route('**/api/threads/beta/artifacts*', (r) => r.fulfill({ json: records }));
+	await page.route('**/api/artifacts/handle0', (r) =>
+		r.fulfill({ json: { ...records[0], content: '<main>Draft</main>' } })
+	);
+	await open('beta');
+	await page.getByText('Page draft', { exact: true }).first().click();
+	await expect(page.getByRole('button', { name: 'Close canvas', exact: true })).toBeVisible();
+	await open('alpha');
+	await open('beta');
+	const sent = page.waitForRequest('**/api/v1/chat/completions');
+	await send('beta');
+	expect((await sent).postDataJSON().auxiliary_fields).toMatchObject({
+		active_artifact_id: 'handle0',
+		active_artifact_version: '3'
+	});
+});
+
+test('three independent turns complete out of order and only visible saved replies are read', async ({
+	page
+}) => {
+	const { open, send, saved, emit, reads, turns, cancels } = await workspace(page);
+	const activity = (id: string) =>
+		page
+			.locator('.conversation-item')
+			.filter({ hasText: 'Conversation ' + id })
+			.locator('[data-activity]');
+	const finish = async (id: string) => {
+		saved.set(id, 'Saved ' + id);
+		await emit(id, { choices: [{ index: 0, delta: { content: 'Draft ' + id } }] });
+		await emit(id, { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+		await emit(id, '[DONE]');
+	};
+	for (const id of ['alpha', 'beta', 'gamma']) {
+		if (id !== 'alpha') await open(id);
+		await send(id);
+	}
+	await expect(page.locator('[data-activity=running]')).toHaveCount(3);
+	await finish('beta');
+	await expect(activity('beta')).toHaveAttribute('data-activity', 'unread');
+	await finish('alpha');
+	await expect(activity('alpha')).toHaveAttribute('data-activity', 'unread');
+	await expect(activity('gamma')).toHaveAttribute('data-activity', 'running');
+	await page.evaluate(
+		() =>
+			Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' }) &&
+			undefined
+	);
+	await open('beta');
+	await expect(page.getByText('Saved beta')).toBeVisible();
+	await expect(activity('beta')).toHaveAttribute('data-activity', 'unread');
+	expect(reads).toEqual([]);
+	await page.evaluate(() => {
+		Reflect.deleteProperty(document, 'visibilityState');
+		document.dispatchEvent(new Event('visibilitychange'));
+	});
+	await expect(activity('beta')).toHaveCount(0);
+	expect(reads).toEqual(['beta']);
+	await finish('gamma');
+	await expect(activity('gamma')).toHaveAttribute('data-activity', 'unread');
+	await page.reload();
+	await expect(activity('alpha')).toHaveAttribute('data-activity', 'unread');
+	await open('alpha');
+	await expect(page.getByText('Saved alpha')).toHaveCount(1);
+	await expect(activity('alpha')).toHaveCount(0);
+	expect(reads).toEqual(['beta', 'alpha']);
+	expect(turns).toEqual(['alpha', 'beta', 'gamma']);
+	expect(cancels).toEqual([]);
+});
+
+test('DONE removes Stop before history resolves and failed synchronization can be retried without dispatch', async ({
+	page
+}) => {
+	const { send, saved, emit, cancels, turns } = await workspace(page);
+	await send('alpha');
+	const gate = Promise.withResolvers<void>();
+	await page.route(
+		'**/api/threads/alpha/messages?*',
+		async (r) => {
+			await gate.promise;
+			await r.abort();
+		},
+		{ times: 1 }
+	);
+	saved.set('alpha', 'Persisted');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: 'Finished' }, finish_reason: 'stop' }]
+	});
+	await emit('alpha', '[DONE]');
+	await expect(page.getByRole('button', { name: 'Stop generating' })).toHaveCount(0);
+	await expect(page.locator('[data-activity=running]')).toHaveCount(0);
+	await expect(page.getByLabel('Message input', { exact: true })).toBeDisabled();
+	gate.resolve();
+	const error = page.getByText(/Could not synchronize conversation history/);
+	await expect(error).toBeVisible();
+	await error.getByRole('button').click();
+	await expect(page.getByText('Persisted')).toBeVisible();
+	expect(turns).toEqual(['alpha']);
+	expect(cancels).toEqual([]);
+});
+
+test('a background artifact is read only when its persisted card is visible', async ({ page }) => {
+	await page.setViewportSize({ width: 1280, height: 800 });
+	const { send, open, emit, reads, saved } = await workspace(page);
+	const item = {
+		id: 'row',
+		threadId: 'alpha',
+		messageId: 'm1',
+		artifactId: 'one',
+		type: 'code',
+		language: 'js',
+		version: 1,
+		title: 'Saved program',
+		createdAt: new Date().toISOString()
+	};
+	const cards = Promise.withResolvers<void>();
+	await page.route('**/api/threads/alpha/artifacts*', async (r) => {
+		await cards.promise;
+		await r.fulfill({ json: [item] });
+	});
+	await send('alpha');
+	await open('beta');
+	await emit('alpha', {
+		artifact: {
+			id: 'one',
+			type: 'code',
+			title: 'Program',
+			content_delta: '1+1',
+			version: 'complete'
+		}
+	});
+	saved.set('alpha', '');
+	await emit('alpha', { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await emit('alpha', '[DONE]');
+	await expect(page.locator('[data-activity=unread]')).toHaveCount(1);
+	expect(reads).toEqual([]);
+	cards.resolve();
+	await open('alpha');
+	await expect(page.getByRole('button', { name: 'Back to chat', exact: true })).toBeVisible();
+	await expect(page.locator('.artifact-ref-card')).toBeHidden();
+	expect(reads).toEqual([]);
+	await page.getByRole('button', { name: 'Close canvas', exact: true }).click();
+	await expect(
+		page.locator('.artifact-ref-card').filter({ hasText: 'Saved program' })
+	).toBeVisible();
+	await expect.poll(() => reads).toEqual(['alpha']);
+});
+
+test('switching siblings closes the old Canvas and submits the visible branch revision', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1800, height: 1000 });
+	const { open, send } = await workspace(page);
+	const now = new Date().toISOString();
+	let index = 1;
+	const current = () => ({
+		id: 'row' + index,
+		threadId: 'beta',
+		messageId: 'variant' + index,
+		artifactId: 'same',
+		type: 'code',
+		language: 'js',
+		version: index + 1,
+		title: 'Variant ' + index,
+		createdAt: now
+	});
+	await page.route('**/api/threads/beta/messages?*', (r) =>
+		r.fulfill({
+			json: {
+				content: [
+					{
+						id: current().messageId,
+						threadId: 'beta',
+						role: 'ASSISTANT',
+						content: 'Result',
+						siblingIds: ['variant0', 'variant1'],
+						createdAt: now
+					}
+				],
+				totalElements: 1,
+				totalPages: 1,
+				number: 0
+			}
+		})
+	);
+	await page.route('**/messages/variant0/activate', (r) => {
+		index = 0;
+		return r.fulfill({ status: 204 });
+	});
+	await page.route('**/api/threads/beta/artifacts*', (r) => r.fulfill({ json: [current()] }));
+	await page.route('**/api/artifacts/same', (r) =>
+		r.fulfill({ json: { ...current(), content: 'const choice=' + index } })
+	);
+	await open('beta');
+	const card = page.locator('.artifact-ref-card');
+	await card.click();
+	const close = page.getByRole('button', { name: 'Close canvas', exact: true });
+	await expect(close).toBeVisible();
+	await page.getByRole('button', { name: 'Previous response' }).click();
+	await expect(close).toHaveCount(0);
+	await expect(card).toContainText('Variant 0');
+	await card.click();
+	await expect(close).toBeVisible();
+	await open('alpha');
+	await open('beta');
+	await expect(card).toContainText('Variant 0');
+	const request = page.waitForRequest('**/api/v1/chat/completions');
+	await send('beta');
+	expect((await request).postDataJSON().auxiliary_fields).toMatchObject({
+		active_artifact_id: 'same',
+		active_artifact_version: '1'
+	});
+});
+
+test('receipts converge between tabs without marking an offscreen answer read', async ({
+	page,
+	context
+}) => {
+	const other = await context.newPage();
+	for (const tab of [page, other]) {
+		await tab.addInitScript(() => {
+			const original = window.fetch.bind(window);
+			window.fetch = async (input, init) => {
+				if (!String(input).includes('/api/events/stream') || init?.method === 'DELETE')
+					return original(input, init);
+				const stream = new ReadableStream<Uint8Array>({
+					start(controller) {
+						window.addEventListener('receipt', (event) => {
+							const data = JSON.stringify({
+								type: 'thread.read_state',
+								timestamp: new Date().toISOString(),
+								payload: (event as CustomEvent).detail
+							});
+							controller.enqueue(
+								new TextEncoder().encode('event: thread.read_state\ndata: ' + data + '\n\n')
+							);
+						});
+						document.documentElement.dataset.events = 'ready';
+					}
+				});
+				return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } });
+			};
+		});
+	}
+	const first = await workspace(page);
+	const second = await workspace(other);
+	await first.open('beta');
+	await other.bringToFront();
+	for (const tab of [page, other])
+		await expect(tab.locator('html')).toHaveAttribute('data-events', 'ready');
+	const publish = async (readRevision: number, unreadAnswerId: string) => {
+		for (const tab of [page, other])
+			await tab.evaluate((detail) => window.dispatchEvent(new CustomEvent('receipt', { detail })), {
+				threadId: 'alpha',
+				readRevision,
+				unreadAnswerId
+			});
+	};
+	const question = Array.from({ length: 120 }, (_, i) => 'Paragraph ' + i).join('\n\n');
+	const now = new Date().toISOString();
+	await other.route('**/api/threads/alpha/messages?*', (r) =>
+		r.fulfill({
+			json: {
+				content: [
+					{ id: 'm1', role: 'ASSISTANT', content: 'New reply', threadId: 'alpha', createdAt: now },
+					{ id: 'm0', role: 'USER', content: question, threadId: 'alpha', createdAt: now }
+				],
+				totalPages: 1,
+				totalElements: 2,
+				number: 0
+			}
+		})
+	);
+	await second.open('beta');
+	await second.open('alpha');
+	// Reload a long history before receiving the notification.
+	await other.reload();
+	const list = other.locator('.message-list');
+	await expect(other.getByText('New reply', { exact: true })).toBeVisible();
+	await expect(other.locator('html')).toHaveAttribute('data-events', 'ready');
+	await list.evaluate((el) => el.scrollTo({ top: 0, behavior: 'instant' }));
+	await expect(other.getByText('New reply', { exact: true })).not.toBeInViewport();
+	await publish(1, 'm1');
+	for (const tab of [page, other])
+		await expect(tab.locator('[data-activity=unread]')).toHaveCount(1);
+	await expect(other.locator('[data-unread=m1]')).not.toBeInViewport();
+	expect(second.reads).toEqual([]);
+	await list.evaluate((el) => el.scrollTo({ top: el.scrollHeight, behavior: 'instant' }));
+	await expect.poll(() => second.reads).toEqual(['alpha']);
+	await publish(2, '');
+	await publish(1, 'm1');
+	for (const tab of [page, other])
+		await expect(tab.locator('[data-activity=unread]')).toHaveCount(0);
+	expect(first.reads).toEqual([]);
+	await other.close();
+});
+
+for (const width of [390, 1440]) {
+	test(
+		'pinned, recent and nested unread indicators share the navigation layout at ' + width + 'px',
+		async ({ page }) => {
+			await page.setViewportSize({ width, height: 900 });
+			await page.emulateMedia({ reducedMotion: 'reduce' });
+			await mockAuthenticatedApi(page);
+			const now = new Date().toISOString();
+			const content = ['pin', 'recent', 'nested'].map((id) => ({
+				id,
+				title: id + ' conversation with a long name',
+				updatedAt: now,
+				pinned: id === 'pin',
+				readRevision: 1,
+				unreadAnswerId: 'answer-' + id
+			}));
+			await page.route(/\/api\/threads(\?|$)/, (r) =>
+				r.fulfill({ json: { content, number: 0, totalPages: 1, totalElements: 3 } })
+			);
+			const root = { id: 'root', name: 'Regions', expanded: false };
+			const child = {
+				id: 'child',
+				name: 'Coast',
+				expanded: true,
+				parentFolderId: 'root',
+				items: JSON.stringify([{ type: 'conversation', id: 'nested' }])
+			};
+			await page.route('**/api/folders', (r) => r.fulfill({ json: [root, child] }));
+			await page.route('**/api/folders/root', (r) =>
+				r.fulfill({ json: { ...root, expanded: true } })
+			);
+			await page.goto('/');
+			if (width < 600) await page.getByRole('button', { name: 'Open navigation' }).click();
+			const folder = page.getByRole('button', { name: /Regions/ });
+			await expect(folder.locator('[data-activity=unread]')).toBeVisible();
+			const rows = page.locator('.conversation-item-wrapper');
+			await expect(rows).toHaveCount(2);
+			for (const row of await rows.all()) {
+				await expect(row.getByRole('img', { name: 'Unread response' })).toBeVisible();
+				await row.locator('.conversation-item').focus();
+				const [title, dot, time, menu] = await row
+					.locator('.conv-title,.dot,time,.kebab-button')
+					.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+				expect(title.right).toBeLessThanOrEqual(dot.left);
+				expect(dot.right).toBeLessThanOrEqual(time.left);
+				expect(time.right).toBeLessThanOrEqual(menu.left);
+			}
+			await folder.click();
+			await expect(page.locator('.folder-item [data-activity=unread]')).toBeVisible();
+			await expect(folder.locator('[data-activity]')).toHaveCount(0);
+			await page.locator('.group-header').first().click();
+			await expect(page.locator('.group-header [data-activity=unread]')).toBeVisible();
+		}
+	);
+}

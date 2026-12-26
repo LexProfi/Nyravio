@@ -24,6 +24,7 @@ let completion: string | null = $state(null);
 let loading: boolean = $state(false);
 
 let enabledChecked = false;
+let sessionRevision = 0;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 let abortController: AbortController | null = null;
 let generation = 0;
@@ -31,10 +32,12 @@ let generation = 0;
 async function checkEnabled(): Promise<void> {
 	if (enabledChecked) return;
 	enabledChecked = true;
+	const revision = sessionRevision;
 	try {
-		enabled = await checkAutocompleteEnabled();
+		const result = await checkAutocompleteEnabled();
+		if (revision === sessionRevision) enabled = result;
 	} catch {
-		enabled = false;
+		if (revision === sessionRevision) enabled = false;
 	}
 }
 
@@ -87,18 +90,6 @@ function acceptCompletion(): string | null {
 	return text;
 }
 
-function dismissCompletion(): void {
-	completion = null;
-	if (debounceTimer !== null) {
-		clearTimeout(debounceTimer);
-		debounceTimer = null;
-	}
-	if (abortController) {
-		abortController.abort();
-		abortController = null;
-	}
-}
-
 function clear(): void {
 	completion = null;
 	loading = false;
@@ -114,6 +105,7 @@ function clear(): void {
 }
 
 function clearOnLogout(): void {
+	sessionRevision++;
 	clear();
 	enabled = null;
 	enabledChecked = false;
@@ -134,7 +126,7 @@ export const autocompleteStore = {
 	checkEnabled,
 	requestCompletion,
 	acceptCompletion,
-	dismissCompletion,
+	dismissCompletion: clear,
 	clear,
 	clearOnLogout
 };

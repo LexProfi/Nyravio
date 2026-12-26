@@ -305,6 +305,7 @@ test.describe('Admin settings — Model Management', () => {
 		expect((await post).postDataJSON()).toEqual({
 			displayName: 'New',
 			baseModelId: 'base',
+			promptProfile: 'GENERAL',
 			visibility: 'TENANT_WIDE'
 		});
 		await expect(add).toBeHidden();
@@ -426,7 +427,7 @@ test.describe('Admin — SystemPromptConfig radio buttons', () => {
 		await mockAdminEndpoints(page);
 	});
 
-	test('radio buttons render with Replace pre-selected by default', async ({ page }) => {
+	test('radio buttons render with Append pre-selected by default', async ({ page }) => {
 		await goToAdminAndExpand(page, 'System Prompt');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
 
@@ -435,15 +436,19 @@ test.describe('Admin — SystemPromptConfig radio buttons', () => {
 
 		await expect(replaceRadio).toBeVisible();
 		await expect(appendRadio).toBeVisible();
-		await expect(replaceRadio).toBeChecked();
-		await expect(appendRadio).not.toBeChecked();
+		await expect(appendRadio).toBeChecked();
+		await expect(replaceRadio).not.toBeChecked();
 	});
 
-	test('switching to Append does not cause blank screen', async ({ page }) => {
+	test('switching inherited legacy Replace to Append keeps the editor usable', async ({ page }) => {
+		await page.route('**/api/admin/config/llm.system-prompt', (route) =>
+			route.fulfill({ json: { configKey: 'llm.system-prompt', value: { default: 'Inherited' } } })
+		);
 		await goToAdminAndExpand(page, 'System Prompt');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });
 
 		const appendRadio = page.locator('input[type="radio"][value="append"]');
+		await expect(page.locator('input[value="replace"]')).toBeChecked();
 		await appendRadio.click();
 
 		// Page must remain intact
@@ -652,5 +657,364 @@ test.describe('Admin — tab switching stability', () => {
 
 		const headers = page.locator('.admin-settings button[aria-expanded]');
 		await expect(headers).toHaveCount(16);
+	});
+});
+
+test('model forms stay keyboard accessible without sideways scrolling', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	await goToAdminAndExpand(page, 'Model Management');
+	const launch = page.getByRole('button', { name: 'Add model', exact: true });
+	const dialog = page.getByRole('dialog', { name: 'Add model' });
+	for (const [width, height] of [
+		[1920, 1080],
+		[1366, 768],
+		[390, 844],
+		[1280, 720],
+		[768, 1024],
+		[360, 800]
+	]) {
+		await page.setViewportSize({ width, height });
+		await launch.click();
+		const name = dialog.locator('#m-name');
+		await expect(name).toBeFocused();
+		await name.fill('Long model name '.repeat(7));
+		await page.keyboard.press('Tab');
+		await expect(dialog.locator('#m-base')).toBeFocused();
+		await dialog.locator('#m-base').fill('model-v1');
+		const card = dialog.locator('.form-card');
+		expect(await card.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+		const last = dialog.locator('.form-row-pair input').last();
+		await last.focus();
+		await expect(last).toBeInViewport();
+		await dialog.locator('.form-actions').scrollIntoViewIfNeeded();
+		await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeInViewport({
+			ratio: 1
+		});
+		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
+		await page.keyboard.press('Escape');
+		await expect(dialog).toHaveCount(0);
+		await expect(launch).toBeFocused();
+	}
+	await page
+		.locator('.model-card')
+		.filter({ hasText: 'GPT-4o' })
+		.getByRole('button', { name: 'Edit', exact: true })
+		.click();
+	const edit = page.getByRole('dialog', { name: 'Edit model' });
+	await edit.getByRole('button', { name: 'Save changes' }).scrollIntoViewIfNeeded();
+	await expect(edit.getByRole('button', { name: 'Save changes' })).toBeInViewport({ ratio: 1 });
+	await edit.getByRole('button', { name: 'Cancel' }).click();
+	await expect(edit).toHaveCount(0);
+});
+
+test.describe('Related admin catalogs', () => {
+	test.beforeEach(async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+	});
+
+	test('the model form follows provider edits without reopening the section', async ({ page }) => {
+		let reads = 0;
+		const provider = {
+			connectionIndex: 7,
+			providerType: 'LOCAL',
+			baseUrl: 'http://localhost:11434',
+			authStrategy: 'NONE',
+			enabled: true
+		};
+		await page.route('**/api/admin/llm-providers', (route) => {
+			if (route.request().method() === 'POST')
+				return route.fulfill({ status: 201, json: provider });
+			reads++;
+			return route.fulfill({ json: [] });
+		});
+		await page.route('**/api/admin/llm-providers/7', (route) =>
+			route.fulfill({ json: { ...provider, enabled: route.request().postDataJSON().enabled } })
+		);
+		await goToAdminAndExpand(page, 'LLM Providers');
+		await page.getByRole('button', { name: 'Add provider' }).click();
+		await page.locator('#p-type').selectOption('LOCAL');
+		await page.locator('#p-url').fill(provider.baseUrl);
+		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+		await expect(page.locator('.provider-card')).toContainText(provider.baseUrl);
+		for (const enabled of [true, false, true]) {
+			await page.getByRole('button', { name: 'Add model' }).click();
+			await expect(page.locator('#m-provider')).toBeVisible();
+			const toggle = page.getByRole('button', { name: 'Provider', exact: true });
+			await toggle.click();
+			await expect(page.locator('#m-provider')).toBeHidden();
+			await toggle.click();
+			await expect(page.locator('#m-provider option[value="7"]')).toHaveCount(enabled ? 1 : 0);
+			await page.getByRole('dialog').getByText('Cancel').click();
+			await page.locator('.provider-card input[type=checkbox]').click();
+			await expect(page.locator('.provider-card')).toContainText(enabled ? 'Disabled' : 'Enabled');
+		}
+		expect(reads).toBe(1);
+	});
+
+	test('task model selections distinguish registrations and can return to chat routing', async ({
+		page
+	}) => {
+		const models = ['a', 'b'].map((id) => ({
+			id,
+			displayName: 'Registration ' + id,
+			baseModelId: 'shared',
+			visibility: 'TENANT_WIDE',
+			capabilities: 'TEXT_INPUT',
+			origin: 'MANUAL'
+		}));
+		await page.route(/\/api\/models(\?|$)/, (route) => route.fulfill({ json: models }));
+		let value = { localTaskModel: 'shared', externalTaskModel: '' };
+		await page.route('**/api/admin/config/background-tasks**', (route) => {
+			if (route.request().method() === 'PUT') value = route.request().postDataJSON().value;
+			return route.fulfill({ json: { value } });
+		});
+		await goToAdminAndExpand(page, 'Background Tasks');
+		const local = page.locator('#bt-local-model');
+		await expect(local).toHaveValue('shared');
+		const save = page
+			.locator('.config-panel')
+			.filter({ has: local })
+			.getByText('Save changes', { exact: true });
+		for (const id of ['b', '']) {
+			await local.selectOption(id);
+			await save.click();
+			await expect.poll(() => value.localTaskModel).toBe(id);
+			// The mock receives the PUT before the form applies its response.
+			await expect(
+				page
+					.locator('.config-panel')
+					.filter({ has: local })
+					.getByRole('button', { name: 'Reset to defaults' })
+			).toBeEnabled();
+			await expect(local).toHaveValue(id);
+		}
+	});
+
+	test('renaming a model updates both open task selectors', async ({ page }) => {
+		const model = {
+			id: 'm',
+			baseModelId: 'base',
+			displayName: 'Old',
+			visibility: 'TENANT_WIDE',
+			capabilities: 'TEXT_INPUT',
+			origin: 'MANUAL'
+		};
+		await page.route(/\/api\/models(\?|$)/, (route) => route.fulfill({ json: [model] }));
+		await page.route('**/api/models/m', (route) => {
+			model.displayName = 'New name';
+			return route.fulfill({ json: model });
+		});
+		await goToAdminAndExpand(page, 'Background Tasks');
+		await expect(page.locator('#bt-local-model')).toContainText('Old');
+		await page.locator('.model-card').getByText('Edit').click();
+		await page.locator('#m-name').fill('New name');
+		await page.getByRole('dialog').getByText('Save changes').click();
+		await expect(page.locator('.model-card')).toContainText('New name');
+		for (const id of ['local', 'external'])
+			await expect(page.locator('#bt-' + id + '-model')).toContainText('New name');
+	});
+
+	test('permission targets follow group creation and deletion', async ({ page }) => {
+		let reads = 0;
+		await page.route('**/api/groups', (route) => {
+			if (route.request().method() === 'POST')
+				return route.fulfill({
+					json: { id: 'field', name: 'Field', memberCount: 0, createdAt: '2026-01-01' }
+				});
+			reads++;
+			return route.fulfill({ json: [] });
+		});
+		await page.route('**/api/groups/field', (route) => route.fulfill({ status: 204 }));
+		await goToAdminAndExpand(page, 'Permission Management');
+		await page.getByText('Group', { exact: true }).click();
+		await expect(page.getByText('No groups available.')).toBeVisible();
+		await page.getByText('Group Management', { exact: true }).click();
+		await page.getByRole('button', { name: 'Create group' }).click();
+		await page.getByPlaceholder('Group name').fill('Field');
+		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
+		await expect(page.locator('#perm-group-select')).toContainText('Field');
+		await page.locator('#perm-group-select').selectOption('field');
+		const target = page.getByPlaceholder(/Enter group ID/);
+		await expect(target).toHaveValue('field');
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route('**/api/permissions/grants?*', async (route) => {
+			await held;
+			await route.fulfill({ json: [] });
+		});
+		const started = page.waitForRequest('**/api/permissions/grants?*');
+		await page.getByRole('button', { name: 'Load', exact: true }).click();
+		await started;
+		await page.getByRole('row').filter({ hasText: 'Field' }).getByText('Delete').click();
+		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
+		await expect(target).toHaveValue('');
+		const done = page.waitForResponse('**/api/permissions/grants?*');
+		release();
+		await (await done).finished();
+		await expect(page.getByRole('button', { name: 'Load', exact: true })).toBeDisabled();
+		await expect(page.getByText('No permission grants for this group.')).toHaveCount(0);
+		expect(reads).toBe(1);
+	});
+
+	test('editing the URL clears the previous connection result', async ({ page }) => {
+		await page.route('**/api/admin/llm-providers/0/test', (route) =>
+			route.fulfill({ json: { success: true, statusCode: 200, responseTimeMs: 13 } })
+		);
+		await page.route('**/api/admin/llm-providers/0', (route) =>
+			route.fulfill({ json: { ...route.request().postDataJSON(), connectionIndex: 0 } })
+		);
+		await goToAdminAndExpand(page, 'LLM Providers');
+		await page.getByText('Test connection').click();
+		await expect(page.getByText('Connection successful')).toBeVisible();
+		await page.locator('.provider-card').getByText('Edit').click();
+		await page.locator('#p-url').fill('https://example.org');
+		await page.getByRole('dialog').getByText('Save changes').click();
+		await expect(page.locator('.provider-url')).toHaveText('https://example.org');
+		await expect(page.locator('.inline-panel')).toHaveCount(0);
+	});
+	test('failed saves preserve the draft and cancel discards only the draft', async ({ page }) => {
+		await page.route('**/api/models/model-1', (route) =>
+			route.fulfill({ status: 409, json: { message: 'Name already in use' } })
+		);
+		await goToAdminAndExpand(page, 'Background Tasks');
+		const card = page.locator('.model-card');
+		await card.getByText('Edit').click();
+		await page.locator('#m-name').fill('Conflicting name');
+		await page.getByRole('dialog').getByText('Save changes').click();
+		await expect(page.getByText('Name already in use', { exact: false }).first()).toBeVisible();
+		await expect(page.locator('#m-name')).toHaveValue('Conflicting name');
+		await page.getByRole('dialog').getByText('Cancel').click();
+		await expect(card).toContainText('GPT-4o');
+		await expect(page.locator('#bt-local-model')).not.toContainText('Conflicting name');
+		await card.getByText('Edit').click();
+		await expect(page.locator('#m-name')).toHaveValue('GPT-4o');
+		await expect(page.locator('#m-provider')).toHaveValue('0');
+	});
+	test('late probe success cannot confirm the replacement URL', async ({ page }) => {
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await page.route('**/api/admin/llm-providers/0/test', async (route) => {
+			await held;
+			await route.fulfill({ json: { success: true, statusCode: 200, responseTimeMs: 1 } });
+		});
+		await page.route('**/api/admin/llm-providers/0', (route) =>
+			route.fulfill({ json: { ...route.request().postDataJSON(), connectionIndex: 0 } })
+		);
+		await goToAdminAndExpand(page, 'LLM Providers');
+		const started = page.waitForRequest('**/api/admin/llm-providers/0/test');
+		await page.getByText('Test connection').click();
+		await started;
+		await page.locator('.provider-card').getByText('Edit').click();
+		await page.locator('#p-url').fill('https://changed.example.org');
+		await page.getByRole('dialog').getByText('Save changes').click();
+		await expect(page.locator('.provider-url')).toHaveText('https://changed.example.org');
+		const done = page.waitForResponse('**/api/admin/llm-providers/0/test');
+		release();
+		await (await done).finished();
+		await page.evaluate(
+			() =>
+				new Promise<void>((resolve) =>
+					requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+				)
+		);
+		await expect(page.locator('.inline-panel')).toHaveCount(0);
+	});
+	test('provider failures are retryable and distinct from an empty list', async ({ page }) => {
+		let reads = 0;
+		await page.route('**/api/admin/llm-providers', (route) =>
+			++reads === 1
+				? route.fulfill({ status: 400, json: { message: 'Provider list unavailable' } })
+				: route.fulfill({ json: [] })
+		);
+		await goToAdminAndExpand(page, 'Background Tasks');
+		await page.getByRole('button', { name: 'Add model' }).click();
+		await expect(page.locator('#m-provider')).toBeVisible();
+		const dialog = page.getByRole('dialog');
+		await expect(dialog.locator('#m-provider')).toBeDisabled();
+		await dialog.getByRole('button', { name: /Retry/ }).click();
+		await expect(dialog.locator('#m-provider')).toBeEnabled();
+		await expect(dialog.locator('#m-provider option')).toHaveCount(1);
+		expect(reads).toBe(2);
+	});
+	test('a model created during the initial user read survives its delayed empty response', async ({
+		page
+	}) => {
+		let release!: () => void;
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let reads = 0;
+		const saved = {
+			id: 'confirmed',
+			displayName: 'Canonical',
+			baseModelId: 'base',
+			visibility: 'TENANT_WIDE',
+			origin: 'MANUAL'
+		};
+		await page.route('**/api/models?requireRoute=true', async (route) => {
+			if (++reads === 1) {
+				await held;
+				await route.fulfill({ json: [] });
+			} else await route.fulfill({ json: [saved] });
+		});
+		await page.route('**/api/models?includeDeleted=true', (route) => route.fulfill({ json: [] }));
+		await page.route('**/api/models', (route) => route.fulfill({ status: 201, json: saved }));
+		await goToAdminAndExpand(page, 'Background Tasks');
+		await expect.poll(() => reads).toBe(1);
+		await page.getByRole('button', { name: 'Add model' }).click();
+		await page.locator('#m-name').fill('Draft');
+		await page.locator('#m-base').fill('base');
+		await page.getByRole('dialog').getByText('Create', { exact: true }).click();
+		await expect(page.locator('.model-card')).toContainText('Canonical');
+		release();
+		await expect(page.locator('#bt-local-model')).toContainText('Canonical');
+		expect(reads).toBe(2);
+	});
+	test('deleted models on a later page remain recoverable after a name conflict', async ({
+		page
+	}) => {
+		const deleted = {
+			id: 'last',
+			displayName: 'Recoverable',
+			baseModelId: 'base',
+			visibility: 'TENANT_WIDE',
+			origin: 'MANUAL',
+			deleted: true
+		};
+		let attempts = 0;
+		let pages = 0;
+		await page.route(/\/api\/models\?includeDeleted=true/, (route) => {
+			pages++;
+			if (new URL(route.request().url()).searchParams.get('after') === 'first')
+				return route.fulfill({ json: [deleted] });
+			return route.fulfill({
+				json: [{ ...deleted, id: 'first', displayName: 'Archived' }],
+				headers: { 'X-Has-More': 'true', 'X-Next-Cursor': 'first' }
+			});
+		});
+		await page.route('**/api/models/last/restore', (route) =>
+			++attempts === 1
+				? route.fulfill({ status: 409, json: { message: 'Name conflict' } })
+				: route.fulfill({ json: { ...deleted, deleted: false } })
+		);
+		await page.route('**/api/models?requireRoute=true', (route) =>
+			route.fulfill({ json: attempts === 2 ? [{ ...deleted, deleted: false }] : [] })
+		);
+		await goToAdminAndExpand(page, 'Background Tasks');
+		await page.locator('.models-section .filter-toggle input').check();
+		const card = page.locator('.model-card').filter({ hasText: 'Recoverable' });
+		await card.getByText('Restore').click();
+		await expect(page.getByText(/Name conflict/).first()).toBeVisible();
+		await expect(page.locator('#bt-local-model')).not.toContainText('Recoverable');
+		await card.getByText('Restore').click();
+		await expect(page.locator('#bt-local-model')).toContainText('Recoverable');
+		await expect(card.getByText('Restore')).toHaveCount(0);
+		expect(pages).toBe(2);
 	});
 });

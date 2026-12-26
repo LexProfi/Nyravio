@@ -23,6 +23,8 @@ import ai.evacortex.nyravio.identity.JwtAuthenticationFilter;
 import ai.evacortex.nyravio.identity.OriginValidationService;
 import ai.evacortex.nyravio.identity.TokenService;
 import jakarta.servlet.DispatcherType;
+import jakarta.servlet.RequestDispatcher;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -32,8 +34,11 @@ import org.springframework.security.config.annotation.method.configuration.Enabl
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.context.RequestAttributeSecurityContextRepository;
 import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
 
 @Configuration
@@ -64,7 +69,9 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
+        var contexts = new RequestAttributeSecurityContextRepository();
         http
+                .securityContext(config -> config.securityContextRepository(contexts))
                 // Spring's built-in CSRF is disabled because this filter chain is
                 // fully stateless (no HTTP session). All CSRF enforcement is handled
                 // by CsrfValidationFilter (registered below), which provides:
@@ -87,10 +94,19 @@ public class SecurityConfig {
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint((request, response, authException) ->
                                 response.sendError(HttpServletResponse.SC_UNAUTHORIZED)))
+                // Tomcat includes its error page under the original URI after a
+                // committed SSE write fails. There is no second response to render.
+                .addFilterBefore((request, response, chain) -> {
+                    var dispatch = request.getDispatcherType();
+                    if ((dispatch == DispatcherType.ERROR || dispatch == DispatcherType.INCLUDE)
+                            && response.isCommitted()
+                            && request instanceof HttpServletRequest httpRequest
+                            && isStreamErrorInclude(httpRequest, response.getContentType())) {
+                        return;
+                    }
+                    chain.doFilter(request, response);
+                }, AuthorizationFilter.class)
                 .authorizeHttpRequests(auth -> auth
-                        // The initial REQUEST dispatch is authenticated; streaming completion
-                        // resumes as ASYNC without the request thread's security context.
-                        .dispatcherTypeMatchers(DispatcherType.ASYNC).permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/refresh", "/api/auth/mfa/verify", "/api/auth/logout").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/password-reset/request", "/api/auth/password-reset/confirm").permitAll()
                         .requestMatchers("/api/auth/sso/**").permitAll()
@@ -110,7 +126,30 @@ public class SecurityConfig {
                         JwtAuthenticationFilter.class)
                 .addFilterAfter(
                         new CsrfValidationFilter(csrfTokenService, originValidationService),
-                        ApiKeyAuthenticationFilter.class);
+                        ApiKeyAuthenticationFilter.class)
+                // JWT and API-key filters run once. Retain the validated principal for
+                // redispatches of this request only, without creating an HTTP session.
+                .addFilterBefore((request, response, chain) -> {
+                    if (request.getDispatcherType() == DispatcherType.REQUEST
+                            && SecurityContextHolder.getContext().getAuthentication() != null) {
+                        contexts.saveContext(SecurityContextHolder.getContext(),
+                                (HttpServletRequest) request, (HttpServletResponse) response);
+                    }
+                    chain.doFilter(request, response);
+                }, CsrfValidationFilter.class);
         return http.build();
+    }
+
+    private static boolean isStreamErrorInclude(HttpServletRequest request, String contentType) {
+        if (contentType == null || !"text/event-stream".equalsIgnoreCase(contentType.split(";", 2)[0])
+                || !(request.getContextPath() + "/error").equals(request.getAttribute(RequestDispatcher.INCLUDE_REQUEST_URI))
+                || !request.getRequestURI().equals(request.getAttribute(RequestDispatcher.ERROR_REQUEST_URI))) {
+            return false;
+        }
+        return switch (request.getServletPath()) {
+            case "/api/events/stream", "/api/chat/completions", "/api/v1/chat/completions",
+                 "/chat/completions", "/v1/chat/completions" -> true;
+            default -> false;
+        };
     }
 }

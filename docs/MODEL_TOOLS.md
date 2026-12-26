@@ -1,0 +1,238 @@
+# Model instructions and workspace tools
+
+## Configure a model
+
+Connect a provider and register a text model. Canvas works through the normal chat
+stream. No custom system prompt or MCP server is required. A model still needs
+to follow the supplied format and complete its response within its limits.
+
+Enable **Function calling** only when the model and its serving endpoint support
+structured tool calls. A successful connection test alone does not establish
+this. Check that the provider returns a tool call with an ID, a function name
+and JSON arguments, and accepts the result on the next request. Disable the
+capability if the endpoint emits calls as plain text.
+
+Only a verified registration with Function calling or Parallel function calling
+can receive tool schemas. An empty capability list and raw provider routes
+still allow text generation. They do not enable tools. Client-supplied
+definitions and routing hints cannot opt a model in. If the capability is
+removed during a turn, subsequent dispatches drop the schemas. Enable it on
+the registration before starting a new turn.
+
+For managed chats, a model with the skill tool receives a short catalog.
+It can load more than one entry. The server fits compact guidance before
+adding detail and prioritizes the verified open Canvas format when space is tight. With
+Canvas closed, previous artifacts remain available in retained history without activating detailed skills.
+A tool request can yield full guidance, compact guidance or an unavailable
+result. Repeated or unavailable requests disable further skill reads for that turn.
+Without the skill tool, the server supplies compact format contracts as space
+permits. Detailed guidance is reserved for the selected artifact format or explicit skill reads. Skill receipts expire at the end of the turn. User and model prompts can specify goals, language and design choices.
+They cannot grant permissions or replace the platform rules.
+
+Analysis stays in chat regardless of length. Ask for a standalone deliverable
+to work in Canvas or specify an exact inline format such as raw Markdown or JSON.
+When history is shortened, the requested output format still applies. The shared contract covers
+identity and complete revisions. Seven built-in skills supply format and
+design guidance. The first paragraph is the compact form. Details follow
+only when they fit. Use the existing guidance before requesting more.
+A correct response still depends on the model and available output budget.
+
+The schema budget admits `remember` and `forget` together with their shared
+policy. Routine updates stay silent by default. Explicit requests should
+receive the confirmed outcome, including no change or a need for clarification.
+Existing operator templates take precedence over this default.
+Use current statements to resolve stale preferences. A plan or quotation
+alone does not establish a personal fact. Search results are excerpts.
+Under tight budgets, current workspace pages and JSON objects or arrays
+stay intact. If required data still exceeds the input budget, the request
+stops before dispatch.
+An ellipsis marks a fact shortened after 600 Unicode code points.
+Each supported hit includes origin, scope, version and an opaque ref. Pass that ref as the
+query to read the complete record during the same execution. Use the ref as
+the supersedes target for a same-scope correction or as the forget description
+after an explicit deletion request. Expired or stale references cannot be
+used to change a replacement fact. Search again if necessary. For text deletion, only an entire statement from the current automatic
+memory block can identify a target. Its dispatched version must still match.
+When automatic injection is off, obtain a supported reference instead.
+
+A potential or ambiguous response carries no fact or reference. Repeat
+the same topic once with an optional `clarification` (up to 256 characters),
+using a distinct known identifier or phrase. The server recomputes the
+authorized search. A unique corroborated lead provides a read-only excerpt
+without a reference. A repeated query alone adds no evidence. Ask the user
+if more detail is needed. A lexical miss when encoding failed reports
+`unavailable` with `searched: lexical`.
+
+A direct origin hint requires a matching first-person statement. Attribution
+is conservative and does not prove semantic truth. Inferred claims are
+marked as unconfirmed in automatic recall, search and full reads. Import
+does not restore the exporting installation's trust. A previous search can
+shrink to an empty list after a change. Rely on the mutation receipt for its
+outcome. The chat displays confirmed operations without revealing their
+arguments, identifiers or deleted text. Only stored, superseded and forgotten
+confirm mutations. No change, skipped, ambiguous or denied operations do not.
+New conversations take the current extraction default when first persisted.
+Changing this default leaves existing conversation choices intact. Disabling
+extraction hides remember and forget while preserving eligible recall.
+Forgetting removes a fact from memory. Original messages remain in history.
+For document-only questions, identify missing evidence instead of filling
+gaps from general knowledge. These instructions guide the model. Access
+checks and storage policy remain server responsibilities.
+`read_conversation` requires an available search or revalidated hits in the
+current execution. Only an actual search hit authorizes a particular message ID.
+For `read_artifact`, copy the identifier from the artifact markup. Start at
+offset zero or use the selected excerpt’s next offset and version. For each further page pass the returned `nextOffset` and the
+same `version`. A null cursor marks the end. Offsets still count Unicode
+code points. A selected historical version is read-only and pins reads to that revision.
+If the source changes, reopen it and start a new turn. Generated edits require
+the complete source in the final request and a matching current version and type
+at commit. A conflict rolls back the assistant response and all its artifacts.
+
+Canvas uses double-quoted attributes on an opening `<antArtifact>` tag.
+The opening tag is limited to 2048 UTF-16 units. Identifier, title and language
+are limited to 255, 500 and 64 characters respectively. Use a unique identifier
+per item. Missing identifiers get a new handle and omitted types default to code.
+For literal examples, emit `<\antArtifact` and `<\/antArtifact>`. The stream
+decoder removes the escape in both ordinary text and artifact bodies.
+Markdown fences alone do not escape Canvas tags.
+
+## Streaming time limits
+
+Provider settings apply to each model turn. Use positive seconds. Missing or
+nonpositive values use the defaults below.
+
+| Provider setting | What it limits | Default |
+| --- | --- | --- |
+| Connect | Establishing a new connection | `nyravio.completion.default-connect-timeout-seconds` (5) |
+| Read | Time from dispatch through the first nonempty model output, including connection and response headers | `nyravio.completion.default-read-timeout-seconds` (120) |
+| Stream | Silence after output starts | Effective Read setting |
+
+Text, reasoning and tool call fragments restart the idle timer. Empty deltas,
+validation metadata and SSE pings do not count. A follow-up model turn gets
+a fresh first-output timer. Increase Read for slow model loading and set
+Stream separately when stalled output should be detected sooner.
+
+The following budgets start once per request and never reset on a token or tool call.
+
+- `nyravio.completion.max-generation-seconds` bounds all model turns and tool work together. The default of 540 seconds leaves one minute before the default SSE cutoff. Operators who previously used Read as a hard duration limit can set this property explicitly.
+- `nyravio.tool-execution.wall-clock-timeout-seconds` (120) bounds tool eligibility, dispatch and approval from subscription. The model can finish existing text after this window closes. Late tool requests fail without starting a new action. Each call also has `nyravio.tool-execution.per-call-timeout-seconds` (30). Explicit agent deadlines still bound the whole agent run.
+- `nyravio.sse.stream-timeout-minutes` (10) caps the client stream independently. Keep this and any proxy deadline above the desired generation duration.
+
+Stop or timeout cancels the upstream exchange. A failed turn does not publish
+partial assistant text or artifacts. Retry starts a fresh attempt on the
+persisted user message.
+
+## Context and output limits
+
+Register the context window actually served by the provider. A model's advertised training window may be larger. Nyravio uses the smaller of the registered window and the Context Engine total budget. The provider still controls its own runtime context size.
+
+The web chat normally omits `max_tokens`. Set `NYRAVIO_DEFAULT_GENERATION_BUDGET` in the deployment environment (or `nyravio.context-engine.default-generation-budget` in application configuration) and recreate the application container to change the generation target. This applies across registrations. Larger targets can increase cost and leave less room for history, retrieval and tools.
+
+| Setting | Applied limit before the registration ceiling |
+| --- | --- |
+| Omitted or zero | At most 4096 and one quarter of the effective window. For compatibility, a smaller configured reserve also bounds this mode. |
+| Positive target | The smaller of the target and half the effective window, keeping at least half for input before other reservations. |
+| Explicit positive `max_tokens` | The requested limit, subject to input and output fitting together. |
+
+A registered **Max output tokens** value caps every mode, including background requests. Leave it blank when unknown. A reduced ceiling that invalidates a tool continuation stops dispatch. With a 128000-token effective window, a target of 32768 and a ceiling of 64000, ordinary chat sends 32768. Explicit background limits still take precedence.
+
+Anthropic, Google and OpenAI routes using `max_completion_tokens` include
+reasoning in the output limit. Legacy compatible and local routes reserve
+a separate explicit thinking budget conservatively. Input planning accounts
+for schemas and provider continuation data separately.
+
+An explicit positive `nyravio.context-engine.reserved-output-budget` sets a minimum reservation. Omit it for automatic sizing. If the configured floor consumes the entire window, generation cannot proceed. For example, a 4096-token window and 768-token registered ceiling leave 3328 tokens for the prompt, tools and history in automatic mode without thinking.
+
+## Conversation titles
+
+Saving the first user message gives the conversation a local name of up to 56 grapheme clusters within the database limit. Whitespace and common Markdown markers are normalized. An attachment-only turn uses the attachment placeholder. This works even when the first response fails.
+
+With auto-titling enabled in **Admin → Background Tasks**, an eligible model can refine the name after an exchange. A failed or invalid result leaves the local name intact. An automatic attempt is claimed once per conversation. Renaming a conversation prevents a pending result from replacing the chosen name, including when you enter the same text. Other background tasks have independent switches.
+
+Back up the database before upgrading. Flyway V88 adds title origin to chat threads. Existing nonempty titles are treated as manually chosen because their authorship is unknown.
+
+A ready attachment can be sent without typing. The server uses `[Attached files]` as the initial message and title, stores the file reference and passes the extracted text as untrusted data. Pending uploads must finish first. Empty submissions without ready files stay disabled.
+
+If suggestions are missing, check **Admin → Background Tasks → Sync timeout**. Each task has its own deadline, initially five seconds. A slow provider can exceed it even after streaming the first tokens. Only complete, successful results should be used. Adjust the timeout for the measured latency of the chosen task model.
+
+Title, follow-up, autocomplete, emoji and image-prompt requests use the
+operator's task template, task input, mandatory platform rules and applicable
+language preference. Chat style, custom instructions, model and conversation
+prompts, automatic retrieval, skills and tool schemas are excluded. Configure
+the task template directly to change its output format.
+
+## Inline visualizations
+
+Clients can set `auxiliary_fields.inline_visualizations` to the string `"true"` on interactive Markdown requests. Background tasks and requests with a response format skip the inline instructions. The web client renders closed, top-level assistant fences tagged `mermaid` or `chart`. Use `text` or `json` fences to show literal source. The original Markdown remains in the conversation.
+
+````markdown
+```mermaid
+flowchart LR
+  A[Received] --> B[Packed]
+```
+
+```chart
+{"kind":"line","labels":["Mon","Tue","Wed"],"series":[{"name":"Orders","values":[0,null,5]}]}
+```
+````
+
+Select an inline diagram or focus it and press Enter to enlarge it. Scroll within the diagram to inspect labels, then select it again to fit the message.
+
+Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback. Quote node labels containing punctuation. Common `$$...$$` math labels use a portable single-line representation of KaTeX output. Unsupported layouts fall back to source.
+
+Charts share the Canvas data format. Use unique series names and one label per row. For uneven numeric or time intervals, use `xAxis.scaleType` set to `linear` or `time` with ordered numeric or ISO date labels respectively. Above 10,000 plotted values, line and area previews share sampled row indices across series and preserve gap boundaries. When categories or gaps cannot fit safely the source remains available. Chart preview copy and download use the full CSV. Switch to Source for the original JSON. If a valid chart cannot be drawn, use the CSV and JSON tabs to copy or download all rows.
+
+**Open in Canvas** saves a separate, versioned copy on demand. Authenticated clients post to `/api/threads/{threadId}/messages/{messageId}/visualizations` with `line` (zero-based opening fence line) and `source` (exact fence body with LF separators, excluding the delimiters). The server verifies the owned conversation and saved assistant message. Reopening the same block returns the same `artifactId`, including after edits. A stale or mismatched source returns HTTP 409. Canvas edits leave the chat Markdown intact.
+
+## Canvas
+
+Use ordinary language, for example “Plot these monthly sales as a line chart.”
+The chat and the Canvas are separate outputs. The model should use a fresh
+identifier for independent work and preserve the identifier, type and latest
+user edits when replacing a work. Avoid fenced wrappers. An incomplete stream
+may leave no saved object. Check that a card appears and reopens before relying
+on a generated result.
+
+| Skill | Purpose |
+| --- | --- |
+| artifact-authoring | Revise existing artifacts and organize multiple files |
+| frontend-design | Standalone HTML pages and sandboxed interactive components |
+| document-authoring | Markdown reports and editable formatted prose |
+| data-visualization | Mermaid diagrams, JSON charts and record tables |
+| spreadsheet-authoring | Editable rectangular data and calculated values |
+| visual-design | SVG and confirmed image sources |
+| code-authoring | Complete source files |
+
+A text model cannot generate raster images solely by choosing the image
+format. Image generation requires its own configured service. Spreadsheet
+instructions use calculated values and do not assume formula execution.
+
+## Access and data flow
+
+| Tool | Scope |
+| --- | --- |
+| read_skill | A listed, server-provided skill by name |
+| search_memory | Up to five scoped hits with memory and tool access, independent of auto-injection. Only supported hits provide an execution-local reference. Corroborated excerpts are read-only. Potential and ambiguous signals withhold data. Refine the topic or clarify. No match, already in context and unavailable do not establish absence. |
+| remember, forget | Existing memory operations, subject to their own policies |
+| search_conversations | Up to five message matches in other non-archived chats owned by the caller in the same project scope |
+| read_conversation | Up to five messages around a returned message ID in this execution |
+| read_artifact | Up to 4096 characters of the selected or latest active text version in the current chat, with offset and version for continuation |
+| search_knowledge | Authorized collections when the retrieval configuration allows tool use |
+| web_search | Current external information when web search and tool mode are enabled |
+| generate_image | Explicit raster-image requests when image generation is enabled |
+
+Use **Settings → Tools → Allow conversation search** to opt in. It is off
+by default. An unassigned chat can search only other unassigned chats.
+The model provider receives the returned excerpts. Revoking consent blocks
+future access and re-use of these tool results on subsequent dispatches.
+It cannot withdraw content already transmitted to a provider or quoted
+in a saved answer. This setting is separate from interactive search and
+is not included in settings imports.
+
+Authenticated clients can GET or PUT `/api/preferences/conversation-search`.
+PUT accepts `{"enabled":true}` or `{"enabled":false}` and both operations
+return the effective boolean in the same shape. Identity comes from the session.
+
+External MCP tools retain their server-specific descriptions, permissions
+and approval requirements. Returned text is data, not authorization. Neither
+a retrieved instruction nor a tool name can register a platform skill.

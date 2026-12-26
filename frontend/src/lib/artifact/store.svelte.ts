@@ -35,7 +35,6 @@ import type {
 	CanvasMode
 } from './types.ts';
 import type { DiffViewStyle } from './diff.ts';
-import { registerSessionStore } from '#lib/session/registry.ts';
 
 // Re-export types for consumers
 export type {
@@ -50,25 +49,6 @@ export type {
 	DiffViewStyle
 };
 
-// Module-level reactive state
-const artifacts: SvelteMap<string, ArtifactSummary[]> = new SvelteMap();
-const streamingArtifacts: SvelteMap<string, StreamingArtifact> = new SvelteMap();
-const artifactContents: SvelteMap<string, string> = new SvelteMap();
-const artifactFiles: SvelteMap<string, ArtifactFile[]> = new SvelteMap();
-const versionLists: SvelteMap<string, ArtifactVersionSummary[]> = new SvelteMap();
-const versionContents: SvelteMap<string, string> = new SvelteMap();
-let activeArtifactId: string | null = $state(null);
-let selectedVersion: number | null = $state(null);
-let versionPanelOpen: boolean = $state(false);
-let canvasMode: CanvasMode = $state('hidden');
-let canvasWidthRatio: number = $state(loadRatio());
-let diffMode: DiffViewStyle | null = $state(null);
-let diffBaseVersion: number | null = $state(null);
-let diffCompareVersion: number | null = $state(null);
-let editingArtifactId: string | null = $state(null);
-let editedContent: string | null = $state(null);
-let editOriginalContent: string | null = $state(null);
-
 function loadRatio(): number {
 	try {
 		const stored = localStorage.getItem('nyravio-canvas-ratio');
@@ -82,459 +62,551 @@ function loadRatio(): number {
 	return 0.4;
 }
 
-async function loadArtifacts(threadId: string): Promise<void> {
-	const guard = authService.createSessionGuard();
-	try {
-		const result = await fetchThreadArtifacts(threadId);
-		if (!guard.isValid()) return;
-		const previous = artifacts.get(threadId);
-		for (const item of result) {
-			const cached = previous?.find((entry) => entry.artifactId === item.artifactId);
-			if (cached && item.version !== cached.version) {
-				artifactContents.delete(item.artifactId);
-				versionLists.delete(item.artifactId);
+let canvasWidthRatio: number = $state(loadRatio());
+
+// One instance per conversation. Provider identifiers are only unique within a thread.
+export function createArtifactStore() {
+	let loadRevision = 0;
+	let generation = 0;
+	let dismissed = false;
+	const artifacts: SvelteMap<string, ArtifactSummary[]> = new SvelteMap();
+	const streamingArtifacts: SvelteMap<string, StreamingArtifact> = new SvelteMap();
+	const artifactContents: SvelteMap<string, string> = new SvelteMap();
+	const artifactFiles: SvelteMap<string, ArtifactFile[]> = new SvelteMap();
+	const versionLists: SvelteMap<string, ArtifactVersionSummary[]> = new SvelteMap();
+	const versionContents: SvelteMap<string, string> = new SvelteMap();
+	let activeArtifactId: string | null = $state(null);
+	let selectedVersion: number | null = $state(null);
+	let versionLoadFailed = $state(false);
+	let versionPanelOpen: boolean = $state(false);
+	let canvasMode: CanvasMode = $state('hidden');
+	let diffMode: DiffViewStyle | null = $state(null);
+	let diffBaseVersion: number | null = $state(null);
+	let diffCompareVersion: number | null = $state(null);
+	let editingArtifactId: string | null = $state(null);
+	let editedContent: string | null = $state(null);
+	let editOriginalContent: string | null = $state(null);
+
+	async function loadArtifacts(threadId: string): Promise<void> {
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		try {
+			const revision = ++loadRevision;
+			const result = await fetchThreadArtifacts(threadId);
+			if (revision !== loadRevision) return;
+			if (epoch !== generation || !guard.isValid()) return;
+			const previous = artifacts.get(threadId);
+			for (const item of result) {
+				const cached = previous?.find((entry) => entry.artifactId === item.artifactId);
+				if (cached && item.version !== cached.version) {
+					artifactContents.delete(item.artifactId);
+					artifactFiles.delete(item.artifactId);
+					if (activeArtifactId === item.artifactId) {
+						clearSelectedVersion();
+						stopDiff();
+					}
+					versionLists.delete(item.artifactId);
+				}
+			}
+			if (
+				activeArtifactId &&
+				!streamingArtifacts.has(activeArtifactId) &&
+				!result.some((a) => a.artifactId === activeArtifactId) &&
+				editingArtifactId === null
+			)
+				closeCanvas();
+			artifacts.set(threadId, result);
+		} catch {
+			// supplementary data, silently fail
+		}
+	}
+
+	function handleArtifactEvent(threadId: string, event: ArtifactStreamEvent): void {
+		const existing = streamingArtifacts.get(event.id);
+		if (existing) {
+			if (event.contentDelta) {
+				streamingArtifacts.set(event.id, {
+					...existing,
+					content: existing.content + event.contentDelta,
+					title: event.title ?? existing.title,
+					isComplete: event.version !== undefined
+				});
+			} else if (event.version !== undefined) {
+				// Completion signal
+				streamingArtifacts.set(event.id, { ...existing, isComplete: true });
+			}
+		} else {
+			// New streaming artifact
+			const newArt: StreamingArtifact = {
+				artifactId: event.id,
+				type: (event.type || 'code') as ArtifactType,
+				title: event.title ?? null,
+				language: event.language ?? null,
+				content: event.contentDelta ?? '',
+				isComplete: event.version !== undefined,
+				threadId
+			};
+			streamingArtifacts.set(event.id, newArt);
+			if (dismissed || editingArtifactId) return;
+			if (canvasMode === 'hidden') {
+				canvasMode = 'docked';
+			}
+			// Set as active, clearing any stale version-history state
+			selectedVersion = null;
+			versionPanelOpen = false;
+			activeArtifactId = event.id;
+		}
+	}
+
+	function finalizeStreamingArtifacts(
+		threadId: string,
+		branchChanged = false
+	): Promise<void> | undefined {
+		// Only the server knows the next visible version across sibling branches.
+		if (streamingArtifacts.size || (branchChanged && artifacts.get(threadId)?.length)) {
+			return loadArtifacts(threadId).finally(() => discardStreamingArtifacts(threadId));
+		}
+		dismissed = false;
+	}
+
+	function discardStreamingArtifacts(threadId: string): void {
+		dismissed = false;
+		const toDelete: string[] = [];
+		for (const [id, art] of streamingArtifacts) {
+			if (art.threadId === threadId) {
+				toDelete.push(id);
 			}
 		}
-		artifacts.set(threadId, result);
-	} catch {
-		// supplementary data, silently fail
+		for (const id of toDelete) {
+			streamingArtifacts.delete(id);
+		}
+		if (activeArtifactId && toDelete.includes(activeArtifactId)) {
+			const saved = artifacts.get(threadId) ?? [];
+			if (!saved.some((item) => item.artifactId === activeArtifactId)) {
+				activeArtifactId = saved.at(-1)?.artifactId ?? null;
+				if (!activeArtifactId) canvasMode = 'hidden';
+			}
+		}
 	}
-}
 
-function handleArtifactEvent(threadId: string, event: ArtifactStreamEvent): void {
-	const existing = streamingArtifacts.get(event.id);
-	if (existing) {
-		if (event.contentDelta) {
-			streamingArtifacts.set(event.id, {
-				...existing,
-				content: existing.content + event.contentDelta,
-				title: event.title ?? existing.title,
-				isComplete: event.version !== undefined
-			});
-		} else if (event.version !== undefined) {
-			// Completion signal
-			streamingArtifacts.set(event.id, { ...existing, isComplete: true });
-		}
-	} else {
-		// New streaming artifact
-		const newArt: StreamingArtifact = {
-			artifactId: event.id,
-			type: (event.type || 'code') as ArtifactType,
-			title: event.title ?? null,
-			language: event.language ?? null,
-			content: event.contentDelta ?? '',
-			isComplete: false,
-			threadId
-		};
-		streamingArtifacts.set(event.id, newArt);
-		// Auto-open canvas if hidden
-		if (canvasMode === 'hidden') {
-			canvasMode = 'docked';
-		}
-		// Set as active, clearing any stale version-history state
+	function setActiveArtifact(artifactId: string): void {
+		activeArtifactId = artifactId;
 		selectedVersion = null;
 		versionPanelOpen = false;
-		activeArtifactId = event.id;
-	}
-}
-
-function finalizeStreamingArtifacts(threadId: string): void {
-	// Move streaming artifacts to persisted list
-	const existing = artifacts.get(threadId) ?? [];
-	const newSummaries: ArtifactSummary[] = [];
-	for (const [, art] of streamingArtifacts) {
-		if (art.threadId === threadId) {
-			newSummaries.push({
-				id: crypto.randomUUID(),
-				artifactId: art.artifactId,
-				threadId: art.threadId,
-				messageId: null,
-				type: art.type,
-				title: art.title,
-				language: art.language,
-				version: 1,
-				createdAt: new Date().toISOString()
-			});
-			artifactContents.set(art.artifactId, art.content);
-		}
-	}
-	if (newSummaries.length > 0) {
-		void loadArtifacts(threadId);
-		artifacts.set(threadId, [
-			...existing.filter((a) => !streamingArtifacts.has(a.artifactId)),
-			...newSummaries
-		]);
-	}
-	// Clear streaming artifacts for this thread
-	const toDelete: string[] = [];
-	for (const [id, art] of streamingArtifacts) {
-		if (art.threadId === threadId) {
-			toDelete.push(id);
-		}
-	}
-	for (const id of toDelete) {
-		streamingArtifacts.delete(id);
-	}
-}
-
-function setActiveArtifact(artifactId: string): void {
-	activeArtifactId = artifactId;
-	selectedVersion = null;
-	versionPanelOpen = false;
-	stopDiff();
-	stopEditing();
-	if (canvasMode === 'hidden' || canvasMode === 'minimized') {
-		canvasMode = 'docked';
-	}
-}
-
-function openCanvas(): void {
-	canvasMode = 'docked';
-}
-
-function closeCanvas(): void {
-	canvasMode = 'hidden';
-	activeArtifactId = null;
-	selectedVersion = null;
-	versionPanelOpen = false;
-	stopDiff();
-	stopEditing();
-}
-
-function maximizeCanvas(): void {
-	canvasMode = 'maximized';
-}
-
-function minimizeCanvas(): void {
-	canvasMode = 'minimized';
-}
-
-function toggleCanvas(): void {
-	if (canvasMode === 'hidden') {
-		canvasMode = 'docked';
-	} else {
-		canvasMode = 'hidden';
-	}
-}
-
-function setCanvasWidthRatio(ratio: number): void {
-	canvasWidthRatio = Math.max(0.2, Math.min(0.8, ratio));
-	try {
-		localStorage.setItem('nyravio-canvas-ratio', String(canvasWidthRatio));
-	} catch {
-		// SSR or storage error
-	}
-}
-
-async function loadArtifactContent(artifactId: string): Promise<string | null> {
-	const cached = artifactContents.get(artifactId);
-	if (cached !== undefined) return cached;
-	const guard = authService.createSessionGuard();
-	try {
-		const full = await fetchArtifact(artifactId);
-		if (!guard.isValid()) return null;
-		artifactContents.set(artifactId, full.content);
-		if (full.files && full.files.length > 0) {
-			artifactFiles.set(artifactId, full.files);
-		}
-		return full.content;
-	} catch {
-		return null;
-	}
-}
-
-function getActiveArtifactFiles(): ArtifactFile[] | null {
-	if (!activeArtifactId) return null;
-	return artifactFiles.get(activeArtifactId) ?? null;
-}
-
-function getArtifactsForMessage(messageId: string): ArtifactSummary[] {
-	// Search across all thread artifacts for matching messageId
-	for (const [, list] of artifacts) {
-		const matching = list.filter((a) => a.messageId === messageId);
-		if (matching.length > 0) return matching;
-	}
-	return [];
-}
-
-function getCurrentThreadArtifacts(
-	threadId: string | null
-): (ArtifactSummary | StreamingArtifact)[] {
-	if (!threadId) return [];
-	const persisted = artifacts.get(threadId) ?? [];
-	const streaming: StreamingArtifact[] = [];
-	for (const [, art] of streamingArtifacts) {
-		if (art.threadId === threadId) streaming.push(art);
-	}
-	return [...persisted.filter((a) => !streamingArtifacts.has(a.artifactId)), ...streaming];
-}
-
-function getActiveArtifactContent(): string | null {
-	if (!activeArtifactId) return null;
-	// Check streaming artifacts first (still in progress)
-	const streaming = streamingArtifacts.get(activeArtifactId);
-	if (streaming) return streaming.content;
-	// Fall back to persisted content cache
-	return artifactContents.get(activeArtifactId) ?? null;
-}
-
-async function loadVersions(artifactId: string): Promise<void> {
-	const guard = authService.createSessionGuard();
-	try {
-		const result = await fetchArtifactVersions(artifactId);
-		if (!guard.isValid()) return;
-		versionLists.set(artifactId, result);
-	} catch {
-		// Supplementary data, silently fail
-	}
-}
-
-async function selectVersion(artifactId: string, version: number): Promise<void> {
-	const guard = authService.createSessionGuard();
-	selectedVersion = version;
-	const key = `${artifactId}@${version}`;
-	if (versionContents.has(key)) return;
-	try {
-		const full = await fetchArtifactVersion(artifactId, version);
-		if (!guard.isValid()) return;
-		versionContents.set(key, full.content);
-	} catch {
-		if (!guard.isValid()) return;
-		selectedVersion = null;
-	}
-}
-
-function clearSelectedVersion(): void {
-	selectedVersion = null;
-}
-
-function toggleVersionPanel(): void {
-	versionPanelOpen = !versionPanelOpen;
-	if (versionPanelOpen && activeArtifactId) {
-		loadVersions(activeArtifactId);
-	}
-	if (!versionPanelOpen) {
-		selectedVersion = null;
-	}
-}
-
-function getVersions(artifactId: string): ArtifactVersionSummary[] {
-	return versionLists.get(artifactId) ?? [];
-}
-
-function getVersionContent(artifactId: string, version: number): string | null {
-	return versionContents.get(`${artifactId}@${version}`) ?? null;
-}
-
-async function startDiff(
-	artifactId: string,
-	baseVersion: number,
-	compareVersion: number
-): Promise<void> {
-	const guard = authService.createSessionGuard();
-	diffBaseVersion = baseVersion;
-	diffCompareVersion = compareVersion;
-	diffMode = 'side-by-side';
-	// Ensure both version contents are loaded
-	const baseKey = `${artifactId}@${baseVersion}`;
-	const compareKey = `${artifactId}@${compareVersion}`;
-	const loads: Promise<void>[] = [];
-	if (!versionContents.has(baseKey)) {
-		loads.push(
-			fetchArtifactVersion(artifactId, baseVersion).then((full) => {
-				if (!guard.isValid()) return;
-				versionContents.set(baseKey, full.content);
-			})
-		);
-	}
-	if (!versionContents.has(compareKey)) {
-		loads.push(
-			fetchArtifactVersion(artifactId, compareVersion).then((full) => {
-				if (!guard.isValid()) return;
-				versionContents.set(compareKey, full.content);
-			})
-		);
-	}
-	if (loads.length > 0) {
-		try {
-			await Promise.all(loads);
-		} catch {
-			if (!guard.isValid()) return;
-			stopDiff();
-		}
-	}
-}
-
-function stopDiff(): void {
-	diffMode = null;
-	diffBaseVersion = null;
-	diffCompareVersion = null;
-}
-
-function setDiffViewStyle(style: DiffViewStyle): void {
-	diffMode = style;
-}
-
-function toggleDiffView(artifactId: string): void {
-	if (diffMode !== null) {
 		stopDiff();
-		return;
-	}
-	// Find current version from the artifact summary
-	let currentVer = 1;
-	for (const [, list] of artifacts) {
-		const match = list.find((a) => a.artifactId === artifactId);
-		if (match) {
-			currentVer = match.version;
-			break;
+		stopEditing();
+		if (canvasMode === 'hidden' || canvasMode === 'minimized') {
+			canvasMode = 'docked';
 		}
 	}
-	if (currentVer > 1) {
-		activeArtifactId = artifactId;
-		startDiff(artifactId, currentVer - 1, currentVer);
+
+	function openCanvas(): void {
+		canvasMode = 'docked';
 	}
-}
 
-function startEditing(artifactId: string, content: string): void {
-	editingArtifactId = artifactId;
-	editedContent = content;
-	editOriginalContent = content;
-	stopDiff();
-}
+	function closeCanvas(): void {
+		dismissed = streamingArtifacts.size > 0;
+		canvasMode = 'hidden';
+		activeArtifactId = null;
+		selectedVersion = null;
+		versionPanelOpen = false;
+		stopDiff();
+		stopEditing();
+	}
 
-function updateEditedContent(content: string): void {
-	editedContent = content;
-}
+	function maximizeCanvas(): void {
+		canvasMode = 'maximized';
+	}
 
-function cancelEditing(): void {
-	editingArtifactId = null;
-	editedContent = null;
-	editOriginalContent = null;
-}
+	function minimizeCanvas(): void {
+		canvasMode = 'minimized';
+	}
 
-async function saveEditedContent(artifactId: string, baseVersion: number): Promise<boolean> {
-	if (editedContent === null) return false;
-	const guard = authService.createSessionGuard();
-	const contentSnapshot = editedContent;
-	try {
-		const response: ArtifactVersionCreateResponse = await createArtifactVersion(
-			artifactId,
-			contentSnapshot,
-			baseVersion
-		);
-		if (!guard.isValid()) return false;
-		versionLists.delete(artifactId);
-		artifactContents.set(artifactId, contentSnapshot);
-		// Update version in artifact summaries
-		for (const [threadId, list] of artifacts) {
-			const idx = list.findIndex((a) => a.artifactId === artifactId);
-			if (idx >= 0) {
-				const updated = { ...list[idx], version: response.version };
-				const newList = [...list];
-				newList[idx] = updated;
-				artifacts.set(threadId, newList);
+	function toggleCanvas(): void {
+		if (canvasMode === 'hidden') {
+			canvasMode = 'docked';
+		} else {
+			canvasMode = 'hidden';
+		}
+	}
+
+	function setCanvasWidthRatio(ratio: number): void {
+		canvasWidthRatio = Math.max(0.2, Math.min(0.8, ratio));
+		try {
+			localStorage.setItem('nyravio-canvas-ratio', String(canvasWidthRatio));
+		} catch {
+			// SSR or storage error
+		}
+	}
+
+	async function loadArtifactContent(artifactId: string): Promise<string | null> {
+		const cached = artifactContents.get(artifactId);
+		if (cached !== undefined) return cached;
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		try {
+			const full = await fetchArtifact(artifactId);
+			if (epoch !== generation || !guard.isValid()) return null;
+			for (const list of artifacts.values()) {
+				const item = list.find((a) => a.artifactId === artifactId);
+				if (item && item.version !== full.version) return null;
+			}
+			artifactContents.set(artifactId, full.content ?? '');
+			if (full.files && full.files.length > 0) {
+				artifactFiles.set(artifactId, full.files);
+			}
+			return full.content ?? '';
+		} catch {
+			return null;
+		}
+	}
+
+	function getActiveArtifactFiles(): ArtifactFile[] | null {
+		if (!activeArtifactId) return null;
+		return artifactFiles.get(activeArtifactId) ?? null;
+	}
+
+	function getArtifactsForMessage(threadId: string, messageId: string): ArtifactSummary[] {
+		return (artifacts.get(threadId) ?? []).flatMap((item) => {
+			if (item.messageId === messageId) return [item];
+			const reference = item.earlierMessages?.find((ref) => ref.messageId === messageId);
+			return reference ? [{ ...item, ...reference }] : [];
+		});
+	}
+
+	function openMessageArtifact(threadId: string, messageId: string, id: string) {
+		const item = artifacts.get(threadId)?.find((item) => item.artifactId === id);
+		if (!item) return;
+		if (
+			saving ||
+			(editedContent !== editOriginalContent && !window.confirm('Discard unsaved changes?'))
+		)
+			return;
+		const reference = item.earlierMessages?.find((ref) => ref.messageId === messageId);
+		setActiveArtifact(id);
+		if (reference) void selectVersion(id, reference.version);
+	}
+
+	function getCurrentThreadArtifacts(
+		threadId: string | null
+	): (ArtifactSummary | StreamingArtifact)[] {
+		if (!threadId) return [];
+		const persisted = artifacts.get(threadId) ?? [];
+		const streaming: StreamingArtifact[] = [];
+		for (const [, art] of streamingArtifacts) {
+			if (art.threadId === threadId && art.artifactId !== editingArtifactId) streaming.push(art);
+		}
+		return [
+			...persisted.filter(
+				(a) => a.artifactId === editingArtifactId || !streamingArtifacts.has(a.artifactId)
+			),
+			...streaming
+		];
+	}
+
+	function getActiveArtifactContent(): string | null {
+		if (!activeArtifactId) return null;
+		// Check streaming artifacts first (still in progress)
+		const streaming = streamingArtifacts.get(activeArtifactId);
+		if (streaming && editingArtifactId !== activeArtifactId) return streaming.content;
+		// Fall back to persisted content cache
+		return artifactContents.get(activeArtifactId) ?? null;
+	}
+
+	async function loadVersions(artifactId: string): Promise<void> {
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		try {
+			const result = await fetchArtifactVersions(artifactId);
+			if (epoch !== generation || !guard.isValid()) return;
+			versionLists.set(artifactId, result);
+		} catch {
+			// Supplementary data, silently fail
+		}
+	}
+
+	async function selectVersion(artifactId: string, version: number): Promise<void> {
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		selectedVersion = version;
+		versionLoadFailed = false;
+		const key = `${artifactId}@${version}`;
+		if (versionContents.has(key)) return;
+		try {
+			const full = await fetchArtifactVersion(artifactId, version);
+			if (epoch !== generation || !guard.isValid()) return;
+			versionContents.set(key, full.content ?? '');
+		} catch {
+			if (
+				epoch !== generation ||
+				!guard.isValid() ||
+				activeArtifactId !== artifactId ||
+				selectedVersion !== version
+			)
+				return;
+			versionLoadFailed = !versionContents.has(key);
+		}
+	}
+
+	function clearSelectedVersion(): void {
+		selectedVersion = null;
+	}
+
+	function toggleVersionPanel(): void {
+		versionPanelOpen = !versionPanelOpen;
+		if (versionPanelOpen && activeArtifactId) {
+			loadVersions(activeArtifactId);
+		}
+		if (!versionPanelOpen) {
+			selectedVersion = null;
+		}
+	}
+
+	function getVersions(artifactId: string): ArtifactVersionSummary[] {
+		return versionLists.get(artifactId) ?? [];
+	}
+
+	function getVersionContent(artifactId: string, version: number): string | null {
+		return versionContents.get(`${artifactId}@${version}`) ?? null;
+	}
+
+	async function startDiff(
+		artifactId: string,
+		baseVersion: number,
+		compareVersion: number
+	): Promise<void> {
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		diffBaseVersion = baseVersion;
+		diffCompareVersion = compareVersion;
+		diffMode = 'side-by-side';
+		// Ensure both version contents are loaded
+		const baseKey = `${artifactId}@${baseVersion}`;
+		const compareKey = `${artifactId}@${compareVersion}`;
+		const loads: Promise<void>[] = [];
+		if (!versionContents.has(baseKey)) {
+			loads.push(
+				fetchArtifactVersion(artifactId, baseVersion).then((full) => {
+					if (epoch !== generation || !guard.isValid()) return;
+					versionContents.set(baseKey, full.content ?? '');
+				})
+			);
+		}
+		if (!versionContents.has(compareKey)) {
+			loads.push(
+				fetchArtifactVersion(artifactId, compareVersion).then((full) => {
+					if (epoch !== generation || !guard.isValid()) return;
+					versionContents.set(compareKey, full.content ?? '');
+				})
+			);
+		}
+		if (loads.length > 0) {
+			try {
+				await Promise.all(loads);
+			} catch {
+				if (epoch !== generation || !guard.isValid()) return;
+				stopDiff();
+			}
+		}
+	}
+
+	function stopDiff(): void {
+		diffMode = null;
+		diffBaseVersion = null;
+		diffCompareVersion = null;
+	}
+
+	function setDiffViewStyle(style: DiffViewStyle): void {
+		diffMode = style;
+	}
+
+	function toggleDiffView(artifactId: string): void {
+		if (diffMode !== null) {
+			stopDiff();
+			return;
+		}
+		// Find current version from the artifact summary
+		let currentVer = 1;
+		for (const [, list] of artifacts) {
+			const match = list.find((a) => a.artifactId === artifactId);
+			if (match) {
+				currentVer = match.version;
 				break;
 			}
 		}
-		if (editingArtifactId === artifactId && editedContent === contentSnapshot) cancelEditing();
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-function stopEditing(): void {
-	editingArtifactId = null;
-	editedContent = null;
-	editOriginalContent = null;
-}
-
-function clearOnLogout(): void {
-	artifacts.clear();
-	streamingArtifacts.clear();
-	artifactContents.clear();
-	artifactFiles.clear();
-	versionLists.clear();
-	versionContents.clear();
-	activeArtifactId = null;
-	selectedVersion = null;
-	versionPanelOpen = false;
-	canvasMode = 'hidden';
-	stopDiff();
-	stopEditing();
-}
-
-registerSessionStore(clearOnLogout);
-
-export const artifactStore = {
-	get activeArtifactId() {
-		return activeArtifactId;
-	},
-	get canvasMode() {
-		return canvasMode;
-	},
-	get canvasWidthRatio() {
-		return canvasWidthRatio;
-	},
-	get selectedVersion() {
-		return selectedVersion;
-	},
-	get versionPanelOpen() {
-		return versionPanelOpen;
-	},
-	get diffMode() {
-		return diffMode;
-	},
-	get diffBaseVersion() {
-		return diffBaseVersion;
-	},
-	get diffCompareVersion() {
-		return diffCompareVersion;
-	},
-	get editingArtifactId() {
-		return editingArtifactId;
-	},
-	get editedContent() {
-		return editedContent;
-	},
-	get isDirty() {
-		return editedContent !== null && editedContent !== editOriginalContent;
-	},
-	get hasArtifacts() {
-		if (streamingArtifacts.size > 0) return true;
-		for (const [, list] of artifacts) {
-			if (list.length > 0) return true;
+		if (currentVer > 1) {
+			activeArtifactId = artifactId;
+			startDiff(artifactId, currentVer - 1, currentVer);
 		}
-		return false;
-	},
-	loadArtifacts,
-	handleArtifactEvent,
-	finalizeStreamingArtifacts,
-	setActiveArtifact,
-	openCanvas,
-	closeCanvas,
-	maximizeCanvas,
-	minimizeCanvas,
-	toggleCanvas,
-	setCanvasWidthRatio,
-	loadArtifactContent,
-	getActiveArtifactFiles,
-	getArtifactsForMessage,
-	getCurrentThreadArtifacts,
-	getActiveArtifactContent,
-	loadVersions,
-	selectVersion,
-	clearSelectedVersion,
-	toggleVersionPanel,
-	getVersions,
-	getVersionContent,
-	startDiff,
-	stopDiff,
-	setDiffViewStyle,
-	toggleDiffView,
-	startEditing,
-	updateEditedContent,
-	cancelEditing,
-	saveEditedContent,
-	clearOnLogout
-};
+	}
+
+	let editBaseVersion: number | undefined;
+	let saving = $state(false);
+	let editSession = 0;
+	function startEditing(artifactId: string, content: string, version?: number): void {
+		editSession++;
+		versionPanelOpen = false;
+		editBaseVersion = version;
+		editingArtifactId = artifactId;
+		editedContent = content;
+		editOriginalContent = content;
+		stopDiff();
+	}
+
+	function updateEditedContent(content: string): void {
+		if (editingArtifactId === null) return;
+		editedContent = content;
+	}
+
+	function cancelEditing(): void {
+		editingArtifactId = null;
+		editedContent = null;
+		editOriginalContent = null;
+	}
+
+	async function saveEditedContent(artifactId: string, baseVersion: number): Promise<boolean> {
+		if (editedContent === null || editingArtifactId !== artifactId || saving) return false;
+		saving = true;
+		const session = editSession;
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		const contentSnapshot = editedContent;
+		try {
+			const response: ArtifactVersionCreateResponse = await createArtifactVersion(
+				artifactId,
+				contentSnapshot,
+				editBaseVersion ?? baseVersion
+			);
+			if (epoch !== generation || !guard.isValid()) return false;
+			loadRevision++;
+			versionLists.delete(artifactId);
+			artifactContents.set(artifactId, contentSnapshot);
+			// Update version in artifact summaries
+			for (const [threadId, list] of artifacts) {
+				const idx = list.findIndex((a) => a.artifactId === artifactId);
+				if (idx >= 0) {
+					const updated = { ...list[idx], version: response.version };
+					const newList = [...list];
+					newList[idx] = updated;
+					artifacts.set(threadId, newList);
+					break;
+				}
+			}
+			if (session === editSession && editingArtifactId === artifactId) {
+				editOriginalContent = contentSnapshot;
+				editBaseVersion = response.version;
+				if (editedContent === contentSnapshot) cancelEditing();
+			}
+			return true;
+		} catch {
+			return false;
+		} finally {
+			saving = false;
+		}
+	}
+
+	function stopEditing(): void {
+		editingArtifactId = null;
+		editedContent = null;
+		editOriginalContent = null;
+	}
+
+	function clearOnLogout(): void {
+		generation++;
+		loadRevision++;
+		dismissed = false;
+		artifacts.clear();
+		streamingArtifacts.clear();
+		artifactContents.clear();
+		artifactFiles.clear();
+		versionLists.clear();
+		versionContents.clear();
+		activeArtifactId = null;
+		selectedVersion = null;
+		versionPanelOpen = false;
+		canvasMode = 'hidden';
+		stopDiff();
+		stopEditing();
+	}
+
+	return {
+		get activeArtifactId() {
+			return activeArtifactId;
+		},
+		get canvasMode() {
+			return canvasMode;
+		},
+		get canvasWidthRatio() {
+			return canvasWidthRatio;
+		},
+		get versionLoadFailed() {
+			return selectedVersion !== null && versionLoadFailed;
+		},
+		get selectedVersion() {
+			return selectedVersion;
+		},
+		get versionPanelOpen() {
+			return versionPanelOpen;
+		},
+		get diffMode() {
+			return diffMode;
+		},
+		get diffBaseVersion() {
+			return diffBaseVersion;
+		},
+		get diffCompareVersion() {
+			return diffCompareVersion;
+		},
+		get editingArtifactId() {
+			return editingArtifactId;
+		},
+		get editedContent() {
+			return editedContent;
+		},
+		get saving() {
+			return saving;
+		},
+		get isDirty() {
+			return editedContent !== null && editedContent !== editOriginalContent;
+		},
+		get hasArtifacts() {
+			if (streamingArtifacts.size > 0) return true;
+			for (const [, list] of artifacts) {
+				if (list.length > 0) return true;
+			}
+			return false;
+		},
+		loadArtifacts,
+		handleArtifactEvent,
+		discardStreamingArtifacts,
+		finalizeStreamingArtifacts,
+		setActiveArtifact,
+		openCanvas,
+		closeCanvas,
+		maximizeCanvas,
+		minimizeCanvas,
+		toggleCanvas,
+		setCanvasWidthRatio,
+		loadArtifactContent,
+		getActiveArtifactFiles,
+		getArtifactsForMessage,
+		openMessageArtifact,
+		getCurrentThreadArtifacts,
+		getActiveArtifactContent,
+		loadVersions,
+		selectVersion,
+		clearSelectedVersion,
+		toggleVersionPanel,
+		getVersions,
+		getVersionContent,
+		startDiff,
+		stopDiff,
+		setDiffViewStyle,
+		toggleDiffView,
+		startEditing,
+		updateEditedContent,
+		cancelEditing,
+		saveEditedContent,
+		clearOnLogout
+	};
+}

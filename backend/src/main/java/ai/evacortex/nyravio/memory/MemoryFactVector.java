@@ -14,7 +14,10 @@
  */
 package ai.evacortex.nyravio.memory;
 
+import ai.evacortex.nyravio.embedding.EmbeddingJdbcType;
+import ai.evacortex.nyravio.embedding.VectorSerializer;
 import jakarta.persistence.Column;
+import org.hibernate.annotations.JdbcType;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
@@ -35,8 +38,9 @@ public class MemoryFactVector {
     @Column(name = "tenant_id", nullable = false, length = 128)
     private String tenantId;
 
-    @Column(nullable = false, columnDefinition = "BYTEA")
-    private byte[] embedding;
+    @JdbcType(EmbeddingJdbcType.class)
+    @Column(nullable = false, columnDefinition = "TEXT")
+    private String embedding;
 
     @Column(name = "model_id", nullable = false, length = 128)
     private String modelId;
@@ -60,9 +64,15 @@ public class MemoryFactVector {
     public MemoryFactVector(String factId, String tenantId,
                             byte[] embedding, String modelId,
                             int dimensions, int factVersion) {
+        this(factId, tenantId, MemoryVectorService.bytesToVector(embedding, dimensions),
+                modelId, dimensions, factVersion);
+    }
+
+    MemoryFactVector(String factId, String tenantId, float[] embedding, String modelId,
+                     int dimensions, int factVersion) {
         this.factId = factId;
         this.tenantId = tenantId;
-        this.embedding = embedding;
+        setEmbedding(embedding);
         this.modelId = modelId;
         this.dimensions = dimensions;
         this.factVersion = factVersion;
@@ -71,13 +81,15 @@ public class MemoryFactVector {
 
     public String getFactId() { return factId; }
     public String getTenantId() { return tenantId; }
-    public byte[] getEmbedding() { return embedding; }
+    float[] vector() { return VectorSerializer.deserialize(embedding); }
     public String getModelId() { return modelId; }
     public int getDimensions() { return dimensions; }
     public int getFactVersion() { return factVersion; }
     public Instant getCreatedAt() { return createdAt; }
 
-    public void setEmbedding(byte[] embedding) { this.embedding = embedding; }
+    void setEmbedding(float[] values) {
+        embedding = VectorSerializer.serialize(values);
+    }
     public void setModelId(String modelId) { this.modelId = modelId; }
     public void setDimensions(int dimensions) { this.dimensions = dimensions; }
     public void setFactVersion(int factVersion) { this.factVersion = factVersion; }

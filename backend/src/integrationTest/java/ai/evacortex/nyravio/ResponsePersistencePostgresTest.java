@@ -21,6 +21,9 @@ import ai.evacortex.nyravio.chat.*;
 import ai.evacortex.nyravio.identity.*;
 import ai.evacortex.nyravio.llm.*;
 import ai.evacortex.nyravio.tenant.*;
+import ai.evacortex.nyravio.project.ProjectService;
+import ai.evacortex.nyravio.project.ProjectRepository;
+import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.artifact.ArtifactService;
 import java.time.Duration;
 import java.time.Instant;
@@ -79,6 +82,210 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThatThrownBy(() -> artifacts.saveArtifact("another", thread.getTenantId(), thread.getOwnerId(),
                 null, "plot", "code", "Plot", "python", "other"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Autowired ThreadService threadService;
+    @Autowired ai.evacortex.nyravio.search.HybridSearchService search;
+
+    @Test
+    void internalMessagesCannotSupplyConversationHitsOrPreviews() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String user = thread.getOwnerId();
+        String id = thread.getId();
+        int dimensions = jdbc.queryForObject("SELECT atttypmod FROM pg_attribute "
+                + "WHERE attrelid = 'chat_messages'::regclass AND attname = 'embedding'", Integer.class);
+        String vector = "[1" + ",0".repeat(dimensions - 1) + "]";
+        for (var role : java.util.List.of(MessageRole.SYSTEM, MessageRole.TOOL)) {
+            String secret = role.name() + "Private841";
+            var internal = new ChatMessage(id, tenant, role,
+                    secret + " Shared741 Shared741 Shared741", "text/plain");
+            internal.setEmbedding(vector);
+            messages.save(internal);
+            assertThat(messages.findSimilarMessageThreads(tenant, user, vector, null, 10)).isEmpty();
+            assertThat(search.searchConversations(tenant, user, secret, null, 10)).isEmpty();
+        }
+        var visibleIds = new java.util.ArrayList<String>();
+        for (var role : java.util.List.of(MessageRole.USER, MessageRole.ASSISTANT)) {
+            String term = role.name() + "Visible841";
+            var target = new ChatMessage(id, tenant, role, term + " Shared741", "text/plain");
+            target.setEmbedding(vector);
+            messages.save(target);
+            visibleIds.add(target.getId());
+            var semantic = messages.findSimilarMessageThreads(tenant, user, vector, null, 10);
+            assertThat(semantic).hasSize(1);
+            assertThat(semantic.getFirst()[5]).isIn(visibleIds);
+            assertThat((String) semantic.getFirst()[6]).contains("Visible841").doesNotContain("Private841");
+            var hits = search.searchConversations(tenant, user, term, null, 10);
+            assertThat(hits).singleElement().extracting("messageId").isEqualTo(target.getId());
+            assertThat(hits.getFirst().snippet()).contains(term).doesNotContain("Private841");
+            var common = search.searchConversations(tenant, user, "Shared741", null, 10);
+            assertThat(common).hasSize(1);
+            assertThat(common.getFirst().snippet()).contains("Visible841").doesNotContain("Private841");
+            assertThat(common.getFirst().messageId()).isIn(visibleIds);
+        }
+        var title = search.searchConversations(tenant, user, "Response", null, 10);
+        assertThat(title).singleElement().extracting("messageId").isNull();
+        assertThat(title.getFirst().snippet()).doesNotContain("Private841");
+    }
+
+    @Test
+    void conversationHitIdentifiesTheVisibleMessageBeyondTheSnippetPrefix() {
+        var parent = fixture();
+        String tenant = parent.getTenantId();
+        String user = parent.getOwnerId();
+        var project = projects.createProject(tenant, user, "Bay", null, null);
+        var thread = threadService.createThread(tenant, user, "Arctic", project.getId(), null, null);
+        String id = thread.getId();
+        for (int i = 0; i < 24; i++) {
+            messages.save(new ChatMessage(id, tenant, MessageRole.USER, "Coast " + i, "text/plain"));
+        }
+        var target = messages.save(new ChatMessage(id, tenant, MessageRole.USER,
+                "coast ".repeat(100) + "Маяк742 Harbor556", "text/plain"));
+        var alternate = new ChatMessage(id, tenant, MessageRole.USER, "Hidden997", "text/plain");
+        alternate.setTruncated(true);
+        messages.save(alternate);
+        for (String term : java.util.List.of("Маяк742", "Harbor556")) {
+            var hits = search.searchConversations(tenant, user, term, project.getId(), 10);
+            assertThat(hits).hasSize(1);
+            assertThat(hits.getFirst().snippet()).contains(term);
+            assertThat(hits.getFirst()).extracting("messageId").isEqualTo(target.getId());
+        }
+        assertThat(search.searchConversations(tenant, user, "Arctic", null, 10))
+                .singleElement().extracting("messageId").isNull();
+        assertThat(search.searchConversations(tenant, user, "Hidden997", null, 10)).isEmpty();
+        assertThat(search.searchConversations(tenant, user, "Harbor556", "other", 10)).isEmpty();
+        assertThat(search.searchConversations(tenant, "other", "Harbor556", null, 10)).isEmpty();
+        assertThat(search.searchConversations("other", user, "Harbor556", null, 10)).isEmpty();
+    }
+
+    @Test
+    void anchoredPageUsesTheActiveBranchAndBatchesSiblingIds() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        String user = thread.getOwnerId();
+        String id = thread.getId();
+        var first = messages.save(new ChatMessage(id, tenant, MessageRole.USER, "Harbor556", "text/plain"));
+        var hidden = new ChatMessage(id, tenant, MessageRole.USER, "Harbor556", "text/plain");
+        hidden.setTruncated(true);
+        messages.save(hidden);
+        String previous = first.getId();
+        for (int i = 0; i < 8; i++) {
+            var next = new ChatMessage(id, tenant, MessageRole.USER, "Harbor556", "text/plain");
+            next.setParentMessageId(previous);
+            previous = messages.save(next).getId();
+        }
+        var request = org.springframework.data.domain.PageRequest.of(0, 3);
+        var page = messageService.pageContaining(id, tenant, user, first.getId(), request);
+        assertThat(page.getNumber()).isEqualTo(2);
+        assertThat(page.getContent()).hasSize(3).extracting(ChatMessage::getId).contains(first.getId());
+        assertThat(messages.siblingIds(id, tenant, java.util.List.of(first.getId(), previous)))
+                .extracting(row -> row[1]).containsExactlyInAnyOrder(first.getId(), hidden.getId(), previous);
+        assertThat(messages.siblingIds(id, "other", java.util.List.of(first.getId()))).isEmpty();
+        assertThatThrownBy(() -> messageService.pageContaining(id, tenant, user, hidden.getId(), request))
+                .isInstanceOf(MessageNotFoundException.class);
+        assertThatThrownBy(() -> messageService.pageContaining(id, tenant, "other", first.getId(), request))
+                .isInstanceOf(ThreadNotFoundException.class);
+        assertThatThrownBy(() -> messageService.pageContaining(id, "other", user, first.getId(), request))
+                .isInstanceOf(ThreadNotFoundException.class);
+        var hits = search.searchConversations(tenant, user, "Harbor556", null, 10);
+        assertThat(hits).singleElement().extracting("messageId").isEqualTo(first.getId());
+    }
+
+    @Test
+    void onlyCommittedThreadsPublishCreationToTheTenantAuditQueue() {
+        var existing = fixture();
+        String tenant = existing.getTenantId();
+        String user = existing.getOwnerId();
+        String rolledBack = UUID.randomUUID().toString();
+        assertThatThrownBy(() -> history.prepareFirstTurn(rolledBack, tenant, user, null, "first",
+                "invalid", java.util.List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(threads.findById(rolledBack)).isEmpty();
+        String denied = UUID.randomUUID().toString();
+        assertThatThrownBy(() -> history.prepareFirstTurn(denied, tenant, user, UUID.randomUUID().toString(),
+                "first", UUID.randomUUID().toString(), java.util.List.of()))
+                .isInstanceOf(ai.evacortex.nyravio.error.ForbiddenOperationException.class);
+
+        String committed = UUID.randomUUID().toString();
+        history.prepareFirstTurn(committed, tenant, user, null, "first",
+                UUID.randomUUID().toString(), java.util.List.of());
+        assertThatThrownBy(() -> history.prepareFirstTurn(committed, tenant, user, null, "duplicate",
+                UUID.randomUUID().toString(), java.util.List.of())).isInstanceOf(RuntimeException.class);
+
+        // The independent audit worker drains in FIFO order. Wait for a later,
+        // ordinary creation before asserting that no earlier event escaped.
+        String marker = threadService.createThread(tenant, user, "Marker", null, null, null).getId();
+        String sql = "select resource_id from audit_log where resource_type='THREAD' and action='CREATED' ";
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForList(sql + "and tenant_id=? and actor_id=? and resource_id=?",
+                        String.class, tenant, user, marker)).containsExactly(marker));
+        assertThat(jdbc.queryForList(sql + "and tenant_id=? and actor_id=?", String.class, tenant, user))
+                .containsExactlyInAnyOrder(committed, marker);
+        assertThat(jdbc.queryForList(sql + "and resource_id in (?,?,?,?)", String.class,
+                committed, marker, denied, rolledBack)).containsExactlyInAnyOrder(committed, marker);
+    }
+
+    @Autowired ProjectService projects;
+    @Autowired ProjectRepository projectRepository;
+
+    @Test
+    void archivalRejectsCreationAndOutstandingFirstTurnsWithoutPublishingAuditEvents() {
+        var existing = fixture();
+        String tenant = existing.getTenantId();
+        String user = existing.getOwnerId();
+        String project = projects.createProject(tenant, user, "Bay", null, null).getId();
+        String draft = threadService.draftThread(tenant, user, project).getId();
+        var archived = projects.archiveProject(project, tenant, user);
+        assertThat(projects.getProject(project, tenant, user, Role.USER).isArchived()).isTrue();
+        assertThatThrownBy(() -> threadService.createThread(tenant, user, "New", project, null, null))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> threadService.draftThread(tenant, user, project))
+                .isInstanceOf(ForbiddenOperationException.class);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            assertThatThrownBy(() -> history.prepareFirstTurn(draft, tenant, user, project,
+                    "first", UUID.randomUUID().toString(), java.util.List.of()))
+                    .isInstanceOf(ForbiddenOperationException.class);
+        }
+        assertThat(threads.findById(draft)).isEmpty();
+        assertThat(jdbc.queryForObject("select count(*) from chat_messages where thread_id=?",
+                Long.class, draft)).isZero();
+
+        archived.setArchived(false);
+        projectRepository.save(archived);
+        assertThatThrownBy(() -> threadService.draftThread("other", user, project))
+                .isInstanceOf(ForbiddenOperationException.class);
+        assertThatThrownBy(() -> threadService.draftThread(tenant, "stranger", project))
+                .isInstanceOf(ForbiddenOperationException.class);
+        history.prepareFirstTurn(draft, tenant, user, project, "first",
+                UUID.randomUUID().toString(), java.util.List.of());
+        assertThat(threads.findById(draft).orElseThrow().getProjectId()).isEqualTo(project);
+        String marker = threadService.createThread(tenant, user, "Marker", project, null, null).getId();
+        String sql = "select resource_id from audit_log where resource_type='THREAD' and action='CREATED' "
+                + "and tenant_id=? and actor_id=?";
+        org.awaitility.Awaitility.await().atMost(Duration.ofSeconds(10)).untilAsserted(() ->
+                assertThat(jdbc.queryForList(sql, String.class, tenant, user))
+                        .containsExactlyInAnyOrder(draft, marker));
+    }
+
+    @Test void abandonedDraftIsTransientAndFirstTurnIsInsertOnly() {
+        ChatThread existing = fixture();
+        String tenant = existing.getTenantId();
+        String user = existing.getOwnerId();
+        String id = threadService.draftThread(tenant, user, null).getId();
+        assertThat(threads.findById(id)).isEmpty();
+        assertThatThrownBy(() -> history.prepareFirstTurn(id, tenant, user, null, "first",
+                "invalid", java.util.List.of())).isInstanceOf(IllegalArgumentException.class);
+        assertThat(threads.findById(id)).isEmpty();
+        var first = history.prepareFirstTurn(id, tenant, user, null, "first",
+                UUID.randomUUID().toString(), java.util.List.of());
+        assertThat(messages.findById(first.userMessageId())).isPresent();
+        for (String owner : java.util.List.of(user, "another-user")) {
+            assertThatThrownBy(() -> history.prepareFirstTurn(id, tenant, owner, null, "other",
+                    UUID.randomUUID().toString(), java.util.List.of())).isInstanceOf(RuntimeException.class);
+        }
+        assertThat(threads.findById(id).orElseThrow().getOwnerId()).isEqualTo(user);
+        assertThat(messages.findById(first.userMessageId()).orElseThrow().getContent()).isEqualTo("first");
+        assertThat(threads.findById(existing.getId())).isPresent();
     }
 
     private ChatCompletionRequest prepare(ChatThread thread, String id) {
@@ -392,5 +599,164 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId()).isEqualTo(head);
         assertThat(messages.findById(head).orElseThrow().getParentMessageId()).isEqualTo(reply.getId());
         history.finishTurn(next, tenant, owner, false);
+    }
+    private String block(String identifier, String text) {
+        return "<antArtifact identifier=\"" + identifier + "\" type=\"code\">" + text + "</antArtifact>";
+    }
+
+    private Flux<StreamEvent> generate(ChatThread thread, String text) {
+        return generate(thread, text, UUID.randomUUID().toString());
+    }
+
+    private Flux<StreamEvent> generate(ChatThread thread, String text, String requestId) {
+        var request = prepare(threads.findById(thread.getId()).orElseThrow(), requestId);
+        return handler.wrapWithPersistence(Flux.just(new StreamEvent.ContentDelta(text),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null)), request,
+                thread.getTenantId(), thread.getOwnerId());
+    }
+
+    @Test void modelIdentifiersAreLocalButStreamAndVersionHandlesAreStable() {
+        var first = fixture();
+        String tenant = first.getTenantId();
+        var other = users.save(new User(tenant, tenant + "-2@test.local", "Other", "$2a$04$dummy", Role.USER));
+        var sameOwner = threads.save(new ChatThread(tenant, first.getOwnerId(), "Second", null, null, null));
+        var differentOwner = threads.save(new ChatThread(tenant, other.getId(), "Third", null, null, null));
+        generate(first, "Legacy answer").blockLast();
+        var legacy = artifacts.saveArtifact(first.getId(), tenant, first.getOwnerId(),
+                threads.findById(first.getId()).orElseThrow().getActiveHeadMessageId(),
+                "plot", "code", "Legacy", null, "original");
+        var handles = new java.util.HashSet<String>();
+        for (var thread : java.util.List.of(first, sameOwner, differentOwner, fixture())) {
+            TenantContext.set(thread.getTenantId());
+            var events = generate(thread, block("plot", thread.getId())).ofType(StreamEvent.ArtifactEvent.class)
+                    .collectList().block();
+            var saved = artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst();
+            assertThat(handles.add(saved.getArtifactId())).isTrue();
+            assertThat(saved.getContent()).isEqualTo(thread.getId());
+            assertThat(saved.getModelIdentifier()).isEqualTo("plot");
+            assertThat(events).hasSize(3).allMatch(e -> e.artifactId().equals(saved.getArtifactId()));
+            generate(thread, block("plot", "revision")).blockLast();
+            assertThat(artifacts.getLatestArtifact(saved.getArtifactId(), thread.getTenantId()).getVersion())
+                    .isEqualTo(saved.getVersion() + 1);
+        }
+        TenantContext.set(tenant);
+        assertThat(artifacts.getArtifactVersion("plot", tenant, 1).getId()).isEqualTo(legacy.getId());
+        assertThat(artifacts.getLatestArtifact("plot", tenant).getVersion()).isEqualTo(3);
+    }
+
+    @Test void concurrentEditRejectsEntireStaleAnswerAndPreservesRevisionChain() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        generate(thread, block("doc", "base")).blockLast();
+        var base = artifacts.listByThread(thread.getId(), tenant).getFirst();
+        String id = UUID.randomUUID().toString();
+        var pending = generate(thread, block("another", "first") + block("doc", "obsolete"), id);
+        artifacts.saveEdit(base, thread.getOwnerId(), "user changes");
+        StepVerifier.create(pending).thenConsumeWhile(e -> true).expectError(ArtifactService.RevisionConflict.class).verify();
+        history.finishTurn(id, tenant, thread.getOwnerId(), false);
+        assertThat(artifacts.listByThread(thread.getId(), tenant)).singleElement().satisfies(row -> {
+            assertThat(row.getContent()).isEqualTo("user changes");
+            assertThat(row.getVersion()).isEqualTo(2);
+        });
+        generate(thread, block("doc", "merged")).blockLast();
+        assertThat(artifacts.getLatestArtifact(base.getArtifactId(), tenant).getVersion()).isEqualTo(3);
+    }
+
+    @Test void incompleteAutomaticSourceAndIncompatibleTypeCannotReplaceDocument() {
+        for (var large : java.util.List.of(true, false)) {
+            var thread = fixture();
+            String text = large ? "🌏".repeat(70000) : "original";
+            generate(thread, block("doc", text)).blockLast();
+            var base = artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst();
+            var source = artifacts.selectedSource(thread.getId(), thread.getTenantId(), base.getArtifactId(), "1");
+            if (large) assertThat(source.text()).contains("nextOffset=65536", "total=70000");
+            var pending = generate(thread, block("doc", "replacement").replace("code", large ? "code" : "document"));
+            StepVerifier.create(pending).thenConsumeWhile(e -> true).expectError(ArtifactService.RevisionConflict.class).verify();
+            assertThat(artifacts.getLatestArtifact(base.getArtifactId(), thread.getTenantId()).getContent()).isEqualTo(text);
+        }
+    }
+
+    @Test void malformedOrRepeatedNamesDoNotMergeBlocks() {
+        var thread = fixture();
+        generate(thread, block("plot", "a") + block("plot", "b") + block("", "c") + block("a/b", "d")).blockLast();
+        var rows = artifacts.listByThread(thread.getId(), thread.getTenantId());
+        assertThat(rows).extracting(a -> a.getContent()).containsExactlyInAnyOrder("a", "b", "c", "d");
+        assertThat(rows).extracting(a -> a.getModelIdentifier()).doesNotHaveDuplicates().doesNotContain("", "a/b");
+    }
+
+    @Test void failedArtifactInsertRollsBackAnswerAndEarlierBlock() {
+        var thread = fixture();
+        var response = generate(thread, block("plot", "a") + block("broken", "b").replace("code", "x".repeat(65)));
+        StepVerifier.create(response).thenConsumeWhile(e -> true).expectError().verify();
+        assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId())).isEmpty();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM chat_messages WHERE thread_id=? AND role='ASSISTANT'",
+                Integer.class, thread.getId())).isZero();
+    }
+
+    @Test void providerPayloadUsesEditedArtifactFromSelectedBranchAndSkipsBinaryContent() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        generate(thread, block("calc", "original")).blockLast();
+        var first = artifacts.listByThread(thread.getId(), tenant).getFirst();
+        artifacts.saveEdit(first, thread.getOwnerId(), "<button>Edited</button>");
+        generate(thread, block("calc", "alternate") + block("photo", "secretBytes").replace("code", "image")).blockLast();
+        var latest = artifacts.listByThread(thread.getId(), tenant);
+        var references = artifacts.messageVersions(thread.getId(), tenant, latest);
+        assertThat(references.get(first.getArtifactId())).extracting(r -> r.version())
+                .containsExactlyInAnyOrder(2, 3);
+        assertThat(references.get(first.getArtifactId())).anyMatch(r ->
+                r.version() == 2 && r.messageId().equals(first.getMessageId()));
+        var current = history.forNewUserMessage(thread.getId(), tenant, thread.getOwnerId(), "continue");
+        assertThat(current.get(current.size() - 2).content()).contains("alternate", "photo")
+                .doesNotContain("secretBytes", "Edited");
+        assertThat(current).allMatch(e -> e.content() != null && !e.content().isBlank());
+        var selected = threads.findById(thread.getId()).orElseThrow();
+        selected.setActiveHeadMessageId(first.getMessageId());
+        threads.save(selected);
+        var request = prepare(selected, UUID.randomUUID().toString());
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        for (LlmAdapter adapter : java.util.List.of(new OpenAiAdapter(mapper), new LocalAdapter(mapper),
+                new AnthropicAdapter(mapper), new GoogleAdapter(mapper))) {
+            var json = mapper.readTree(adapter.translateRequest(request, null));
+            var assistant = json.has("messages") ? json.get("messages").get(1) : json.get("contents").get(1);
+            assertThat(assistant.get("role").asString()).isIn("assistant", "model");
+            assertThat(assistant.toString()).contains("calc", "Edited").doesNotContain("alternate", "original");
+        }
+    }
+
+    @Test void textAndMultipleArtifactsShareOneBoundedAssistantEntry() {
+        var thread = fixture();
+        generate(thread, "Here" + block("a", "a".repeat(12000)) + block("b", "second")).blockLast();
+        var entries = history.forNewUserMessage(thread.getId(), thread.getTenantId(), thread.getOwnerId(), "more");
+        assertThat(entries.get(1).content()).startsWith("Here").contains("truncated", "second").hasSizeLessThan(9000);
+    }
+
+    @Test void blankBlocksAndUnclosedUpdatesCannotCreateVersions() {
+        var thread = fixture();
+        generate(thread, "Description" + block("plot", "good") + block("empty", "  ")).blockLast();
+        generate(thread, "Keep text" + block("plot", "")).blockLast();
+        var rows = artifacts.listByThread(thread.getId(), thread.getTenantId());
+        assertThat(rows).hasSize(1);
+        assertThat(rows.getFirst().getContent()).isEqualTo("good");
+        assertThat(rows.getFirst().getVersion()).isOne();
+        var head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
+        String requestId = UUID.randomUUID().toString();
+        var incomplete = generate(thread, "Prefix" + block("plot", "")
+                + block("other", "partial").replace("</antArtifact>", ""), requestId)
+                .ofType(StreamEvent.FinishEvent.class).collectList().block();
+        assertThat(incomplete).singleElement().satisfies(event -> {
+            assertThat(event.reason()).isEqualTo(FinishReason.ERROR);
+            assertThat(event.failure()).isEqualTo(StreamEvent.Failure.INCOMPLETE_ARTIFACT);
+        });
+        history.finishTurn(requestId, thread.getTenantId(), thread.getOwnerId(), false);
+        assertThat(turns.findById(requestId).orElseThrow().getStatus()).isEqualTo("FAILED");
+        var after = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        assertThat(messages.findById(after).orElseThrow().getContent()).isEqualTo("Question");
+        assertThat(messages.findById(head).orElseThrow().getContent()).isEqualTo("Keep text");
+        assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId())).hasSize(1);
+        StepVerifier.create(generate(thread, "  " + block("plot", " \n "))).thenConsumeWhile(e -> true)
+                .expectError().verify();
+        assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst().getVersion()).isOne();
     }
 }

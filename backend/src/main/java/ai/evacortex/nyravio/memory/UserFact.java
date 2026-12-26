@@ -73,8 +73,30 @@ public class UserFact {
     @Column(columnDefinition = "TEXT")
     private String metadata;
 
+    @Column(name = "single_value_key", length = 96)
+    private String singleValueKey;
+
+    @Column(name = "persistent_preference", nullable = false)
+    private boolean persistentPreference;
+
+    public boolean isPersistentPreference() { return persistentPreference; }
+    void setPersistentPreference(boolean enabled) { persistentPreference = enabled; }
+
+    public String getSingleValueKey() { return singleValueKey; }
+
+    void setSingleValueKey(String key) {
+        singleValueKey = key == null || key.isBlank() ? null : key.strip();
+    }
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
+
+    @Column(name = "index_attempt_at", insertable = false, updatable = false)
+    private Instant indexAttemptAt;
+
+    Instant repairOrder() {
+        return indexAttemptAt == null ? createdAt : indexAttemptAt;
+    }
 
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
@@ -249,5 +271,20 @@ public class UserFact {
     @Override
     public int hashCode() {
         return Objects.hash(id);
+    }
+
+    /** Attribution of the current wording, independent of the original author. */
+    public String provenance() {
+        if (lastModifiedBy == ActorType.USER && "user_corrected".equals(source))
+            return "user correction";
+        if (extractionMethod == ExtractionMethod.IMPORT) return "imported, unconfirmed";
+        if (extractionMethod == ExtractionMethod.USER_DIRECT && lastModifiedBy == ActorType.USER)
+            return "manual";
+        if (originAuthor == OriginAuthor.ASSISTANT) return "inferred, unconfirmed";
+        if (originAuthor == OriginAuthor.USER && extractionMethod == ExtractionMethod.CORRECTION)
+            return "user statement, correction";
+        if (originAuthor == OriginAuthor.USER && extractionMethod == ExtractionMethod.TOOL_EXTRACTION)
+            return "user statement";
+        return "unknown, unconfirmed";
     }
 }

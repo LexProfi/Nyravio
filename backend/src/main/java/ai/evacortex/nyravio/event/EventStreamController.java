@@ -27,14 +27,20 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.NativeWebRequest;
+import org.springframework.web.context.request.async.DeferredResult;
+import org.springframework.web.context.request.async.DeferredResultProcessingInterceptor;
+import org.springframework.web.context.request.async.WebAsyncUtils;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 import tools.jackson.databind.ObjectMapper;
 
 @RestController
-public class EventStreamController {
+public class EventStreamController implements ai.evacortex.nyravio.common.SseTransport {
 
     private static final Logger log = LoggerFactory.getLogger(EventStreamController.class);
     private static final String LAST_EVENT_ID_HEADER = "Last-Event-ID";
@@ -87,6 +93,36 @@ public class EventStreamController {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).build();
         }
 
+        try {
+            return open(request, claims, entry);
+        } catch (RuntimeException | Error failure) {
+            // No subscriber exists yet to run doFinally.
+            registry.unregister(claims.tenantId(), connectionId);
+            throw failure;
+        }
+    }
+
+    @DeleteMapping("/api/events/stream/{connectionId}")
+    public ResponseEntity<Void> close(HttpServletRequest request, @PathVariable UUID connectionId) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null || claims.sessionId() == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        registry.closeOwned(claims.tenantId(), claims.subject(), claims.sessionId(), connectionId.toString());
+        return ResponseEntity.noContent().build();
+    }
+
+    private ResponseEntity<Flux<ServerSentEvent<String>>> open(
+            HttpServletRequest request, TokenClaims claims, ConnectionEntry entry) {
+        // The container can complete independently of the reactive subscription.
+        // Release the slot even if the publisher never sees another write.
+        WebAsyncUtils.getAsyncManager(request).registerDeferredResultInterceptor(entry,
+                new DeferredResultProcessingInterceptor() {
+                    @Override
+                    public <T> void afterCompletion(NativeWebRequest webRequest, DeferredResult<T> result) {
+                        registry.unregister(entry.tenantId(), entry.connectionId());
+                    }
+                });
         publisher.sendSystemConnected(entry);
 
         // Capture replay watermark and perform replay
@@ -111,13 +147,13 @@ public class EventStreamController {
                 .map(i -> buildHeartbeat(heartbeatSeq.incrementAndGet()))
                 .takeUntilOther(entry.terminationMono());
 
-        Flux<ServerSentEvent<String>> sinkFlux = sink.asFlux();
+        Flux<ServerSentEvent<String>> sinkFlux = entry.sink().asFlux();
 
         Flux<ServerSentEvent<String>> events = Flux.merge(sinkFlux, heartbeat)
                 .doFinally(signal -> {
                     // Idempotent: terminate and unregister
                     entry.terminate("stream_finalized:" + signal);
-                    registry.unregister(claims.tenantId(), connectionId);
+                    registry.unregister(claims.tenantId(), entry.connectionId());
                     log.debug("Event stream finalized: tenant={}, user={}, signal={}",
                             claims.tenantId(), claims.subject(), signal);
                 });

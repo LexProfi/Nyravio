@@ -20,6 +20,9 @@ public sealed interface StreamEvent {
 
     record ContentDelta(String text) implements StreamEvent {}
 
+    /** Resets the idle watchdog without exposing private protocol data. */
+    enum ProviderProgress implements StreamEvent { INSTANCE }
+
     record ThinkingDelta(String text) implements StreamEvent {}
 
     record StatusEvent(String operationId, String label, String detail,
@@ -28,8 +31,16 @@ public sealed interface StreamEvent {
     record ToolCallDelta(int index, String toolCallId, String name,
                          String argumentFragment) implements StreamEvent {}
 
-    record ToolResultEvent(String toolCallId, String content)
-            implements StreamEvent {}
+    record ToolResultEvent(String toolCallId, String content, boolean failed)
+            implements StreamEvent {
+        public ToolResultEvent(String toolCallId, String content) {
+            this(toolCallId, content, false);
+        }
+
+        public String finishReason() {
+            return failed ? "error" : null;
+        }
+    }
 
     record CitationEvent(String sourceType, String label, String locator,
                          String excerpt) implements StreamEvent {}
@@ -45,13 +56,30 @@ public sealed interface StreamEvent {
                        Integer reasoningTokens, Integer cacheReadTokens,
                        Integer cacheWriteTokens) implements StreamEvent {}
 
-    record FinishEvent(FinishReason reason, String errorDetail)
-            implements StreamEvent {}
+    enum Failure {
+        INVALID_INPUT, INVALID_HISTORY, HISTORY_CHANGED, INVALID_TOOL_SEQUENCE,
+        CONTEXT_LIMIT, PROVIDER_UNAVAILABLE, STREAM_INTERRUPTED, INCOMPLETE_ARTIFACT, INTERNAL
+    }
+
+    record FinishEvent(FinishReason reason, String errorDetail, Failure failure) implements StreamEvent {
+        public FinishEvent(FinishReason reason, String errorDetail) {
+            this(reason, errorDetail, null);
+        }
+
+        public static FinishEvent failed(Failure failure) {
+            return new FinishEvent(FinishReason.ERROR, null, failure);
+        }
+    }
 
     record ApprovalRequired(String approvalId, String toolName,
                             String toolDescription, String arguments,
-                            String serverName, boolean isPersonal)
-            implements StreamEvent {}
+                            String serverName, boolean isPersonal, String toolCallId)
+            implements StreamEvent {
+        public ApprovalRequired(String approvalId, String toolName, String toolDescription,
+                                String arguments, String serverName, boolean isPersonal) {
+            this(approvalId, toolName, toolDescription, arguments, serverName, isPersonal, null);
+        }
+    }
 
     record TaskStarted(String taskId, String state, String mode)
             implements StreamEvent {}

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import PromptField from './PromptField.svelte';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -92,9 +93,18 @@
 		})
 	);
 
+	function unavailable(value: string) {
+		return !!value && !modelStore.models.some((m) => m.id === value || m.baseModelId === value);
+	}
+	const invalidSelection = $derived(unavailable(localTaskModel) || unavailable(externalTaskModel));
 	const isDirty = $derived(currentSnapshot !== serverSnapshot);
 
+	let builtins = $state<import('#lib/admin/api.ts').PromptDefaults>();
 	onMount(() => {
+		void adminApi
+			.promptDefaults?.()
+			.then((v) => (builtins = v))
+			.catch(() => toast.error('Cannot load prompt defaults'));
 		loadConfig();
 	});
 
@@ -168,7 +178,7 @@
 	}
 
 	async function handleSave() {
-		if (!isDirty || saving) return;
+		if (!isDirty || saving || invalidSelection) return;
 		saving = true;
 		try {
 			const value: BackgroundTasksConfig = {
@@ -194,18 +204,14 @@
 					DEFAULTS.defaultMaxOutputTokens!
 				)
 			};
-			if (localTaskModel.trim()) value.localTaskModel = localTaskModel.trim();
-			if (externalTaskModel.trim()) value.externalTaskModel = externalTaskModel.trim();
-			if (titleGenerationPrompt.trim()) value.titleGenerationPrompt = titleGenerationPrompt.trim();
-			if (followUpGenerationPrompt.trim())
-				value.followUpGenerationPrompt = followUpGenerationPrompt.trim();
-			if (emojiGenerationPrompt.trim()) value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
-			if (autocompleteGenerationPrompt.trim())
-				value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
-			if (imagePromptGenerationPrompt.trim())
-				value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
-			if (voiceModePromptOverride.trim())
-				value.voiceModePromptOverride = voiceModePromptOverride.trim();
+			value.localTaskModel = localTaskModel.trim();
+			value.externalTaskModel = externalTaskModel.trim();
+			value.titleGenerationPrompt = titleGenerationPrompt.trim();
+			value.followUpGenerationPrompt = followUpGenerationPrompt.trim();
+			value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
+			value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
+			value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
+			value.voiceModePromptOverride = voiceModePromptOverride.trim();
 
 			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, { value });
 			applyValues(entry.value);
@@ -236,7 +242,17 @@
 			<div class="form-section">
 				<h4 class="form-section-title">Model selection</h4>
 
-				{#if modelStore.models.length === 0}
+				{#if modelStore.loadError}
+					<Button variant="secondary" size="sm" onclick={() => modelStore.loadModels()}
+						>Retry loading models</Button
+					>
+				{:else if modelStore.isLoading && !modelStore.models.length}
+					<p class="form-hint">Loading models…</p>
+				{:else if invalidSelection}
+					<p class="error-text">
+						Select an available model or use the system default before saving.
+					</p>
+				{:else if modelStore.models.length === 0}
 					<p class="form-hint form-hint-info">
 						No models configured yet. Add models in the Models tab to select task-specific models
 						here.
@@ -246,9 +262,15 @@
 				<div class="form-row">
 					<label class="form-label" for="bt-local-model">Local task model</label>
 					<select id="bt-local-model" class="form-input" bind:value={localTaskModel}>
+						{#if localTaskModel && !modelStore.models.some((m) => m.id === localTaskModel) && !unavailable(localTaskModel)}
+							<option value={localTaskModel}>{localTaskModel}</option>
+						{/if}
+						{#if unavailable(localTaskModel)}<option disabled value={localTaskModel}
+								>Unavailable model</option
+							>{/if}
 						<option value="">System default</option>
 						{#each modelStore.models as m (m.id)}
-							<option value={m.baseModelId ?? m.id}>
+							<option value={m.id}>
 								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
 							</option>
 						{/each}
@@ -261,9 +283,15 @@
 				<div class="form-row">
 					<label class="form-label" for="bt-external-model">External task model</label>
 					<select id="bt-external-model" class="form-input" bind:value={externalTaskModel}>
+						{#if externalTaskModel && !modelStore.models.some((m) => m.id === externalTaskModel) && !unavailable(externalTaskModel)}
+							<option value={externalTaskModel}>{externalTaskModel}</option>
+						{/if}
+						{#if unavailable(externalTaskModel)}<option disabled value={externalTaskModel}
+								>Unavailable model</option
+							>{/if}
 						<option value="">System default</option>
 						{#each modelStore.models as m (m.id)}
-							<option value={m.baseModelId ?? m.id}>
+							<option value={m.id}>
 								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
 							</option>
 						{/each}
@@ -299,19 +327,12 @@
 					/>
 				</div>
 
-				<div class="form-row">
-					<label class="form-label" for="bt-title-prompt">Title generation prompt</label>
-					<textarea
-						id="bt-title-prompt"
-						class="form-textarea"
-						rows="5"
-						placeholder="Custom prompt for generating conversation titles..."
-						bind:value={titleGenerationPrompt}></textarea>
-					<p class="form-hint">
-						Override the default system prompt used for title generation. Leave empty to use the
-						built-in prompt.
-					</p>
-				</div>
+				<PromptField
+					id="bt-title-prompt"
+					label="Title generation prompt"
+					builtin={builtins?.background.titleGenerationPrompt}
+					bind:value={titleGenerationPrompt}
+				/>
 			</div>
 
 			<div class="form-section">
@@ -339,37 +360,23 @@
 					/>
 				</div>
 
-				<div class="form-row">
-					<label class="form-label" for="bt-followup-prompt">Follow-up generation prompt</label>
-					<textarea
-						id="bt-followup-prompt"
-						class="form-textarea"
-						rows="5"
-						placeholder="Custom prompt for generating follow-up suggestions..."
-						bind:value={followUpGenerationPrompt}></textarea>
-					<p class="form-hint">
-						Override the default system prompt used for follow-up suggestion generation. Leave empty
-						to use the built-in prompt.
-					</p>
-				</div>
+				<PromptField
+					id="bt-followup-prompt"
+					label="Follow-up generation prompt"
+					builtin={builtins?.background.followUpGenerationPrompt}
+					bind:value={followUpGenerationPrompt}
+				/>
 			</div>
 
 			<div class="form-section">
 				<h4 class="form-section-title">Emoji reaction</h4>
 
-				<div class="form-row">
-					<label class="form-label" for="bt-emoji-prompt">Emoji generation prompt</label>
-					<textarea
-						id="bt-emoji-prompt"
-						class="form-textarea"
-						rows="4"
-						placeholder="Custom prompt for selecting emoji reactions..."
-						bind:value={emojiGenerationPrompt}></textarea>
-					<p class="form-hint">
-						Override the default system prompt used for emoji reaction selection. Leave empty to use
-						the built-in prompt.
-					</p>
-				</div>
+				<PromptField
+					id="bt-emoji-prompt"
+					label="Emoji generation prompt"
+					builtin={builtins?.background.emojiGenerationPrompt}
+					bind:value={emojiGenerationPrompt}
+				/>
 			</div>
 
 			<div class="form-section">
@@ -412,57 +419,34 @@
 					</div>
 				</div>
 
-				<div class="form-row">
-					<label class="form-label" for="bt-autocomplete-prompt"
-						>Autocomplete generation prompt</label
-					>
-					<textarea
-						id="bt-autocomplete-prompt"
-						class="form-textarea"
-						rows="5"
-						placeholder="Custom prompt for autocomplete continuations..."
-						bind:value={autocompleteGenerationPrompt}></textarea>
-					<p class="form-hint">
-						Override the default system prompt used for autocomplete. Leave empty to use the
-						built-in prompt.
-					</p>
-				</div>
+				<PromptField
+					id="bt-autocomplete-prompt"
+					label="Autocomplete generation prompt"
+					builtin={builtins?.background.autocompleteGenerationPrompt}
+					bind:value={autocompleteGenerationPrompt}
+				/>
 			</div>
 
 			<div class="form-section">
 				<h4 class="form-section-title">Image prompt generation</h4>
 
-				<div class="form-row">
-					<label class="form-label" for="bt-image-prompt">Image prompt generation prompt</label>
-					<textarea
-						id="bt-image-prompt"
-						class="form-textarea"
-						rows="5"
-						placeholder="Custom prompt for transforming descriptions into image generation prompts..."
-						bind:value={imagePromptGenerationPrompt}></textarea>
-					<p class="form-hint">
-						Override the default system prompt used for image prompt generation. Leave empty to use
-						the built-in prompt.
-					</p>
-				</div>
+				<PromptField
+					id="bt-image-prompt"
+					label="Image prompt generation prompt"
+					builtin={builtins?.background.imagePromptGenerationPrompt}
+					bind:value={imagePromptGenerationPrompt}
+				/>
 			</div>
 
 			<div class="form-section">
 				<h4 class="form-section-title">Voice mode</h4>
 
-				<div class="form-row">
-					<label class="form-label" for="bt-voice-prompt">Voice mode system prompt</label>
-					<textarea
-						id="bt-voice-prompt"
-						class="form-textarea"
-						rows="5"
-						placeholder="Custom system prompt for voice conversations..."
-						bind:value={voiceModePromptOverride}></textarea>
-					<p class="form-hint">
-						When set, replaces the normal system prompt during voice conversations. Leave empty to
-						use the standard chat system prompt in voice mode.
-					</p>
-				</div>
+				<PromptField
+					id="bt-voice-prompt"
+					label="Voice mode system prompt"
+					builtin={builtins?.background.voiceModePromptOverride}
+					bind:value={voiceModePromptOverride}
+				/>
 			</div>
 
 			<div class="form-section">
@@ -504,7 +488,7 @@
 					variant="primary"
 					size="sm"
 					onclick={handleSave}
-					disabled={!isDirty || saving}
+					disabled={!isDirty || saving || invalidSelection}
 					loading={saving}
 				>
 					Save changes
@@ -560,7 +544,7 @@
 		margin: 0;
 	}
 
-	.form-row {
+	.form-section :global(.form-row) {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
@@ -572,17 +556,16 @@
 
 	.form-row-pair {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
 		gap: var(--space-3);
 	}
 
-	.form-label {
+	.form-section :global(.form-label) {
 		font-size: var(--font-size-xs);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-secondary);
 	}
 
-	.form-hint {
+	.form-section :global(.form-hint) {
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		margin: 0;
@@ -608,7 +591,7 @@
 	}
 
 	.form-input,
-	.form-textarea {
+	.form-section :global(.form-textarea) {
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);
@@ -619,14 +602,14 @@
 	}
 
 	.form-input:focus,
-	.form-textarea:focus {
+	.form-section :global(.form-textarea):focus {
 		outline: none;
 		border-color: var(--color-border-focus);
 		box-shadow: 0 0 0 1px var(--color-border-focus);
 	}
 
 	.form-input::placeholder,
-	.form-textarea::placeholder {
+	.form-section :global(.form-textarea)::placeholder {
 		color: var(--color-text-disabled);
 	}
 
@@ -634,7 +617,7 @@
 		max-width: 160px;
 	}
 
-	.form-textarea {
+	.form-section :global(.form-textarea) {
 		resize: vertical;
 		min-height: 5rem;
 		font-family: var(--font-mono);

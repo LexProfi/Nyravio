@@ -155,6 +155,26 @@ describe('hydrateToolResults', () => {
 		expect(result[1].toolCalls![1].result).toBe('image_url');
 	});
 
+	it('keeps a rejected search failed after reload regardless of its text', () => {
+		const messages = [
+			makeMsg({
+				role: 'assistant',
+				toolCalls: JSON.stringify([
+					{ id: 'lookup', function: { name: 'search_memory', arguments: '{}' } }
+				]) as unknown as ChatMessage['toolCalls'],
+				finishReason: 'tool_call'
+			}),
+			makeMsg({
+				role: 'tool',
+				toolCallId: 'lookup',
+				content: 'unavailable',
+				finishReason: 'error'
+			}),
+			makeMsg({ role: 'assistant', content: 'Answer' })
+		];
+		expect(hydrateToolResults(messages)[0].toolCalls?.[0].status).toBe('failed');
+	});
+
 	it('handles missing tool result gracefully', () => {
 		const messages: ChatMessage[] = [
 			makeMsg({ role: 'user', content: 'Do it' }),
@@ -283,4 +303,39 @@ describe('hydrateToolResults', () => {
 
 		expect(messages).toHaveLength(originalLength);
 	});
+});
+
+it('keeps reused provider call IDs local to each turn', () => {
+	const messages = ['First', 'Second'].flatMap((content) => [
+		makeMsg({ role: 'user', content }),
+		makeMsg({
+			role: 'assistant',
+			toolCalls: TOOL_CALLS_JSON as unknown as ChatMessage['toolCalls'],
+			finishReason: 'tool_call'
+		}),
+		makeMsg({ role: 'tool', toolCallId: 'call_abc', content }),
+		makeMsg({ role: 'assistant', content: 'Answer' })
+	]);
+	const answers = hydrateToolResults(messages).filter((m) => m.role === 'assistant');
+	expect(answers.map((m) => m.toolCalls?.[0].result)).toEqual(['First', 'Second']);
+});
+
+it.each([
+	['stored', 'completed'],
+	['no_change', 'completed'],
+	['Error: Memory storage limit reached', 'failed']
+])('hydrates the actual memory operation result %s', (content, status) => {
+	const messages = hydrateToolResults([
+		makeMsg({
+			role: 'assistant',
+			finishReason: 'tool_call',
+			toolCalls: TOOL_CALLS_JSON.replace(
+				'generate_image',
+				'remember'
+			) as unknown as ChatMessage['toolCalls']
+		}),
+		makeMsg({ role: 'tool', toolCallId: 'call_abc', content }),
+		makeMsg({ role: 'assistant', content: 'Done' })
+	]);
+	expect(messages[0].toolCalls).toMatchObject([{ name: 'remember', result: content, status }]);
 });

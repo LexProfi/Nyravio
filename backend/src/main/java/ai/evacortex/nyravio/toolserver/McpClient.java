@@ -488,8 +488,9 @@ public class McpClient {
                     || name.length() > MAX_TOOL_NAME_CHARS) {
                 continue;
             }
-            String description =
-                    toolNode.path(FIELD_DESCRIPTION).asString("");
+            if (!toolNode.path(FIELD_NAME).isString() || toolNode.hasNonNull(FIELD_DESCRIPTION)
+                    && !toolNode.path(FIELD_DESCRIPTION).isString()) continue;
+            String description = toolNode.path(FIELD_DESCRIPTION).asString("");
             JsonNode inputSchema = toolNode.get(FIELD_INPUT_SCHEMA);
             if (description.length() > MAX_TOOL_DESCRIPTION_CHARS
                     || !McpSchemaPolicy.acceptable(inputSchema)

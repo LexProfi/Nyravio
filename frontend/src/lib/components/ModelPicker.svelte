@@ -88,6 +88,7 @@
 	const reducedMotion = $derived(reducedMotionStore.active);
 
 	function toggle() {
+		if (modelStore.canGenerate === false) return;
 		if (open) {
 			close();
 		} else {
@@ -302,7 +303,7 @@
 		if (isAutoMode) return null;
 		return (
 			modelStore.selectedModelId ??
-			modelStore.personalDefaultModelId ??
+			modelStore.personalDefaultModel?.id ??
 			modelStore.defaultModel?.id ??
 			null
 		);
@@ -327,8 +328,17 @@
 		aria-haspopup="dialog"
 		aria-expanded={open}
 		aria-label="Select model"
+		disabled={modelStore.canGenerate === false}
 	>
-		<span class="trigger-label">{modelStore.displayLabel}</span>
+		<span class="trigger-label"
+			>{modelStore.canGenerate === false
+				? modelStore.readiness === 'loading'
+					? 'Loading models…'
+					: modelStore.readiness === 'error'
+						? 'Models unavailable'
+						: 'No available model'
+				: modelStore.displayLabel}</span
+		>
 		{#if isAutoMode && modelStore.autoResolvedModelId}
 			<span class="auto-badge">Auto</span>
 		{/if}
@@ -473,7 +483,12 @@
 						aria-label="Available models"
 						aria-activedescendant={focusedOptionId}
 					>
-						{#if modelStore.isLoading}
+						{#if modelStore.loadError}
+							<button type="button" class="picker-item" onclick={() => modelStore.loadModels()}
+								>Unable to update models. Retry</button
+							>
+						{/if}
+						{#if modelStore.isLoading && !modelStore.models.length}
 							<div class="picker-loading">
 								<Spinner size="md" />
 							</div>
@@ -674,7 +689,12 @@
 						aria-label="Available models"
 						aria-activedescendant={focusedOptionId}
 					>
-						{#if modelStore.isLoading}
+						{#if modelStore.loadError}
+							<button type="button" class="picker-item" onclick={() => modelStore.loadModels()}
+								>Unable to update models. Retry</button
+							>
+						{/if}
+						{#if modelStore.isLoading && !modelStore.models.length}
 							<div class="picker-loading">
 								<Spinner size="md" />
 							</div>
@@ -781,6 +801,8 @@
 
 <style>
 	.model-picker {
+		min-width: 0;
+		max-width: 100%;
 		position: relative;
 	}
 
@@ -798,7 +820,7 @@
 		font-weight: var(--font-weight-medium);
 		cursor: pointer;
 		min-height: var(--space-10);
-		max-width: 220px;
+		max-width: min(220px, 100%);
 		transition: background-color var(--duration-fast) var(--ease-out);
 	}
 

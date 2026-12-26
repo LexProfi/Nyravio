@@ -301,4 +301,10 @@ class MemoryToolInstructionStageTest {
                 true, true, 500, 10, 0.0, true,
                 INSTRUCTION, "opening", "");
     }
+
+    @Test
+    void preparingTheSameTurnAgainKeepsOneMemoryInstruction() {
+        var first = stage.preDispatch(requestWithMemoryTools(), route);
+        assertThat(stage.preDispatch(first, route).messages()).isEqualTo(first.messages());
+    }
 }

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { MediaQuery } from 'svelte/reactivity';
 	import { onDestroy } from 'svelte';
 	import { highlightCode as searchHighlightCode } from '#lib/chat/highlight.ts';
 	import { highlightHtmlText } from '#lib/chat/highlight.ts';
@@ -74,7 +75,10 @@
 
 	let copyStatus = $state<'idle' | 'copied' | 'error'>('idle');
 	let expanded = $state(false);
-	let wordWrap = $state(false);
+	const narrow =
+		typeof globalThis.matchMedia === 'function' ? new MediaQuery('(max-width: 480px)') : null;
+	let wrapPreference = $state<boolean>();
+	const wordWrap = $derived(wrapPreference ?? narrow?.current ?? false);
 	let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 
 	const lines = $derived(code.split('\n'));
@@ -117,7 +121,7 @@
 		<button
 			type="button"
 			class="wrap-btn"
-			onclick={() => (wordWrap = !wordWrap)}
+			onclick={() => (wrapPreference = !wordWrap)}
 			aria-label={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
 			aria-pressed={wordWrap}
 			title={wordWrap ? 'Disable word wrap' : 'Enable word wrap'}
@@ -309,7 +313,8 @@
 
 	.code-body.word-wrap code {
 		white-space: pre-wrap;
-		word-break: break-all;
+		word-break: normal;
+		overflow-wrap: anywhere;
 	}
 
 	.wrap-btn {

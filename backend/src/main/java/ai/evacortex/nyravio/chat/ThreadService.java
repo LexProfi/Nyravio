@@ -19,8 +19,12 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.memory.MemoryModuleConfigResolver;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
+import ai.evacortex.nyravio.event.EventPublisher;
+import ai.evacortex.nyravio.event.EventTarget;
+import java.util.Map;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -32,9 +36,14 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @Service
 public class ThreadService {
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
 
     private static final Logger log = LoggerFactory.getLogger(ThreadService.class);
     private static final int DEFAULT_PAGE_SIZE = 20;
@@ -44,45 +53,86 @@ public class ThreadService {
     private final MessageRepository messageRepository;
     private final ArtifactRepository artifactRepository;
     private final ChatProperties chatProperties;
+    private final EventPublisher events;
     private final AuditService auditService;
     private final ProjectAccessPolicy projectAccessPolicy;
+    private final MemoryModuleConfigResolver memoryConfig;
 
     public ThreadService(ThreadRepository threadRepository,
                          MessageRepository messageRepository,
                          ArtifactRepository artifactRepository,
                          ChatProperties chatProperties,
-                         AuditService auditService,
-                         ProjectAccessPolicy projectAccessPolicy) {
+                         AuditService auditService, EventPublisher events,
+                         ProjectAccessPolicy projectAccessPolicy,
+                         MemoryModuleConfigResolver memoryConfig) {
         this.threadRepository = threadRepository;
         this.messageRepository = messageRepository;
         this.artifactRepository = artifactRepository;
         this.chatProperties = chatProperties;
         this.auditService = auditService;
+        this.events = events;
         this.projectAccessPolicy = projectAccessPolicy;
+        this.memoryConfig = memoryConfig;
     }
 
     @Transactional
     public ChatThread createThread(String tenantId, String ownerId, String title,
                                    String projectId, String modelId,
                                    String systemPromptOverride) {
-        if (projectId != null && !projectId.isBlank()
-                && !projectAccessPolicy.canAccess(tenantId, ownerId, projectId)) {
-            throw new ForbiddenOperationException("Not authorized for this project");
-        }
+        checkProject(tenantId, ownerId, projectId);
         ChatThread thread = new ChatThread(tenantId, ownerId, title,
                 projectId, modelId, systemPromptOverride);
+        applyExtractionDefault(thread);
         ChatThread saved = threadRepository.save(thread);
 
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED,
-                        AuditResourceType.THREAD)
-                .actorId(ownerId)
-                .resourceId(saved.getId())
-                .details("{\"title\":\"" + escapeJson(title) + "\"}")
-                .build());
-
-        log.info("Thread created (id={}, owner={}, tenant={})",
-                saved.getId(), ownerId, tenantId);
+        recordCreation(saved, tenantId, ownerId, title);
         return saved;
+    }
+
+    private void checkProject(String tenantId, String ownerId, String projectId) {
+        if (projectId != null && !projectId.isBlank()
+                && !projectAccessPolicy.canCreateThread(tenantId, ownerId, projectId)) {
+            throw new ForbiddenOperationException("Not authorized for this project");
+        }
+    }
+
+    public ChatThread draftThread(String tenantId, String ownerId, String projectId) {
+        checkProject(tenantId, ownerId, projectId);
+        ChatThread draft = new ChatThread(tenantId, ownerId, null, projectId, null, null);
+        applyExtractionDefault(draft);
+        return draft;
+    }
+
+    private void applyExtractionDefault(ChatThread thread) {
+        thread.setMemoryExtractionEnabled(memoryConfig.resolve().perConversationDefault());
+    }
+
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void insertFirstTurnThread(String id, String tenantId, String ownerId, String projectId) {
+        checkProject(tenantId, ownerId, projectId);
+        ChatThread thread = ChatThread.firstTurn(id, tenantId, ownerId, projectId);
+        applyExtractionDefault(thread);
+        // A client-supplied draft ID must only ever INSERT. Repository save
+        // may merge an assigned identifier into an unrelated existing row.
+        entityManager.persist(thread);
+        entityManager.flush();
+        recordCreation(thread, tenantId, ownerId, null);
+    }
+
+    private void recordCreation(ChatThread saved, String tenantId, String ownerId, String title) {
+        String threadId = saved.getId();
+        // The independent audit queue cannot roll back with the first message.
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                auditService.record(AuditEntry.builder(tenantId, AuditAction.CREATED, AuditResourceType.THREAD)
+                        .actorId(ownerId)
+                        .resourceId(threadId)
+                        .details("{\"title\":\"" + escapeJson(title) + "\"}")
+                        .build());
+                log.info("Thread created (id={}, owner={}, tenant={})", threadId, ownerId, tenantId);
+            }
+        });
     }
 
     @Transactional(readOnly = true)
@@ -116,17 +166,63 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
     }
 
+    void changeUnreadAnswer(ChatThread thread, String answerId) {
+        if (java.util.Objects.equals(thread.getUnreadAnswerId(), answerId)) return;
+        thread.changeUnreadAnswer(answerId);
+        publishReadState(thread, answerId, thread.getReadRevision());
+    }
+
+    private void publishReadState(ChatThread thread, String answerId, long revision) {
+        events.publish(thread.getTenantId(), "thread.read_state",
+                Map.of("threadId", thread.getId(), "unreadAnswerId", answerId == null ? "" : answerId,
+                        "readRevision", revision), EventTarget.forUser(thread.getOwnerId()));
+    }
+
+    public record ReadState(String threadId, String unreadAnswerId, long readRevision) {}
+
+    @Transactional
+    public ReadState acknowledge(String id, String tenant, String owner, String answer) {
+        ChatThread thread = lockThreadForOwner(id, tenant, owner);
+        if (answer.equals(thread.getUnreadAnswerId())
+                && threadRepository.acknowledge(id, tenant, owner, answer) == 1) {
+            long revision = thread.getReadRevision() + 1;
+            publishReadState(thread, null, revision);
+            return new ReadState(id, null, revision);
+        }
+        return new ReadState(id, thread.getUnreadAnswerId(), thread.getReadRevision());
+    }
+
+    void publishTitle(ChatThread thread) {
+        events.publish(thread.getTenantId(), "thread.title_updated",
+                Map.of("threadId", thread.getId(), "title", thread.getTitle()),
+                EventTarget.forUser(thread.getOwnerId()));
+    }
+
+    /** Claim once across workers, without holding the lock while calling the provider. */
+    @Transactional
+    public boolean claimTitleGeneration(String id, String tenantId, String ownerId) {
+        return lockThreadForOwner(id, tenantId, ownerId).claimTitleGeneration();
+    }
+
+    @Transactional
+    public boolean applyGeneratedTitle(String id, String tenantId, String ownerId, String title) {
+        ChatThread thread = lockThreadForOwner(id, tenantId, ownerId);
+        if (!thread.acceptGeneratedTitle(title)) return false;
+        publishTitle(thread);
+        auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED, AuditResourceType.THREAD)
+                .actorId(ownerId).resourceId(id).build());
+        return true;
+    }
+
     @Transactional
     public ChatThread updateThread(String threadId, String tenantId, String ownerId,
                                    String title, Boolean pinned, Boolean archived,
                                    String systemPromptOverride,
                                    Boolean memoryExtractionEnabled) {
-        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
-                        threadId, tenantId, ownerId)
-                .orElseThrow(ThreadNotFoundException::new);
-
+        ChatThread thread = lockThreadForOwner(threadId, tenantId, ownerId);
         if (title != null) {
             thread.setTitle(title);
+            publishTitle(thread);
         }
         if (pinned != null) {
             thread.setPinned(pinned);

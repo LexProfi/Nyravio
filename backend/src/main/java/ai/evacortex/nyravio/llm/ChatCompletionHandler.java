@@ -56,6 +56,12 @@ import reactor.core.scheduler.Schedulers;
 @Service
 public class ChatCompletionHandler {
 
+    static final class EmptyResponse extends IllegalStateException {
+        EmptyResponse() {
+            super("No final assistant message persisted");
+        }
+    }
+
     static final String CHAT_ID_KEY = "chat_id";
     static final String FINISH_REASON_TOOL_CALL = "tool_call";
     static final int MAX_FILES_PER_MESSAGE = 10;
@@ -157,6 +163,8 @@ public class ChatCompletionHandler {
                 : request.auxiliaryFields().get("nyravio.prepared_user_message_id");
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
+        ArtifactHandles handles = new ArtifactHandles(artifactService.identities(chatId, tenantId));
+        handles.capture(request.messages());
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
                 toolExecutionProperties.maxCallsPerResponse());
         AtomicBoolean subscribed = new AtomicBoolean(false);
@@ -175,7 +183,7 @@ public class ChatCompletionHandler {
                     }
                     // Managed turn attachment links were committed atomically
                     // with the reserved user message before streaming starts.
-                    return artifactDetector.apply(events);
+                    return request.responseFormat() == null ? artifactDetector.apply(events).map(handles::resolve) : events;
                 })
                 .doOnNext(event -> {
                     accumulator.observe(event);
@@ -183,8 +191,10 @@ public class ChatCompletionHandler {
                 })
                 // Do not signal SSE completion before durable assistant persistence.
                 .concatWith(Mono.fromRunnable(persistenceContext.wrap(() -> {
+                    accumulator.finishArtifacts();
                     FinishReason finalReason = accumulator.getFinishReason();
-                        if (finalReason == FinishReason.ERROR
+                        if (finalReason == FinishReason.LENGTH
+                                || finalReason == FinishReason.ERROR
                                 || finalReason == FinishReason.LIMIT_REACHED
                                 || finalReason == FinishReason.CONTENT_FILTER
                                 || finalReason == null
@@ -199,7 +209,7 @@ public class ChatCompletionHandler {
                         }
                         Runnable persistFinal = () -> {
                             if (!accumulator.hasContent() && !accumulator.hasArtifacts()) {
-                                throw new IllegalStateException("No final assistant message persisted");
+                                throw new EmptyResponse();
                             }
                             String persistedModelId = accumulator.getResolvedModelId(modelId);
                             // Acquire the thread lock in the same order as
@@ -239,7 +249,7 @@ public class ChatCompletionHandler {
                             String messageId = persistAssistantMessage(
                                     accumulator, chatId, tenantId,
                                     ownerId, persistedModelId, lastParentId);
-                            persistArtifacts(accumulator, chatId, tenantId,
+                            persistArtifacts(accumulator, handles, chatId, tenantId,
                                     ownerId, messageId);
                         };
                         String agentTaskId = accumulator.getAgentTaskId();
@@ -279,14 +289,16 @@ public class ChatCompletionHandler {
 
                         // Title and suggestions are not part of the durability gate.
                         try {
-                            tenantExecutor.execute(() -> {
+                            String taskModel = accumulator.getResolvedModelId(modelId);
+                            var enrichmentContext = AsyncContextSnapshot.captureRequiringTenant();
+                            tenantExecutor.execute(enrichmentContext.wrap(() -> {
                                 try {
-                                    triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, modelId);
-                                    triggerFollowUpSuggestions(chatId, tenantId, ownerId, modelId);
+                                    triggerAutoTitleIfNeeded(chatId, tenantId, ownerId, taskModel);
+                                    triggerFollowUpSuggestions(chatId, tenantId, ownerId, taskModel);
                                 } catch (Exception e) {
                                     log.warn("Post-completion enrichment failed: {}", e.getMessage());
                                 }
-                            });
+                            }));
                         } catch (RuntimeException e) {
                             // Metadata enrichment is best-effort. Do not emit a
                             // false stream failure after the answer committed.
@@ -367,13 +379,13 @@ public class ChatCompletionHandler {
                         null, modelId, FINISH_REASON_TOOL_CALL, null);
                 currentParent = toolCallMsg.getId();
 
-                for (ToolHistoryCollector.ToolResultEntry result
+                for (StreamEvent.ToolResultEvent result
                         : iteration.results()) {
                     ChatMessage toolResultMsg = messageService.createMessage(
                             chatId, tenantId, ownerId, MessageRole.TOOL,
                             result.content(), null, null,
                             result.toolCallId(), currentParent, null,
-                            null, null, null);
+                            null, result.finishReason(), null);
                     currentParent = toolResultMsg.getId();
                 }
             } catch (Exception e) {
@@ -409,15 +421,17 @@ public class ChatCompletionHandler {
         return message.getId();
     }
 
-    private void persistArtifacts(ResponseAccumulator accumulator,
+    private void persistArtifacts(ResponseAccumulator accumulator, ArtifactHandles handles,
                                   String chatId, String tenantId,
                                   String ownerId, String messageId) {
         if (!accumulator.hasArtifacts()) return;
         for (var art : accumulator.getArtifacts()) {
             try {
-                artifactService.saveArtifact(chatId, tenantId, ownerId,
-                        messageId, art.artifactId(), art.type(),
-                        art.title(), art.language(), art.content());
+                artifactService.saveGenerated(chatId, tenantId, ownerId,
+                        messageId, art.artifactId(), handles.identifier(art.artifactId()), art.type(),
+                        art.title(), art.language(), art.content(), handles.baseVersion(art.artifactId()));
+            } catch (ArtifactService.RevisionConflict conflict) {
+                throw conflict;
             } catch (Exception e) {
                 log.error("Failed to persist artifact (artifactId={})", art.artifactId(), e);
                 throw new IllegalStateException("Failed to save artifact", e);
@@ -435,8 +449,7 @@ public class ChatCompletionHandler {
             }
             ChatThread thread = threadService.getThread(
                     chatId, tenantId, ownerId);
-            if (thread.getTitle() != null
-                    && !thread.getTitle().isBlank()) {
+            if (!thread.canGenerateTitle()) {
                 return;
             }
             postStreamEnrichment.generateTitleSync(

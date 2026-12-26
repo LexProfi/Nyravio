@@ -14,6 +14,8 @@
  */
 
 export interface MemoryFact {
+	persistentPreference?: boolean;
+	singleValueKey?: string | null;
 	id: string;
 	content: string;
 	category: string;
@@ -27,16 +29,21 @@ export interface MemoryFact {
 	updatedAt: string;
 	version: number;
 	originAuthor: string;
+	provenance?: string;
 	lastModifiedBy: string;
 }
 
 export interface CreateMemoryFactRequest {
+	persistentPreference?: boolean;
+	singleValueKey?: string | null;
 	content: string;
 	category?: string;
 	projectId?: string;
 }
 
 export interface UpdateMemoryFactRequest {
+	persistentPreference?: boolean;
+	singleValueKey?: string | null;
 	content: string;
 	category?: string;
 	version: number;

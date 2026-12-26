@@ -392,32 +392,27 @@ it('renders only well-formed document citation paths as local links', () => {
 });
 
 describe('citation markers', () => {
-	it('renders [1] as citation superscript', () => {
-		const { html } = renderMarkdown('According to sources [1], this is true.');
-		expect(html).toContain('<sup class="citation-marker" data-citation="1">1</sup>');
-	});
-
-	it('renders multiple citation markers', () => {
-		const { html } = renderMarkdown('See [1] and [2] for details.');
+	it('keeps ordinary references and unmatched numbers literal', () => {
+		const text = '[1] [42] array[0] items[12] See section [3].';
+		expect(renderMarkdown(text).html).toContain(text);
+		const html = renderMarkdown(text, new Set([1, 12])).html;
+		expect(html.match(/citation-marker/g)).toHaveLength(1);
 		expect(html).toContain('data-citation="1"');
-		expect(html).toContain('data-citation="2"');
+		expect(html).toContain('items[12]');
 	});
-
-	it('does not convert markdown links to citations', () => {
-		const { html } = renderMarkdown('[click here](https://example.com)');
-		expect(html).not.toContain('citation-marker');
-		expect(html).toContain('<a href="https://example.com"');
+	it('protects code, math and numeric link labels even with matching sources', () => {
+		const text = '`[1]` $a[1]$ [1](https://example.com)\n\n```js\n[1]\n```';
+		const parsed = renderMarkdown(text, new Set([1]));
+		expect(parsed.html).not.toContain('citation-marker');
+		expect(parsed.html).toContain('href="https://example.com"');
+		expect(parsed.codeBlocks[0].code).toContain('[1]');
 	});
-
-	it('handles citation at end of sentence', () => {
-		const { html } = renderMarkdown('This is supported by research [3].');
-		expect(html).toContain('data-citation="3"');
-	});
-
-	it('does not match numbers above 99', () => {
-		const { html } = renderMarkdown('See [100] for more.');
-		expect(html).not.toContain('citation-marker');
-		expect(html).toContain('[100]');
+	it('keeps attribution through quotes, tables and nested lists', () => {
+		const html = renderMarkdown(
+			'> See [3].\n\n- One [3]\n  - Two [3]\n\n| A | B |\n| --- | --- |\n| X | [3] |',
+			new Set([3])
+		).html;
+		expect(html.match(/data-citation="3"/g)).toHaveLength(4);
 	});
 });
 
@@ -560,7 +555,7 @@ describe('inline token safety (R3-09)', () => {
 	});
 
 	it('citation markers do not appear inside code spans', () => {
-		const { html } = renderMarkdown('See `array[1]` for details [2]');
+		const { html } = renderMarkdown('See `array[1]` for details [2]', new Set([1, 2]));
 		// [1] inside code should NOT become a citation
 		expect(html).toContain('<code>array[1]</code>');
 		// [2] outside code SHOULD become a citation
@@ -811,4 +806,30 @@ describe('delimiter pairing and flanking (R4-10)', () => {
 		const strongCloses = (html.match(/<\/strong>/g) || []).length;
 		expect(strongOpens).toBe(strongCloses);
 	});
+});
+
+it('keeps visual fences pending up to the matching delimiter and preserves exact source order', () => {
+	const source = [
+		'Text',
+		'````mermaid',
+		'A-->B',
+		'```',
+		'````',
+		'~~~chart',
+		'{}',
+		'~~~',
+		'```js',
+		'0',
+		'```'
+	].join('\r\n');
+	const blocks = renderMarkdown(source).codeBlocks;
+	expect(blocks.map((b) => [b.visual, b.closed, b.line])).toEqual([
+		['mermaid', true, 1],
+		['chart', true, 5],
+		[undefined, true, 8]
+	]);
+	expect(blocks[0].code).toBe('A-->B\n```');
+	for (const suffix of ['', '`', '``', '```x', '~~~']) {
+		expect(renderMarkdown('```chart\n{}\n' + suffix).codeBlocks[0].closed).toBe(false);
+	}
 });

@@ -135,6 +135,19 @@ class ChatIntegrationTest {
     }
 
     @Test
+    void deferredThreadIsNotListedOrPersistedBeforeTheFirstTurn() throws Exception {
+        var response = mockMvc.perform(post("/api/threads")
+                        .header("Authorization", "Bearer " + accessToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"deferUntilFirstTurn\":true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownerId").value(userId))
+                .andReturn().getResponse();
+        String id = objectMapper.readTree(response.getContentAsString()).get("id").stringValue();
+        assertThat(threadRepository.findById(id)).isEmpty();
+    }
+
+    @Test
     void createThreadWithNullTitle() throws Exception {
         mockMvc.perform(post("/api/threads")
                         .header("Authorization", "Bearer " + accessToken)

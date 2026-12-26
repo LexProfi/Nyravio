@@ -151,14 +151,14 @@ class HybridSearchServiceTest {
     @Test
     void keywordSuccessReturnsResultsWithSnippets() {
         List<KeywordHit> hits = List.of(
-                new KeywordHit("t1", "Thread One", "proj-1", NOW, 0.9),
-                new KeywordHit("t2", "Thread Two", null, NOW, 0.5));
+                new KeywordHit("t1", "Thread One", "proj-1", NOW, 0.9, "m-t1", "t1"),
+                new KeywordHit("t2", "Thread Two", null, NOW, 0.5, "m-t2", "t2"));
         when(keywordStrategy.searchConversations(
                 any(), any(), any(), any(), anyInt()))
                 .thenReturn(hits);
-        when(snippetGenerator.generate(eq("t1"), any(), anyInt(), anyInt()))
+        when(snippetGenerator.generate(eq("t1"), any(), anyInt()))
                 .thenReturn("snippet one");
-        when(snippetGenerator.generate(eq("t2"), any(), anyInt(), anyInt()))
+        when(snippetGenerator.generate(eq("t2"), any(), anyInt()))
                 .thenReturn("snippet two");
 
         List<ConversationSearchResult> results =
@@ -167,6 +167,7 @@ class HybridSearchServiceTest {
 
         assertThat(results).hasSize(2);
         assertThat(results.getFirst().threadId()).isEqualTo("t1");
+        assertThat(results.getFirst().messageId()).isEqualTo("m-t1");
         assertThat(results.getFirst().snippet()).isEqualTo("snippet one");
         assertThat(results.get(1).threadId()).isEqualTo("t2");
     }
@@ -187,13 +188,13 @@ class HybridSearchServiceTest {
     @Test
     void fusedResultsOrderedByScore() {
         List<KeywordHit> hits = List.of(
-                new KeywordHit("t1", "First", null, NOW, 0.9),
-                new KeywordHit("t2", "Second", null, NOW, 0.5),
-                new KeywordHit("t3", "Third", null, NOW, 0.3));
+                new KeywordHit("t1", "First", null, NOW, 0.9, "m-t1", "t1"),
+                new KeywordHit("t2", "Second", null, NOW, 0.5, "m-t2", "t2"),
+                new KeywordHit("t3", "Third", null, NOW, 0.3, "m-t3", "t3"));
         when(keywordStrategy.searchConversations(
                 any(), any(), any(), any(), anyInt()))
                 .thenReturn(hits);
-        when(snippetGenerator.generate(any(), any(), anyInt(), anyInt()))
+        when(snippetGenerator.generate(any(), any(), anyInt()))
                 .thenReturn("snippet");
 
         List<ConversationSearchResult> results =
@@ -257,11 +258,11 @@ class HybridSearchServiceTest {
                 hybridProps, snippetGenerator, threadRepository, true);
 
         List<KeywordHit> keywordHits = List.of(
-                new KeywordHit("t1", "Thread One", null, NOW, 0.9));
+                new KeywordHit("t1", "Thread One", null, NOW, 0.9, "m-t1", "t1"));
         when(keywordStrategy.searchConversations(
                 any(), any(), any(), any(), anyInt()))
                 .thenReturn(keywordHits);
-        when(snippetGenerator.generate(any(), any(), anyInt(), anyInt()))
+        when(snippetGenerator.generate(any(), any(), anyInt()))
                 .thenReturn("snippet");
         when(vectorSearchService.isAvailable(TENANT_ID)).thenReturn(true);
         when(embeddingAdapterResolver.resolve(TENANT_ID))
@@ -273,6 +274,7 @@ class HybridSearchServiceTest {
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().threadId()).isEqualTo("t1");
+        assertThat(results.getFirst().messageId()).isEqualTo("m-t1");
     }
 
     @Test

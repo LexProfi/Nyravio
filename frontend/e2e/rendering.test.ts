@@ -12,7 +12,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0
  */
-import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mockAuthenticatedApi, navigateToThread } from './helpers';
 
 /**
@@ -52,16 +53,6 @@ function threadMessages(content: string, opts?: { messageId?: string; contentTyp
 	return {
 		content: [
 			{
-				id: 'm-user',
-				threadId: 't-render',
-				role: 'USER',
-				content: 'Show me rendering',
-				contentType: 'text/plain',
-				createdAt: new Date(Date.now() - 120_000).toISOString(),
-				edited: false,
-				editCount: 0
-			},
-			{
 				id: opts?.messageId ?? 'm-asst',
 				threadId: 't-render',
 				role: 'ASSISTANT',
@@ -71,6 +62,16 @@ function threadMessages(content: string, opts?: { messageId?: string; contentTyp
 				edited: false,
 				editCount: 0,
 				modelId: 'test-model-1'
+			},
+			{
+				id: 'm-user',
+				threadId: 't-render',
+				role: 'USER',
+				content: 'Show me rendering',
+				contentType: 'text/plain',
+				createdAt: new Date(Date.now() - 120_000).toISOString(),
+				edited: false,
+				editCount: 0
 			}
 		],
 		totalPages: 1,
@@ -114,23 +115,15 @@ async function setupMathThread(page: import('@playwright/test').Page, content = 
 	);
 }
 
-/**
- * Setup thread with a diagram artifact.
- *
- * The Mermaid rendering path in Nyravio:
- *   artifact (type: 'diagram') → ArtifactCanvas → DiagramArtifactRenderer
- *   → diagram-service.ts → mermaid.render() → SVG in .diagram-svg-wrapper
- *
- * Mermaid code blocks in chat messages render as syntax-highlighted CodeBlock,
- * NOT as diagrams. Only the Artifact system triggers real mermaid rendering.
- */
 async function setupArtifactThread(
 	page: import('@playwright/test').Page,
 	type = 'diagram',
 	content = MERMAID_DIAGRAM_SOURCE,
-	titles?: string[]
+	titles?: string[],
+	reply = 'Here is the diagram.'
 ) {
 	await mockAuthenticatedApi(page);
+	await page.route('**/api/folders', (r) => r.fulfill({ json: [] }));
 
 	const artifactSummary = {
 		id: 'art-summary-1',
@@ -176,7 +169,7 @@ async function setupArtifactThread(
 			status: 200,
 			contentType: 'application/json',
 			body: JSON.stringify(
-				threadMessages('Here is the diagram.', {
+				threadMessages(reply, {
 					messageId: 'm-asst-diagram',
 					contentType: 'text/markdown'
 				})
@@ -250,51 +243,131 @@ test.describe('KaTeX math rendering', () => {
 	});
 });
 
-test.describe('Mermaid diagram rendering', () => {
-	test('diagram artifact renders Mermaid SVG with KaTeX math', async ({ page }) => {
-		// Capture page errors before any navigation
-		const errors: string[] = [];
-		page.on('pageerror', (err) => errors.push(err.message));
-
-		await setupArtifactThread(page);
-		await navigateToThread(page, 't-render');
-
-		// Click the artifact reference card to open the canvas
-		const artifactCard = page.locator('.artifact-ref-card');
-		await expect(artifactCard).toBeVisible({ timeout: 15_000 });
-		await artifactCard.click();
-
-		// Wait for the diagram to render inside .diagram-svg-wrapper
-		// This is the actual DiagramArtifactRenderer container
-		const svgWrapper = page.locator('.diagram-svg-wrapper');
-		await expect(svgWrapper).toBeVisible({ timeout: 20_000 });
-
-		// Verify that a real Mermaid SVG was produced (not an error state)
-		const diagramSvg = svgWrapper.locator('svg');
-		await expect(diagramSvg).toBeVisible({ timeout: 10_000 });
-
-		// The error container must NOT be present
-		const errorContainer = page.locator('.error-container');
-		await expect(errorContainer).toHaveCount(0);
-
-		// Verify the diagram contains expected node labels from the source
-		// "Result" and "Final" are plain-text labels in the Mermaid source
-		await expect(svgWrapper.getByText('Result')).toBeVisible();
-		await expect(svgWrapper.getByText('Final')).toBeVisible();
-
-		// Verify securityLevel:'strict' is active — Mermaid marks strict SVGs
-		// with an accessible role or specific attributes
-		const svgElement = diagramSvg;
-		const svgHtml = await svgElement.innerHTML();
-		// Mermaid strict mode produces SVGs without script tags
-		expect(svgHtml).not.toContain('<script');
-
-		// No unhandled page errors from mermaid or katex
-		const renderErrors = errors.filter(
-			(e) => e.toLowerCase().includes('mermaid') || e.toLowerCase().includes('katex')
-		);
-		expect(renderErrors).toHaveLength(0);
+function browserErrors(page: Page) {
+	const errors: string[] = [];
+	page.on('pageerror', (err) => errors.push(err.message));
+	page.on('console', (msg) => {
+		if (msg.type() === 'error') errors.push(msg.text());
 	});
+	return errors;
+}
+
+async function verifyDiagram(image: Locator, labels: string[], edges: number) {
+	await expect(image).toBeVisible({ timeout: 20000 });
+	const result = await image.evaluate(async (el: HTMLImageElement) => {
+		await el.decode();
+		const prefix = 'data:image/svg+xml;charset=utf-8,';
+		const url = el.currentSrc;
+		if (!url.startsWith(prefix)) throw Error('Expected isolated SVG');
+		const source = decodeURIComponent(url.slice(prefix.length));
+		// Read the same image as an inert XML document without inserting markup into the page.
+		const doc = await new Promise<Document>((resolve, reject) => {
+			const request = new XMLHttpRequest();
+			request.open('GET', url);
+			request.responseType = 'document';
+			request.onload = () => {
+				if (request.responseXML) resolve(request.responseXML);
+				else reject(new Error('Invalid SVG document'));
+			};
+			request.onerror = () => reject(new Error('Cannot read SVG image'));
+			request.send();
+		});
+		const svg = doc.documentElement;
+		const unsafe =
+			doc.querySelector('parsererror,script,foreignObject,image,iframe,animate,set,a,use') ||
+			Array.from(doc.querySelectorAll('*')).some((n) =>
+				Array.from(n.attributes).some((a) => /^on|href$/i.test(a.name))
+			) ||
+			/@import|url\(/i.test(source.replace(/url\(\s*['"]?#[\w:.-]+['"]?\s*\)/gi, ''));
+		return {
+			decoded: el.naturalWidth > 0 && el.naturalHeight > 0,
+			unsafe: !!unsafe,
+			root: svg.localName,
+			namespace: svg.namespaceURI,
+			labels: Array.from(doc.querySelectorAll('text'), (t) => t.textContent).join(' '),
+			shapes: doc.querySelectorAll('rect,polygon,circle,ellipse,path[d]').length,
+			edges: doc.querySelectorAll(
+				'path[marker-end],line[marker-end],path[marker-start],line[marker-start]'
+			).length
+		};
+	});
+	expect(result.decoded).toBe(true);
+	expect(result.root).toBe('svg');
+	expect(result.namespace).toBe('http://www.w3.org/2000/svg');
+	expect(result.unsafe).toBe(false);
+	expect(result.shapes).toBeGreaterThanOrEqual(labels.length);
+	expect(result.edges).toBeGreaterThanOrEqual(edges);
+	for (const label of labels) expect(result.labels).toContain(label);
+	expect(result.labels).not.toContain('$$');
+}
+
+test('a compact state diagram fits in the message without nested scrolling', async ({ page }) => {
+	await setupMathThread(
+		page,
+		[
+			'```mermaid',
+			'stateDiagram-v2',
+			'[*] --> Ready',
+			'Ready --> Running: start',
+			'Running --> Done: finish',
+			'Done --> [*]',
+			'```'
+		].join('\n')
+	);
+	await navigateToThread(page, 't-render');
+	const diagram = page.locator('.inline-visual img');
+	await verifyDiagram(diagram, ['Ready', 'Running', 'Done', 'start', 'finish'], 4);
+	const preview = page.locator('.inline-visual .preview');
+	expect(await preview.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+});
+
+test('wide diagrams zoom within the message and return to fit on a phone', async ({ page }) => {
+	await page.setViewportSize({ width: 360, height: 800 });
+	await setupMathThread(
+		page,
+		'```mermaid\nflowchart LR\nA[Gateway] --> B[Order queue] --> C[Worker] --> D[Inventory]\n```'
+	);
+	await navigateToThread(page, 't-render');
+	const preview = page.locator('.inline-visual .preview');
+	const diagram = preview.locator('img');
+	await verifyDiagram(diagram, ['Gateway', 'Order queue', 'Worker', 'Inventory'], 3);
+	const overflow = () => preview.evaluate((el) => el.scrollWidth - el.clientWidth);
+	expect(await overflow()).toBe(0);
+	await page.getByRole('button', { name: 'Zoom in on diagram' }).press('Enter');
+	await expect.poll(overflow).toBeGreaterThan(0);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+	await preview.evaluate((el) => (el.scrollLeft = el.scrollWidth));
+	await diagram.click();
+	await expect.poll(overflow).toBe(0);
+});
+
+test.describe('Mermaid diagram rendering', () => {
+	for (const [name, source, labels, edges] of [
+		['KaTeX math', MERMAID_DIAGRAM_SOURCE, ['E=mc²', 'Result', 'Final', 'energy'], 2],
+		[
+			'Unicode labels',
+			'flowchart LR\nA["R&D"] --> B["Sales & Marketing"] --> C["x < y"] --> D["Данные"]',
+			['R&D', 'Sales & Marketing', 'x < y', 'Данные'],
+			3
+		],
+		['class inheritance', 'classDiagram\nVehicle <|-- Truck', ['Vehicle', 'Truck'], 1],
+		[
+			'entity relationship',
+			'erDiagram\nCUSTOMER ||--o{ ORDER : places',
+			['CUSTOMER', 'ORDER', 'places'],
+			1
+		]
+	] as const) {
+		test('diagram artifact renders Mermaid SVG with ' + name, async ({ page }) => {
+			const errors = browserErrors(page);
+			await setupArtifactThread(page, 'diagram', source);
+			await navigateToThread(page, 't-render');
+			await page.locator('.artifact-ref-card').click();
+			await verifyDiagram(page.locator('.diagram-svg-wrapper img'), [...labels], edges);
+			await expect(page.locator('.error-container')).toHaveCount(0);
+			expect(errors).toEqual([]);
+		});
+	}
 });
 
 test('opening a historical document citation reloads access and clears a revoked excerpt', async ({
@@ -306,7 +379,9 @@ test('opening a historical document citation reloads access and clears a revoked
 	let accessible = true;
 	await page.route(`**${path}`, (route) =>
 		accessible
-			? route.fulfill({ json: { fileName: 'guide.txt', text: 'The authorized excerpt' } })
+			? route.fulfill({
+					json: { fileName: 'guide'.repeat(35) + '.txt', text: 'The authorized excerpt' }
+				})
 			: route.fulfill({ status: 404 })
 	);
 	await navigateToThread(page, 't-render');
@@ -314,6 +389,20 @@ test('opening a historical document citation reloads access and clears a revoked
 	await citation.click();
 	await expect(page.getByText('The authorized excerpt')).toBeVisible();
 
+	for (const width of [1366, 390]) {
+		await page.setViewportSize({ width, height: 844 });
+		if (width === 390) {
+			await expect(
+				page.getByRole('navigation').getByRole('button', { name: 'Chat', exact: true })
+			).toBeVisible();
+		}
+		const source = page.locator('.document-source');
+		const name = await source.locator('strong').boundingBox();
+		const close = await source.getByRole('button', { name: 'Close source' }).boundingBox();
+		expect(name!.y).toBeGreaterThan(close!.y + close!.height);
+		expect(name!.x + name!.width).toBeLessThanOrEqual(width);
+		expect(await source.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	}
 	accessible = false;
 	await citation.click();
 	await expect(page.getByText('Source unavailable')).toBeVisible();
@@ -337,9 +426,10 @@ test.describe('Canvas previews', () => {
 			'.vector-svg-wrapper svg'
 		],
 		['document', '<h1>Orbital flight</h1>', 'iframe'],
-		['diagram', 'flowchart LR\nA[Start] --> B[End]', '.diagram-svg-wrapper svg']
+		['diagram', 'flowchart LR\nA[Start] --> B[End]', '.diagram-svg-wrapper img']
 	]) {
 		test('renders ' + type, async ({ page }) => {
+			const errors = browserErrors(page);
 			await setupArtifactThread(page, type, content);
 			await navigateToThread(page, 't-render');
 			await page.locator('.artifact-ref-card').click();
@@ -353,12 +443,32 @@ test.describe('Canvas previews', () => {
 				await page.getByLabel('Preview width').selectOption({ label: 'Tablet · 768' });
 				await expect(preview).toHaveCSS('width', '768px');
 			}
+			if (type === 'diagram') {
+				await verifyDiagram(preview, ['Start', 'End'], 1);
+				await expect(page.locator('.error-container')).toHaveCount(0);
+				expect(errors).toEqual([]);
+			}
 			if (type === 'diagram' || type === 'vector_graphic') {
 				const downloaded = page.waitForEvent('download');
 				await page.getByRole('button', { name: 'Download PNG' }).click();
 				const file = await downloaded;
 				expect(file.suggestedFilename()).toMatch(/\.png$/);
 				expect(await file.failure()).toBeNull();
+				const png = await readFile(await file.path());
+				expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+				const painted = await page.evaluate(
+					async (bytes) => {
+						const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+						const ctx = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+						ctx.drawImage(bitmap, 0, 0);
+						bitmap.close();
+						const pixels = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+						return pixels.some((channel, i) => channel !== pixels[i % 4]);
+					},
+					[...png]
+				);
+				expect(painted).toBe(true);
+				expect(errors).toEqual([]);
 			}
 			if (type === 'chart') {
 				await expect
@@ -445,4 +555,66 @@ test('narrow Canvas wraps tabs and actions without horizontal scrolling', async 
 	await tabs.first().press('End');
 	await expect(tabs.last()).toBeFocused();
 	await expect(tabs.last()).toHaveAttribute('aria-selected', 'true');
+});
+
+test('historical empty versions show a clear state without a load failure', async ({ page }) => {
+	await setupArtifactThread(page, 'code', '');
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await expect(page.getByText('This version has no content.')).toBeVisible();
+});
+
+test('an artifact-only assistant reply supports regeneration without empty text actions', async ({
+	page
+}) => {
+	await setupArtifactThread(page, 'code', 'return 42;', undefined, '');
+	await navigateToThread(page, 't-render');
+	const reply = page.locator('.chat-message').filter({ has: page.locator('.artifact-ref-card') });
+	await reply.hover();
+	await expect(reply.getByRole('button', { name: 'Regenerate response' })).toBeVisible();
+	for (const name of ['Copy message', 'Edit response', 'Share response']) {
+		await expect(reply.getByRole('button', { name })).toHaveCount(0);
+	}
+});
+
+test('a sibling reply opens its own artifact version after reload', async ({ page }) => {
+	await setupArtifactThread(page, 'code', 'const latest = 2;', undefined, '');
+	await page.route('**/api/threads/t-render/artifacts', (route) =>
+		route.fulfill({
+			json: [
+				{
+					id: 'new',
+					artifactId: 'art-diagram-1',
+					threadId: 't-render',
+					messageId: 'newer',
+					version: 2,
+					type: 'code',
+					title: 'Latest',
+					language: null,
+					createdAt: new Date().toISOString(),
+					earlierMessages: [
+						{
+							messageId: 'm-asst-diagram',
+							artifactId: 'art-diagram-1',
+							version: 1,
+							type: 'code',
+							title: 'Original',
+							language: null
+						}
+					]
+				}
+			]
+		})
+	);
+	await page.route('**/api/artifacts/art-diagram-1/versions/1', (route) =>
+		route.fulfill({ json: { content: 'const original = 1;' } })
+	);
+	await navigateToThread(page, 't-render');
+	await page.reload();
+	const card = page.locator('.artifact-ref-card');
+	await expect(card).toContainText('Original');
+	await card.click();
+	await expect(page.locator('.version-viewing-badge')).toHaveText('v1');
+	await expect(page.locator('.canvas-content')).toContainText('original');
+	await expect(page.locator('.canvas-content')).not.toContainText('latest');
 });

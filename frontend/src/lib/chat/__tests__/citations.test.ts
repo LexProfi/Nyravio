@@ -112,10 +112,20 @@ describe('extractWebSources', () => {
 		expect(extractWebSources(calls)).toEqual([]);
 	});
 
+	it('does not bind ambiguous or unsafe sources', () => {
+		expect(
+			extractWebSources([
+				makeTc({ result: '[1] A\nURL: https://a.test\ntext' }),
+				makeTc({ result: '[1] B\nURL: https://b.test\ntext' })
+			])
+		).toEqual([]);
+		expect(parseWebSearchResults('[3] X\nURL: javascript:alert(1)\ntext')).toEqual([]);
+	});
+
 	it('combines results from multiple web_search calls', () => {
 		const calls: ToolCallInfo[] = [
 			makeTc({ id: 'tc-1', result: '[1] First\nURL: https://first.com\nContent 1' }),
-			makeTc({ id: 'tc-2', result: '[1] Second\nURL: https://second.com\nContent 2' })
+			makeTc({ id: 'tc-2', result: '[2] Second\nURL: https://second.com\nContent 2' })
 		];
 		const sources = extractWebSources(calls);
 		expect(sources).toHaveLength(2);

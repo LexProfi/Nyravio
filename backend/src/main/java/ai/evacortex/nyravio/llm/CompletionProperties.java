@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.ConstructorBinding;
 
 @ConfigurationProperties(prefix = "nyravio.completion")
 public record CompletionProperties(
@@ -22,9 +23,16 @@ public record CompletionProperties(
         int defaultReadTimeoutSeconds,
         long maxStreamingResponseBytes,
         int maxHistoryMessages,
-        int maxBranchLoad
+        int maxBranchLoad,
+        int maxGenerationSeconds
 ) {
+    public CompletionProperties(int connect, int read, long bytes, int history, int branch) {
+        this(connect, read, bytes, history, branch, 0);
+    }
+
+    @ConstructorBinding
     public CompletionProperties {
+        if (maxGenerationSeconds <= 0) maxGenerationSeconds = 540;
         if (defaultConnectTimeoutSeconds <= 0) defaultConnectTimeoutSeconds = 5;
         if (defaultReadTimeoutSeconds <= 0) defaultReadTimeoutSeconds = 120;
         if (maxStreamingResponseBytes <= 0) maxStreamingResponseBytes = 50_000_000L;

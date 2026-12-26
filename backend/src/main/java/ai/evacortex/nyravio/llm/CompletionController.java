@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.corpus.AttachmentContextResolver;
 import ai.evacortex.nyravio.error.CorrelationFilter;
+import ai.evacortex.nyravio.llm.StreamEvent.Failure;
 import ai.evacortex.nyravio.error.NyravioException;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import ai.evacortex.nyravio.chat.ThreadService;
@@ -47,7 +48,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 @RestController
-public class CompletionController {
+public class CompletionController implements ai.evacortex.nyravio.common.SseTransport {
 
     private static final Logger log = LoggerFactory.getLogger(CompletionController.class);
 
@@ -118,11 +119,23 @@ public class CompletionController {
         }
 
         if (body.model() == null || body.model().isBlank()) {
-            return errorStream("Model identifier is required");
+            return errorStream("Model identifier is required", Failure.INVALID_INPUT);
         }
 
         if (body.messages() == null || body.messages().isEmpty()) {
-            return errorStream("Messages list is required");
+            return errorStream("Messages list is required", Failure.INVALID_INPUT);
+        }
+
+        if (body.messages().stream().anyMatch(m -> m == null || m.role() == null || m.role().isBlank())
+                || body.maxTokens() != null && body.maxTokens() <= 0) {
+            return errorStream("Invalid completion input", Failure.INVALID_INPUT);
+        }
+        if (body.messages().stream().anyMatch(m -> m.toolCalls() != null || m.toolCallId() != null
+                || "tool".equalsIgnoreCase(m.role()))) {
+            var supplied = body.messages().stream().map(this::mapMessage).toList();
+            if (!ToolCallIntegrity.sanitize(supplied).equals(supplied)) {
+                return errorStream("Tool calls and results must form complete pairs", Failure.INVALID_TOOL_SEQUENCE);
+            }
         }
 
         String correlationId = (String) request.getAttribute(
@@ -133,8 +146,23 @@ public class CompletionController {
         Flux<StreamEvent> events;
         ChatCompletionRequest internalRequest = null;
         try {
-            internalRequest = mapRequest(body, claims, correlationId);
+            var format = ResponseFormatConstraint.fromInput(body.responseFormat());
+            internalRequest = mapRequest(body, claims, correlationId, format);
             events = completionService.complete(internalRequest);
+        } catch (ResponseFormatConstraint.InvalidFormat invalid) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
+            return errorStream(invalid.getMessage(), Failure.INVALID_INPUT);
+        } catch (PromptPipeline.BudgetExceeded exceeded) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
+            return errorStream("Required content exceeds the context window", Failure.CONTEXT_LIMIT);
+        } catch (ManagedConversationHistoryService.HistoryChanged changed) {
+            return errorStream("Conversation changed. Reload the conversation before retrying.", Failure.HISTORY_CHANGED);
+        } catch (IllegalArgumentException invalid) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
+            if (internalRequest == null && body.chatId() != null) {
+                return errorStream("Invalid conversation history or turn parameters", Failure.INVALID_HISTORY);
+            }
+            return errorStream("Invalid completion input", Failure.INVALID_INPUT);
         } catch (NyravioException e) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.warn("Completion request rejected [correlationId={}]",
@@ -144,14 +172,16 @@ public class CompletionController {
                     : e instanceof NoProviderConfiguredException
                             ? "No configured model provider"
                             : "Completion request rejected";
-            return errorStream(safeDetail);
+            return errorStream(safeDetail, e instanceof NoProviderConfiguredException
+                    || e instanceof ProviderUnavailableException || e instanceof NoAdapterConfiguredException
+                    ? Failure.PROVIDER_UNAVAILABLE : Failure.INVALID_INPUT);
         } catch (Exception e) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             log.error("Unexpected completion error [correlationId={}]",
                     correlationId);
             // Do not expose internal database, provider or credential details
             // through the public SSE endpoint. Correlate with server logs.
-            return errorStream("Completion failed. Reference: " + correlationId);
+            return errorStream("Completion failed. Reference: " + correlationId, Failure.INTERNAL);
         }
 
         try {
@@ -173,13 +203,21 @@ public class CompletionController {
             AtomicBoolean providerFailed = new AtomicBoolean(false);
             AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
             var finishContext = ai.evacortex.nyravio.common.AsyncContextSnapshot.captureRequiringTenant();
+            AtomicBoolean finalized = new AtomicBoolean();
+            java.util.function.Consumer<Boolean> finalizeTurn = success -> {
+                if (finalized.compareAndSet(false, true)) {
+                    finishContext.wrap(() -> managedHistory.finishTurn(
+                            managedRequestId, claims.tenantId(), claims.subject(), success)).run();
+                }
+            };
             events = events
                     .doOnNext(e -> {
                         if (e instanceof StreamEvent.FinishEvent finish) {
                             if (finish.reason() != FinishReason.TOOL_CALL) {
                                 terminalFinishReceived.set(true);
                             }
-                            if (finish.reason() == FinishReason.ERROR
+                            if (finish.reason() == FinishReason.LENGTH
+                                    || finish.reason() == FinishReason.ERROR
                                     || finish.reason() == FinishReason.LIMIT_REACHED
                                     || finish.reason() == FinishReason.CONTENT_FILTER) {
                                 providerFailed.set(true);
@@ -196,20 +234,24 @@ public class CompletionController {
                     .transform(source -> ExecutionControl.untilCancelled(source, managedHistory.cancellationSignal(
                             managedRequestId, claims.tenantId(), claims.subject(),
                             Duration.ofSeconds(sseProperties.keepAliveIntervalSeconds()))))
-                    .doOnComplete(() -> finishContext.wrap(() -> managedHistory.finishTurn(
-                            managedRequestId, claims.tenantId(), claims.subject(),
-                            terminalFinishReceived.get() && !providerFailed.get())).run())
-                    .doOnError(e -> finishContext.wrap(() -> managedHistory.finishTurn(
-                            managedRequestId, claims.tenantId(), claims.subject(), false)).run())
+                    .doOnComplete(() -> finalizeTurn.accept(terminalFinishReceived.get() && !providerFailed.get()))
+                    .doOnError(e -> finalizeTurn.accept(false))
                     .doFinally(signal -> {
-                        if (signal == SignalType.CANCEL) {
-                            finishContext.wrap(() -> managedHistory.finishTurn(
-                                    managedRequestId, claims.tenantId(), claims.subject(), false)).run();
-                        }
+                        if (signal == SignalType.CANCEL) finalizeTurn.accept(false);
                     });
         }
 
+        // A provider STOP is provisional until the assistant transaction commits.
+        var pendingStop = new java.util.concurrent.atomic.AtomicReference<StreamEvent.FinishEvent>();
         Flux<ServerSentEvent<String>> dataEvents = events
+                .filter(event -> {
+                    if (event instanceof StreamEvent.FinishEvent finish && finish.reason() == FinishReason.STOP) {
+                        pendingStop.set(finish);
+                        return false;
+                    }
+                    return true;
+                })
+                .concatWith(Mono.defer(() -> Mono.justOrEmpty(pendingStop.get())))
                 .mapNotNull(event -> {
                     String json = serializer.serialize(
                             event, completionId, body.model(), createdAt);
@@ -217,11 +259,19 @@ public class CompletionController {
                 })
                 .concatWith(Mono.just(sseData("[DONE]")))
                 .onErrorResume(e -> {
-                    log.warn("Completion stream interrupted [correlationId={}]",
-                            correlationId);
+                    log.warn("Completion failed [correlationId={}, type={}]", correlationId, e.getClass().getSimpleName());
+                    if (e instanceof ai.evacortex.nyravio.artifact.ArtifactDetectionOperator.InvalidMarkup) {
+                        return errorStream("Invalid Canvas markup. The response was not saved.", Failure.INCOMPLETE_ARTIFACT);
+                    }
+                    if (e instanceof ai.evacortex.nyravio.artifact.ArtifactService.RevisionConflict) {
+                        return errorStream("Canvas revision not saved. The source is incomplete, historical, "
+                                + "incompatible or changed. Reopen the latest version and retry.", Failure.HISTORY_CHANGED);
+                    }
+                    String detail = e instanceof ChatCompletionHandler.EmptyResponse
+                            ? "The provider returned an empty response. Please retry."
+                            : "Stream interrupted";
                     return Flux.just(
-                            sseData(serializer.serializeError(
-                                    "Stream interrupted")),
+                            sseData(serializer.serializeError(detail)),
                             sseData("[DONE]"));
                 });
 
@@ -264,8 +314,12 @@ public class CompletionController {
     }
 
     private Flux<ServerSentEvent<String>> errorStream(String message) {
+        return errorStream(message, null);
+    }
+
+    private Flux<ServerSentEvent<String>> errorStream(String message, Failure failure) {
         return Flux.just(
-                sseData(serializer.serializeError(message)),
+                sseData(serializer.serializeError(message, failure)),
                 sseData("[DONE]"));
     }
 
@@ -275,7 +329,8 @@ public class CompletionController {
 
     private ChatCompletionRequest mapRequest(SseCompletionRequest body,
                                              TokenClaims claims,
-                                             String correlationId) {
+                                             String correlationId,
+                                             ResponseFormatConstraint format) {
         boolean managed = body.auxiliaryFields() != null
                 && "true".equals(body.auxiliaryFields().get("managed_history"));
         boolean verifiedLegacy = !managed
@@ -286,7 +341,17 @@ public class CompletionController {
         String promptComponent = body.auxiliaryFields() == null ? null : body.auxiliaryFields().get(
                 PromptLibraryInput.KEY);
         PromptLibraryInput.validate(promptComponent);
-        if (body.chatId() != null && !body.chatId().isBlank()) {
+        boolean first = managed && "true".equals(body.auxiliaryFields().get("create_thread"));
+        if (first) {
+            verifiedProjectId = body.auxiliaryFields().get("new_project_id");
+            if (verifiedProjectId != null && verifiedProjectId.isBlank()) verifiedProjectId = null;
+            if (body.auxiliaryFields().containsKey("branch_action")
+                    || body.auxiliaryFields().containsKey("branch_target_id")
+                    || body.auxiliaryFields().containsKey("expected_head_id")) {
+                throw new IllegalArgumentException("New threads cannot select an existing branch");
+            }
+            verifiedThreadPrompt = "";
+        } else if (body.chatId() != null && !body.chatId().isBlank()) {
             var thread = threadService.getThread(
                     body.chatId(), claims.tenantId(), claims.subject());
             verifiedProjectId = thread.getProjectId();
@@ -320,7 +385,16 @@ public class CompletionController {
                 newContent = "[Attached files]";
             }
             managedRequestId = body.auxiliaryFields().get("request_id");
-            var prepared = managedHistory.prepareTurn(
+            String selection = body.auxiliaryFields().get("active_artifact_id");
+            var prepared = first
+                    ? managedHistory.prepareFirstTurn(body.chatId(), claims.tenantId(), claims.subject(),
+                            verifiedProjectId, newContent, managedRequestId, body.fileIds())
+                    : selection != null
+                    ? managedHistory.prepareTurn(body.chatId(), claims.tenantId(), claims.subject(), newContent,
+                            managedRequestId, body.auxiliaryFields().get("branch_action"),
+                            body.auxiliaryFields().get("branch_target_id"), body.auxiliaryFields().get("expected_head_id"),
+                            body.fileIds(), selection, body.auxiliaryFields().get("active_artifact_version"))
+                    : managedHistory.prepareTurn(
                     body.chatId(), claims.tenantId(), claims.subject(), newContent,
                     managedRequestId,
                     body.auxiliaryFields().get("branch_action"),
@@ -349,7 +423,7 @@ public class CompletionController {
                     body.chatId(), claims.tenantId(), claims.subject(),
                     body.messages().stream().map(this::mapMessage).toList());
         } else {
-            messages = body.messages().stream().map(this::mapMessage).toList();
+            messages = ToolCallIntegrity.sanitizeStored(body.messages().stream().map(this::mapMessage).toList());
         }
         // Mapping failures after reservation must release the durable operation.
         // A failed duplicate reservation must NEVER release someone else's operation.
@@ -418,7 +492,8 @@ public class CompletionController {
                     if (entry.getKey() != null && entry.getValue() != null
                             && !entry.getKey().isBlank()) {
                         String key = entry.getKey();
-                        if (key.equals("chat_id") || key.equals("file_ids")
+                        if (key.equals("create_thread") || key.equals("new_project_id")
+                                || key.equals("chat_id") || key.equals("file_ids")
                                 || key.equals("session_id") || key.equals("project_id")
                                 || key.equals("folder_id")
                                 || key.equals(PromptLibraryInput.KEY)
@@ -434,7 +509,7 @@ public class CompletionController {
 
         return new ChatCompletionRequest(
                 body.model(), messages, true, sampling,
-                body.maxTokens(), tools, null, null,
+                body.maxTokens(), tools, format, null,
                 hints, metadata, auxiliaryFields);
         } catch (RuntimeException failure) {
             if (managedRequestId != null) {

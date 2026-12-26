@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { onDestroy, onMount, untrack } from 'svelte';
+	import { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import ModelManagement from './admin/ModelManagement.svelte';
 	import ProviderManagement from './admin/ProviderManagement.svelte';
@@ -31,7 +33,21 @@
 	import GroupManagement from './admin/GroupManagement.svelte';
 	import PermissionManagement from './admin/PermissionManagement.svelte';
 
-	let expandedSections = new SvelteSet(['models']);
+	let { target }: { target?: 'models' | 'providers' } = $props();
+	let modelsButton: HTMLButtonElement | undefined;
+	let providersButton: HTMLButtonElement | undefined;
+	onMount(() => {
+		const button =
+			target === 'providers' ? providersButton : target === 'models' ? modelsButton : undefined;
+		button?.focus({ preventScroll: true });
+		button?.scrollIntoView({ block: 'center' });
+	});
+	const catalogs = new AdminCatalogs();
+	onDestroy(catalogs.dispose);
+	let expandedSections = new SvelteSet([
+		'models',
+		...(untrack(() => target) === 'providers' ? ['providers'] : [])
+	]);
 
 	function toggleSection(id: string) {
 		if (expandedSections.has(id)) {
@@ -64,6 +80,7 @@
 		<button
 			type="button"
 			class="section-header"
+			bind:this={modelsButton}
 			onclick={() => toggleSection('models')}
 			aria-expanded={expandedSections.has('models')}
 		>
@@ -89,7 +106,7 @@
 		</button>
 		{#if expandedSections.has('models')}
 			<div class="section-body">
-				<ModelManagement />
+				<ModelManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -98,6 +115,7 @@
 		<button
 			type="button"
 			class="section-header"
+			bind:this={providersButton}
 			onclick={() => toggleSection('providers')}
 			aria-expanded={expandedSections.has('providers')}
 		>
@@ -123,7 +141,7 @@
 		</button>
 		{#if expandedSections.has('providers')}
 			<div class="section-body">
-				<ProviderManagement />
+				<ProviderManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -225,7 +243,7 @@
 		</button>
 		{#if expandedSections.has('groups')}
 			<div class="section-body">
-				<GroupManagement />
+				<GroupManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -259,7 +277,7 @@
 		</button>
 		{#if expandedSections.has('permissions')}
 			<div class="section-body">
-				<PermissionManagement />
+				<PermissionManagement {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -615,6 +633,28 @@
 </div>
 
 <style>
+	.admin-settings :global(.form-card) {
+		min-width: 0;
+		max-height: min(85dvh, 100%);
+		overflow-wrap: anywhere;
+	}
+	.admin-settings :global(.form-row-pair),
+	.admin-settings :global(.form-row-triple) {
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+	}
+	.admin-settings :global(.toolbar-left),
+	.admin-settings :global(.form-row),
+	.admin-settings :global(input),
+	.admin-settings :global(select),
+	.admin-settings :global(textarea) {
+		min-width: 0;
+		max-width: 100%;
+	}
+	.admin-settings :global(.section-toolbar),
+	.admin-settings :global(.form-actions) {
+		flex-wrap: wrap;
+	}
+
 	.admin-settings {
 		display: flex;
 		flex-direction: column;

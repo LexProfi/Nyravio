@@ -25,7 +25,7 @@ import static org.mockito.Mockito.when;
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.ThreadRepository;
-import ai.evacortex.nyravio.llm.LlmRole;
+import ai.evacortex.nyravio.llm.*;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
 import ai.evacortex.nyravio.project.Project;
@@ -37,6 +37,10 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 class SystemPromptProviderTest {
+    private static String interactiveBase() {
+        return String.join("\n\n", SystemPromptProvider.PLATFORM_BASE_PROMPT, SystemPromptProvider.INTERACTIVE_GUIDANCE);
+    }
+
 
     private static final String TENANT_ID = "test-tenant";
     private static final String USER_ID = "user-1";
@@ -202,7 +206,7 @@ class SystemPromptProviderTest {
         assertThat(block.messages().getFirst().role())
                 .isEqualTo(LlmRole.SYSTEM);
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -319,7 +323,7 @@ class SystemPromptProviderTest {
         String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
                 .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -331,7 +335,7 @@ class SystemPromptProviderTest {
         String content = block.messages().stream().map(ai.evacortex.nyravio.llm.MessageEntry::content)
                 .collect(java.util.stream.Collectors.joining("\n\n"));
         assertThat(content)
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -342,7 +346,7 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(context(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -365,7 +369,7 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(context(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -401,7 +405,7 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(context(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -413,7 +417,7 @@ class SystemPromptProviderTest {
         ContentBlock block = provider.provide(context(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -508,7 +512,7 @@ class SystemPromptProviderTest {
         String result = provider.assemble(null, null, null, false);
 
         assertThat(result)
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -518,6 +522,7 @@ class SystemPromptProviderTest {
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                 + SystemPromptProvider.SOURCE_SEPARATOR + TENANT_PROMPT
+                + SystemPromptProvider.SOURCE_SEPARATOR + SystemPromptProvider.INTERACTIVE_GUIDANCE
                 + SystemPromptProvider.SOURCE_SEPARATOR + MODEL_PROMPT;
         assertThat(result).isEqualTo(expected);
     }
@@ -527,8 +532,7 @@ class SystemPromptProviderTest {
         String result = provider.assemble(
                 TENANT_PROMPT, MODEL_PROMPT, THREAD_OVERRIDE, false);
 
-        String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
-               ;
+        String expected = interactiveBase();
         assertThat(result).isEqualTo(expected);
     }
 
@@ -589,8 +593,8 @@ class SystemPromptProviderTest {
     }
 
     @Test
-    void isAppendModeReturnsFalseByDefault() {
-        assertThat(provider.isAppendMode(null)).isFalse();
+    void isAppendModeReturnsTrueOnFreshInstall() {
+        assertThat(provider.isAppendMode(null)).isTrue();
     }
 
     @Test
@@ -651,11 +655,11 @@ class SystemPromptProviderTest {
     @Test
     void threadOverrideWithReplaceModeOnlyShowsPlatformAndOverride() {
         String result = provider.assemble(
-                "tenant", "model", "override", false);
+                "tenant", "model", "thread-only value", false);
 
         assertThat(result).contains(
                 SystemPromptProvider.PLATFORM_BASE_PROMPT);
-        assertThat(result).doesNotContain("override");
+        assertThat(result).doesNotContain("thread-only value");
         assertThat(result).doesNotContain("tenant");
         assertThat(result).doesNotContain("model");
         assertThat(result).doesNotContain("project");
@@ -728,7 +732,7 @@ class SystemPromptProviderTest {
                 contextWithProjectNoChat(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -741,7 +745,7 @@ class SystemPromptProviderTest {
                 contextWithProjectNoChat(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -756,7 +760,7 @@ class SystemPromptProviderTest {
                 contextWithProjectNoChat(), 500);
 
         assertThat(block.messages().getFirst().content())
-                .isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+                .isEqualTo(interactiveBase());
     }
 
     @Test
@@ -847,7 +851,7 @@ class SystemPromptProviderTest {
                 contextWithProjectNoChat(), 500);
 
         assertThat(block.messages()).hasSize(2);
-        assertThat(block.messages().getFirst().content()).isEqualTo(SystemPromptProvider.PLATFORM_BASE_PROMPT);
+        assertThat(block.messages().getFirst().content()).isEqualTo(interactiveBase());
         assertThat(block.messages().getLast().role()).isEqualTo(LlmRole.USER);
         assertThat(block.messages().getLast().content()).contains(PROJECT_PROMPT);
     }
@@ -859,6 +863,7 @@ class SystemPromptProviderTest {
 
         String expected = SystemPromptProvider.PLATFORM_BASE_PROMPT
                 + SystemPromptProvider.SOURCE_SEPARATOR + TENANT_PROMPT
+                + SystemPromptProvider.SOURCE_SEPARATOR + SystemPromptProvider.INTERACTIVE_GUIDANCE
                 + SystemPromptProvider.SOURCE_SEPARATOR + MODEL_PROMPT;
         assertThat(result).isEqualTo(expected);
     }
@@ -887,5 +892,173 @@ class SystemPromptProviderTest {
 
         verify(projectRepository).findByIdAndTenantId(
                 PROJECT_ID, TENANT_ID);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"append,true", "replace,false"})
+    void serializedThreadModeSurvivesBudgetExclusions(String mode, boolean append) {
+        configureAdminConfig(TENANT_PROMPT, mode);
+        configureProjectPrompt(PROJECT_PROMPT);
+        var props = new ContextEngineProperties(append, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 1, 200, 3600);
+        var assembler = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+        var skills = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        var pipeline = new PromptPipeline(java.util.List.of(provider, new ToolBudgetEnforcementStage(props),
+                skills, new ContextEnginePipelineStage(props, assembler), new FinalRequestValidationStage(assembler, skills)));
+        var input = new ChatCompletionRequest(MODEL_ID, java.util.List.of(
+                new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 512,
+                java.util.List.of(new ToolDefinition("read_skill", "Unavailable", "{}")), null, null, null,
+                new RequestMetadata(USER_ID, PROJECT_ID, "request"), java.util.Map.of("chat_id", CHAT_ID,
+                PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true", PipelineRequestKeys.MODEL_PROMPT, MODEL_PROMPT,
+                PipelineRequestKeys.THREAD_PROMPT, THREAD_OVERRIDE));
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        var result = pipeline.validateFinalRequest(pipeline.applyPreDispatch(input, route), route);
+        var payload = mapper.readTree(new OpenAiAdapter(mapper).translateRequest(result, route));
+        assertThat(payload.has("tools")).isFalse();
+        assertThat(payload.toString()).doesNotContain("read_skill");
+        var messages = payload.path("messages");
+        assertThat(messages).hasSize(append ? 5 : 4);
+        assertThat(messages.get(0).path("content").asString()).isEqualTo(append
+                ? String.join("\n\n", SystemPromptProvider.PLATFORM_BASE_PROMPT, TENANT_PROMPT, SystemPromptProvider.INTERACTIVE_GUIDANCE, MODEL_PROMPT)
+                : interactiveBase());
+        if (append) assertThat(messages.get(2).path("content").asString()).contains(PROJECT_PROMPT);
+        assertThat(messages.get(messages.size() - 2).path("content").asString()).contains(THREAD_OVERRIDE);
+        assertThat(messages.get(messages.size() - 1).path("content").asString()).isEqualTo("Question");
+    }
+
+    @Test
+    void requiredOrganizationPolicySurvivesReplace() {
+        var cfg = mapper.createObjectNode().put("policy", "Mandatory").put("default", "Optional")
+                .put("threadOverrideMode", "replace");
+        when(adminConfigService.read(SystemPromptProvider.ADMIN_CONFIG_KEY)).thenReturn(Optional.of(cfg));
+        configureThreadOverride(THREAD_OVERRIDE);
+        var messages = provider.provide(context(), 500).messages();
+        assertThat(messages.getFirst().content()).contains("Mandatory").doesNotContain("Optional");
+        assertThat(messages.getLast().content()).contains(THREAD_OVERRIDE);
+        assertThat(provider.composition(cfg, " ").inherit()).isTrue();
+        assertThat(provider.composition(cfg, THREAD_OVERRIDE).inherit()).isFalse();
+    }
+
+    @Test
+    void staticSourceLabelsMatchCompositionWithoutExposingText() {
+        for (boolean append : java.util.List.of(true, false)) {
+            for (String override : java.util.List.of("", "  ", THREAD_OVERRIDE)) {
+                var plan = new InstructionPlan(append, override);
+                var view = plan.describe("protected", TENANT_PROMPT, MODEL_PROMPT, "Software Engineering",
+                        "private", PROJECT_PROMPT);
+                assertThat(view.active()).contains("Platform", "Organization policy");
+                assertThat(view.toString()).doesNotContain("protected", TENANT_PROMPT, MODEL_PROMPT, "private");
+                assertThat(view.active().contains("Conversation")).isEqualTo(!override.isBlank());
+                var inherited = java.util.List.of("Organization instructions", "Software Engineering",
+                        "Personal instructions", "Project");
+                var text = provider.assemble(TENANT_PROMPT, MODEL_PROMPT, override, append);
+                if (append || override.isBlank()) {
+                    assertThat(view.active()).containsAll(inherited);
+                    assertThat(view.excluded()).isEmpty();
+                    assertThat(text).contains(TENANT_PROMPT, MODEL_PROMPT);
+                } else {
+                    assertThat(view.excluded()).containsExactlyElementsOf(inherited);
+                    assertThat(text).doesNotContain(TENANT_PROMPT, MODEL_PROMPT);
+                }
+            }
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(ai.evacortex.nyravio.model.PromptProfile.class)
+    void profileAndConversationKeepTheirAuthorityAcrossProviders(ai.evacortex.nyravio.model.PromptProfile profile) {
+        String question = switch (profile) {
+            case GENERAL -> "What is a queue?";
+            case RESEARCH -> "Compare the evidence for both proposals in depth.";
+            case ENGINEERING -> "Audit the parser and return only the corrected Java source.";
+            case WRITING -> "Edit the article and return plain Markdown.";
+            case CREATIVE -> "Write a story told through letters.";
+        };
+        var config = mapper.createObjectNode().put("policy", "Required policy").put("default", "Team default")
+                .put("threadOverrideMode", "append");
+        when(adminConfigService.read(any())).thenReturn(Optional.of(config));
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        var skills = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        for (boolean enabled : java.util.List.of(true, false)) {
+            var props = new ContextEngineProperties(enabled, 8192, 512, 20, 5,
+                    0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+            var asm = new ContextAssembler(props, new BudgetPlanner(props),
+                    new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+            var pipeline = new PromptPipeline(java.util.List.of(provider, skills, new ContextEnginePipelineStage(props, asm),
+                    new FinalRequestValidationStage(asm, skills)));
+            var input = new ChatCompletionRequest(MODEL_ID, java.util.List.of(
+                    new MessageEntry(LlmRole.USER, "Prior request", null, null),
+                    new MessageEntry(LlmRole.ASSISTANT, "Prior answer", null, null),
+                    new MessageEntry(LlmRole.USER, question, null, null)), true, null, 512,
+                    java.util.List.of(), null, null, null, new RequestMetadata(USER_ID, null, "request"),
+                    java.util.Map.of("chat_id", CHAT_ID, PipelineRequestKeys.MODEL_PROMPT, profile.preview().text(),
+                            PipelineRequestKeys.THREAD_PROMPT, "Thread constraint"));
+            var result = pipeline.validateFinalRequest(pipeline.applyPreDispatch(input, route), route);
+            assertThat(pipeline.validateFinalRequest(result, route)).isEqualTo(result);
+            for (var adapter : java.util.List.of(new OpenAiAdapter(mapper), new GoogleAdapter(mapper),
+                    new AnthropicAdapter(mapper), new LocalAdapter(mapper))) {
+                var wire = adapter.translateRequest(result, route);
+                var body = mapper.readTree(wire);
+                String policy = switch (adapter.providerType()) {
+                    case GOOGLE -> body.at("/systemInstruction/parts/0/text").asString();
+                    case ANTHROPIC -> body.path("system").asString();
+                    default -> body.at("/messages/0/content").asString();
+                };
+                assertThat(policy).containsSubsequence(SystemPromptProvider.PLATFORM_BASE_PROMPT, "Required policy",
+                        "Team default", SystemPromptProvider.INTERACTIVE_GUIDANCE, profile.preview().text())
+                        .doesNotContain("Thread constraint", question);
+                assertThat(wire).containsOnlyOnce("<antArtifact ").containsOnlyOnce("Required policy")
+                        .containsSubsequence("Thread constraint", "Prior request", "Prior answer", question)
+                        .doesNotContain("read_skill", "one value per label");
+            }
+        }
+    }
+
+    @Test
+    void schemaConsumesInputBudgetAndExcludesCanvasWithoutReducingOutput() {
+        var props = new ContextEngineProperties(true, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var asm = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+        var skills = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+        var pipeline = new PromptPipeline(java.util.List.of(provider, skills, new ContextEnginePipelineStage(props, asm),
+                new FinalRequestValidationStage(asm, skills)));
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        String schema = """
+                {"type":"object","properties":{},"additionalProperties":false}
+                """;
+        var input = new ChatCompletionRequest(MODEL_ID,
+                java.util.List.of(new MessageEntry(LlmRole.USER, "Return an empty object", null, null)),
+                true, null, 512, java.util.List.of(), new ResponseFormatConstraint(ResponseFormatType.JSON_SCHEMA, schema),
+                null, null, new RequestMetadata(USER_ID, null, "request")
+                .withCapabilities(java.util.Set.of(ai.evacortex.nyravio.model.ModelCapability.STRUCTURED_OUTPUT_SCHEMA)),
+                java.util.Map.of("chat_id", CHAT_ID));
+        var result = pipeline.validateFinalRequest(pipeline.applyPreDispatch(input, route), route);
+        assertThat(asm.inputBudget(result, route)).isLessThan(8192 - 512 - TokenEstimator.estimate(schema));
+        assertThat(result.maxOutputTokens()).isEqualTo(512);
+        var wire = new OpenAiAdapter(mapper).translateRequest(result, route);
+        assertThat(wire).containsOnlyOnce("Return only JSON").doesNotContain("antArtifact", "read_skill");
+        assertThat(mapper.readTree(wire).at("/response_format/json_schema/schema")).isEqualTo(mapper.readTree(schema));
+    }
+
+    @Test void inlineContractRequiresExplicitInteractiveMarkdownSupport() {
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        for (String mode : java.util.List.of("enabled", "legacy", "background", "structured")) {
+            var input = new ChatCompletionRequest(MODEL_ID, java.util.List.of(
+                    new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 512,
+                    java.util.List.of(), mode.equals("structured")
+                    ? new ResponseFormatConstraint(ResponseFormatType.JSON_OBJECT, null, true) : null,
+                    null, null, new RequestMetadata(USER_ID, null, "request"),
+                    mode.equals("legacy") ? java.util.Map.of() : java.util.Map.of("inline_visualizations", "true",
+                    PipelineRequestKeys.BACKGROUND_TASK, Boolean.toString(mode.equals("background"))));
+            var result = provider.preDispatch(input, route);
+            for (var adapter : java.util.List.of(new OpenAiAdapter(mapper), new GoogleAdapter(mapper),
+                    new AnthropicAdapter(mapper), new LocalAdapter(mapper))) {
+                var wire = adapter.translateRequest(result, route);
+                if (mode.equals("enabled")) assertThat(wire).containsOnlyOnce("closed mermaid fences");
+                else assertThat(wire).doesNotContain("closed mermaid fences");
+            }
+        }
     }
 }

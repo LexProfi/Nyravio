@@ -25,7 +25,7 @@ import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.startup.SetupProperties;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import java.time.Instant;
 import java.util.List;
@@ -48,6 +48,7 @@ class SetupPostgresTest extends PostgresIntegrationTestBase {
     private final AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
     private SetupController setup;
     @Autowired TenantRepository tenants;
+    @Autowired TenantBinding installation;
     @Autowired UserRepository users;
     @Autowired AdminConfigRepository config;
     @Autowired SessionRepository sessions;
@@ -57,7 +58,7 @@ class SetupPostgresTest extends PostgresIntegrationTestBase {
     void configureSetup(@Autowired ApplicationContext parent) {
         // A second Boot context would clean the PostgreSQL schema shared by other test beans.
         context.setParent(parent);
-        context.registerBean(TenantProperties.class, () -> new TenantProperties(true, tenant, null),
+        context.registerBean(TenantBinding.class, () -> new TenantBinding(true, tenant),
                 definition -> definition.setPrimary(true));
         context.registerBean(SetupProperties.class, () -> new SetupProperties(null, "local-setup-proof"),
                 definition -> definition.setPrimary(true));
@@ -86,6 +87,7 @@ class SetupPostgresTest extends PostgresIntegrationTestBase {
     @Test
     void concurrentSetupCreatesOneAdministratorAndPublishesOnlyTheCommittedSession() throws Exception {
         tenants.save(new Tenant(tenant, "Setup"));
+        long originalUsers = users.countByTenantId(installation.defaultId());
         var barrier = new CyclicBarrier(2);
         var first = new MockHttpServletResponse();
         var second = new MockHttpServletResponse();
@@ -100,6 +102,7 @@ class SetupPostgresTest extends PostgresIntegrationTestBase {
                     .isNotNull();
             assertThat((firstStatus == 409 ? first : second).getCookies()).isEmpty();
             assertThat(users.countByTenantId(tenant)).isOne();
+            assertThat(users.countByTenantId(installation.defaultId())).isEqualTo(originalUsers);
             var admin = users.findByTenantIdAndEmail(tenant, emails.get(firstStatus == 201 ? 0 : 1)).orElseThrow();
             assertThat(admin.getRole()).isEqualTo(Role.SYSTEM_ADMIN);
             assertThat(config.findByTenantIdAndConfigKey(tenant, "setup.completed")).isPresent();

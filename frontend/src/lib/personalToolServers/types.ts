@@ -77,6 +77,9 @@ export interface ToolTrustPreference {
 }
 
 export interface ApprovalRequest {
+	toolCallId?: string;
+	submitting?: boolean;
+	decisionError?: string;
 	approvalId: string;
 	toolName: string;
 	toolDescription: string | null;

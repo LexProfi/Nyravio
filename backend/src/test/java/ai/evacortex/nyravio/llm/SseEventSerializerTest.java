@@ -31,6 +31,35 @@ class SseEventSerializerTest {
     private static final long CREATED_AT = 1700000000L;
 
     @Test
+    void firstOutputAndIdleTimeoutsAreDistinctAndDoNotReflectProviderData() {
+        for (String detail : List.of("Provider first response timed out", "Provider stream idle timeout")) {
+            String json = serializer.serialize(new StreamEvent.FinishEvent(FinishReason.ERROR, detail),
+                    COMPLETION_ID, MODEL, CREATED_AT);
+            assertThat(json).contains(detail.contains("first") ? "waiting for the model" : "stopped sending data");
+            String unsafe = serializer.serialize(new StreamEvent.FinishEvent(FinishReason.ERROR, detail + " token"),
+                    COMPLETION_ID, MODEL, CREATED_AT);
+            assertThat(unsafe).doesNotContain("token").contains("Model provider response failed");
+        }
+    }
+
+    @Test
+    void exposesOnlyTheValidatedRegistrationAlongsideTheRequestedModel() {
+        var request = new ChatCompletionRequest("shared-base", List.of(), true,
+                null, null, null, null, null, null, null,
+                java.util.Map.of(PipelineRequestKeys.RESOLVED_MODEL_ID, "authorized-id",
+                        "internal", "not-for-clients"));
+        var event = new StreamEvent.ValidatedAuxEvent(request);
+        String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        assertThat(json).isNotNull().doesNotContain("shared-base", "not-for-clients");
+        var node = objectMapper.readTree(json);
+        assertThat(node.get("resolved_model_id").stringValue()).isEqualTo("authorized-id");
+        assertThat(node.get("model").stringValue()).isEqualTo(MODEL);
+        assertThat(node.get("choices").isEmpty()).isTrue();
+        assertThat(serializer.serialize(new StreamEvent.ValidatedAuxEvent(
+                request.auxiliaryFields(), List.of()), COMPLETION_ID, MODEL, CREATED_AT)).isNull();
+    }
+
+    @Test
     void serializesContentDelta() throws Exception {
         StreamEvent event = new StreamEvent.ContentDelta("Hello world");
         String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
@@ -259,13 +288,22 @@ class SseEventSerializerTest {
     }
 
     @Test
+    void toolFailureIsExplicitRegardlessOfResultText() throws Exception {
+        var event = new StreamEvent.ToolResultEvent("call", "unavailable", true);
+        var json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
+        assertThat(objectMapper.readTree(json).get("tool_result").get("failed").asBoolean()).isTrue();
+        assertThat(event.finishReason()).isEqualTo("error");
+    }
+
+    @Test
     void serializesApprovalRequired() throws Exception {
         StreamEvent event = new StreamEvent.ApprovalRequired(
                 "apr-1", "run_sql", "Execute SQL query", "{\"query\":\"SELECT 1\"}",
-                "db-server", true);
+                "db-server", true, "tc-2");
         String json = serializer.serialize(event, COMPLETION_ID, MODEL, CREATED_AT);
         JsonNode node = objectMapper.readTree(json);
 
+        assertThat(node.at("/approval_required/tool_call_id").asString()).isEqualTo("tc-2");
         assertThat(node.get("approval_required").get("approval_id").asString())
                 .isEqualTo("apr-1");
         assertThat(node.get("approval_required").get("tool_name").asString())

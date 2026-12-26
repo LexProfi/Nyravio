@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { toast } from 'svelte-sonner';
@@ -77,22 +78,34 @@
 	}
 
 	$effect(() => {
-		let cancelled = false;
-		if (corpusId) {
-			corpusStore.loadCorpusDetail(corpusId);
-			corpusStore.loadCorpusFiles(corpusId).then(() => {
-				if (!cancelled) {
-					corpusStore.startPolling(corpusId);
-				}
-			});
-			selectedFileId = null;
-			fileDetail = null;
-		}
+		const id = corpusId;
+		if (id) untrack(() => void corpusStore.loadCorpusFiles(id));
+		selectedFileId = null;
+		fileDetail = null;
 		return () => {
-			cancelled = true;
-			corpusStore.stopPolling();
+			corpusStore.closeCollection();
 			corpusStore.clearSearch();
 			corpusStore.clearChunks();
+		};
+	});
+
+	const selectedStatus = $derived(
+		corpusStore.corpusFiles.find((f) => f.id === selectedFileId)?.ingestionStatus
+	);
+	$effect(() => {
+		const id = corpusId;
+		const file = selectedFileId;
+		if (!file || !selectedStatus) return;
+		let active = true;
+		isLoadingDetail = true;
+		void corpusStore.getFileStatus(id, file).then((detail) => {
+			if (active) {
+				fileDetail = detail;
+				isLoadingDetail = false;
+			}
+		});
+		return () => {
+			active = false;
 		};
 	});
 
@@ -107,6 +120,7 @@
 		switch (status) {
 			case 'UPLOADED':
 				return 'status-uploaded';
+			case 'PARTIALLY_INDEXED':
 			case 'PROCESSING':
 				return 'status-processing';
 			case 'INDEXED':
@@ -125,8 +139,6 @@
 			const success = await corpusStore.reingestFile(corpusId, fileId);
 			if (success) {
 				toast.success('Re-ingestion started');
-				fileDetail = await corpusStore.getFileStatus(corpusId, fileId);
-				corpusStore.startPolling(corpusId);
 			} else {
 				toast.error('Failed to start re-ingestion');
 			}
@@ -248,22 +260,9 @@
 		}
 	}
 
-	async function handleFileClick(file: CorpusFile) {
-		if (selectedFileId === file.id) {
-			selectedFileId = null;
-			fileDetail = null;
-			return;
-		}
-		selectedFileId = file.id;
+	function handleFileClick(file: CorpusFile) {
+		selectedFileId = selectedFileId === file.id ? null : file.id;
 		fileDetail = null;
-		isLoadingDetail = true;
-		try {
-			fileDetail = await corpusStore.getFileStatus(corpusId, file.id);
-		} catch {
-			fileDetail = null;
-		} finally {
-			isLoadingDetail = false;
-		}
 	}
 
 	function handleFilePageChange(newPage: number) {
@@ -300,7 +299,9 @@
 		</button>
 		{#if corpusStore.currentCorpus}
 			<div class="collection-header-text">
-				<h1 class="collection-title">{corpusStore.currentCorpus.name}</h1>
+				<h1 class="collection-title" title={corpusStore.currentCorpus.name}>
+					{corpusStore.currentCorpus.name}
+				</h1>
 				<span class="scope-badge">
 					{SCOPE_LABELS[corpusStore.currentCorpus.scope]}
 				</span>
@@ -345,7 +346,6 @@
 				variant="secondary"
 				size="sm"
 				onclick={() => {
-					corpusStore.loadCorpusDetail(corpusId);
 					corpusStore.loadCorpusFiles(corpusId);
 				}}
 			>
@@ -738,6 +738,7 @@
 	}
 
 	.collection-header {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
@@ -785,7 +786,7 @@
 		display: flex;
 		align-items: baseline;
 		gap: var(--space-3);
-		flex: 1;
+		flex: 1 1 14rem;
 		min-width: 0;
 	}
 
@@ -811,6 +812,7 @@
 	}
 
 	.collection-header-actions {
+		margin-inline-start: auto;
 		display: flex;
 		align-items: center;
 		gap: var(--space-1_5);

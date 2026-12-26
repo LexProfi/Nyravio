@@ -13,9 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { observeMemory } from '#lib/memory/outcome.ts';
+	import { onMount, tick } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { memoryStore } from '#lib/memory/store.svelte.ts';
 	import { KNOWN_CATEGORIES } from '#lib/memory/types.ts';
 	import type { MemoryFact, SortOption, MemoryImportRequest } from '#lib/memory/types.ts';
@@ -29,7 +31,13 @@
 	let editingFact: MemoryFact | null = $state(null);
 	let formContent = $state('');
 	let formCategory = $state('');
+	let persistent = $state(false);
+	let preferenceKey = $state('');
+	let projectId = $state('');
+	const projects = $derived(projectStore.projects.filter((project) => !project.archived));
 	let saving = $state(false);
+	let deleting = $state(false);
+	let searchField: HTMLInputElement;
 	let deleteTarget: MemoryFact | null = $state(null);
 	let showBatchDeleteConfirm = $state(false);
 	let searchInput = $state('');
@@ -52,6 +60,10 @@
 	onMount(() => {
 		memoryStore.loadFacts();
 		memoryStore.loadStats();
+		return observeMemory(() => {
+			void memoryStore.loadFacts(memoryStore.currentPage);
+			void memoryStore.loadStats();
+		});
 	});
 
 	function handleSearch() {
@@ -82,6 +94,9 @@
 		editingFact = null;
 		formContent = '';
 		formCategory = '';
+		persistent = false;
+		preferenceKey = '';
+		projectId = '';
 		showForm = true;
 	}
 
@@ -89,6 +104,9 @@
 		editingFact = fact;
 		formContent = fact.content;
 		formCategory = fact.category;
+		persistent = fact.persistentPreference ?? false;
+		preferenceKey = fact.singleValueKey ?? '';
+		projectId = fact.projectId ?? '';
 		showForm = true;
 	}
 
@@ -107,13 +125,18 @@
 				await memoryStore.updateFact(editingFact.id, {
 					content: formContent.trim(),
 					category: formCategory || undefined,
+					persistentPreference: persistent,
+					singleValueKey: preferenceKey.trim(),
 					version: editingFact.version
 				});
 				toast.success('Fact updated');
 			} else {
 				await memoryStore.createFact({
 					content: formContent.trim(),
-					category: formCategory || undefined
+					category: formCategory || undefined,
+					projectId: projectId || undefined,
+					persistentPreference: persistent,
+					singleValueKey: persistent ? preferenceKey.trim() || undefined : undefined
 				});
 				toast.success('Fact created');
 			}
@@ -126,21 +149,28 @@
 	}
 
 	function handleDeleteRequest(fact: MemoryFact) {
-		deleteTarget = fact;
+		deleteTarget = { ...fact };
 	}
 
 	async function confirmDelete() {
-		if (!deleteTarget) return;
+		if (!deleteTarget || deleting) return;
+		deleting = true;
 		try {
 			await memoryStore.deleteFact(deleteTarget.id, deleteTarget.version);
-			toast.success('Fact forgotten');
+			toast.success('Fact is no longer in memory');
 		} catch {
-			toast.error('Failed to forget fact');
+			toast.error('Could not confirm deletion. Check the latest fact before trying again.');
+			await memoryStore.loadFacts(memoryStore.currentPage);
+		} finally {
+			deleting = false;
+			deleteTarget = null;
+			await tick();
+			searchField?.focus();
 		}
-		deleteTarget = null;
 	}
 
 	function cancelDelete() {
+		if (deleting) return;
 		deleteTarget = null;
 	}
 
@@ -236,7 +266,9 @@
 	function sourceLabel(source: string): string {
 		if (source === 'manual') return 'Manual';
 		if (source === 'user_corrected') return 'Edited';
-		return 'AI';
+		if (source === 'import') return 'Imported';
+		if (source === 'ai') return 'AI';
+		return 'Unknown';
 	}
 </script>
 
@@ -345,6 +377,7 @@
 			</svg>
 			<input
 				type="text"
+				bind:this={searchField}
 				class="memory-search-input"
 				placeholder="Search facts..."
 				bind:value={searchInput}
@@ -455,7 +488,7 @@
 				</svg>
 				<p>No memory facts yet</p>
 				<p class="memory-empty-hint">
-					Facts are stored automatically during conversations, or you can add them manually.
+					Add facts manually or let compatible models save them when your settings allow.
 				</p>
 				<Button variant="primary" size="sm" onclick={openCreateForm}>Add your first fact</Button>
 			{/if}
@@ -486,13 +519,21 @@
 								class:source-manual={fact.source === 'manual'}
 								class:source-edited={fact.source === 'user_corrected'}
 							>
-								{sourceLabel(fact.source)}
+								{fact.provenance ?? sourceLabel(fact.source)}
 							</span>
 							<time class="memory-card-date" datetime={fact.createdAt}>
 								{formatTimestamp(fact.createdAt, displaySettingsStore.timestampFormat)}
 							</time>
 							{#if fact.projectId}
-								<span class="memory-card-scope">project</span>
+								<span class="memory-card-scope"
+									>{projects.find((project) => project.id === fact.projectId)?.name ??
+										'project'}</span
+								>
+							{/if}
+							{#if fact.persistentPreference}
+								<span class="memory-card-scope"
+									>Always apply{fact.singleValueKey ? ' · ' + fact.singleValueKey : ''}</span
+								>
 							{/if}
 							{#if fact.accessCount > 0}
 								<span class="memory-card-usage" title="{fact.accessCount} times accessed">
@@ -612,6 +653,38 @@
 					{/each}
 				</select>
 			</div>
+			{#if !editingFact && projects.length}
+				<div class="form-field">
+					<label for="fact-project" class="form-label">Apply in</label>
+					<select class="form-select" id="fact-project" bind:value={projectId} disabled={saving}>
+						<option value="">All chats</option>
+						{#each projects as project (project.id)}
+							<option value={project.id}>{project.name}</option>
+						{/each}
+					</select>
+				</div>
+			{/if}
+			<label class="form-label">
+				<input type="checkbox" bind:checked={persistent} disabled={saving} />
+				Always apply as a preference
+			</label>
+			{#if persistent}
+				<div class="form-field">
+					<label for="preference-key" class="form-label">Preference name (optional)</label>
+					<input
+						id="preference-key"
+						class="form-select"
+						maxlength="96"
+						bind:value={preferenceKey}
+						disabled={saving}
+						aria-describedby="preference-note"
+					/>
+					<small id="preference-note"
+						>A project preference with the same name overrides a global one. Requires automatic
+						memory and available context.</small
+					>
+				</div>
+			{/if}
 			<div class="form-actions">
 				<Button variant="secondary" size="sm" onclick={closeForm} disabled={saving}>Cancel</Button>
 				<Button
@@ -693,7 +766,15 @@
 <ConfirmDialog
 	open={deleteTarget !== null}
 	title="Forget this fact"
-	message="This fact will be removed from your memory. The AI will no longer reference it."
+	message={deleteTarget
+		? [
+				deleteTarget.projectId ? 'Project' : 'Global',
+				categoryLabel(deleteTarget.category || 'uncategorized')
+			].join(' · ') +
+			'\n' +
+			deleteTarget.content
+		: ''}
+	busy={deleting}
 	confirmLabel="Forget"
 	variant="destructive"
 	onconfirm={confirmDelete}

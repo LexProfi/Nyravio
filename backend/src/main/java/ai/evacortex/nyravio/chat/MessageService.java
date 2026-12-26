@@ -23,7 +23,9 @@ import ai.evacortex.nyravio.agent.TaskState;
 import ai.evacortex.nyravio.search.MessageEmbeddingService;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -146,6 +148,13 @@ public class MessageService {
 
         ChatMessage saved = messageRepository.save(message);
 
+        if (role == MessageRole.USER && thread.initializeTitle(content)) {
+            threadService.publishTitle(thread);
+        }
+        if (role == MessageRole.ASSISTANT && (toolCalls == null || toolCalls.isBlank())
+                && finishReason != null && !finishReason.equals("tool_call")) {
+            threadService.changeUnreadAnswer(thread, saved.getId());
+        }
         thread.setActiveHeadMessageId(saved.getId());
         thread.setUpdatedAt(Instant.now());
 
@@ -195,6 +204,31 @@ public class MessageService {
                 : messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(threadId, capped);
     }
 
+    @Transactional(readOnly = true)
+    public Page<ChatMessage> pageContaining(String threadId, String tenantId, String ownerId,
+                                             String messageId, Pageable pageable) {
+        threadService.getThreadForOwner(threadId, tenantId, ownerId);
+        var target = messageRepository.findByIdAndThreadId(messageId, threadId)
+                .filter(m -> tenantId.equals(m.getTenantId()) && !m.isTruncated())
+                .orElseThrow(MessageNotFoundException::new);
+        int size = capPageSize(pageable, MAX_PAGE_SIZE, DEFAULT_PAGE_SIZE).getPageSize();
+        long newer = messageRepository.countNewer(threadId, tenantId, target.getCreatedAt(), messageId);
+        return messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
+                threadId, PageRequest.of(Math.toIntExact(newer / size), size));
+    }
+
+    // Input is the already authorized message page. Alternatives never expose their bodies.
+    Map<String, List<String>> siblingIdsByParent(String threadId, String tenantId,
+                                                 java.util.Set<String> messageIds) {
+        Map<String, List<String>> groups = new HashMap<>();
+        if (!messageIds.isEmpty()) {
+            for (Object[] row : messageRepository.siblingIds(threadId, tenantId, messageIds)) {
+                groups.computeIfAbsent((String) row[0], key -> new ArrayList<>()).add((String) row[1]);
+            }
+        }
+        return groups;
+    }
+
     @Transactional
     public ChatMessage editMessage(String tenantId, String ownerId,
                                    String threadId, String messageId,
@@ -230,6 +264,10 @@ public class MessageService {
                 threadId, message.getCreatedAt(), message.getId());
 
         // After truncation the edited message is the new active-branch tail.
+        if (thread.getUnreadAnswerId() != null && !thread.getUnreadAnswerId().equals(messageId)
+                && !messageRepository.existsByThreadIdAndIdAndTruncatedFalse(threadId, thread.getUnreadAnswerId())) {
+            threadService.changeUnreadAnswer(thread, null);
+        }
         thread.setActiveHeadMessageId(messageId);
         thread.setUpdatedAt(Instant.now());
         message.setContent(newContent);
@@ -478,6 +516,9 @@ public class MessageService {
         messageRepository.untruncateMessages(threadId, chain);
 
         // Persist the new active-branch head on the thread row.
+        if (thread.getUnreadAnswerId() != null && !chain.contains(thread.getUnreadAnswerId())) {
+            threadService.changeUnreadAnswer(thread, null);
+        }
         thread.setActiveHeadMessageId(chain.getLast());
         thread.setUpdatedAt(Instant.now());
 

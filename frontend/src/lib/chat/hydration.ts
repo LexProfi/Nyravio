@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { memoryOutcome } from '#lib/memory/outcome.ts';
 import type { ChatMessage, ToolCallInfo } from './types.ts';
 
 interface RawToolCall {
@@ -42,44 +43,41 @@ function parseToolCallsJson(raw: unknown): RawToolCall[] {
 export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 	if (messages.length === 0) return messages;
 
-	const toolResultMap = new Map<string, string>();
-	for (const msg of messages) {
-		if (msg.role === 'tool' && msg.toolCallId) {
-			toolResultMap.set(msg.toolCallId, msg.content);
-		}
-	}
-
-	const hasIntermediateAssistant = messages.some(
-		(m) => m.role === 'assistant' && m.finishReason === 'tool_call'
-	);
-
-	if (toolResultMap.size === 0 && !hasIntermediateAssistant) {
-		return messages.filter((m) => m.role !== 'tool');
-	}
-
 	const result: ChatMessage[] = [];
 	let pendingToolCalls: ToolCallInfo[] = [];
 
-	for (const msg of messages) {
+	for (const [position, msg] of messages.entries()) {
 		if (msg.role === 'tool') {
 			continue;
 		}
 
 		if (msg.role === 'assistant' && msg.finishReason === 'tool_call' && msg.toolCalls != null) {
+			// Providers may reuse call IDs in later turns. Results belong only
+			// to the contiguous tool messages following this assistant call.
+			const toolResultMap = new Map<string, ChatMessage>();
+			for (let next = position + 1; messages[next]?.role === 'tool'; next++) {
+				const tool = messages[next];
+				if (tool.toolCallId) toolResultMap.set(tool.toolCallId, tool);
+			}
 			const rawCalls = parseToolCallsJson(msg.toolCalls);
 			for (let i = 0; i < rawCalls.length; i++) {
 				const call = rawCalls[i];
-				const hasResult = toolResultMap.has(call.id);
+				const tool = toolResultMap.get(call.id);
 				pendingToolCalls.push({
 					index: pendingToolCalls.length,
 					id: call.id,
 					name: call.function.name,
 					arguments: call.function.arguments,
-					status: hasResult ? 'completed' : 'failed',
+					status:
+						tool &&
+						tool.finishReason !== 'error' &&
+						!memoryOutcome({ name: call.function.name, result: tool?.content })?.failure
+							? 'completed'
+							: 'failed',
 					startedAt: Date.parse(msg.createdAt),
 					completedAt: Date.parse(msg.createdAt),
-					result: toolResultMap.get(call.id),
-					error: hasResult ? undefined : 'Result not available'
+					result: tool?.content,
+					error: tool ? undefined : 'Result not available'
 				});
 			}
 			continue;

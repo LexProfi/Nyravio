@@ -21,12 +21,14 @@
 		heading,
 		description,
 		actionLabel,
+		actions,
 		onaction
 	}: {
 		icon?: Snippet;
 		heading: string;
 		description?: string;
 		actionLabel?: string;
+		actions?: Snippet;
 		onaction?: () => void;
 	} = $props();
 </script>
@@ -41,7 +43,9 @@
 	{#if description}
 		<p class="empty-state-description">{description}</p>
 	{/if}
-	{#if actionLabel && onaction}
+	{#if actions}
+		<div class="empty-state-action">{@render actions()}</div>
+	{:else if actionLabel && onaction}
 		<div class="empty-state-action">
 			<Button variant="primary" size="md" onclick={onaction}>{actionLabel}</Button>
 		</div>
@@ -80,6 +84,10 @@
 	}
 
 	.empty-state-action {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: center;
+		gap: var(--space-2);
 		margin-top: var(--space-2);
 	}
 </style>

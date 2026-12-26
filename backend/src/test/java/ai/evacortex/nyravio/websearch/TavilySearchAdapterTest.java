@@ -42,7 +42,8 @@ class TavilySearchAdapterTest {
     private SsrfSafeTransport transport;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
-    private final OutboundEndpointValidator endpointValidator = new OutboundEndpointValidator();
+    @Mock
+    private OutboundEndpointValidator endpointValidator;
     private TavilySearchAdapter adapter;
 
     @BeforeEach
@@ -73,6 +74,7 @@ class TavilySearchAdapterTest {
 
         List<WebSearchResult> results = adapter.search(request);
 
+        org.mockito.Mockito.verify(endpointValidator).validate("https://api.tavily.com");
         assertThat(results).hasSize(2);
         assertThat(results.get(0).title()).isEqualTo("Result One");
         assertThat(results.get(0).url()).isEqualTo("https://one.example.com");
@@ -160,6 +162,14 @@ class TavilySearchAdapterTest {
 
         assertThat(results).hasSize(1);
         assertThat(results.getFirst().content()).hasSize(100);
+    }
+
+    @Test
+    void prohibitedEndpointIsRejectedBeforeTransport() {
+        var guarded = new TavilySearchAdapter(objectMapper, transport, new OutboundEndpointValidator());
+        var request = new WebSearchRequest("test", 5, "key", "http://127.0.0.1", 10, 300);
+        assertThat(guarded.search(request)).isEmpty();
+        org.mockito.Mockito.verifyNoInteractions(transport);
     }
 
     @Test

@@ -26,6 +26,7 @@
 
 	interface Props {
 		open: boolean;
+		projectsOpen?: boolean;
 		collapsed?: boolean;
 		onclose: () => void;
 		oncollapse?: () => void;
@@ -33,11 +34,13 @@
 		onsearch: () => void;
 		onthreadselect: (threadId: string) => void;
 		onnewproject: () => void;
+		onpersonal?: () => void;
 		onprojectselect?: (projectId: string) => void;
 	}
 
 	let {
 		open,
+		projectsOpen = false,
 		collapsed = false,
 		onclose,
 		oncollapse,
@@ -45,6 +48,7 @@
 		onsearch,
 		onthreadselect,
 		onnewproject,
+		onpersonal,
 		onprojectselect
 	}: Props = $props();
 
@@ -59,7 +63,8 @@
 	$effect(() => {
 		if (!isOverlay) return;
 		restoreFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-		requestAnimationFrame(() => sidebarEl?.querySelector<HTMLElement>('button')?.focus());
+		if (!projectsOpen)
+			requestAnimationFrame(() => sidebarEl?.querySelector<HTMLElement>('button')?.focus());
 		return () => {
 			restoreFocusTo?.focus();
 			restoreFocusTo = null;
@@ -163,7 +168,7 @@
 		transition:fly={{ x: -280, duration: isOverlay || isPersistent ? slideDuration : 0 }}
 	>
 		<div class="sidebar-header">
-			<ContextSwitcher {onnewproject} {onprojectselect} />
+			<ContextSwitcher initiallyOpen={projectsOpen} {onpersonal} {onnewproject} {onprojectselect} />
 			<div class="header-controls">
 				<button class="header-icon-btn" onclick={onsearch} aria-label="Search conversations">
 					<svg

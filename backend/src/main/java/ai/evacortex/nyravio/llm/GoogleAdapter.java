@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -48,6 +49,11 @@ public class GoogleAdapter implements LlmAdapter {
         this.objectMapper = objectMapper;
     }
 
+    static boolean nativeEndpoint(ProviderConnection connection) {
+        return connection != null && connection.providerType() == ProviderType.GOOGLE
+                && connection.hasHost("generativelanguage.googleapis.com");
+    }
+
     @Override
     public ProviderType providerType() {
         return ProviderType.GOOGLE;
@@ -64,13 +70,17 @@ public class GoogleAdapter implements LlmAdapter {
     @Override
     public String translateRequest(ChatCompletionRequest request,
                                    ProviderRoute route) {
+        ProviderContinuation state = route == null ? null : route.continuation();
+        if (state != null) state.check(route, request.modelIdentifier(), providerType());
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
 
         buildSystemInstruction(root, request.messages());
-        buildContents(root, request.messages(),
-                supportsMultimodalFunctionResults(request.modelIdentifier()));
-        buildGenerationConfig(root, request);
-        buildTools(root, request.tools());
+        buildGenerationConfig(root, request, flags);
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildContents(root, messages, state,
+                flags.contains(ModelCapability.MULTIMODAL_TOOL_RESULTS));
+        buildTools(root, request.tools(), route != null && nativeEndpoint(route.connection()));
 
         return root.toString();
     }
@@ -79,6 +89,7 @@ public class GoogleAdapter implements LlmAdapter {
     public Flux<StreamEvent> translateStream(ProviderRoute route,
                                              InputStream responseStream) {
         return LlmAdapter.normalizeTurn(Flux.<StreamEvent>create(sink -> {
+            ProviderContinuation state = route == null ? null : route.continuation();
             // Cancelling a Reactor subscription must also interrupt a blocking
             // SSE read. Checking isCancelled() after readLine() is too late
             // when a provider stops sending bytes.
@@ -89,7 +100,8 @@ public class GoogleAdapter implements LlmAdapter {
                     // The upstream may have closed the socket already.
                 }
             });
-            // Gemini provides a tool name but no call ID. Assign unique IDs
+            ArrayNode nativeParts = state == null ? null : objectMapper.createArrayNode();
+            // Assign fallback IDs only when the provider omits them
             // for each call in the provider stream, including parallel calls.
             AtomicInteger callSequence = new AtomicInteger();
             // Gemini can report functionCall parts in one SSE frame and the
@@ -114,8 +126,9 @@ public class GoogleAdapter implements LlmAdapter {
                     }
                     String payload =
                             line.substring(DATA_PREFIX.length()).trim();
+                    if (state != null) state.charge(payload);
                     parseAndEmit(payload, sink, callSequence, callIdPrefix,
-                            pendingFunctionCalls);
+                            pendingFunctionCalls, nativeParts);
                 }
             } catch (Exception e) {
                 if (!sink.isCancelled()) {
@@ -125,6 +138,7 @@ public class GoogleAdapter implements LlmAdapter {
                             "Stream interrupted"));
                 }
             }
+            if (state != null) state.stage(nativeParts);
             sink.complete();
         }));
     }
@@ -134,7 +148,7 @@ public class GoogleAdapter implements LlmAdapter {
             reactor.core.publisher.FluxSink<StreamEvent> sink,
             AtomicInteger callSequence,
             String callIdPrefix,
-            AtomicBoolean pendingFunctionCalls) {
+            AtomicBoolean pendingFunctionCalls, ArrayNode nativeParts) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
             if (chunk == null || !chunk.isObject() || chunk.has("error")) {
@@ -144,7 +158,7 @@ public class GoogleAdapter implements LlmAdapter {
                 sink.next(new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null));
             }
             emitCandidateEvents(chunk, sink, callSequence, callIdPrefix,
-                    pendingFunctionCalls);
+                    pendingFunctionCalls, nativeParts);
             emitUsage(chunk, sink);
         } catch (Exception e) {
             throw new IllegalStateException("Malformed provider response");
@@ -156,7 +170,7 @@ public class GoogleAdapter implements LlmAdapter {
             reactor.core.publisher.FluxSink<StreamEvent> sink,
             AtomicInteger callSequence,
             String callIdPrefix,
-            AtomicBoolean pendingFunctionCalls) {
+            AtomicBoolean pendingFunctionCalls, ArrayNode nativeParts) {
         JsonNode candidates = chunk.get("candidates");
         if (candidates != null && !candidates.isArray()) {
             throw new IllegalStateException("Invalid candidates");
@@ -167,7 +181,7 @@ public class GoogleAdapter implements LlmAdapter {
         }
         JsonNode candidate = candidates.get(0);
 
-        if (emitParts(candidate, sink, callSequence, callIdPrefix)) {
+        if (emitParts(candidate, sink, callSequence, callIdPrefix, nativeParts)) {
             pendingFunctionCalls.set(true);
         }
         emitFinishReason(candidate, sink, pendingFunctionCalls);
@@ -177,7 +191,7 @@ public class GoogleAdapter implements LlmAdapter {
             JsonNode candidate,
             reactor.core.publisher.FluxSink<StreamEvent> sink,
             AtomicInteger callSequence,
-            String callIdPrefix) {
+            String callIdPrefix, ArrayNode nativeParts) {
         JsonNode content = candidate.get("content");
         if (content == null) {
             return false;
@@ -188,6 +202,11 @@ public class GoogleAdapter implements LlmAdapter {
         }
         boolean hasFunctionCall = false;
         for (JsonNode part : parts) {
+            if (nativeParts != null) nativeParts.add(part);
+            if (part.path("thought").asBoolean(false)) {
+                if (!part.path("text").asString("").isEmpty()) sink.next(StreamEvent.ProviderProgress.INSTANCE);
+                continue;
+            }
             if (part.has("text") && !part.get("text").isNull()) {
                 String text = part.get("text").asString();
                 if (text != null && !text.isEmpty()) {
@@ -204,8 +223,10 @@ public class GoogleAdapter implements LlmAdapter {
                 String args = fc.has("args")
                         ? fc.get("args").toString() : null;
                 int index = callSequence.getAndIncrement();
+                String id = LlmAdapter.toolString(fc, "id");
+                if (id != null && id.isBlank()) throw new IllegalArgumentException("Empty call ID");
                 sink.next(new StreamEvent.ToolCallDelta(
-                        index, callIdPrefix + index, name, args));
+                        index, id == null ? callIdPrefix + index : id, name, args));
                 hasFunctionCall = true;
             }
         }
@@ -270,11 +291,12 @@ public class GoogleAdapter implements LlmAdapter {
 
     private void buildContents(ObjectNode root,
                                List<MessageEntry> messages,
-                               boolean supportsMultimodalResults) {
+                               ProviderContinuation state, boolean supportsMultimodalResults) {
         ArrayNode contents = root.putArray("contents");
         if (messages == null) {
             return;
         }
+        var nativeIds = new java.util.HashSet<String>();
         Map<String, String> functionNamesByCallId = new HashMap<>();
         ArrayNode pendingFunctionResponses = null;
         for (MessageEntry entry : messages) {
@@ -291,7 +313,7 @@ public class GoogleAdapter implements LlmAdapter {
                     pendingFunctionResponses = responseMessage.putArray("parts");
                 }
                 appendFunctionResponse(pendingFunctionResponses, entry,
-                        functionNamesByCallId, supportsMultimodalResults);
+                        functionNamesByCallId, supportsMultimodalResults, nativeIds.contains(entry.toolCallId()));
                 continue;
             }
             // A new visible turn begins a new response group; never merge
@@ -305,6 +327,16 @@ public class GoogleAdapter implements LlmAdapter {
             }
             ObjectNode msg = contents.addObject();
             msg.put("role", mapRole(entry.role()));
+            nativeIds.clear();
+            ArrayNode original = state == null ? null : state.parts(entry);
+            if (original != null) {
+                msg.set("parts", original);
+                for (JsonNode part : original) {
+                    var id = part.path("functionCall").get("id");
+                    if (id != null) nativeIds.add(id.asString());
+                }
+                continue;
+            }
             ArrayNode parts = msg.putArray("parts");
             if (entry.content() != null) {
                 ObjectNode textPart = parts.addObject();
@@ -319,7 +351,7 @@ public class GoogleAdapter implements LlmAdapter {
     private void appendFunctionResponse(ArrayNode parts,
                                         MessageEntry entry,
                                         Map<String, String> functionNamesByCallId,
-                                        boolean supportsMultimodalResults) {
+                                        boolean supportsMultimodalResults, boolean nativeId) {
         if (entry.toolCallId() == null) {
             log.warn("Skipping TOOL message with null toolCallId in Google request");
             return;
@@ -327,6 +359,7 @@ public class GoogleAdapter implements LlmAdapter {
         ObjectNode frPart = parts.addObject();
         ObjectNode functionResponse =
                 frPart.putObject("functionResponse");
+        if (nativeId) functionResponse.put("id", entry.toolCallId());
         functionResponse.put("name", functionNamesByCallId
                 .getOrDefault(entry.toolCallId(), entry.toolCallId()));
         ObjectNode response = functionResponse.putObject("response");
@@ -376,14 +409,6 @@ public class GoogleAdapter implements LlmAdapter {
         if (richParts.isEmpty()) {
             functionResponse.remove("parts");
         }
-    }
-
-    private static boolean supportsMultimodalFunctionResults(String modelId) {
-        if (modelId == null) return false;
-        java.util.regex.Matcher matched = java.util.regex.Pattern
-                .compile("(?i)gemini-(\\d+)")
-                .matcher(modelId);
-        return matched.find() && Integer.parseInt(matched.group(1)) >= 3;
     }
 
     /**
@@ -449,8 +474,8 @@ public class GoogleAdapter implements LlmAdapter {
         }
     }
 
-    private void buildGenerationConfig(ObjectNode root,
-                                       ChatCompletionRequest request) {
+    private void buildGenerationConfig(ObjectNode root, ChatCompletionRequest request,
+                                       java.util.Set<ModelCapability> flags) {
         ObjectNode config = objectMapper.createObjectNode();
         boolean hasConfig = false;
 
@@ -461,7 +486,11 @@ public class GoogleAdapter implements LlmAdapter {
         }
 
         SamplingParameters params = request.samplingParameters();
-        if (params != null) {
+        if (request.thinkingBudget() != null && !flags.contains(ModelCapability.THINKING_LEVEL)) {
+            config.putObject("thinkingConfig").put("thinkingBudget", request.thinkingBudget());
+            hasConfig = true;
+        }
+        if (params != null && !flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
             if (params.temperature() != null) {
                 config.put("temperature", params.temperature());
                 hasConfig = true;
@@ -482,7 +511,7 @@ public class GoogleAdapter implements LlmAdapter {
     }
 
     private void buildTools(ObjectNode root,
-                            List<ToolDefinition> tools) {
+                            List<ToolDefinition> tools, boolean jsonSchema) {
         if (tools == null || tools.isEmpty()) {
             return;
         }
@@ -496,15 +525,7 @@ public class GoogleAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 decl.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    decl.set("parameters",
-                            objectMapper.readTree(
-                                    tool.parametersSchema()));
-                } catch (Exception e) {
-                    log.warn("Failed to parse tool parameters schema");
-                }
-            }
+            decl.set(jsonSchema ? "parametersJsonSchema" : "parameters", tool.parameters());
         }
     }
 

@@ -18,7 +18,9 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		interface PageState {
+			conversationHit?: { threadId: string; messageId?: string | null; projectId: string | null };
+		}
 		// interface Platform {}
 	}
 }

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import AuthHeading from '../AuthHeading.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { onMount } from 'svelte';
@@ -156,18 +157,7 @@
 {:else}
 	<div class="setup-card">
 		<div class="setup-header">
-			<svg class="setup-logo" width="48" height="48" viewBox="0 0 32 32" aria-hidden="true">
-				<rect width="32" height="32" rx="7" fill="var(--color-accent-emphasis)" />
-				<path
-					d="M10 22V10l12 12V10"
-					stroke="#fff"
-					stroke-width="2.5"
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					fill="none"
-				/>
-			</svg>
-			<h1 class="setup-title">Welcome to Nyravio</h1>
+			<AuthHeading title="Welcome to Nyravio" />
 			<p class="setup-subtitle">Create your administrator account to get started</p>
 			<p class="setup-byline">
 				Developed by <a
@@ -323,18 +313,6 @@
 
 	.setup-header {
 		text-align: center;
-	}
-
-	.setup-logo {
-		margin-bottom: var(--space-3);
-	}
-
-	.setup-title {
-		font-size: var(--font-size-2xl);
-		font-weight: var(--font-weight-bold);
-		color: var(--color-text-primary);
-		margin: 0;
-		letter-spacing: -0.03em;
 	}
 
 	.setup-subtitle {

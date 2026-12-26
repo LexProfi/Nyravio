@@ -13,72 +13,26 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { confirmedChanges } from '#lib/memory/outcome.ts';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 
 	let { toolCalls = [] }: { toolCalls?: ToolCallInfo[] } = $props();
 
-	interface StoredFact {
-		fact: string;
-		category?: string;
-	}
-
-	const storedFacts: StoredFact[] = $derived.by(() => {
-		const facts: StoredFact[] = [];
-		for (const tc of toolCalls) {
-			if (tc.name === 'remember' && tc.status === 'completed') {
-				try {
-					const args = JSON.parse(tc.arguments);
-					if (args.fact) {
-						facts.push({
-							fact: args.fact,
-							category: args.category
-						});
-					}
-				} catch {
-					// malformed args, skip
-				}
-			}
-		}
-		return facts;
-	});
-
-	let expandedIndex = $state(-1);
-
-	function toggleExpand(index: number) {
-		expandedIndex = expandedIndex === index ? -1 : index;
-	}
-
-	function truncate(text: string, maxLen: number): string {
-		if (text.length <= maxLen) return text;
-		return text.slice(0, maxLen) + '...';
-	}
+	const changes = $derived(confirmedChanges(toolCalls));
 </script>
 
-{#if storedFacts.length > 0}
-	<div class="memory-stored-indicators" role="status" aria-label="Memory updates">
-		{#each storedFacts as fact, i (i)}
-			<button
-				class="memory-stored-pill"
-				class:expanded={expandedIndex === i}
-				onclick={() => toggleExpand(i)}
-				aria-expanded={expandedIndex === i}
-			>
+{#if changes.length}
+	<div class="memory-stored-indicators" role="status" aria-live="off" aria-label="Memory updates">
+		{#each changes as [id, label] (id)}
+			<span class="memory-stored-pill">
 				<svg class="memory-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
 					<path
 						fill="currentColor"
 						d="M8 1a2 2 0 0 1 2 2v1h1a2 2 0 0 1 2 2v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1V3a2 2 0 0 1 2-2zM6 12h4v1.5a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5V12zm-1-1h6a1 1 0 0 0 1-1H4a1 1 0 0 0 1 1z"
 					/>
 				</svg>
-				<span class="memory-label">Remembered</span>
-				{#if expandedIndex === i}
-					<span class="memory-fact-full">{fact.fact}</span>
-				{:else}
-					<span class="memory-fact-summary">{truncate(fact.fact, 60)}</span>
-				{/if}
-				{#if fact.category}
-					<span class="memory-category">{fact.category}</span>
-				{/if}
-			</button>
+				<span class="memory-label">{label}</span>
+			</span>
 		{/each}
 	</div>
 {/if}
@@ -102,19 +56,9 @@
 		color: var(--color-success-default, #16a34a);
 		font-size: var(--font-size-xs);
 		line-height: var(--line-height-normal);
-		cursor: pointer;
 		text-align: left;
 		width: fit-content;
 		max-width: 100%;
-		transition: background var(--duration-fast) var(--ease-out);
-	}
-
-	.memory-stored-pill:hover {
-		background: var(--color-success-subtle-hover, rgba(34, 197, 94, 0.14));
-	}
-
-	.memory-stored-pill.expanded {
-		align-items: flex-start;
 	}
 
 	.memory-icon {
@@ -126,28 +70,5 @@
 		font-weight: var(--font-weight-semibold);
 		white-space: nowrap;
 		flex-shrink: 0;
-	}
-
-	.memory-fact-summary,
-	.memory-fact-full {
-		color: var(--color-text-secondary);
-		overflow-wrap: anywhere;
-		min-width: 0;
-	}
-
-	.memory-fact-summary {
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-
-	.memory-category {
-		flex-shrink: 0;
-		padding: 0 var(--space-1);
-		border-radius: var(--radius-sm);
-		background: var(--color-surface-sunken);
-		color: var(--color-text-tertiary);
-		font-size: 0.7rem;
-		text-transform: capitalize;
 	}
 </style>

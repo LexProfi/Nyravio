@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.model;
 
+import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.TokenClaims;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -35,9 +36,15 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/models")
 public class ModelController {
 
-    private final ModelService modelService;
+    private static ModelResponse visible(RegisteredModel model, TokenClaims claims) {
+        return ModelResponse.from(model, claims.role() == Role.ADMIN || claims.role() == Role.SYSTEM_ADMIN);
+    }
 
-    public ModelController(ModelService modelService) {
+    private final ModelService modelService;
+    private final ModelConnections connections;
+
+    public ModelController(ModelService modelService, ModelConnections connections) {
+        this.connections = connections;
         this.modelService = modelService;
     }
 
@@ -53,7 +60,7 @@ public class ModelController {
         RegisteredModel model = modelService.createModel(
                 claims.tenantId(), claims.subject(), body);
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(ModelResponse.from(model));
+                .body(visible(model, claims));
     }
 
     private static final int DEFAULT_PAGE_SIZE = 50;
@@ -64,6 +71,9 @@ public class ModelController {
     public ResponseEntity<List<ModelResponse>> list(
             @RequestParam(required = false) String after,
             @RequestParam(required = false) Integer size,
+            @RequestParam(defaultValue = "false") boolean includeDeleted,
+            @RequestParam(defaultValue = "false") boolean excludeUnavailableBindings,
+            @RequestParam(defaultValue = "false") boolean requireRoute,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
@@ -74,11 +84,28 @@ public class ModelController {
                 : MAX_PAGE_SIZE;
         ModelPage page = modelService.listModelsPaginated(
                 claims.tenantId(), claims.subject(), claims.role(),
-                after, pageSize);
+                after, pageSize, includeDeleted);
+        // Advance by the authorized page even if every binding on this page is disabled.
+        var routes = requireRoute || excludeUnavailableBindings ? connections.availableBindings() : null;
         List<ModelResponse> responses = page.content().stream()
-                .map(ModelResponse::from)
+                .filter(model -> !requireRoute || !model.isDeleted())
+                .filter(model -> routes == null || (!requireRoute && model.getProviderConnectionId() == null)
+                        || routes.test(model.getProviderConnectionId(),
+                                model.getBaseModelId() != null ? model.getBaseModelId() : model.getId()))
+                .map(model -> visible(model, claims))
                 .toList();
         HttpHeaders headers = new HttpHeaders();
+        if (requireRoute && responses.isEmpty()) {
+            boolean admin = claims.role() == Role.ADMIN || claims.role() == Role.SYSTEM_ADMIN;
+            // Only a caller's own visible registrations may affect the member hint.
+            String setup = page.content().isEmpty() ? "access" : "unroutable";
+            if (admin) {
+                if (!routes.configured()) setup = "connect";
+                else if (!routes.enabled()) setup = "disabled";
+                else if (page.content().isEmpty()) setup = "register";
+            }
+            headers.set("X-Model-Setup", setup);
+        }
         headers.set("X-Has-More", String.valueOf(page.hasMore()));
         if (page.nextCursor() != null) {
             headers.set("X-Next-Cursor", page.nextCursor());
@@ -96,7 +123,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.getModel(
                 id, claims.tenantId(), claims.subject(), claims.role());
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     @PatchMapping("/{id}")
@@ -111,7 +138,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.updateModel(
                 id, claims.tenantId(), claims.subject(), body);
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     @PostMapping("/{id}/delete")
@@ -136,7 +163,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.restoreModel(
                 id, claims.tenantId(), claims.subject());
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     @PostMapping("/{id}/default")
@@ -149,7 +176,7 @@ public class ModelController {
         }
         RegisteredModel model = modelService.setDefaultModel(
                 id, claims.tenantId(), claims.subject());
-        return ResponseEntity.ok(ModelResponse.from(model));
+        return ResponseEntity.ok(visible(model, claims));
     }
 
     private TokenClaims requireClaims(HttpServletRequest request) {

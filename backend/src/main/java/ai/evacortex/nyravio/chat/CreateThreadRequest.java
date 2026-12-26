@@ -20,5 +20,6 @@ public record CreateThreadRequest(
         @Size(max = 500) String title,
         String projectId,
         String modelId,
-        String systemPromptOverride
+        String systemPromptOverride,
+        Boolean deferUntilFirstTurn
 ) {}

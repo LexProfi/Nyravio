@@ -21,6 +21,8 @@ docker compose up -d --build
 
 The application will be available at `http://localhost:8080`.
 
+After setup, register a text model and review [model capabilities and workspace tools](MODEL_TOOLS.md). Conversation search starts disabled for each account.
+
 ## Prebuilt Application Image
 
 > **Note**: The 0.0.1-alpha application image is published in GHCR.
@@ -100,6 +102,8 @@ Nyravio uses PostgreSQL 16 with the pgvector extension. The default Docker Compo
 2. Create the database and user
 3. Update `.env` with your connection details
 4. Run migrations automatically on first start
+
+In single-tenant mode, `nyravio.tenant.default-id` sets the ID only when the database has no tenants. On restart or upgrade, Nyravio uses the sole installed tenant and logs a warning if the configured ID differs. Changing this setting never renames a tenant or moves data. If the database contains multiple tenants, single-tenant startup fails. Check the database connection and deployment mode before restarting.
 
 ### Migrating an existing Debian database volume to Alpine
 
@@ -186,6 +190,21 @@ No operator action is required. Users who have not logged in since the migration
 No data loss occurs during migration. After all deployed clients have initialized at least once, the legacy cleanup code can be removed in a future release.
 
 ## Upgrade
+
+### Review existing model connections
+
+In Admin → Model Management, edit each registration that previously relied
+on model name detection. Select the intended provider connection, then
+open **Advanced request options**. Check the required instruction role,
+token limit field and sampling controls with the endpoint operator.
+Use **Restore recommended options** to clear protocol overrides without
+changing functional capabilities. Save and try a short request before
+enabling tools. A successful connection test only checks reachability.
+
+No data migration is needed for these settings. Existing aliases, custom
+prompts and capability strings remain in place. When changing protocols,
+remove incompatible overrides explicitly. Legacy structured configuration
+is preserved and is not edited as a list of flags.
 
 ### Upgrade from source
 

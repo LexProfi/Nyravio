@@ -24,6 +24,7 @@ export interface Corpus {
 	createdAt: string;
 	updatedAt: string;
 	fileCount: number;
+	hasPendingFiles?: boolean | null;
 	totalSizeBytes: number;
 	chunkCount: number;
 }
@@ -51,7 +52,8 @@ export interface CorpusFile {
 	createdAt: string;
 }
 
-export type FileIngestionStatus = 'UPLOADED' | 'PROCESSING' | 'INDEXED' | 'FAILED';
+export type FileIngestionStatus =
+	'UPLOADED' | 'PROCESSING' | 'INDEXED' | 'PARTIALLY_INDEXED' | 'FAILED';
 
 export interface FileIngestionDetail {
 	fileId: string;
@@ -134,5 +136,6 @@ export const STATUS_LABELS: Record<FileIngestionStatus, string> = {
 	UPLOADED: 'Uploaded',
 	PROCESSING: 'Processing',
 	INDEXED: 'Indexed',
+	PARTIALLY_INDEXED: 'Partially indexed',
 	FAILED: 'Failed'
 };

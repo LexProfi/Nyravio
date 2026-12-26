@@ -24,7 +24,7 @@ import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.startup.NetworkAllowlistChecker;
 import ai.evacortex.nyravio.startup.SetupProperties;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.Locale;
@@ -58,7 +58,7 @@ class SetupService {
     private final String setupToken;
 
     SetupService(PlatformTransactionManager manager, UserRepository userRepository, PasswordService passwordService,
-                 TokenService tokenService, SessionService sessionService, TenantProperties tenantProperties,
+                 TokenService tokenService, SessionService sessionService, TenantBinding binding,
                  TenantPolicyProvider tenantPolicyProvider, SetupProperties setupProperties) {
         this.registration = new TransactionTemplate(manager);
         registration.setIsolationLevel(TransactionDefinition.ISOLATION_SERIALIZABLE);
@@ -66,7 +66,7 @@ class SetupService {
         this.passwordService = passwordService;
         this.tokenService = tokenService;
         this.sessionService = sessionService;
-        this.tenantId = tenantProperties.defaultId();
+        this.tenantId = binding.defaultId();
         this.tenantPolicyProvider = tenantPolicyProvider;
         this.networkAllowlistChecker = new NetworkAllowlistChecker(setupProperties.networkAllowlist());
         this.setupToken = setupProperties.token();

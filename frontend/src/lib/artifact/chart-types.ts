@@ -41,7 +41,13 @@ export interface ChartPayload {
 	yAxis?: ChartAxisConfig;
 }
 
+export interface ChartView extends ChartPayload {
+	indices?: number[];
+	sourceLabels?: string[];
+}
+
 export interface ChartParseResult {
+	view?: ChartView;
 	payload: ChartPayload | null;
 	error: string | null;
 	downsampled: boolean;
@@ -64,6 +70,7 @@ const MAX_DATA_POINTS = 10_000;
 
 export function parseChartContent(content: string): ChartParseResult {
 	try {
+		if (content.length > 2_000_000) return invalid('Chart source exceeds the size limit');
 		const raw = JSON.parse(content);
 		if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
 			return {
@@ -104,54 +111,62 @@ export function parseChartContent(content: string): ChartParseResult {
 			};
 		}
 
+		if (rawSeries.length > 64) return invalid('Too many series');
 		const series: ChartSeries[] = [];
-		let totalPoints = 0;
-		for (const s of rawSeries) {
-			if (typeof s !== 'object' || s === null) continue;
-			const name = String(s.name ?? s.label ?? `Series ${series.length + 1}`);
-			const values = Array.isArray(s.values ?? s.data) ? (s.values ?? s.data) : [];
-			const color = typeof s.color === 'string' ? s.color : undefined;
-			totalPoints += values.length;
-			series.push({ name, values, color });
+		const names = new Set(['label']);
+		let originalCount = 0;
+		let width = 0;
+		for (const item of rawSeries) {
+			if (!item || typeof item !== 'object') return invalid('Invalid series');
+			const name = item.name ?? item.label ?? `Series ${series.length + 1}`;
+			const values = item.values ?? item.data;
+			if (typeof name !== 'string' || name.length > 256 || names.has(name))
+				return invalid('Use distinct series names other than "label"');
+			names.add(name);
+			if (!Array.isArray(values) || !values.length || !values.every(isValue))
+				return invalid('Expected numeric values or null gaps');
+			originalCount += values.length;
+			width = Math.max(width, values.length);
+			series.push({
+				name,
+				values,
+				color: typeof item.color === 'string' && item.color.length <= 64 ? item.color : undefined
+			});
 		}
-
-		if (series.length === 0) {
-			return {
-				payload: null,
-				error: 'No valid series found in data',
-				downsampled: false,
-				originalCount: 0
-			};
-		}
-
-		let downsampled = false;
-		const originalCount = totalPoints;
-		if (totalPoints > MAX_DATA_POINTS) {
-			const ratio = MAX_DATA_POINTS / totalPoints;
-			for (const s of series) {
-				s.values = downsampleLTTB(
-					s.values.map((v) => (typeof v === 'number' ? v : null)),
-					Math.max(2, Math.floor(s.values.length * ratio))
-				);
+		if (width * series.length > 500_000) return invalid('Too many data cells');
+		const labels = raw.labels ?? raw.categories;
+		if (labels !== undefined) {
+			if (!Array.isArray(labels) || labels.length !== width)
+				return invalid('Provide one label per row');
+			for (let i = 0; i < width; i++) {
+				if (typeof labels[i] === 'number' && Number.isFinite(labels[i]))
+					labels[i] = String(labels[i]);
+				if (typeof labels[i] !== 'string' || labels[i].length > 512)
+					return invalid('Invalid label');
 			}
-			downsampled = true;
 		}
-
-		const labels = Array.isArray(raw.labels ?? raw.categories)
-			? (raw.labels ?? raw.categories)
-			: undefined;
-
+		if ([raw.title, raw.subtitle].some((value) => typeof value === 'string' && value.length > 512))
+			return invalid('Chart title too long');
 		const payload: ChartPayload = {
 			kind: normalizedKind,
 			series,
 			title: typeof raw.title === 'string' ? raw.title : undefined,
 			subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : undefined,
-			labels: labels?.map(String),
+			labels,
 			xAxis: parseAxisConfig(raw.xAxis ?? raw.x_axis),
 			yAxis: parseAxisConfig(raw.yAxis ?? raw.y_axis)
 		};
 
-		return { payload, error: null, downsampled, originalCount };
+		const view = chartView(payload, width);
+		return {
+			payload,
+			view,
+			error: view
+				? null
+				: 'Cannot safely preview these axes or this many categories or gaps. Export the original data instead.',
+			downsampled: !!view?.indices,
+			originalCount
+		};
 	} catch {
 		return {
 			payload: null,
@@ -186,7 +201,7 @@ function normalizeKind(kind: string): ChartKind | null {
 		polararea: 'polarArea',
 		polarchart: 'polarArea'
 	};
-	if (aliases[lower]) return aliases[lower];
+	if (Object.hasOwn(aliases, lower)) return aliases[lower];
 	if (SUPPORTED_KINDS.has(lower)) return lower as ChartKind;
 	return null;
 }
@@ -208,55 +223,160 @@ function isScaleType(v: unknown): v is AxisScaleType {
 	return v === 'linear' || v === 'logarithmic' || v === 'category' || v === 'time';
 }
 
-/**
- * Largest-Triangle-Three-Buckets (LTTB) downsampling.
- * Reduces a numeric series to `target` points while preserving visual shape.
- */
-export function downsampleLTTB(data: (number | null)[], target: number): (number | null)[] {
-	if (data.length <= target) return data;
-	if (target < 2) return [data[0], data[data.length - 1]];
+function invalid(error: string): ChartParseResult {
+	return { payload: null, error, downsampled: false, originalCount: 0 };
+}
 
-	const result: (number | null)[] = [data[0]];
-	const bucketSize = (data.length - 2) / (target - 2);
+function isValue(v: unknown) {
+	return (
+		v === null ||
+		(typeof v === 'number' && Number.isFinite(v)) ||
+		(typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)))
+	);
+}
 
-	let prevIndex = 0;
-	for (let i = 0; i < target - 2; i++) {
-		const bucketStart = Math.floor((i + 1) * bucketSize) + 1;
-		const bucketEnd = Math.min(Math.floor((i + 2) * bucketSize) + 1, data.length - 1);
+export function chartX(payload: ChartPayload, i: number) {
+	const label = payload.labels?.[i];
+	if (payload.xAxis?.scaleType === 'time')
+		return label === undefined
+			? NaN
+			: Number.isFinite(Number(label))
+				? Number(label)
+				: Date.parse(label);
+	if (payload.xAxis?.scaleType === 'linear' || payload.xAxis?.scaleType === 'logarithmic')
+		return label === undefined ? i + 1 : label.trim() ? Number(label) : NaN;
+	return i + 1;
+}
 
-		const nextBucketStart = Math.floor((i + 2) * bucketSize) + 1;
-		const nextBucketEnd = Math.min(Math.floor((i + 3) * bucketSize) + 1, data.length);
-		let avgNext = 0;
-		let countNext = 0;
-		for (let j = nextBucketStart; j < nextBucketEnd; j++) {
-			if (data[j] !== null) {
-				avgNext += data[j]!;
-				countNext++;
+type Values = ChartSeries['values'];
+
+// Candidate and look-ahead buckets are disjoint half-open ranges. All series vote
+// for one row using triangle area relative to their own amplitude.
+function sampleIndices(
+	series: Values[],
+	length: number,
+	target: number,
+	x: (i: number) => number
+): number[] {
+	if (length <= target) return Array.from({ length }, (_, i) => i);
+	if (target <= 2) return [0, length - 1];
+	const scale = series.map((values) => {
+		let min = Infinity,
+			max = -Infinity;
+		for (const v of values)
+			if (v != null) {
+				min = Math.min(min, +v);
+				max = Math.max(max, +v);
+			}
+		return max - min || 1;
+	});
+	const result = [0];
+	const boundary = (bucket: number) => 1 + Math.floor((bucket * (length - 2)) / (target - 2));
+	const meanX = new Float64Array(series.length),
+		meanY = new Float64Array(series.length);
+	for (let b = 0; b < target - 2; b++) {
+		const start = boundary(b),
+			end = boundary(b + 1),
+			next = Math.min(length, boundary(b + 2));
+		const prev = result[b],
+			px = x(prev);
+		for (let k = 0; k < series.length; k++) {
+			let count = 0,
+				sx = 0,
+				sy = 0;
+			for (let j = end; j < next; j++) {
+				const v = series[k][j];
+				if (v != null) {
+					sx += x(j);
+					sy += +v;
+					count++;
+				}
+			}
+			meanX[k] = count ? sx / count : NaN;
+			meanY[k] = count ? sy / count : NaN;
+		}
+		let best = start,
+			max = -1;
+		for (let j = start; j < end; j++) {
+			let score = 0;
+			const dx = x(j) - px;
+			for (let k = 0; k < series.length; k++) {
+				const y = series[k][j],
+					py = series[k][prev];
+				if (y == null || py == null || !Number.isFinite(meanY[k])) continue;
+				score = Math.max(
+					score,
+					Math.abs(dx * (meanY[k] - +py) - (meanX[k] - px) * (+y - +py)) / scale[k]
+				);
+			}
+			if (score > max) {
+				max = score;
+				best = j;
 			}
 		}
-		avgNext = countNext > 0 ? avgNext / countNext : 0;
-
-		let maxArea = -1;
-		let bestIndex = bucketStart;
-		const prevVal = data[prevIndex] ?? 0;
-
-		for (let j = bucketStart; j < bucketEnd; j++) {
-			const val = data[j] ?? 0;
-			const area = Math.abs(
-				(prevIndex - nextBucketStart) * (val - prevVal) - (prevIndex - j) * (avgNext - prevVal)
-			);
-			if (area > maxArea) {
-				maxArea = area;
-				bestIndex = j;
-			}
-		}
-
-		result.push(data[bestIndex]);
-		prevIndex = bestIndex;
+		result.push(best);
 	}
-
-	result.push(data[data.length - 1]);
+	result.push(length - 1);
 	return result;
+}
+
+function chartView(payload: ChartPayload, width: number): ChartView | undefined {
+	const { kind, series, labels, xAxis } = payload;
+	const scale = xAxis?.scaleType;
+	const line = kind === 'line' || kind === 'area';
+	if (scale && scale !== 'category') {
+		let last = -Infinity;
+		for (let i = 0; i < width; i++) {
+			const x = chartX(payload, i);
+			if (
+				!Number.isFinite(x) ||
+				(scale === 'time' && !Number.isFinite(new Date(x).getTime())) ||
+				(scale === 'logarithmic' && x <= 0) ||
+				(line && x < last)
+			)
+				return;
+			last = x;
+		}
+	}
+	const limit = Math.floor(MAX_DATA_POINTS / series.length);
+	if (width <= limit) return payload;
+	// Never silently omit categories, observations in a scatter plot or gap boundaries.
+	if (!line || scale === 'category') return;
+	const required = new Set([0, width - 1]);
+	for (const { values } of series) {
+		for (let i = 1; i < width; i++) {
+			if ((values[i] == null) !== (values[i - 1] == null)) {
+				required.add(i - 1);
+				required.add(i);
+				if (required.size > limit) return;
+			}
+		}
+	}
+	const sampled = sampleIndices(
+		series.map((s) => s.values),
+		width,
+		limit - required.size + 2,
+		(i) => chartX(payload, i)
+	);
+	const indices =
+		required.size === 2 ? sampled : [...new Set([...sampled, ...required])].sort((a, b) => a - b);
+	return {
+		...payload,
+		indices,
+		sourceLabels: labels,
+		labels: indices.map((i) => labels?.[i] ?? String(i + 1)),
+		series: series.map((s) => ({ ...s, values: indices.map((i) => s.values[i] ?? null) }))
+	};
+}
+
+export function downsampleLTTB(data: (number | null)[], target: number): (number | null)[] {
+	if (data.length <= 2 || data.length <= target) return data;
+	return sampleIndices(
+		[data],
+		data.length,
+		Number.isFinite(target) ? Math.floor(target) : 2,
+		(i) => i
+	).map((i) => data[i]);
 }
 
 export function chartDataToCsv(payload: ChartPayload): string {
@@ -276,21 +396,20 @@ export function chartDataToCsv(payload: ChartPayload): string {
 
 export function chartDataToJson(payload: ChartPayload): string {
 	const maxLen = Math.max(...payload.series.map((s) => s.values.length));
-	const records: Record<string, unknown>[] = [];
+	const records: string[] = [];
 	for (let i = 0; i < maxLen; i++) {
-		const row: Record<string, unknown> = {
-			label: payload.labels?.[i] ?? i + 1
-		};
+		const row: Record<string, unknown> = Object.create(null);
+		row.label = payload.labels?.[i] ?? i + 1;
 		for (const s of payload.series) {
 			row[s.name] = s.values[i] ?? null;
 		}
-		records.push(row);
+		records.push(JSON.stringify(row));
 	}
-	return JSON.stringify(records, null, 2);
+	return '[' + records.join(',\n') + ']';
 }
 
 function escapeCsvField(field: string): string {
-	if (field.includes(',') || field.includes('"') || field.includes('\n')) {
+	if (field.includes('\r') || field.includes(',') || field.includes('"') || field.includes('\n')) {
 		return `"${field.replace(/"/g, '""')}"`;
 	}
 	return field;

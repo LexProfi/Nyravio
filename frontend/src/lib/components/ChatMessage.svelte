@@ -13,7 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import type { ChatMessage as ChatMessageType, ToolCallInfo } from '#lib/chat/types.ts';
+	import type {
+		ChatMessage as ChatMessageType,
+		ToolCallInfo,
+		ResponsePhase
+	} from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { renderMarkdown, ensureKatexLoaded, DOCUMENT_CITATION_URL } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
@@ -25,7 +29,9 @@
 	import { isImageType } from '#lib/upload/types.ts';
 	import { fetchFileUrl } from '#lib/api/client.ts';
 	import type { ArtifactSummary } from '#lib/artifact/store.svelte.ts';
+	import StreamingWaitIndicator from './StreamingWaitIndicator.svelte';
 	import ThinkingBlock from './ThinkingBlock.svelte';
+	import InlineVisual from './InlineVisual.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
@@ -63,7 +69,9 @@
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
 		memoryRecalledCount = 0,
-		showModelBadge = true
+		responsePhase,
+		oncancel,
+		streamingModelId = null
 	}: {
 		message?: Pick<
 			ChatMessageType,
@@ -101,7 +109,9 @@
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
 		memoryRecalledCount?: number;
-		showModelBadge?: boolean;
+		responsePhase?: ResponsePhase;
+		oncancel?: () => void;
+		streamingModelId?: string | null;
 	} = $props();
 
 	let isEditingResponse = $state(false);
@@ -126,12 +136,50 @@
 	}
 
 	const isUser = $derived(message?.role === 'user');
-	const displayContent = $derived(isStreaming ? streamingContent : (message?.content ?? ''));
+	const displayContent = $derived.by(() => {
+		const content = isStreaming ? streamingContent : (message?.content ?? '');
+		if (isUser || !artifacts.length || message?.edited) return content;
+		// Older histories may contain only the empty fence left after extraction.
+		return /^(`{3,}|~{3,})[\w.+#-]*[ \t]*\r?\n\s*\1$/.test(content.trim()) || !content.trim()
+			? ''
+			: content;
+	});
 	const thinkingContent = $derived(
 		isStreaming ? streamingThinking : (message?.thinkingContent ?? '')
 	);
 	const toolCalls = $derived(isStreaming ? streamingToolCalls : (message?.toolCalls ?? []));
-	const webSources = $derived(extractWebSources(toolCalls));
+	const phase = $derived(
+		!isStreaming
+			? 'idle'
+			: (responsePhase ??
+					(toolCalls.length
+						? 'tools'
+						: displayContent.trim()
+							? 'text'
+							: thinkingContent
+								? 'thinking'
+								: 'waiting'))
+	);
+
+	// Attach the caret to the last rendered block. A sibling of a paragraph
+	// would occupy a new line even when the paragraph still has room.
+	function cursor(node: HTMLElement) {
+		$effect(() => {
+			if (phase !== 'text' || !displayContent.trim()) return;
+			void segments;
+			let tail = node.lastElementChild;
+			while (
+				tail?.matches('ul,ol,blockquote,li,.markdown-table,table,tbody,thead,tr') &&
+				tail.lastElementChild?.matches('p,li,ol,ul,table,thead,tbody,tr,td,th')
+			)
+				tail = tail.lastElementChild;
+			if (!tail || !tail.textContent?.trim()) return;
+			tail.classList.add('streaming-cursor');
+			return () => tail.classList.remove('streaming-cursor');
+		});
+	}
+
+	const webSources = $derived(isUser ? [] : extractWebSources(toolCalls));
 	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
@@ -191,16 +239,12 @@
 	// katexReady is read to force re-derive when KaTeX loads asynchronously
 	const parsed = $derived.by(() => {
 		void katexReady;
-		return renderMarkdown(displayContent);
+		return renderMarkdown(displayContent, !isUser && webSourceMap.size ? webSourceMap : undefined);
 	});
 
-	interface Segment {
-		type: 'html' | 'code';
-		html?: string;
-		codeIndex?: number;
-		codeMatchStart?: number;
-	}
-
+	type Segment =
+		| { type: 'html'; html: string }
+		| { type: 'code' | 'visual'; codeIndex: number; codeMatchStart: number };
 	const segments: Segment[] = $derived.by(() => {
 		let cumulativeOffset = matchStartIndex;
 
@@ -221,6 +265,7 @@
 
 		const result: Segment[] = [];
 		let remaining = parsed.html;
+		let visualCount = 0;
 
 		for (let idx = 0; idx < parsed.codeBlocks.length; idx++) {
 			const placeholder = `<div data-code-block="${idx}"></div>`;
@@ -241,10 +286,22 @@
 					result.push({ type: 'html' as const, html: before });
 				}
 			}
-			result.push({ type: 'code' as const, codeIndex: idx, codeMatchStart: cumulativeOffset });
-			if (hasSearchQuery) {
-				cumulativeOffset += countTextMatches(parsed.codeBlocks[idx].code, searchQuery);
-			}
+			const block = parsed.codeBlocks[idx];
+			const matches = hasSearchQuery ? countTextMatches(block.code, searchQuery) : 0;
+			// Bound live canvases and layout jobs for messages with many small fences.
+			const render =
+				!isUser &&
+				(isStreaming || message?.role === 'assistant') &&
+				block.visual &&
+				(block.closed || isStreaming) &&
+				matches === 0 &&
+				visualCount++ < 12;
+			result.push({
+				type: render ? 'visual' : 'code',
+				codeIndex: idx,
+				codeMatchStart: cumulativeOffset
+			});
+			cumulativeOffset += matches;
 			remaining = remaining.slice(pos + placeholder.length);
 		}
 
@@ -271,11 +328,13 @@
 			: ''
 	);
 
-	const modelLabel = $derived.by(() => {
-		if (isUser || !message?.modelId || !showModelBadge) return null;
-		const model = modelStore.models.find((m) => m.id === message.modelId);
-		return model?.displayName ?? message.modelId;
-	});
+	const registration = $derived(isStreaming ? streamingModelId : message?.modelId);
+	const modelLabel = $derived(
+		!readonly && (isStreaming || message?.role === 'assistant')
+			? modelStore.displayNameFor(registration)
+			: undefined
+	);
+	const showAttribution = $derived(!readonly && (message?.role === 'assistant' || isStreaming));
 
 	function getCitationIndex(el: Element): number | null {
 		const marker = el.closest('.citation-marker') as HTMLElement | null;
@@ -284,7 +343,7 @@
 		return Number.isFinite(idx) ? idx : null;
 	}
 
-	function handleContentMouseover(e: MouseEvent) {
+	function handleContentMouseover(e: MouseEvent | FocusEvent) {
 		const idx = getCitationIndex(e.target as Element);
 		if (idx === null || !webSourceMap.has(idx)) {
 			clearTooltipTimer();
@@ -299,7 +358,7 @@
 		}, 400);
 	}
 
-	function handleContentMouseout(e: MouseEvent) {
+	function handleContentMouseout(e: MouseEvent | FocusEvent) {
 		const idx = getCitationIndex(e.target as Element);
 		if (idx !== null) {
 			clearTooltipTimer();
@@ -307,7 +366,7 @@
 		}
 	}
 
-	function handleContentClick(e: MouseEvent) {
+	function handleContentClick(e: MouseEvent | KeyboardEvent) {
 		const link = (e.target as Element).closest('a');
 		const href = link?.getAttribute('href');
 		if (href && DOCUMENT_CITATION_URL.test(href)) {
@@ -331,8 +390,8 @@
 		highlightCitationIndex = idx;
 		sourcePanelExpanded = true;
 		requestAnimationFrame(() => {
-			const msgId = message?.id ?? '';
-			const anchor = document.getElementById(`source-${msgId}-${idx}`);
+			const msgId = message?.id;
+			const anchor = document.getElementById(msgId ? `source-${msgId}-${idx}` : `source-${idx}`);
 			if (anchor) {
 				anchor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 			}
@@ -352,15 +411,21 @@
 
 <div class="chat-message" class:user={isUser} class:assistant={!isUser}>
 	{#if thinkingContent}
-		<ThinkingBlock content={thinkingContent} {isStreaming} />
+		<ThinkingBlock content={thinkingContent} isStreaming={phase === 'thinking'} />
 	{/if}
 
 	{#if toolCalls.length > 0}
 		<div class="tool-calls-stack">
-			{#each toolCalls as tc (tc.index)}
+			{#each toolCalls as tc, index (index + ':' + tc.id)}
 				<ToolCallBlock
 					toolCall={tc}
-					approval={pendingApprovals.find((a) => a.toolName === tc.name)}
+					approval={pendingApprovals.find((a) =>
+						a.toolCallId
+							? a.toolCallId === tc.id
+							: a.toolName === tc.name &&
+								toolCalls.filter((t) => t.name === tc.name).length === 1 &&
+								pendingApprovals.filter((t) => t.toolName === tc.name).length === 1
+					)}
 					{onapprove}
 					{onreject}
 					{oncancelall}
@@ -373,7 +438,7 @@
 
 	{#if !isUser}
 		<MemoryStoredIndicator {toolCalls} />
-		<StatusIndicator {toolCalls} {isStreaming} />
+		<StatusIndicator {toolCalls} isStreaming={phase === 'tools'} />
 	{/if}
 
 	{#if isEditingResponse && message}
@@ -388,33 +453,47 @@
 		{#if editSaveError}
 			<div class="edit-error" role="alert">{editSaveError}</div>
 		{/if}
-	{:else}
+	{:else if displayContent.trim()}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="message-content"
+			class:typing={phase === 'text'}
+			{@attach cursor}
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
 			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
-			onfocus={webSources.length > 0
-				? () => {
-						/* tooltip handled by mouseover */
-					}
-				: undefined}
-			onblur={webSources.length > 0
-				? () => {
-						clearTooltipTimer();
-						tooltipSource = null;
-					}
-				: undefined}
+			onfocusin={webSources.length ? handleContentMouseover : undefined}
+			onfocusout={webSources.length ? handleContentMouseout : undefined}
 			onclick={handleContentClick}
 			onkeydown={webSources.length > 0
 				? (e) => {
-						if (e.key === 'Enter' || e.key === ' ') handleContentClick(e as unknown as MouseEvent);
+						if (
+							(e.key === 'Enter' || e.key === ' ') &&
+							getCitationIndex(e.target as Element) !== null
+						) {
+							e.preventDefault();
+							handleContentClick(e);
+						}
 					}
 				: undefined}
 		>
 			{#each segments as segment, i (i)}
-				{#if segment.type === 'code' && segment.codeIndex !== undefined}
+				{#if segment.type === 'visual'}
+					{@const block = parsed.codeBlocks[segment.codeIndex]}
+					{#if block.closed}
+						<InlineVisual
+							language={block.visual!}
+							code={block.code}
+							line={block.line}
+							messageId={readonly || isStreaming ? undefined : message?.id}
+							threadId={message?.threadId}
+						/>
+					{:else}
+						<div class="visual-pending" role="status">
+							Receiving {block.visual === 'chart' ? 'chart' : 'diagram'}…
+						</div>
+					{/if}
+				{:else if segment.type === 'code'}
 					<CodeBlock
 						code={parsed.codeBlocks[segment.codeIndex].code}
 						language={parsed.codeBlocks[segment.codeIndex].language}
@@ -422,16 +501,16 @@
 						matchStartIndex={segment.codeMatchStart ?? 0}
 						{activeMatchIndex}
 					/>
-				{:else if segment.html}
+				{:else if segment.type === 'html' && segment.html}
 					{@html segment.html}
 				{/if}
 			{/each}
-			{#if isStreaming}
-				<span class="streaming-cursor" aria-hidden="true"></span>
-			{/if}
 		</div>
 	{/if}
 
+	{#if phase === 'waiting' || phase === 'slow' || phase === 'artifact'}
+		<StreamingWaitIndicator {phase} {oncancel} />
+	{/if}
 	{#if attachments.length > 0}
 		<div class="message-attachments">
 			{#if imageAttachments.length > 0}
@@ -501,10 +580,15 @@
 		<CitationTooltip source={tooltipSource.source} x={tooltipSource.x} y={tooltipSource.y} />
 	{/if}
 
-	{#if timestamp || message?.edited || modelLabel || siblingCount > 1 || memoryRecalledCount > 0}
+	{#if timestamp || message?.edited || showAttribution || siblingCount > 1 || memoryRecalledCount > 0}
 		<div class="message-meta">
-			{#if modelLabel}
-				<span class="model-badge" title={message?.modelId ?? ''}>{modelLabel}</span>
+			{#if showAttribution}
+				<span class="model-label" role="note" aria-label="Response model" title={modelLabel}
+					>{modelLabel ?? 'Assistant'}</span
+				>
+			{/if}
+			{#if timestamp}
+				<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
 			{/if}
 			{#if memoryRecalledCount > 0}
 				<MemoryRecalledBadge count={memoryRecalledCount} />
@@ -517,26 +601,23 @@
 					onnext={() => onsiblingnavigate?.('next')}
 				/>
 			{/if}
-			{#if timestamp}
-				<time class="message-time" datetime={message?.createdAt}>{timestamp}</time>
-			{/if}
 			{#if message?.edited}
 				<span class="edited-indicator" aria-label="Edited">(edited)</span>
 			{/if}
 		</div>
 	{/if}
 
-	{#if displayContent && !isStreaming && message && !readonly}
+	{#if (displayContent || artifacts.length) && !isStreaming && message && !readonly}
 		<MessageActions
-			content={message.content}
+			content={displayContent}
 			messageId={message.id}
 			threadId={message.threadId}
 			role={isUser ? 'user' : 'assistant'}
-			modelName={modelStore.displayLabel}
+			modelName={modelLabel ?? ''}
 			feedback={message.feedback ?? null}
 			onregenerate={!isUser ? () => onregenerate?.(message.id) : undefined}
 			onedit={isUser ? (content) => onedit?.(message.id, content) : undefined}
-			oneditresponse={!isUser
+			oneditresponse={!isUser && displayContent
 				? () => {
 						isEditingResponse = true;
 					}
@@ -546,8 +627,26 @@
 </div>
 
 <style>
+	.visual-pending {
+		display: grid;
+		place-items: center;
+		min-height: 12rem;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-sm);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+	}
 	.document-source {
 		margin-block: 0.75rem;
+	}
+	.document-source button {
+		display: block;
+		margin-block-end: 0.5rem;
+		text-decoration: underline;
+	}
+	.document-source strong {
+		display: block;
+		overflow-wrap: anywhere;
 	}
 	.document-source blockquote {
 		max-block-size: 18rem;
@@ -630,13 +729,34 @@
 		height: auto;
 	}
 
-	.message-content :global(table) {
-		display: block;
-		width: max-content;
-		max-width: 100%;
-		overflow-x: auto;
+	.message-content :global(.markdown-table),
+	.message-content :global(.code-block) {
+		margin-block: 0.75rem;
+	}
+	.message-content :global(.markdown-table table) {
+		width: 100%;
+		border-collapse: collapse;
+		font-variant-numeric: tabular-nums;
+	}
+	.message-content :global(.markdown-table tr:not(:last-child)),
+	.message-content :global(.markdown-table thead) {
+		border-bottom: 1px solid var(--color-border-subtle);
+	}
+	.message-content :global(th),
+	.message-content :global(td) {
+		padding: var(--space-1_5) var(--space-2);
+		text-align: start;
+		vertical-align: top;
 	}
 
+	@media (max-width: 480px) {
+		/* Compact comparisons fit on phones. Preserve the scrolling grid for wide tables. */
+		.message-content :global(.markdown-table table:not(:has(th:nth-child(5))) :is(th, td)) {
+			min-width: 0;
+			padding-inline: var(--space-1);
+			font-size: var(--font-size-sm);
+		}
+	}
 	.message-content :global(h1) {
 		font-size: var(--font-size-xl);
 	}
@@ -678,6 +798,12 @@
 		color: var(--color-text-secondary);
 	}
 
+	.message-content :global(ul) {
+		list-style: disc;
+	}
+	.message-content :global(ol) {
+		list-style: decimal;
+	}
 	.message-content :global(ul),
 	.message-content :global(ol) {
 		margin: var(--space-2) 0;
@@ -694,23 +820,31 @@
 		margin: var(--space-4) 0;
 	}
 
-	.streaming-cursor {
+	.message-content :global(.streaming-cursor:not(.code-block))::after,
+	.message-content :global(.streaming-cursor.code-block pre code)::after {
+		content: '';
 		display: inline-block;
 		width: var(--space-0_5);
 		height: 1.1em;
 		background: var(--color-accent-base);
 		margin-left: var(--space-0_5);
 		vertical-align: text-bottom;
+		opacity: var(--caret-opacity, 1);
+	}
+
+	/* The Markdown nodes change for every token. Keep the animation on
+       their stable parent so rapid deltas never restart the blink. */
+	.message-content.typing {
 		animation: blink 1s step-end infinite;
 	}
 
 	@keyframes blink {
 		0%,
 		100% {
-			opacity: 1;
+			--caret-opacity: 1;
 		}
 		50% {
-			opacity: 0;
+			--caret-opacity: 0;
 		}
 	}
 
@@ -755,6 +889,7 @@
 	}
 
 	.message-time {
+		flex-shrink: 0;
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 	}
@@ -764,17 +899,16 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.model-badge {
+	.model-label {
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
-		padding: var(--space-0_5) var(--space-1_5);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-sm);
-		font-weight: var(--font-weight-medium);
 	}
-
 	@media (prefers-reduced-motion: reduce) {
-		.streaming-cursor {
+		.message-content.typing {
 			animation: none;
 		}
 	}

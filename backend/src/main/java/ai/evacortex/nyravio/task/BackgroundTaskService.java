@@ -20,22 +20,27 @@ import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageRepository;
 import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadService;
-import ai.evacortex.nyravio.event.EventPublisher;
-import ai.evacortex.nyravio.event.EventTarget;
+import ai.evacortex.nyravio.common.AsyncContextSnapshot;
+import ai.evacortex.nyravio.identity.UserRepository;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.llm.CompletionService;
+import ai.evacortex.nyravio.llm.FinishReason;
 import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.MessageEntry;
+import ai.evacortex.nyravio.llm.PipelineRequestKeys;
+import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.SamplingParameters;
 import ai.evacortex.nyravio.llm.StreamEvent;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.chat.LocalTitle;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeoutException;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,20 +55,18 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
     static final double DEFAULT_TEMPERATURE = 0.3;
     static final int FIRST_MESSAGES_PAGE_SIZE = 2;
     static final int FOLLOW_UP_CONTEXT_PAGE_SIZE = 6;
-    static final int FALLBACK_TITLE_MAX_LENGTH =
-            TitleOutputParser.TITLE_MAX_LENGTH;
     static final String FALLBACK_EMOJI = EmojiOutputParser.FALLBACK_EMOJI;
 
     private static final Logger log =
             LoggerFactory.getLogger(BackgroundTaskService.class);
 
+    private final UserRepository users;
     private final Executor tenantExecutor;
     private final CompletionService completionService;
     private final AdminConfigService adminConfigService;
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ObjectMapper objectMapper;
-    private final EventPublisher eventPublisher;
 
     public BackgroundTaskService(
             @Qualifier("tenantTaskExecutor") Executor tenantExecutor,
@@ -72,18 +75,19 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             ThreadService threadService,
             MessageRepository messageRepository,
             ObjectMapper objectMapper,
-            EventPublisher eventPublisher) {
+            UserRepository users) {
+        this.users = users;
         this.tenantExecutor = tenantExecutor;
         this.completionService = completionService;
         this.adminConfigService = adminConfigService;
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.objectMapper = objectMapper;
-        this.eventPublisher = eventPublisher;
     }
 
     public String generateTitleSync(String threadId, String tenantId,
                                     String ownerId, String chatModelId) {
+        if (!TenantContext.require().equals(tenantId)) return null;
         BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
                 adminConfigService, objectMapper);
 
@@ -111,32 +115,16 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             return null;
         }
 
+        if (!threadService.claimTitleGeneration(threadId, tenantId, ownerId)) return null;
         String rawTitle = callLlm(config.titleGenerationPrompt(),
                 config.titleMaxOutputTokens(), conversationContent,
-                config.syncTimeoutSeconds(), modelId, "title generation");
+                config.syncTimeoutSeconds(), modelId, "title generation", tenantId, ownerId, threadId);
         if (rawTitle == null || rawTitle.isBlank()) {
-            String firstUserContent =
-                    extractFirstUserContent(messages);
-            rawTitle = fallbackTitle(
-                    firstUserContent != null
-                            ? firstUserContent : conversationContent);
+            return LocalTitle.from(extractFirstUserContent(messages));
         }
-
         String title = TitleOutputParser.parse(rawTitle, objectMapper);
-
-        if (title != null) {
-            threadService.updateThread(threadId, tenantId, ownerId,
-                    title, null, null, null, null);
-            try {
-                eventPublisher.publish(tenantId, "thread.title_updated",
-                        Map.of("threadId", threadId, "title", title),
-                        EventTarget.forUser(ownerId));
-            } catch (RuntimeException ignored) {
-                // event publishing is fire-and-forget — must not fail title update
-            }
-        }
-
-        return title;
+        return title != null && threadService.applyGeneratedTitle(threadId, tenantId, ownerId, title)
+                ? title : null;
     }
 
     public void generateTitleAsync(String threadId, String tenantId,
@@ -146,25 +134,29 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                     "tenantId must not be null or blank");
         }
 
-        tenantExecutor.execute(() -> {
+        var context = AsyncContextSnapshot.captureRequiringTenant();
+        if (!tenantId.equals(context.tenantId())) {
+            throw new IllegalArgumentException("Title tenant mismatch");
+        }
+        tenantExecutor.execute(context.wrap(() -> {
             try {
                 ChatThread thread = threadService.getThread(
                         threadId, tenantId, ownerId);
-                if (thread.getTitle() != null
-                        && !thread.getTitle().isBlank()) {
+                if (!thread.canGenerateTitle()) {
                     return;
                 }
                 generateTitleSync(threadId, tenantId, ownerId, chatModelId);
             } catch (Exception e) {
                 log.warn("Async title generation failed (threadId={}): {}",
-                        threadId, e.getMessage());
+                        threadId, e.getClass().getSimpleName());
             }
-        });
+        }));
     }
 
     public List<String> generateFollowUpSuggestions(
             String threadId, String tenantId,
             String ownerId, String chatModelId) {
+        if (!TenantContext.require().equals(tenantId)) return List.of();
         BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
                 adminConfigService, objectMapper);
 
@@ -199,7 +191,7 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
         String rawOutput = callLlm(config.followUpGenerationPrompt(),
                 config.followUpSuggestionMaxOutputTokens(),
                 conversationContent, config.syncTimeoutSeconds(),
-                modelId, "follow-up generation");
+                modelId, "follow-up generation", tenantId, ownerId, threadId);
         return FollowUpOutputParser.parse(rawOutput, objectMapper);
     }
 
@@ -208,13 +200,13 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                 .filter(message -> message.getTenantId().equals(tenantId))
                 .map(message -> {
                     ChatThread thread = threadService.getThread(message.getThreadId(), tenantId, ownerId);
-                    return generateEmojiReaction(message.getContent(), tenantId, thread.getModelId());
+                    return generateEmojiReaction(message.getContent(), tenantId, ownerId, thread.getModelId(), message.getThreadId());
                 });
     }
 
     public String generateEmojiReaction(String messageText,
                                        String tenantId,
-                                       String chatModelId) {
+                                       String ownerId, String chatModelId, String threadId) {
         BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
                 adminConfigService, objectMapper);
 
@@ -230,14 +222,14 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
         String rawOutput = callLlm(config.emojiGenerationPrompt(),
                 config.defaultMaxOutputTokens(), messageText,
                 config.syncTimeoutSeconds(), modelId,
-                "emoji generation");
+                "emoji generation", tenantId, ownerId, threadId);
         String emoji = EmojiOutputParser.parse(rawOutput);
         return emoji != null ? emoji : FALLBACK_EMOJI;
     }
 
     public String generateAutocomplete(String userInput,
                                        String tenantId,
-                                       String chatModelId) {
+                                       String ownerId, String chatModelId) {
         BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
                 adminConfigService, objectMapper);
 
@@ -265,13 +257,13 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                 config.autocompleteGenerationPrompt(),
                 config.autocompleteMaxOutputTokens(), truncatedInput,
                 config.syncTimeoutSeconds(), modelId,
-                "autocomplete");
+                "autocomplete", tenantId, ownerId, null);
         return AutocompleteOutputParser.parse(rawOutput);
     }
 
     public String generateImagePrompt(String userDescription,
                                       String tenantId,
-                                      String chatModelId) {
+                                      String ownerId, String chatModelId, String threadId) {
         BackgroundTaskConfig config = BackgroundTaskConfig.resolve(
                 adminConfigService, objectMapper);
 
@@ -288,7 +280,7 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
                 config.imagePromptGenerationPrompt(),
                 config.defaultMaxOutputTokens(), userDescription,
                 config.syncTimeoutSeconds(), modelId,
-                "image prompt generation");
+                "image prompt generation", tenantId, ownerId, threadId);
         return ImagePromptOutputParser.parse(rawOutput);
     }
 
@@ -306,30 +298,50 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
 
     private String callLlm(String systemPrompt, int maxOutputTokens,
                             String userContent, int timeoutSeconds,
-                            String modelId, String taskLabel) {
+                            String modelId, String taskLabel,
+                            String tenantId, String ownerId, String threadId) {
         List<MessageEntry> messages = List.of(
                 new MessageEntry(LlmRole.SYSTEM,
                         systemPrompt, null, null),
                 new MessageEntry(LlmRole.USER,
                         userContent, null, null));
 
-        ChatCompletionRequest request = new ChatCompletionRequest(
-                modelId, messages, true,
-                new SamplingParameters(DEFAULT_TEMPERATURE,
-                        null, null, null, null, null),
-                maxOutputTokens,
-                null, null, null, null, null, null);
-
         try {
+            if (!tenantId.equals(TenantContext.require())) return null;
+            var user = users.findById(ownerId)
+                    .filter(account -> tenantId.equals(account.getTenantId()) && account.isEnabled())
+                    .orElse(null);
+            if (user == null || user.getRole() == null) return null;
+            String project = threadId == null ? null
+                    : threadService.getThread(threadId, tenantId, ownerId).getProjectId();
+            var metadata = new RequestMetadata(ownerId, project,
+                    java.util.UUID.randomUUID().toString(), user.getRole());
+            ChatCompletionRequest request = new ChatCompletionRequest(
+                    modelId, messages, true,
+                    new SamplingParameters(DEFAULT_TEMPERATURE, null, null, null, null, null),
+                    maxOutputTokens, null, null, null, null, metadata,
+                    threadId == null ? Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true")
+                            : Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true", "chat_id", threadId));
             return completionService.complete(request)
-                    .ofType(StreamEvent.ContentDelta.class)
-                    .map(StreamEvent.ContentDelta::text)
-                    .filter(Objects::nonNull)
+                    .<String>handle((event, sink) -> {
+                        if (event instanceof StreamEvent.ContentDelta delta && delta.text() != null) {
+                            sink.next(delta.text());
+                        } else if (event instanceof StreamEvent.FinishEvent finish
+                                && finish.reason() != FinishReason.STOP) {
+                            // Even valid JSON can precede a failed or filtered completion.
+                            sink.error(new IllegalStateException("Unsuccessful background completion"));
+                        }
+                    })
                     .collect(Collectors.joining())
-                    .block(Duration.ofSeconds(timeoutSeconds));
+                    .timeout(Duration.ofSeconds(timeoutSeconds))
+                    .block();
         } catch (Exception e) {
-            log.warn("LLM {} call failed: {}", taskLabel,
-                    e.getMessage());
+            Throwable cause = reactor.core.Exceptions.unwrap(e);
+            if (cause instanceof TimeoutException) {
+                log.warn("LLM {} timed out after {} seconds", taskLabel, timeoutSeconds);
+            } else {
+                log.warn("LLM {} call failed: {}", taskLabel, cause.getClass().getSimpleName());
+            }
             return null;
         }
     }
@@ -387,16 +399,5 @@ public class BackgroundTaskService implements ai.evacortex.nyravio.llm.PostStrea
             return config.externalTaskModel();
         }
         return chatModelId;
-    }
-
-    static String fallbackTitle(String userContent) {
-        if (userContent == null || userContent.isBlank()) {
-            return null;
-        }
-        String trimmed = userContent.strip();
-        if (trimmed.length() > FALLBACK_TITLE_MAX_LENGTH) {
-            return trimmed.substring(0, FALLBACK_TITLE_MAX_LENGTH);
-        }
-        return trimmed;
     }
 }

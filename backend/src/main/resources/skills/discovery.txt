@@ -1,0 +1,1 @@
+Use read_skill only for missing Canvas guidance. Reuse what is already supplied.

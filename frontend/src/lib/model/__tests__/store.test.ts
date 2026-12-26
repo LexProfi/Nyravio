@@ -100,7 +100,7 @@ describe('modelStore', () => {
 		it('fetches models from API and stores them', async () => {
 			vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
 			await modelStore.loadModels();
-			expect(api.getWithHeaders).toHaveBeenCalledWith('/api/models');
+			expect(api.getWithHeaders).toHaveBeenCalledWith('/api/models?requireRoute=true');
 			expect(modelStore.models).toHaveLength(2);
 			expect(modelStore.models[0].id).toBe('gpt-4o');
 		});
@@ -536,5 +536,139 @@ describe('modelStore', () => {
 			expect(modelStore.personalDefaultModelId).toBeNull();
 			expect(modelStore.autoResolvedModelId).toBeNull();
 		});
+	});
+});
+
+describe('model catalog revisions', () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		modelStore.clearOnLogout();
+	});
+	function delayed() {
+		let release!: (value: ReturnType<typeof pagedResponse>) => void;
+		const promise = new Promise<ReturnType<typeof pagedResponse>>((resolve) => {
+			release = resolve;
+		});
+		vi.mocked(api.getWithHeaders).mockReturnValueOnce(promise);
+		return release;
+	}
+	it('discards pre-mutation pages and coalesces consecutive invalidations', async () => {
+		const release = delayed();
+		const first = modelStore.loadModels();
+		await Promise.resolve();
+		const next = modelStore.refreshModels();
+		modelStore.removeModel('gpt-4o');
+		const last = modelStore.refreshModels();
+		const saved = { ...mockModels[1], displayName: 'Saved' };
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([saved]));
+		release({
+			data: mockModels,
+			headers: new Headers({ 'X-Has-More': 'true', 'X-Next-Cursor': 'obsolete' })
+		});
+		await Promise.all([first, next, last]);
+		expect(api.getWithHeaders).toHaveBeenCalledTimes(2);
+		expect(modelStore.models.map((m) => m.displayName)).toEqual(['Saved']);
+	});
+	it('keeps the new session in control when an earlier request completes', async () => {
+		const release = delayed();
+		const old = modelStore.loadModels();
+		await Promise.resolve();
+		modelStore.clearOnLogout();
+		const fresh = delayed();
+		const active = modelStore.loadModels();
+		release(pagedResponse(mockModels));
+		await old;
+		expect(modelStore.isLoading).toBe(true);
+		expect(modelStore.models).toHaveLength(0);
+		fresh(pagedResponse([mockModels[1]]));
+		await active;
+		expect(modelStore.models[0].id).toBe('claude-sonnet');
+	});
+	it('follows cursors through filtered pages and keeps the last complete result on failure', async () => {
+		vi.mocked(api.getWithHeaders)
+			.mockResolvedValueOnce({
+				data: [],
+				headers: new Headers({ 'X-Has-More': 'true', 'X-Next-Cursor': 'a/b' })
+			})
+			.mockResolvedValueOnce(pagedResponse(mockModels));
+		await modelStore.loadModels();
+		expect(api.getWithHeaders).toHaveBeenLastCalledWith(
+			'/api/models?requireRoute=true&after=a%2Fb'
+		);
+		vi.mocked(api.getWithHeaders).mockRejectedValueOnce(new Error('Offline'));
+		await modelStore.refreshModels();
+		expect(modelStore.loadError).toBe('Offline');
+		expect(modelStore.models).toHaveLength(2);
+	});
+	it('attributes history by authorized registration across rename, removal and restore', async () => {
+		const original = {
+			...mockModels[0],
+			id: 'original',
+			providerConnectionId: '7',
+			longDescription: null,
+			customSystemPrompt: null
+		};
+		const sibling = {
+			...original,
+			id: 'sibling',
+			displayName: 'Sibling',
+			providerConnectionId: '8'
+		};
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([original, sibling]));
+		await modelStore.loadModels();
+		modelStore.selectModel(sibling.id);
+		expect(modelStore.displayNameFor(original.id)).toBe(original.displayName);
+		expect(modelStore.displayNameFor(original.baseModelId)).toBeUndefined();
+		const renamed = { ...original, displayName: 'Renamed' };
+		modelStore.updateModel(renamed);
+		expect(modelStore.displayNameFor(original.id)).toBe('Renamed');
+		modelStore.removeModel(original.id);
+		expect(modelStore.displayNameFor(original.id)).toBeUndefined();
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([renamed, sibling]));
+		await modelStore.refreshModels();
+		expect(modelStore.displayNameFor(original.id)).toBe('Renamed');
+		modelStore.connectionDisabled(7);
+		expect(modelStore.displayNameFor(original.id)).toBeUndefined();
+		expect(modelStore.displayNameFor(sibling.id)).toBe('Sibling');
+		modelStore.clearOnLogout();
+		expect(modelStore.displayNameFor(sibling.id)).toBeUndefined();
+	});
+	it('never imports privileged fields or unseen models and drops unavailable selections', async () => {
+		const row = {
+			...mockModels[0],
+			providerConnectionId: '7',
+			longDescription: null,
+			customSystemPrompt: 'internal'
+		};
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse([row]));
+		await modelStore.loadModels();
+		modelStore.updateModel({ ...row, id: 'hidden' });
+		modelStore.updateModel({ ...row, displayName: 'Updated' });
+		expect(modelStore.models).toHaveLength(1);
+		expect(modelStore.models[0]).not.toHaveProperty('customSystemPrompt');
+		modelStore.selectModel(row.id);
+		modelStore.togglePin(row.id);
+		modelStore.setPersonalDefault(row.id);
+		modelStore.connectionDisabled(7);
+		expect(modelStore.selectedModelId).toBeNull();
+		expect(modelStore.personalDefaultModel).toBeNull();
+		expect(modelStore.pinnedModelIds.has(row.id)).toBe(false);
+		expect(modelStore.resolveEffectiveModel()).toBeUndefined();
+	});
+	it('rechecks changed bindings without losing a still authorized pin or selection', async () => {
+		vi.mocked(api.getWithHeaders).mockResolvedValueOnce(pagedResponse(mockModels));
+		await modelStore.loadModels();
+		const id = mockModels[0].id;
+		modelStore.selectModel(id);
+		modelStore.togglePin(id);
+		const release = delayed();
+		const changed = modelStore.refreshModels((row) => row.id === id);
+		expect(modelStore.selectedModelId).toBeNull();
+		expect(modelStore.resolveEffectiveModel()).not.toBe(id);
+		expect(modelStore.models).toHaveLength(1);
+		release(pagedResponse(mockModels));
+		await changed;
+		expect(modelStore.selectedModelId).toBe(id);
+		expect(modelStore.isPinned(id)).toBe(true);
 	});
 });

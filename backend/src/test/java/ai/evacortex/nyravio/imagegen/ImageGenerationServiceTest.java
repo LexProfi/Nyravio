@@ -86,7 +86,7 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", "u1", null, "thread-1"))
                 .thenReturn("A fluffy orange tabby cat");
 
         byte[] imageData = new byte[]{(byte) 0x89, 0x50, 0x4E, 0x47};
@@ -309,7 +309,7 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", "u1", null, "thread-1"))
                 .thenThrow(new RuntimeException("LLM down"));
 
         byte[] imageData = new byte[]{1, 2, 3};
@@ -342,7 +342,7 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", "u1", null, "thread-1"))
                 .thenReturn(null);
 
         byte[] imageData = new byte[]{1, 2, 3};
@@ -375,7 +375,7 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A dog", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A dog", "t1", "u1", null, "thread-1"))
                 .thenReturn("A golden retriever playing fetch");
 
         byte[] imageData = new byte[]{1, 2, 3};
@@ -410,7 +410,7 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", "u1", null, "thread-1"))
                 .thenReturn("   ");
 
         byte[] imageData = new byte[]{1, 2, 3};
@@ -445,7 +445,7 @@ class ImageGenerationServiceTest {
                         "blocked"));
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A cat", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A cat", "t1", "u1", null, "thread-1"))
                 .thenReturn("unsafe enhanced prompt");
 
         byte[] imageData = new byte[]{1, 2, 3};
@@ -478,7 +478,7 @@ class ImageGenerationServiceTest {
                 .thenReturn(ContentSafetyFilter.FilterResult.pass());
         when(connectionResolver.resolve("openai"))
                 .thenReturn(Optional.of(connection()));
-        when(backgroundTaskService.generateImagePrompt("A bird", "t1", null))
+        when(backgroundTaskService.generateImagePrompt("A bird", "t1", "u1", null, "thread-1"))
                 .thenReturn("A colorful parrot");
 
         byte[] imageData = new byte[]{1, 2, 3};

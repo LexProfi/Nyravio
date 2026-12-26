@@ -30,6 +30,20 @@ public record ProviderConnection(
         ConnectionTimeouts timeouts
 ) {
 
+    boolean hasHost(String host) {
+        return baseUrl != null && host.equalsIgnoreCase(java.net.URI.create(baseUrl).getHost());
+    }
+
+    public boolean allowsModel(String model) {
+        if (allowedModels == null || allowedModels.isEmpty()) {
+            return true;
+        }
+        if (model == null || model.isBlank()) {
+            return true;
+        }
+        return allowedModels.contains(model);
+    }
+
     /**
      * Returns a copy with a different credential value.
      */

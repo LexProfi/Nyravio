@@ -59,6 +59,22 @@ public class RegisteredModel {
     @Column(name = "custom_system_prompt", columnDefinition = "TEXT")
     private String customSystemPrompt;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "prompt_profile", length = 48)
+    private PromptProfile promptProfile;
+
+    public PromptProfile getPromptProfile() { return promptProfile; }
+
+    void configurePrompt(PromptProfile profile, String custom) {
+        if (custom != null && !custom.isBlank() && profile == null) {
+            promptProfile = null;
+            customSystemPrompt = custom;
+        } else {
+            promptProfile = profile;
+            customSystemPrompt = null;
+        }
+    }
+
     @Column(name = "parameter_overrides", columnDefinition = "TEXT")
     private String parameterOverrides;
 

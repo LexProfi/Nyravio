@@ -28,5 +28,9 @@ public interface KeywordSearchStrategy {
                                                 int limit);
 
     record KeywordHit(String threadId, String title, String projectId,
-                      Instant updatedAt, double relevance) {}
+                      Instant updatedAt, double relevance, String messageId, String content) {
+        public KeywordHit(String threadId, String title, String projectId, Instant updatedAt, double relevance) {
+            this(threadId, title, projectId, updatedAt, relevance, null, null);
+        }
+    }
 }

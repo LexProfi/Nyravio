@@ -488,3 +488,429 @@ describe('chatStore.followUpSuggestions', () => {
 		expect(chatStore.followUpSuggestions).toEqual([]);
 	});
 });
+
+describe('sharing a conversation', () => {
+	it('serializes changes and preserves a newly created link across a stale list response', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const page = mockPageResponse([{ id: 't', shareId: null }]);
+		fetchMock.mockResolvedValueOnce(mockFetchJson(page));
+		await chatStore.loadThreads();
+		const stale = Promise.withResolvers<Response>();
+		const create = Promise.withResolvers<Response>();
+		fetchMock.mockReturnValueOnce(stale.promise).mockReturnValueOnce(create.promise);
+		const refresh = chatStore.loadThreads();
+		const sharing = chatStore.shareThread('t');
+		await expect(chatStore.shareThread('t')).rejects.toThrow();
+		expect(chatStore.shareOperation('t')).toBe('create');
+		create.resolve(mockFetchJson({ shareId: 'shared' }));
+		await sharing;
+		stale.resolve(mockFetchJson(page));
+		await refresh;
+		expect(chatStore.threads[0].shareId).toBe('shared');
+		await chatStore.shareThread('t');
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+	});
+	it('leaves a failed create private and allows another attempt', async () => {
+		const { chatStore } = await import('../store.svelte');
+		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 't', shareId: null }])));
+		await chatStore.loadThreads();
+		fetchMock.mockResolvedValueOnce(mockFetchJson({}));
+		await expect(chatStore.shareThread('t')).rejects.toThrow();
+		expect(chatStore.threads[0].shareId).toBeNull();
+		expect(chatStore.shareOperation('t')).toBeUndefined();
+	});
+});
+
+describe('conversation boundaries', () => {
+	it('recovers the persisted head before continuing after offline reconciliation failed', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const streaming = await import('../streaming');
+		const stream = vi
+			.spyOn(streaming, 'streamCompletion')
+			.mockImplementation(() => new Promise(() => {}));
+		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([])));
+		await chatStore.setActiveThread('active');
+		await chatStore.sendMessage('First', 'active');
+		fetchMock.mockRejectedValueOnce(new TypeError('Offline'));
+		stream.mock.calls[0][1].onContent('Partial');
+		stream.mock.calls[0][1].onError(new TypeError('Disconnected'));
+		await vi.waitFor(() => expect(chatStore.isStreaming).toBe(false));
+		await vi.waitFor(() => expect(chatStore.isSynchronizing).toBe(false));
+		const history = Promise.withResolvers<Response>();
+		fetchMock.mockReturnValueOnce(history.promise);
+		const next = chatStore.sendMessage('Next', 'active');
+		expect(stream).toHaveBeenCalledTimes(1);
+		history.resolve(
+			mockFetchJson(mockPageResponse([{ id: 'stored', role: 'USER', content: 'First' }]))
+		);
+		await next;
+		expect(stream.mock.calls[1][0].auxiliary_fields?.expected_head_id).toBe('stored');
+	});
+
+	it.each([undefined, 'project-b'])(
+		'creates a separate thread with the selected context %s',
+		async (projectId) => {
+			const { chatStore } = await import('../store.svelte');
+			const { projectStore } = await import('../../projects/store.svelte');
+			const streaming = await import('../streaming');
+			const stream = vi
+				.spyOn(streaming, 'streamCompletion')
+				.mockImplementation(() => new Promise(() => {}));
+			fetchMock
+				.mockResolvedValue(mockFetchJson([]))
+				.mockResolvedValueOnce(
+					mockFetchJson(mockPageResponse([{ id: 'old-head', role: 'assistant' }]))
+				);
+			await chatStore.setActiveThread('published');
+			projectStore.setContext(
+				projectId ? { type: 'project', projectId, projectName: 'Beta' } : { type: 'personal' }
+			);
+			fetchMock.mockResolvedValueOnce(mockFetchJson({ id: 'private', projectId }));
+			expect(await chatStore.startConversation('draft', ['file'])).toBe('private');
+			expect(JSON.parse(fetchMock.mock.calls.at(-1)![1].body)).toEqual({
+				deferUntilFirstTurn: true,
+				projectId
+			});
+			expect(stream.mock.calls[0][0]).toMatchObject({ chat_id: 'private', file_ids: ['file'] });
+			expect(stream.mock.calls[0][0].auxiliary_fields?.create_thread).toBe('true');
+			expect(stream.mock.calls[0][0].auxiliary_fields?.new_project_id).toBe(projectId);
+			expect(stream.mock.calls[0][0].auxiliary_fields).not.toHaveProperty('expected_head_id');
+			const signal = stream.mock.calls[0][2];
+			await chatStore.setActiveThread('published');
+			expect(signal.aborted).toBe(false);
+			expect(chatStore.messages.map((m) => m.id)).toEqual(['old-head']);
+			await expect(chatStore.sendMessage('stale', 'private')).rejects.toThrow();
+			stream.mockRestore();
+		}
+	);
+	it('rejects duplicate submissions and ignores creation completed after navigation', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const create = Promise.withResolvers<Response>();
+		fetchMock
+			.mockReturnValueOnce(create.promise)
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse([])))
+			.mockResolvedValue(mockFetchJson([]));
+		const pending = chatStore.startConversation('one');
+		await expect(chatStore.startConversation('two')).rejects.toThrow();
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		await chatStore.setActiveThread('other');
+		create.resolve(mockFetchJson({ id: 'late' }));
+		expect(await pending).toBeNull();
+		expect(chatStore.threads).toHaveLength(0);
+		expect(chatStore.activeThreadId).toBe('other');
+		expect(chatStore.isStreaming).toBe(false);
+	});
+	it('keeps newer history if a previous load completes last', async () => {
+		const { chatStore } = await import('../store.svelte');
+		const old = Promise.withResolvers<Response>();
+		fetchMock
+			.mockReturnValueOnce(old.promise)
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 'new', role: 'user' }])))
+			.mockResolvedValue(mockFetchJson([]));
+		const first = chatStore.setActiveThread('t');
+		chatStore.beginNewConversation();
+		await chatStore.setActiveThread('t');
+		old.resolve(mockFetchJson(mockPageResponse([])));
+		await first;
+		expect(chatStore.messages[0].id).toBe('new');
+	});
+});
+
+it('unlocks creation after a failure without posting to the previous conversation', async () => {
+	const { chatStore } = await import('../store.svelte');
+	fetchMock.mockResolvedValueOnce(new Response('{}', { status: 409 }));
+	await expect(chatStore.startConversation('Private draft')).rejects.toThrow();
+	expect(chatStore.isCreatingConversation).toBe(false);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	expect(chatStore.isStreaming).toBe(false);
+});
+
+describe('branch activation', () => {
+	it('serializes activation and leaves the displayed history intact on rejection', async () => {
+		const { chatStore } = await import('../store.svelte');
+		fetchMock
+			.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 'a', role: 'assistant' }])))
+			.mockResolvedValue(mockFetchJson([]));
+		await chatStore.setActiveThread('t');
+		const activation = Promise.withResolvers<Response>();
+		fetchMock.mockClear().mockReturnValueOnce(activation.promise);
+		const first = chatStore.switchToBranch('t', 'b');
+		await chatStore.switchToBranch('t', 'c');
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(chatStore.isSwitchingBranch).toBe(true);
+		activation.resolve(new Response('{}', { status: 409 }));
+		await expect(first).rejects.toThrow();
+		expect(chatStore.isSwitchingBranch).toBe(false);
+		expect(chatStore.messages[0].id).toBe('a');
+	});
+});
+
+it('discards a pending history response after deletion and leaves a different chat active', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const pending = Promise.withResolvers<Response>();
+	fetchMock.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(mockFetch204());
+	const loading = chatStore.setActiveThread('removed');
+	await chatStore.deleteThread('removed');
+	pending.resolve(mockFetchJson(mockPageResponse([{ id: 'late', role: 'user' }])));
+	expect(await loading).toBe(false);
+	expect(chatStore.activeThreadId).toBeNull();
+	fetchMock
+		.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 'current', role: 'user' }])))
+		.mockResolvedValue(mockFetchJson([]));
+	await chatStore.setActiveThread('current');
+	await chatStore.deleteThread('other');
+	expect(chatStore.activeThreadId).toBe('current');
+	expect(chatStore.messages[0].id).toBe('current');
+	fetchMock.mockResolvedValueOnce(new Response('{}', { status: 409 }));
+	await expect(chatStore.deleteThread('current')).rejects.toThrow();
+	expect(chatStore.activeThreadId).toBe('current');
+	expect(chatStore.messages[0].id).toBe('current');
+});
+
+it('refreshes previously loaded pages after restore and ignores a stale next page', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const page = (number: number, id: string) =>
+		mockFetchJson({ ...mockPageResponse([{ id }]), number, totalPages: 3 });
+	const late = Promise.withResolvers<Response>();
+	fetchMock
+		.mockResolvedValueOnce(page(0, 'first'))
+		.mockResolvedValueOnce(page(1, 'second'))
+		.mockReturnValueOnce(late.promise)
+		.mockResolvedValueOnce(mockFetch204())
+		.mockResolvedValueOnce(page(0, 'restored'))
+		.mockResolvedValueOnce(page(1, 'first'));
+	await chatStore.loadThreads();
+	await chatStore.loadMoreThreads();
+	const loading = chatStore.loadMoreThreads();
+	await chatStore.unarchiveThread('restored');
+	late.resolve(page(2, 'stale'));
+	await loading;
+	expect(chatStore.threads.map((t) => t.id)).toEqual(['restored', 'first']);
+	fetchMock.mockResolvedValueOnce(page(2, 'second'));
+	await chatStore.loadMoreThreads();
+	expect(chatStore.threads.map((t) => t.id)).toEqual(['restored', 'first', 'second']);
+});
+
+it('does not retry an uncommitted first turn after its project is archived', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const { projectStore } = await import('../../projects/store.svelte');
+	const streaming = await import('../streaming');
+	const stream = vi
+		.spyOn(streaming, 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	const project = { id: 'bay', name: 'Bay', archived: false };
+	fetchMock.mockResolvedValueOnce(mockFetchJson(project));
+	await projectStore.loadProject('bay');
+	projectStore.setContext({ type: 'project', projectId: 'bay', projectName: 'Bay' });
+	fetchMock.mockResolvedValueOnce(mockFetchJson({ id: 'draft', projectId: 'bay' }));
+	expect(await chatStore.startConversation('Keep this')).toBe('draft');
+	fetchMock.mockResolvedValueOnce(new Response('{}', { status: 404 }));
+	stream.mock.calls[0][1].onError(new Error('Unavailable'));
+	await vi.waitFor(() => expect(chatStore.isStreaming).toBe(false));
+	await vi.waitFor(() => expect(chatStore.isSynchronizing).toBe(false));
+	expect(chatStore.unsentContent).toBe('Keep this');
+	fetchMock.mockResolvedValueOnce(mockFetchJson({ ...project, archived: true }));
+	await projectStore.archiveProject('bay');
+	expect(projectStore.activeContext.type).toBe('personal');
+	await expect(chatStore.createThread('bay')).rejects.toThrow(/archived/);
+	fetchMock.mockResolvedValueOnce(new Response('{}', { status: 404 }));
+	await expect(chatStore.retryLastMessage()).rejects.toThrow(/archived/);
+	expect(stream).toHaveBeenCalledTimes(1);
+	expect(chatStore.unsentContent).toBe('Keep this');
+	stream.mockRestore();
+});
+
+it('aborts a deleted stream without sending a cancellation for the removed turn', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const streaming = await import('../streaming');
+	const stream = vi
+		.spyOn(streaming, 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	fetchMock
+		.mockResolvedValueOnce(mockFetchJson(mockPageResponse([])))
+		.mockResolvedValue(mockFetchJson([]));
+	await chatStore.setActiveThread('old');
+	await chatStore.sendMessage('In flight', 'old');
+	const signal = stream.mock.calls[0][2];
+	fetchMock.mockClear();
+	await chatStore.deleteThread('old');
+	expect(signal.aborted).toBe(true);
+	expect(chatStore.activeThreadId).toBeNull();
+	expect(chatStore.isStreaming).toBe(false);
+	expect(fetchMock).toHaveBeenCalledTimes(1);
+	stream.mockRestore();
+});
+
+it('keeps an incoming title when an older conversation list finishes later', async () => {
+	const { eventStore } = await import('../../events/store.svelte');
+	const subscribe = vi.spyOn(eventStore, 'subscribe');
+	const { chatStore } = await import('../store.svelte');
+	fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 't1', title: null }])));
+	const load = chatStore.loadThreads();
+	const handler = subscribe.mock.calls.find(([name]) => name === 'thread.title_updated')![1];
+	handler({
+		id: '1',
+		type: 'thread.title_updated',
+		timestamp: new Date().toISOString(),
+		payload: { threadId: 't1', title: 'Saved question' }
+	});
+	await load;
+	expect(chatStore.threads[0].title).toBe('Saved question');
+	subscribe.mockRestore();
+});
+
+it('keeps the original waiting clock and ignores superseded callbacks', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const stream = vi
+		.spyOn(await import('../streaming'), 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	fetchMock.mockResolvedValue(mockFetchJson(mockPageResponse([])));
+	vi.useFakeTimers();
+	try {
+		await chatStore.setActiveThread('clock');
+		await chatStore.sendMessage('first', 'clock');
+		const cb = stream.mock.calls[0][1];
+		cb.onModelResolved?.('registered');
+		vi.advanceTimersByTime(25000);
+		await chatStore.setActiveThread('other');
+		expect(chatStore.responsePhase).toBe('idle');
+		vi.advanceTimersByTime(5001);
+		await chatStore.setActiveThread('clock');
+		expect(chatStore.responsePhase).toBe('slow');
+		expect(chatStore.streamingModelId).toBe('registered');
+		chatStore.stopStreaming();
+		expect(chatStore.isSynchronizing).toBe(true);
+		await expect(chatStore.sendMessage('new turn', 'clock')).rejects.toThrow(
+			'A message is already being streamed'
+		);
+		cb.onContent('late');
+		expect(chatStore.streamingContent).toBe('');
+		expect(chatStore.responsePhase).toBe('idle');
+		expect(stream).toHaveBeenCalledTimes(1);
+	} finally {
+		chatStore.clearOnLogout();
+		vi.useRealTimers();
+		stream.mockRestore();
+	}
+});
+
+it('keeps the latest receipt across cache eviction, stale events and a late acknowledgement', async () => {
+	const { eventStore } = await import('../../events/store.svelte');
+	const subscribe = vi.spyOn(eventStore, 'subscribe');
+	const { chatStore } = await import('../store.svelte');
+	fetchMock.mockImplementation(() => Promise.resolve(mockFetchJson(mockPageResponse([]))));
+	await chatStore.loadThreads();
+	const receive = subscribe.mock.calls.find(([name]) => name === 'thread.read_state')![1];
+	const deliver = (readRevision: number, unreadAnswerId: string) =>
+		receive({
+			id: String(readRevision),
+			type: 'thread.read_state',
+			timestamp: new Date().toISOString(),
+			payload: { threadId: 'first', readRevision, unreadAnswerId }
+		});
+	await chatStore.setActiveThread('first');
+	deliver(1, 'a');
+	const ack = Promise.withResolvers<Response>();
+	fetchMock.mockReturnValueOnce(ack.promise);
+	const pending = chatStore.markVisible('first', 'a');
+	deliver(3, 'b');
+	ack.resolve(mockFetchJson({ readRevision: 2, unreadAnswerId: null }));
+	await pending;
+	deliver(2, '');
+	expect(chatStore.unreadAnswerId).toBe('b');
+	for (let i = 0; i < 26; i++) await chatStore.setActiveThread('other' + i);
+	expect(chatStore.activityFor('first')).toBe('unread');
+	deliver(4, '');
+	deliver(3, 'b');
+	expect(chatStore.activityFor('first')).toBeNull();
+	chatStore.clearOnLogout();
+	expect(chatStore.activityFor('first')).toBeNull();
+	subscribe.mockRestore();
+});
+
+it('routes decisions by call within the original stream and retains an unconfirmed decision', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const stream = vi
+		.spyOn(await import('../streaming'), 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	const submit = vi
+		.spyOn(await import('../../personalToolServers/approvalApi'), 'submitApprovalDecision')
+		.mockRejectedValueOnce(new Error('offline'))
+		.mockResolvedValue(undefined);
+	fetchMock.mockImplementation(() => Promise.resolve(mockFetchJson(mockPageResponse([]))));
+	await chatStore.setActiveThread('one');
+	await chatStore.sendMessage('do both', 'one');
+	const cb = stream.mock.calls[0][1];
+	for (const i of [0, 1]) {
+		cb.onToolCall?.(i, 'call' + i, 'same', '{}');
+		cb.onApprovalRequired?.({
+			toolCallId: 'call' + i,
+			approvalId: 'a' + i,
+			toolName: 'same',
+			toolDescription: null,
+			arguments: '{}',
+			serverName: 'server',
+			isPersonal: true
+		});
+	}
+	await chatStore.setActiveThread('two');
+	expect(chatStore.activityFor('one')).toBe('approval');
+	await chatStore.setActiveThread('one');
+	await chatStore.approveToolCall('a1');
+	expect(chatStore.pendingApprovals[1].decisionError).toBeTruthy();
+	expect(chatStore.streamingToolCalls.map((t) => t.status)).toEqual([
+		'awaiting_approval',
+		'awaiting_approval'
+	]);
+	await Promise.all([chatStore.approveToolCall('a1'), chatStore.approveToolCall('a1')]);
+	expect(submit).toHaveBeenCalledTimes(2);
+	expect(chatStore.streamingToolCalls.map((t) => t.status)).toEqual([
+		'awaiting_approval',
+		'running'
+	]);
+	await chatStore.cancelAllApprovals();
+	expect(chatStore.streamingToolCalls.map((t) => t.status)).toEqual(['failed', 'running']);
+	expect(chatStore.activityFor('one')).toBe('running');
+	chatStore.clearOnLogout();
+	cb.onContent('late');
+	expect(chatStore.activityFor('one')).toBeNull();
+	stream.mockRestore();
+	submit.mockRestore();
+});
+
+it('retains reasoning and one task step across navigation, then ignores late task events after Stop', async () => {
+	const { chatStore } = await import('../store.svelte');
+	const stream = vi
+		.spyOn(await import('../streaming'), 'streamCompletion')
+		.mockImplementation(() => new Promise(() => {}));
+	fetchMock.mockImplementation(() => Promise.resolve(mockFetchJson(mockPageResponse([]))));
+	await chatStore.setActiveThread('one');
+	await chatStore.sendMessage('investigate', 'one');
+	const cb = stream.mock.calls[0][1];
+	cb.onThinking('progress');
+	await chatStore.setActiveThread('two');
+	expect(chatStore.streamingThinking).toBe('');
+	const task = { taskId: 'task', state: 'running' };
+	cb.onTaskStarted?.(task);
+	const step = { taskId: 'task', step: 1, type: 'execute', status: 'running' };
+	cb.onTaskStep?.(step);
+	cb.onTaskStarted?.(task);
+	cb.onTaskStep?.({ ...step, status: 'completed' });
+	cb.onTaskStateChange?.({ ...task, state: 'waiting_for_approval' });
+	expect(chatStore.activityFor('one')).toBe('approval');
+	await chatStore.setActiveThread('three');
+	await chatStore.setActiveThread('one');
+	expect(chatStore.streamingThinking).toBe('progress');
+	expect(chatStore.taskSteps).toHaveLength(1);
+	expect(chatStore.taskSteps[0].status).toBe('completed');
+	cb.onTaskStateChange?.(task);
+	expect(chatStore.activityFor('one')).toBe('running');
+	chatStore.stopStreaming();
+	cb.onTaskStarted?.(task);
+	cb.onTaskStep?.(step);
+	expect(chatStore.activityFor('one')).toBeNull();
+	expect(chatStore.taskSteps).toHaveLength(0);
+	expect(stream).toHaveBeenCalledTimes(1);
+	chatStore.clearOnLogout();
+	stream.mockRestore();
+});

@@ -19,6 +19,7 @@
 </script>
 
 <div class="welcome-step">
+	<h2 id="onboarding-title" class="welcome-title">Welcome to Nyravio</h2>
 	<div class="welcome-icon">
 		<svg
 			width="48"
@@ -37,8 +38,6 @@
 		</svg>
 	</div>
 
-	<h2 id="onboarding-title" class="welcome-title">Welcome to Nyravio</h2>
-
 	<p class="welcome-description">
 		Your AI workspace for conversations, research, and knowledge management. Let's set up your
 		workspace so you can start chatting right away.
@@ -56,12 +55,11 @@
 		align-items: center;
 		text-align: center;
 		gap: var(--space-4);
-		padding: var(--space-4) 0;
 	}
 
 	.welcome-icon {
 		color: var(--color-accent);
-		margin-bottom: var(--space-2);
+		margin-block: auto;
 	}
 
 	.welcome-title {
@@ -81,6 +79,6 @@
 	}
 
 	.welcome-action {
-		margin-top: var(--space-4);
+		margin-top: auto;
 	}
 </style>

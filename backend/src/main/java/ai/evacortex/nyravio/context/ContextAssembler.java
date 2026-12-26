@@ -44,11 +44,9 @@ public class ContextAssembler {
             LoggerFactory.getLogger(ContextAssembler.class);
 
     static final String HARD_COMPRESSION_NOTE =
-            "Note: significant context reduction applied."
-                    + " Be very concise and focused.";
+            "Some context may be missing. Use available evidence and preserve the requested format.";
     static final String EMERGENCY_NOTE =
-            "IMPORTANT: Extreme context pressure."
-                    + " Answer in 1-3 sentences only.";
+            "Context is severely reduced. Do not infer missing history or evidence. Preserve the requested format.";
     static final String UNKNOWN_MODEL = "unknown";
     private static final long NANOS_PER_MILLI = 1_000_000L;
 
@@ -83,7 +81,10 @@ public class ContextAssembler {
         long startNanos = System.nanoTime();
 
         PromptPipeline.checkInterrupted();
-        AssemblyContext context = buildContext(request, route);
+        var prepared = prepare(request, route);
+        request = prepared.request();
+        if (request.isBackgroundTask()) return request;
+        AssemblyContext context = prepared.context();
 
         Map<ContentClass, List<MessageEntry>> classified =
                 classifyMessages(request.messages());
@@ -99,7 +100,7 @@ public class ContextAssembler {
                 baseTokens + currentTokens + runtimeNotesCost;
 
         int toolDescriptionTokens =
-                TokenEstimator.estimateToolDefinitions(request.tools());
+                TokenEstimator.estimateToolDefinitions(request.tools()) + formatTokens(request);
 
         Map<ContentClass, Integer> demandMap =
                 buildDemandMap(classified, context);
@@ -165,7 +166,9 @@ public class ContextAssembler {
                 Collections.unmodifiableMap(aux));
     }
 
-    AssemblyContext buildContext(
+    private record Prepared(ChatCompletionRequest request, AssemblyContext context) {}
+
+    private Prepared prepare(
             ChatCompletionRequest request, ProviderRoute route) {
 
         RequestMetadata metadata = request.metadata();
@@ -182,13 +185,16 @@ public class ContextAssembler {
                 route.tenantId(), request.modelIdentifier(),
                 resolvedModelId);
 
-        int effectiveOutputReserve = effectiveOutputReserve(
-                request, properties.reservedOutputBudget());
+        request = limitOutput(request, effectiveContextBudget);
+        int effectiveOutputReserve = reserve(request, effectiveContextBudget, route);
+        request = fitSelection(request, effectiveContextBudget - effectiveOutputReserve
+                - formatTokens(request) - route.continuationTokens(TokenEstimator::estimate));
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
 
-        return new AssemblyContext(
+        var recall = recallQuery(request.messages());
+        var context = new AssemblyContext(
                 route.tenantId(),
                 userId,
                 projectId,
@@ -201,13 +207,32 @@ public class ContextAssembler {
                 resolvedModelId,
                 request.auxiliaryFields() == null ? null
                         : request.auxiliaryFields().get(
-                                ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE));
+                                ai.evacortex.nyravio.corpus.KnowledgeRetrievalModeResolver.REQUEST_MODE),
+                recall.current(), recall.topic());
+        return new Prepared(request, context);
     }
 
     /**
      * Extracts the content of the last genuine USER message from the
      * request. Service-injected USER messages are skipped.
      */
+    static ai.evacortex.nyravio.memory.MemoryTerms.Query recallQuery(List<MessageEntry> messages) {
+        String query = null;
+        String topic = "";
+        for (int i = messages == null ? -1 : messages.size() - 1; i >= 0; i--) {
+            var message = messages.get(i);
+            if (message.role() != LlmRole.USER || ConversationHistory.isServiceContent(message)) continue;
+            String text = message.content();
+            if (text == null || text.isBlank() || text.codePoints().noneMatch(Character::isLetter)) break;
+            if (query != null) {
+                topic = text.substring(0, text.offsetByCodePoints(0, Math.min(256, text.codePointCount(0, text.length()))));
+                break;
+            }
+            query = text;
+        }
+        return new ai.evacortex.nyravio.memory.MemoryTerms.Query(query == null ? "" : query, topic);
+    }
+
     private String extractLastUserMessage(List<MessageEntry> messages) {
         if (messages == null) {
             return null;
@@ -493,26 +518,42 @@ public class ContextAssembler {
                 List.of(), 0, 0, 0.0, null, false);
     }
 
-    /** Unified output reserve that accounts for reasoning model budget
-     *  stored in auxiliaryFields after ReasoningModelAdaptationStage
-     *  nulls maxOutputTokens. */
+    private ChatCompletionRequest limitOutput(ChatCompletionRequest request, int window) {
+        String declared = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
+        int ceiling = declared == null ? Integer.MAX_VALUE : Integer.parseInt(declared);
+        Integer asked = request.maxOutputTokens();
+        int limit;
+        if (asked != null) {
+            if (asked <= 0) throw new IllegalArgumentException("Output limit must be positive");
+            limit = Math.min(asked, ceiling);
+        } else {
+            // A registration is a ceiling, not a request to generate that much.
+            limit = Math.min(ceiling, properties.automaticOutput(window));
+        }
+        if (asked != null && asked == limit) return request;
+        return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
+                request.samplingParameters(), limit, request.tools(), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    private int reserve(ChatCompletionRequest request, int window, ProviderRoute route) {
+        boolean limited = request.maxOutputTokens() != null;
+        int floor = properties.reserveFloor();
+        if (!limited) floor = Math.max(floor, properties.automaticOutput(window));
+        // Native generation limits include reasoning. Keep a conservative
+        // separate reservation for unknown and legacy compatible transports.
+        if (limited && request.includesThinkingInOutput(route)) {
+            return Math.max(floor, request.maxOutputTokens());
+        }
+        return effectiveOutputReserve(request, floor);
+    }
+
     static int effectiveOutputReserve(ChatCompletionRequest request,
                                        int configuredReserve) {
-        long requested = (request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens()))
-                + (request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget()));
-        if (request.auxiliaryFields() != null) {
-            String reasoning = request.auxiliaryFields()
-                    .get("reasoning.max_completion_tokens");
-            if (reasoning != null) {
-                try {
-                    requested = Math.max(requested,
-                            Integer.parseInt(reasoning));
-                } catch (NumberFormatException ignored) {
-                    // Malformed value — use the existing requested amount.
-                }
-            }
-        }
-        return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, requested));
+        long output = request.maxOutputTokens() == null ? 0L : Math.max(0, request.maxOutputTokens());
+        long thinking = request.thinkingBudget() == null ? 0L : Math.max(0, request.thinkingBudget());
+        return (int) Math.min(Integer.MAX_VALUE, Math.max(configuredReserve, output + thinking));
     }
 
     List<List<MessageEntry>> groupIntoTurns(
@@ -544,11 +585,14 @@ public class ContextAssembler {
      * every model dispatch, including subsequent tool-loop iterations. */
     ChatCompletionRequest assembleRetrievalOnly(ChatCompletionRequest request, ProviderRoute route) {
         PromptPipeline.checkInterrupted();
-        AssemblyContext context = buildContext(request, route);
+        var prepared = prepare(request, route);
+        request = prepared.request();
+        if (request.isBackgroundTask()) return request;
+        AssemblyContext context = prepared.context();
         int budget = Math.min(ContentClass.RETRIEVED_KNOWLEDGE.defaultBudgetTokens(),
                 context.contextWindow() - context.reservedOutputTokens()
                         - TokenEstimator.estimate(request.messages())
-                        - TokenEstimator.estimateToolDefinitions(request.tools()));
+                        - TokenEstimator.estimateToolDefinitions(request.tools()) - formatTokens(request));
         ContentProvider provider = budget > 0 ? findApplicableProvider(ContentClass.RETRIEVED_KNOWLEDGE, context) : null;
         if (provider == null) {
             return request;
@@ -582,8 +626,11 @@ public class ContextAssembler {
         if (request.messages() == null || request.messages().isEmpty()) {
             return request;
         }
-        int outputReserve = effectiveOutputReserve(
-                request, properties.reservedOutputBudget());
+        int budget = inputBudget(request, route);
+        return fitInput(request, budget);
+    }
+
+    public int inputBudget(ChatCompletionRequest request, ProviderRoute route) {
         var auxiliary = request.auxiliaryFields();
         String checkedWindow = auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW);
         int window;
@@ -595,7 +642,59 @@ public class ContextAssembler {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
-        int budget = Math.max(0, window - outputReserve);
+        return (int) Math.max(0L, (long) window - reserve(request, window, route)
+                - route.continuationTokens(TokenEstimator::estimate) - formatTokens(request));
+    }
+
+    // Reserve the largest native envelope and the raw schema independently of output tokens.
+    private static int formatTokens(ChatCompletionRequest request) {
+        var format = request.responseFormat();
+        if (format == null) return 0;
+        return TokenEstimator.estimate("""
+                {"response_format":{"type":"json_schema","json_schema":{"name":"response","strict":true,"schema":{}}}}
+                """) + TokenEstimator.estimate(format.schema());
+    }
+
+    /** Fit the selected source before planning. A shortened prefix proves only the transmitted range. */
+    private ChatCompletionRequest fitSelection(ChatCompletionRequest request, int budget) {
+        var selected = request.messages().stream()
+                .filter(m -> m.origin() == MessageEntry.InstructionOrigin.CANVAS && m.canvas().size() == 1)
+                .findFirst().orElse(null);
+        if (selected == null) return request;
+        var groups = classifyMessages(request.messages());
+        int available = budget - TokenEstimator.estimateToolDefinitions(request.tools()) - estimateMaxRuntimeNotesCost();
+        for (var group : List.of(ContentClass.BASE_INSTRUCTIONS, ContentClass.CURRENT_INTERACTION)) {
+            for (var message : groups.getOrDefault(group, List.of())) {
+                if (message != selected) available -= TokenEstimator.estimateMessage(message);
+            }
+        }
+        int cost = TokenEstimator.estimateMessage(selected);
+        if (cost <= available) return request;
+        var range = selected.canvas().getFirst();
+        String text = selected.content();
+        int start = text.indexOf('>') + 1;
+        if (start == 0) return request;
+        int count = range.end();
+        var messages = new ArrayList<>(request.messages());
+        while (count > 0) {
+            count = (int) ((long) count * Math.max(0, available - 64) / cost);
+            String body = text.substring(0, text.offsetByCodePoints(start, count))
+                    + "</antArtifact>\n" + MessageEntry.CanvasRange.notice(count, range.length());
+            var partial = new MessageEntry(selected.role(), body, null, null, null, selected.name(), null,
+                    selected.origin(), List.of(new MessageEntry.CanvasRange(range.identifier(), range.version(),
+                            0, count, range.length(), range.historical())));
+            cost = TokenEstimator.estimateMessage(partial);
+            if (cost <= available || count == 0) {
+                messages.set(messages.indexOf(selected), partial);
+                break;
+            }
+        }
+        return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+    }
+
+    ChatCompletionRequest fitInput(ChatCompletionRequest request, int budget) {
         int toolTokens = TokenEstimator.estimateToolDefinitions(request.tools());
         List<MessageEntry> messages = new ArrayList<>(request.messages());
         int used = TokenEstimator.estimate(messages) + toolTokens;
@@ -657,6 +756,14 @@ public class ContextAssembler {
                     used = TokenEstimator.estimate(messages) + toolTokens;
                     continue;
                 }
+                // Never split a structured result or lose its continuation cursor.
+                // Try other text first. The final guard rejects an oversized required turn.
+                String body = entry.content().strip();
+                if ((entry.name() != null && entry.name().startsWith(PipelineRequestKeys.WORKSPACE_RESULT_PREFIX))
+                        || (body.startsWith("{") && body.endsWith("}"))
+                        || (body.startsWith("[") && body.endsWith("]"))) {
+                    continue;
+                }
                 int cost = TokenEstimator.estimateMessage(entry);
                 int desired = Math.max(24, cost - (used - budget));
                 String shortened = ConversationHistoryCompressor.trimMessage(
@@ -668,7 +775,7 @@ public class ContextAssembler {
             }
         }
         if (used > budget) {
-            throw new IllegalArgumentException(
+            throw new ai.evacortex.nyravio.llm.PromptPipeline.BudgetExceeded(
                     "Prompt exceeds the model context budget after retaining required content");
         }
         Map<String, String> aux = request.auxiliaryFields();

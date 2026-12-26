@@ -46,6 +46,7 @@ sw.addEventListener('fetch', (event) => {
 		request.method !== 'GET' ||
 		url.origin !== sw.location.origin ||
 		url.pathname.startsWith('/api/') ||
+		url.pathname.startsWith('/health/') ||
 		request.headers.get('accept')?.includes('text/event-stream')
 	) {
 		return;

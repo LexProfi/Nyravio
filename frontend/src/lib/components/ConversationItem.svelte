@@ -13,13 +13,17 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConversationActivity from './ConversationActivity.svelte';
+	import type { ConversationActivity as Activity } from '#lib/chat/store.svelte.ts';
 	import type { ThreadSummary } from '#lib/chat/types.ts';
 	import { formatRelativeShort } from '#lib/chat/dateGroups.ts';
 	import { hapticPulse } from '#lib/utils/haptic.ts';
 
 	let {
 		thread,
+		activity = null,
 		active = false,
+		menuOpen = false,
 		editing = false,
 		onclick,
 		oncontextmenu,
@@ -27,7 +31,9 @@
 		oncanceledit
 	}: {
 		thread: ThreadSummary;
+		activity?: Activity;
 		active?: boolean;
+		menuOpen?: boolean;
 		editing?: boolean;
 		onclick: () => void;
 		oncontextmenu?: (position: { x: number; y: number }) => void;
@@ -110,6 +116,8 @@
 {:else}
 	<div
 		class="conversation-item-wrapper"
+		class:active
+		class:menuOpen
 		role="group"
 		aria-label={displayTitle}
 		oncontextmenu={handleContextMenu}
@@ -140,6 +148,7 @@
 				</svg>
 			{/if}
 			<span class="conv-title">{displayTitle}</span>
+			<span class="activity-slot"><ConversationActivity state={activity} /></span>
 			<time
 				class="conv-time"
 				datetime={thread.updatedAt}
@@ -153,6 +162,8 @@
 				type="button"
 				class="kebab-button"
 				onclick={handleKebabClick}
+				aria-haspopup="menu"
+				aria-expanded={menuOpen}
 				aria-label="Thread actions for {displayTitle}"
 			>
 				<svg
@@ -183,8 +194,10 @@
 		align-items: center;
 		border-radius: var(--radius-md);
 		position: relative;
+		transition: background-color var(--duration-fast) var(--ease-out);
 	}
 
+	.conversation-item-wrapper.menuOpen .kebab-button,
 	.conversation-item-wrapper:hover .kebab-button,
 	.conversation-item-wrapper:focus-within .kebab-button {
 		opacity: 1;
@@ -205,17 +218,18 @@
 		font-size: var(--font-size-sm);
 		text-align: left;
 		cursor: pointer;
-		transition:
-			background-color var(--duration-fast) var(--ease-out),
-			color var(--duration-fast) var(--ease-out);
+		transition: color var(--duration-fast) var(--ease-out);
 	}
 
-	.conversation-item-wrapper:hover .conversation-item {
+	.conversation-item-wrapper:where(:hover, :focus-within, .menuOpen) {
 		background: var(--color-state-hover-bg);
 	}
 
-	.conversation-item.active {
+	.conversation-item-wrapper.active,
+	.conversation-item.editing.active {
 		background: var(--color-accent-subtle-bg);
+	}
+	.conversation-item.active {
 		color: var(--color-accent);
 	}
 
@@ -234,6 +248,11 @@
 		opacity: 0.7;
 	}
 
+	.activity-slot {
+		display: grid;
+		place-items: center;
+		flex: 0 0 14px;
+	}
 	.conv-title {
 		flex: 1;
 		min-width: 0;
@@ -250,11 +269,6 @@
 		margin-left: auto;
 		padding-left: var(--space-2);
 		transition: opacity var(--duration-fast) var(--ease-out);
-	}
-
-	.conversation-item-wrapper:hover .conv-time {
-		opacity: 0;
-		pointer-events: none;
 	}
 
 	.active .conv-time {
@@ -279,7 +293,7 @@
 		margin-right: var(--space-1_5);
 		transition:
 			opacity var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
+			color var(--duration-fast) var(--ease-out);
 	}
 
 	@media (hover: hover) {
@@ -292,15 +306,9 @@
 		.kebab-button {
 			opacity: 0.5;
 		}
-
-		.conversation-item-wrapper:hover .conv-time {
-			opacity: 1;
-			pointer-events: auto;
-		}
 	}
 
 	.kebab-button:hover {
-		background: var(--color-state-hover-bg);
 		color: var(--color-text-primary);
 		opacity: 1;
 	}
@@ -332,6 +340,7 @@
 	}
 
 	@media (prefers-reduced-motion: reduce) {
+		.conversation-item-wrapper,
 		.conversation-item,
 		.kebab-button,
 		.conv-time {

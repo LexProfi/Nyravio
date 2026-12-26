@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -28,6 +30,8 @@
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
+
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
 
 	const PROVIDER_LABELS: Record<LlmProviderType, string> = {
 		OPENAI_COMPATIBLE: 'OpenAI Compatible',
@@ -50,10 +54,9 @@
 		LOCAL: 'http://localhost:11434'
 	};
 
-	let providers = $state<ProviderConnectionResponse[]>([]);
-	let loading = $state(true);
-	let error = $state('');
-
+	const providers = $derived(catalogs.providers.items);
+	const loading = $derived(catalogs.providers.loading);
+	const error = $derived(catalogs.providers.error);
 	let showForm = $state(false);
 	let editingIndex = $state<number | null>(null);
 	let saving = $state(false);
@@ -84,21 +87,17 @@
 	);
 
 	onMount(() => {
-		loadProviders();
+		void catalogs.providers.ensure();
 	});
 
-	async function loadProviders() {
-		loading = true;
-		error = '';
-		try {
-			providers = await adminApi.listLlmProviders();
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load providers';
-		} finally {
-			loading = false;
+	let probeRevision = 0;
+	function invalidateProbe(index: number) {
+		if (testResult?.index === index) testResult = null;
+		if (testingIndex === index) {
+			probeRevision++;
+			testingIndex = null;
 		}
 	}
-
 	function resetForm() {
 		formProviderType = 'OPENAI_COMPATIBLE';
 		formBaseUrl = '';
@@ -146,6 +145,8 @@
 	}
 
 	function closeForm() {
+		formCredential = '';
+		formCustomHeaders = '';
 		showForm = false;
 		editingIndex = null;
 	}
@@ -221,15 +222,19 @@
 			const req = buildRequest();
 			if (editingIndex != null) {
 				const updated = await adminApi.updateLlmProvider(editingIndex, req);
-				providers = providers.map((p) => (p.connectionIndex === editingIndex ? updated : p));
+				if (!catalogs.valid()) return;
+				invalidateProbe(updated.connectionIndex);
+				catalogs.saveProvider(updated);
 				toast.success('Provider updated');
 			} else {
 				const created = await adminApi.createLlmProvider(req);
-				providers = [...providers, created];
+				if (!catalogs.valid()) return;
+				catalogs.saveProvider(created);
 				toast.success('Provider created');
 			}
 			closeForm();
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to save provider');
 		} finally {
 			saving = false;
@@ -247,14 +252,19 @@
 		deleteTargetIndex = null;
 		try {
 			await adminApi.deleteLlmProvider(index);
-			providers = providers.filter((p) => p.connectionIndex !== index);
+			if (!catalogs.valid()) return;
+			invalidateProbe(index);
+			catalogs.deleteProvider(index);
 			toast.success('Provider deleted');
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to delete provider');
 		}
 	}
 
+	const toggling = new SvelteSet<number>();
 	async function toggleEnabled(provider: ProviderConnectionResponse) {
+		toggling.add(provider.connectionIndex);
 		try {
 			const req: ProviderConnectionRequest = {
 				providerType: provider.providerType,
@@ -266,21 +276,28 @@
 			if (provider.tags) req.tags = provider.tags;
 			if (provider.timeouts) req.timeouts = provider.timeouts;
 			const updated = await adminApi.updateLlmProvider(provider.connectionIndex, req);
-			providers = providers.map((p) =>
-				p.connectionIndex === provider.connectionIndex ? updated : p
-			);
+			if (!catalogs.valid()) return;
+			invalidateProbe(updated.connectionIndex);
+			catalogs.saveProvider(updated);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to update provider');
+		} finally {
+			toggling.delete(provider.connectionIndex);
 		}
 	}
 
 	async function handleTest(provider: ProviderConnectionResponse) {
+		const revision = ++probeRevision;
 		testingIndex = provider.connectionIndex;
 		testResult = null;
 		try {
 			const data = await adminApi.testLlmProvider(provider.connectionIndex);
+			if (!catalogs.valid() || revision !== probeRevision) return;
 			testResult = { index: provider.connectionIndex, data };
 		} catch (err) {
+			if (!catalogs.valid()) return;
+			if (revision !== probeRevision) return;
 			testResult = {
 				index: provider.connectionIndex,
 				data: {
@@ -291,7 +308,7 @@
 				}
 			};
 		} finally {
-			testingIndex = null;
+			if (revision === probeRevision) testingIndex = null;
 		}
 	}
 
@@ -310,7 +327,7 @@
 	{:else if error}
 		<div class="error-state">
 			<p>{error}</p>
-			<Button variant="secondary" size="sm" onclick={loadProviders}>Retry</Button>
+			<Button variant="secondary" size="sm" onclick={() => catalogs.providers.load()}>Retry</Button>
 		</div>
 	{:else}
 		<div class="section-toolbar">
@@ -335,7 +352,11 @@
 								<input
 									type="checkbox"
 									checked={provider.enabled}
-									onchange={() => toggleEnabled(provider)}
+									disabled={toggling.has(provider.connectionIndex)}
+									onchange={(event) => {
+										event.currentTarget.checked = provider.enabled;
+										void toggleEnabled(provider);
+									}}
 								/>
 								<span class="toggle-text">{provider.enabled ? 'Enabled' : 'Disabled'}</span>
 							</label>
@@ -397,7 +418,9 @@
 							>
 								{#if testResult.data.success}
 									<div class="panel-header">
-										<span class="panel-title">Connection successful</span>
+										<span class="panel-title">Connection successful</span><span class="panel-detail"
+											>Reachability only. Model features were not tested.</span
+										>
 										<span class="panel-detail"
 											>HTTP {testResult.data.statusCode} &middot; {testResult.data
 												.responseTimeMs}ms</span
@@ -433,12 +456,7 @@
 				aria-modal="true"
 				aria-label={editingIndex != null ? 'Edit provider' : 'Add provider'}
 				tabindex="-1"
-				onclick={(e) => {
-					if (e.target === e.currentTarget) closeForm();
-				}}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') closeForm();
-				}}
+				use:modalOverlay={closeForm}
 			>
 				<div class="form-card">
 					<h3 class="form-title">
@@ -476,7 +494,11 @@
 							<label class="form-label" for="p-auth">Auth strategy</label>
 							<select id="p-auth" class="form-input" bind:value={formAuthStrategy}>
 								<option value="BEARER_TOKEN">Bearer token</option>
-								<option value="CUSTOM_HEADER">Custom header (X-Api-Key)</option>
+								<option value="CUSTOM_HEADER"
+									>Custom header ({formProviderType === 'GOOGLE'
+										? 'Google API key or gateway key'
+										: 'X-Api-Key'})</option
+								>
 								<option value="CLOUD_KEY_VERSIONED">Cloud key (versioned)</option>
 								<option value="NONE">None</option>
 							</select>
@@ -610,7 +632,8 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
+							>
 							<Button
 								variant="primary"
 								size="sm"
@@ -920,7 +943,6 @@
 
 	.form-row-triple {
 		display: grid;
-		grid-template-columns: 1fr 1fr 1fr;
 		gap: var(--space-3);
 	}
 

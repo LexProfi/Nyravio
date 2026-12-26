@@ -27,6 +27,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
@@ -82,14 +83,15 @@ public class MessageController {
     public ResponseEntity<Page<MessageResponse>> list(
             @PathVariable String threadId,
             Pageable pageable,
+            @RequestParam(required = false) String around,
             HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        Page<ChatMessage> messagePage = messageService
-                .listMessages(threadId, claims.tenantId(),
-                        claims.subject(), pageable);
+        Page<ChatMessage> messagePage = around == null
+                ? messageService.listMessages(threadId, claims.tenantId(), claims.subject(), pageable)
+                : messageService.pageContaining(threadId, claims.tenantId(), claims.subject(), around, pageable);
 
         Set<String> messageIds = messagePage.getContent().stream()
                 .map(ChatMessage::getId)
@@ -105,11 +107,13 @@ public class MessageController {
                 feedbackService.batchLoadFeedbackForUser(
                         messageIds, claims.subject());
 
+        var siblings = messageService.siblingIdsByParent(threadId, claims.tenantId(), messageIds);
         Page<MessageResponse> page = messagePage.map(m ->
                 MessageResponse.from(m,
                         attachmentsByMessage.getOrDefault(m.getId(), List.of()),
                         reactionsByMessage.getOrDefault(m.getId(), List.of()),
-                        feedbackByMessage.get(m.getId())));
+                        feedbackByMessage.get(m.getId()),
+                        siblings.getOrDefault(m.getParentMessageId(), List.of())));
         return ResponseEntity.ok(page);
     }
 

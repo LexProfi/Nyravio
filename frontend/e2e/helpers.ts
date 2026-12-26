@@ -63,7 +63,11 @@ export interface MockApiTracker {
 }
 
 /** Intercept backend endpoints with canned responses suitable for an authenticated session. */
-export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> {
+export async function mockAuthenticatedApi(
+	page: Page,
+	onboarding = false,
+	role = 'ADMIN'
+): Promise<MockApiTracker> {
 	const tracker: MockApiTracker = {
 		unmockedCalls: [],
 		assertNoUnmockedCalls() {
@@ -73,7 +77,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 		}
 	};
 
-	await seedRefreshToken(page);
+	if (!onboarding) await seedRefreshToken(page);
 
 	// ── Catch-all MUST be registered FIRST ──
 	// Playwright uses LIFO (last-registered = highest priority).
@@ -103,7 +107,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 				userId: 'e2e-user',
 				displayName: 'E2E User',
 				email: 'e2e@test.local',
-				role: 'ADMIN',
+				role,
 				csrfToken: 'e2e-csrf-token'
 			})
 		})
@@ -234,7 +238,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 				userId: 'e2e-user',
 				displayName: 'E2E User',
 				email: 'e2e@test.local',
-				role: 'ADMIN'
+				role
 			})
 		})
 	);

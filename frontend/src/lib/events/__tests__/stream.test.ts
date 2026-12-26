@@ -172,6 +172,28 @@ describe('parseSseFrames', () => {
 	});
 });
 
+it('still closes on unload if the browser blocks session storage', async () => {
+	const { getAuthHeaders } = await import('#lib/api/client.ts');
+	const { closeEventStream } = await import('../stream');
+	const fetchClose = vi.fn().mockResolvedValue({ ok: true });
+	const unavailable = () => {
+		throw new DOMException('blocked', 'SecurityError');
+	};
+	vi.stubGlobal('sessionStorage', { setItem: unavailable, getItem: unavailable });
+	vi.stubGlobal('fetch', fetchClose);
+	try {
+		vi.mocked(getAuthHeaders).mockReturnValueOnce({ Authorization: 'Bearer test' });
+		await closeEventStream('tab-1', true);
+		expect(fetchClose).toHaveBeenCalledWith(
+			'/api/events/stream/tab-1',
+			expect.objectContaining({ method: 'DELETE', keepalive: true })
+		);
+		await closeEventStream('../other', true);
+		expect(fetchClose).toHaveBeenCalledTimes(1);
+	} finally {
+		vi.unstubAllGlobals();
+	}
+});
 describe('connectEventStream', () => {
 	let fetchMock: ReturnType<typeof vi.fn>;
 
@@ -314,6 +336,16 @@ describe('connectEventStream', () => {
 
 		expect(handlers.systemGaps).toBe(1);
 		expect(handlers.events).toHaveLength(0);
+	});
+
+	it('ends the session after a second unauthorized handshake', async () => {
+		const { attemptRefresh } = await import('#lib/api/client.ts');
+		vi.mocked(attemptRefresh).mockResolvedValueOnce(true);
+		fetchMock.mockResolvedValue({ status: 401, ok: false });
+		const handlers = makeHandlers();
+		await connectEventStream(null, handlers, new AbortController().signal);
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(handlers.disconnections).toEqual(['unauthorized']);
 	});
 
 	it('calls onDisconnected on network error', async () => {

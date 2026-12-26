@@ -193,4 +193,57 @@ class SpaWebConfigSecurityTest {
                 .hasMessageContaining("index.html")
                 .hasMessageContaining("not found");
     }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = jakarta.servlet.DispatcherType.class,
+            names = {"ERROR", "INCLUDE"})
+    void committedStreamErrorDispatchCannotRenderASecondResponse(jakarta.servlet.DispatcherType type) throws Exception {
+        var chain = context.getBean("springSecurityFilterChain", jakarta.servlet.Filter.class);
+        var request = new org.springframework.mock.web.MockHttpServletRequest("GET", "/api/events/stream");
+        request.setServletPath("/api/events/stream");
+        request.setAttribute(jakarta.servlet.RequestDispatcher.INCLUDE_REQUEST_URI, "/error");
+        request.setDispatcherType(type);
+        request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/events/stream");
+        request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_EXCEPTION, new java.io.IOException("broken pipe"));
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        response.setContentType("text/event-stream;charset=UTF-8");
+        response.getWriter().write("data: event\n\n");
+        response.flushBuffer();
+        chain.doFilter(request, response, (req, res) -> {
+            throw new AssertionError("Committed stream reached error renderer");
+        });
+        assertThat(response.getContentAsString()).isEqualTo("data: event\n\n");
+    }
+
+    @Test
+    void uncommittedStreamErrorsAndDirectRequestsStillRequireAuthentication() throws Exception {
+        for (var dispatch : java.util.List.of(jakarta.servlet.DispatcherType.ERROR,
+                jakarta.servlet.DispatcherType.INCLUDE, jakarta.servlet.DispatcherType.ASYNC,
+                jakarta.servlet.DispatcherType.REQUEST)) {
+            mockMvc.perform(get("/api/events/stream").with(request -> {
+                request.setDispatcherType(dispatch);
+                request.setAttribute(jakarta.servlet.RequestDispatcher.ERROR_REQUEST_URI, "/api/events/stream");
+                request.setAttribute(jakarta.servlet.RequestDispatcher.INCLUDE_REQUEST_URI, "/error");
+                return request;
+            })).andExpect(status().isUnauthorized());
+        }
+    }
+
+    @Test
+    void shellAndCspRemainPairedWhileReplacementAssetsAreStaged() throws Exception {
+        Path index = tempFrontend.resolve("index.html");
+        String original = Files.readString(index);
+        try {
+            Files.writeString(index, "<script>replacement();</script>");
+            for (String path : java.util.List.of("/index.html", "/chat/example")) {
+                var response = mockMvc.perform(get(path)).andExpect(status().isOk()).andReturn().getResponse();
+                assertThat(response.getContentAsString()).isEqualTo(original);
+                assertThat(response.getHeader("Cache-Control")).contains("no-store");
+                assertThat(response.getHeader("Content-Security-Policy"))
+                        .contains(SpaWebConfig.computeScriptHashes(original).getFirst());
+            }
+        } finally {
+            Files.writeString(index, original);
+        }
+    }
 }

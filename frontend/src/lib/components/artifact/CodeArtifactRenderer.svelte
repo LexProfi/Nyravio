@@ -19,6 +19,7 @@
 
 	let {
 		code,
+		source,
 		language,
 		isStreaming,
 		isEditing = false,
@@ -26,6 +27,7 @@
 		oncontentchange
 	}: {
 		code: string;
+		source?: string;
 		language: string | null;
 		isStreaming: boolean;
 		isEditing?: boolean;
@@ -72,7 +74,7 @@
 	});
 
 	function copyCode() {
-		navigator.clipboard.writeText(code).catch(() => {});
+		navigator.clipboard.writeText(source ?? code).catch(() => {});
 		copied = true;
 		if (copyTimeout) clearTimeout(copyTimeout);
 		copyTimeout = setTimeout(() => {
@@ -190,7 +192,7 @@
 			</div>
 		{:then CodeEditorModule}
 			<CodeEditorModule.default
-				{code}
+				code={source ?? code}
 				{language}
 				dark={isDark}
 				{wordWrap}

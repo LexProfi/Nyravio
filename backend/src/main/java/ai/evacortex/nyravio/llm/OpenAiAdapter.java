@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -51,6 +52,7 @@ public class OpenAiAdapter implements LlmAdapter {
     @Override
     public String translateRequest(ChatCompletionRequest request,
                                    ProviderRoute route) {
+        var flags = request.capabilities();
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
@@ -60,11 +62,17 @@ public class OpenAiAdapter implements LlmAdapter {
             streamOptions.put("include_usage", true);
         }
 
-        buildMessages(root, request.messages());
-        applySamplingParameters(root, request);
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildMessages(root, messages, flags.contains(ModelCapability.DEVELOPER_INSTRUCTIONS));
+        if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
+            applySamplingParameters(root, request);
+        }
         applyTools(root, request.tools());
 
-        applyOutputTokenLimit(root, request);
+        if (request.maxOutputTokens() != null) {
+            root.put(request.usesCompletionTokenLimit(route)
+                    ? "max_completion_tokens" : "max_tokens", request.maxOutputTokens());
+        }
 
         return root.toString();
     }
@@ -93,6 +101,7 @@ public class OpenAiAdapter implements LlmAdapter {
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
                 boolean terminated = false;
+                boolean refused = false;
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (sink.isCancelled()) {
@@ -109,7 +118,7 @@ public class OpenAiAdapter implements LlmAdapter {
                         terminated = true;
                         break;
                     }
-                    parseAndEmit(payload, sink);
+                    refused = parseAndEmit(payload, sink, refused);
                 }
                 if (!terminated && !sink.isCancelled()) {
                     throw new IllegalStateException("Missing provider terminal marker");
@@ -126,15 +135,15 @@ public class OpenAiAdapter implements LlmAdapter {
         }));
     }
 
-    private void parseAndEmit(String json,
-                              reactor.core.publisher.FluxSink<StreamEvent> sink) {
+    private boolean parseAndEmit(String json,
+                              reactor.core.publisher.FluxSink<StreamEvent> sink, boolean refused) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
             if (chunk == null || !chunk.isObject() || chunk.has("error")) {
                 throw new IllegalStateException("Invalid provider response");
             }
             emitUsage(chunk, sink);
-            emitChoiceEvents(chunk, sink);
+            return emitChoiceEvents(chunk, sink, refused);
         } catch (Exception e) {
             throw new IllegalStateException("Malformed provider response");
         }
@@ -161,14 +170,14 @@ public class OpenAiAdapter implements LlmAdapter {
                 cacheReadTokens, cacheWriteTokens));
     }
 
-    private void emitChoiceEvents(JsonNode chunk,
-                                  reactor.core.publisher.FluxSink<StreamEvent> sink) {
+    private boolean emitChoiceEvents(JsonNode chunk,
+                                  reactor.core.publisher.FluxSink<StreamEvent> sink, boolean refused) {
         JsonNode choices = chunk.get("choices");
         if (choices != null && !choices.isArray()) {
             throw new IllegalStateException("Invalid choices");
         }
         if (choices == null || choices.isEmpty()) {
-            return;
+            return refused;
         }
         JsonNode choice = choices.get(0);
         if (!choice.isObject()) throw new IllegalStateException("Invalid choice");
@@ -176,16 +185,27 @@ public class OpenAiAdapter implements LlmAdapter {
 
         if (delta != null && !delta.isNull()) {
             if (!delta.isObject()) throw new IllegalStateException("Invalid delta");
-            emitContentDelta(delta, sink);
-            emitThinkingDelta(delta, sink);
-            emitToolCallDeltas(delta, sink);
+            if (!delta.path("reasoning_content").asString("").isEmpty()) {
+                sink.next(StreamEvent.ProviderProgress.INSTANCE);
+            }
+            var refusal = delta.get("refusal");
+            if (refusal != null && !refusal.isNull()) {
+                if (!refusal.isString()) throw new IllegalStateException("Invalid refusal");
+                refused |= !refusal.asString().isEmpty();
+            }
+            if (!refused) {
+                emitContentDelta(delta, sink);
+                emitToolCallDeltas(delta, sink);
+            }
         }
 
         JsonNode finishReason = choice.get("finish_reason");
         if (finishReason != null && !finishReason.isNull()) {
+            var reason = mapFinishReason(finishReason.asString());
             sink.next(new StreamEvent.FinishEvent(
-                    mapFinishReason(finishReason.asString()), null));
+                    refused && reason != FinishReason.ERROR ? FinishReason.CONTENT_FILTER : reason, null));
         }
+        return refused;
     }
 
     private void emitContentDelta(JsonNode delta,
@@ -193,14 +213,6 @@ public class OpenAiAdapter implements LlmAdapter {
         JsonNode content = delta.get("content");
         if (content != null && !content.isNull()) {
             sink.next(new StreamEvent.ContentDelta(content.asString()));
-        }
-    }
-
-    private void emitThinkingDelta(JsonNode delta,
-                                   reactor.core.publisher.FluxSink<StreamEvent> sink) {
-        JsonNode reasoning = delta.get("reasoning_content");
-        if (reasoning != null && !reasoning.isNull()) {
-            sink.next(new StreamEvent.ThinkingDelta(reasoning.asString()));
         }
     }
 
@@ -224,39 +236,16 @@ public class OpenAiAdapter implements LlmAdapter {
         }
     }
 
-    private void applyOutputTokenLimit(ObjectNode root,
-                                       ChatCompletionRequest request) {
-        // Reasoning models (o1/o3) use max_completion_tokens.
-        // The ReasoningModelAdaptationStage nulls maxOutputTokens and
-        // stores the original value in auxiliaryFields.
-        String reasoningLimit = request.auxiliaryFields() != null
-                ? request.auxiliaryFields().get("reasoning.max_completion_tokens")
-                : null;
-        if (reasoningLimit != null) {
-            try {
-                root.put("max_completion_tokens",
-                        Integer.parseInt(reasoningLimit));
-            } catch (NumberFormatException e) {
-                log.warn("Invalid reasoning.max_completion_tokens: {}",
-                        reasoningLimit);
-            }
-            return;
-        }
-        if (request.maxOutputTokens() != null) {
-            root.put("max_tokens", request.maxOutputTokens());
-        }
-    }
-
     private void buildMessages(ObjectNode root,
-                               List<MessageEntry> messages) {
+                               List<MessageEntry> messages, boolean adaptedRoles) {
         ArrayNode messagesArray = root.putArray("messages");
         if (messages == null) {
             return;
         }
         for (MessageEntry entry : messages) {
             ObjectNode msg = messagesArray.addObject();
-            msg.put("role", entry.role() == LlmRole.DEVELOPER
-                    ? "system"
+            msg.put("role", entry.role() == LlmRole.DEVELOPER || entry.role() == LlmRole.SYSTEM
+                    ? (adaptedRoles ? "developer" : "system")
                     : entry.role().name().toLowerCase(Locale.ROOT));
             if (entry.role() == LlmRole.TOOL) {
                 buildToolMessage(msg, entry);
@@ -271,8 +260,7 @@ public class OpenAiAdapter implements LlmAdapter {
                     msg.set("tool_calls",
                             objectMapper.readTree(entry.toolCalls()));
                 } catch (Exception e) {
-                    log.warn("Failed to parse tool_calls JSON"
-                            + " in request translation", e);
+                    throw new IllegalArgumentException("Invalid tool history");
                 }
             }
         }
@@ -350,15 +338,7 @@ public class OpenAiAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 fn.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    fn.set("parameters",
-                            objectMapper.readTree(tool.parametersSchema()));
-                } catch (Exception e) {
-                    log.warn("Failed to parse tool parameters schema: {}",
-                            e.getMessage());
-                }
-            }
+            fn.set("parameters", tool.parameters());
         }
     }
 

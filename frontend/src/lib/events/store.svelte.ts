@@ -14,7 +14,7 @@
  */
 
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-import { connectEventStream } from './stream.ts';
+import { closeEventStream, connectEventStream } from './stream.ts';
 import type { RealtimeEvent, EventHandler, ConnectionState } from './types.ts';
 import type { StreamHandlers } from './stream.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
@@ -73,15 +73,6 @@ function dispatch(event: RealtimeEvent): void {
 	}
 }
 
-function resetHeartbeatTimer(): void {
-	if (heartbeatTimer) clearTimeout(heartbeatTimer);
-	heartbeatTimer = setTimeout(() => {
-		if (abortController && !abortController.signal.aborted) {
-			abortController.abort();
-		}
-	}, HEARTBEAT_TIMEOUT_MS);
-}
-
 function clearHeartbeatTimer(): void {
 	if (heartbeatTimer) {
 		clearTimeout(heartbeatTimer);
@@ -96,18 +87,19 @@ function clearReconnectTimer(): void {
 	}
 }
 
-function scheduleReconnect(attempt: number, immediate: boolean): void {
+function scheduleReconnect(attempt: number): void {
 	clearReconnectTimer();
 	if (stopped) return;
 
 	connectionState = 'reconnecting';
-	const delay = immediate
-		? 0
-		: Math.min(INITIAL_BACKOFF_MS * Math.pow(2, attempt) + Math.random() * 500, MAX_BACKOFF_MS);
+	const delay = Math.min(
+		INITIAL_BACKOFF_MS * Math.pow(2, attempt) + Math.random() * 500,
+		MAX_BACKOFF_MS
+	);
 
 	reconnectTimer = setTimeout(() => {
 		reconnectTimer = null;
-		attemptConnect(immediate ? 0 : attempt);
+		attemptConnect(attempt);
 	}, delay);
 }
 
@@ -119,47 +111,56 @@ function attemptConnect(attempt: number): void {
 	abortController = new AbortController();
 	const signal = abortController.signal;
 
-	let connectedSuccessfully = false;
+	let connectionId = '';
+	function release() {
+		if (connectionId) void closeEventStream(connectionId, signal.reason === 'unconfirmed-close');
+		connectionId = '';
+	}
+	signal.addEventListener('abort', release, { once: true });
+
+	function retry() {
+		if (signal.aborted) return;
+		clearHeartbeatTimer();
+		abortController?.abort('unconfirmed-close');
+		scheduleReconnect(attempt + 1);
+	}
+
+	function heartbeat() {
+		if (signal.aborted) return;
+		clearHeartbeatTimer();
+		heartbeatTimer = setTimeout(retry, HEARTBEAT_TIMEOUT_MS);
+	}
+
+	function expire() {
+		connectionId = '';
+		disconnect();
+		const returnUrl =
+			typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
+		errorStore.setSessionExpired(returnUrl);
+	}
 
 	const handlers: StreamHandlers = {
-		onConnected() {
+		onConnected(id) {
+			if (signal.aborted) return;
+			connectionId = id;
 			connectionState = 'connected';
-			connectedSuccessfully = true;
-			resetHeartbeatTimer();
+			heartbeat();
 		},
-		onEvent(event: RealtimeEvent) {
-			if (event.id) {
-				lastEventId = event.id;
-			}
-			resetHeartbeatTimer();
+		onEvent(event) {
+			if (signal.aborted) return;
+			if (event.id) lastEventId = event.id;
+			heartbeat();
 			dispatch(event);
 		},
 		onSystemGap() {
-			resetHeartbeatTimer();
-			dispatch({
-				id: '',
-				type: 'system.gap',
-				timestamp: new Date().toISOString(),
-				payload: {}
-			});
+			if (signal.aborted) return;
+			heartbeat();
+			dispatch({ id: '', type: 'system.gap', timestamp: new Date().toISOString(), payload: {} });
 		},
-		onShuttingDown() {
-			clearHeartbeatTimer();
-			if (abortController && !abortController.signal.aborted) {
-				abortController.abort();
-			}
-			scheduleReconnect(0, true);
-		},
+		onShuttingDown: retry,
 		onSessionRevoked() {
-			clearHeartbeatTimer();
-			stopped = true;
-			if (abortController && !abortController.signal.aborted) {
-				abortController.abort();
-			}
-			connectionState = 'disconnected';
-			const returnUrl =
-				typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
-			errorStore.setSessionExpired(returnUrl);
+			if (signal.aborted) return;
+			expire();
 			dispatch({
 				id: '',
 				type: 'system.session_revoked',
@@ -168,28 +169,20 @@ function attemptConnect(attempt: number): void {
 			});
 		},
 		onDisconnected(reason) {
-			clearHeartbeatTimer();
-			if (stopped) return;
-			if (reason === 'unauthorized') {
-				connectionState = 'disconnected';
-				const returnUrl =
-					typeof window !== 'undefined' ? window.location.pathname + window.location.search : '/';
-				errorStore.setSessionExpired(returnUrl);
-				return;
-			}
-			scheduleReconnect(attempt + 1, false);
+			if (signal.aborted) return;
+			if (reason === 'unauthorized') expire();
+			else retry();
 		},
 		onHeartbeat() {
-			resetHeartbeatTimer();
+			if (signal.aborted) return;
+			// Only reset backoff after a stable connection, never on a handshake loop.
+			attempt = 0;
+			heartbeat();
 		}
 	};
 
-	connectEventStream(lastEventId, handlers, signal).then(() => {
-		clearHeartbeatTimer();
-		if (!stopped && connectionState !== 'disconnected' && !reconnectTimer) {
-			scheduleReconnect(connectedSuccessfully ? 0 : attempt + 1, false);
-		}
-	});
+	heartbeat();
+	void connectEventStream(lastEventId, handlers, signal).then(retry, retry);
 }
 
 function connect(): void {
@@ -199,12 +192,12 @@ function connect(): void {
 	attemptConnect(0);
 }
 
-function disconnect(): void {
+function disconnect(event?: PageTransitionEvent): void {
 	stopped = true;
 	clearReconnectTimer();
 	clearHeartbeatTimer();
 	if (abortController) {
-		abortController.abort();
+		abortController.abort(event && !event.persisted ? 'unconfirmed-close' : undefined);
 		abortController = null;
 	}
 	connectionState = 'disconnected';

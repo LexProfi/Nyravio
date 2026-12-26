@@ -13,21 +13,26 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { SvelteMap } from 'svelte/reactivity';
+	import { SvelteSet } from 'svelte/reactivity';
+	import { beforeNavigate, goto } from '$app/navigation';
+	import { page } from '$app/state';
 	import { tick, onMount, untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { chatSearchStore } from '#lib/chat/search.svelte.ts';
 	import { MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
+	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
 	import { shortcutStore } from '#lib/shortcuts/registry.svelte.ts';
-	import { artifactStore } from '#lib/artifact/store.svelte.ts';
+
+	const artifactStore = $derived(chatStore.artifacts);
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
+	import SystemReadinessBanner from '#lib/components/SystemReadinessBanner.svelte';
 	import ChatComposer from '#lib/components/ChatComposer.svelte';
 	import ChatSearchBar from '#lib/components/ChatSearchBar.svelte';
 	import ScrollToBottom from '#lib/components/ScrollToBottom.svelte';
@@ -36,7 +41,6 @@
 	import StreamingError from '#lib/errors/StreamingError.svelte';
 	import AriaAnnouncer from '#lib/components/AriaAnnouncer.svelte';
 	import AgentTaskProgress from '#lib/components/AgentTaskProgress.svelte';
-	import StreamingWaitIndicator from '#lib/components/StreamingWaitIndicator.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
 	import ArtifactCanvas from '#lib/components/artifact/ArtifactCanvas.svelte';
 	import ArtifactDivider from '#lib/components/artifact/ArtifactDivider.svelte';
@@ -45,90 +49,42 @@
 	import { errorStore } from '#lib/errors/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { RateLimitError } from '#lib/api/types.ts';
-	import { loadDraft, saveDraft, removeDraft } from '#lib/chat/draftStore.svelte.ts';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { toast } from 'svelte-sonner';
 
+	const userId = $derived(authService.user?.id);
 	let { data } = $props();
 
 	let messageContainer: HTMLDivElement | undefined = $state(undefined);
-	let scrollSentinel: HTMLDivElement | undefined = $state(undefined);
+	let contentColumn: HTMLDivElement | undefined = $state(undefined);
+	let searchHit = $state<string>();
 	let isAtBottom = $state(true);
-	let observer: IntersectionObserver | undefined;
+
 	let skipAnimation = $state(true);
 	let unreadCount = $state(0);
-	let editContent = $state('');
+	let prefill = $state<{ threadId: string; content: string } | null>(null);
 	let editMessageId = $state('');
 	let previousMessageCount = $state(0);
-	let scrollRafId = 0;
+
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
-	let draftSaveTimer = 0;
-	let lastDraftContent = '';
-
-	const hasMultipleModels = $derived.by(() => {
-		let firstModelId: string | null = null;
-		for (const msg of chatStore.messages) {
-			if (msg.role === 'assistant' && msg.modelId) {
-				if (firstModelId === null) {
-					firstModelId = msg.modelId;
-				} else if (msg.modelId !== firstModelId) {
-					return true;
-				}
-			}
-		}
-		return false;
-	});
-
-	interface SiblingInfo {
-		ids: string[];
-		currentIndex: number;
-	}
-	const siblingCache = new SvelteMap<string, SiblingInfo>();
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- intentionally non-reactive: mutated during render in getSiblingInfo
-	const siblingFetchPending = new Set<string>();
-
-	function getSiblingInfo(messageId: string): SiblingInfo | undefined {
-		// Use messageId as the lookup key — backend resolves siblings from the
-		// message's parentMessageId (including null for root-level messages).
-		const cacheKey = messageId;
-		const cached = siblingCache.get(cacheKey);
-		if (cached) return cached;
-		if (!siblingFetchPending.has(cacheKey)) {
-			siblingFetchPending.add(cacheKey);
-			const threadId = chatStore.activeThreadId;
-			if (threadId) {
-				chatStore
-					.fetchSiblings(threadId, messageId)
-					.then((siblings) => {
-						if (siblings.length > 1) {
-							const ids = siblings.map((s) => s.id);
-							const idx = ids.indexOf(messageId);
-							siblingCache.set(cacheKey, {
-								ids,
-								currentIndex: idx >= 0 ? idx : ids.length - 1
-							});
-						}
-						siblingFetchPending.delete(cacheKey);
-					})
-					.catch(() => {
-						siblingFetchPending.delete(cacheKey);
-					});
-			}
-		}
-		return undefined;
-	}
-
 	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
-		const info = siblingCache.get(messageId);
-		if (!info) return;
-		const newIndex = direction === 'previous' ? info.currentIndex - 1 : info.currentIndex + 1;
-		if (newIndex < 0 || newIndex >= info.ids.length) return;
-		const threadId = chatStore.activeThreadId;
-		if (!threadId) return;
-		const targetId = info.ids[newIndex];
-		siblingCache.set(messageId, { ...info, currentIndex: newIndex });
-		await chatStore.switchToBranch(threadId, targetId);
+		const ids = chatStore.messages.find((m) => m.id === messageId)?.siblingIds;
+		const threadId = data.threadId;
+		if (!ids || chatStore.isSynchronizing || chatStore.isStreaming || chatStore.isSwitchingBranch)
+			return;
+		const index = ids.indexOf(messageId);
+		const target = ids[index + (direction === 'previous' ? -1 : 1)];
+		if (index < 0 || !target) return;
+		try {
+			cancelEdit();
+			searchHit = undefined;
+			await chatStore.switchToBranch(threadId, target);
+		} catch {
+			if (data.threadId === threadId)
+				toast.error('Could not switch response. Reload the conversation before continuing.');
+		}
 	}
 
 	const canvasMode = $derived(artifactStore.canvasMode);
@@ -155,13 +111,48 @@
 	}
 
 	function handleCanvasBack() {
+		if (artifactStore.saving) return;
+		if (artifactStore.isDirty && !window.confirm('Discard unsaved changes?')) return;
 		artifactStore.closeCanvas();
 	}
 
-	const currentThread = $derived(chatStore.threads.find((t) => t.id === data.threadId));
+	beforeNavigate(({ from, to, willUnload, cancel }) => {
+		if (!artifactStore.isDirty || (!willUnload && from?.url.pathname === to?.url.pathname)) return;
+		if (willUnload || artifactStore.saving || !window.confirm('Discard unsaved changes?')) cancel();
+		else artifactStore.closeCanvas();
+	});
+
+	let openedThread = $state('');
+	$effect(() => {
+		if (userId && openedThread === data.threadId && chatStore.activeThreadId === null) {
+			void goto('/', { replaceState: true });
+		}
+	});
+
+	const destination = $derived(
+		page.state.conversationHit?.threadId === data.threadId ? page.state.conversationHit : undefined
+	);
+	const currentThread = $derived(
+		chatStore.threads.find((t) => t.id === data.threadId) ?? destination
+	);
 
 	$effect(() => {
+		if (!userId) return;
 		const projectId = currentThread?.projectId;
+		const projectName = projectId && projectStore.getProjectName(projectId);
+		if (currentThread) {
+			untrack(() => {
+				const context = projectStore.activeContext;
+				if (!projectId && context.type !== 'personal')
+					projectStore.setContext({ type: 'personal' });
+				if (
+					projectId &&
+					projectName &&
+					(context.type !== 'project' || context.projectId !== projectId)
+				)
+					projectStore.setContext({ type: 'project', projectId, projectName });
+			});
+		}
 		if (data.threadId) {
 			untrack(() => corpusStore.loadKnowledgeSources(projectId ?? undefined));
 		}
@@ -169,63 +160,74 @@
 
 	$effect(() => {
 		const threadId = data.threadId;
-
-		untrack(() => {
-			const prevThreadId = chatStore.activeThreadId;
-			if (prevThreadId && prevThreadId !== threadId) {
-				if (messageContainer) {
-					scrollPositionStore.save(prevThreadId, messageContainer.scrollTop, isAtBottom);
-				}
-				clearTimeout(draftSaveTimer);
-				if (lastDraftContent.trim()) {
-					saveDraft(prevThreadId, lastDraftContent);
-				}
-				lastDraftContent = '';
+		const hit = destination;
+		let cancelled = false;
+		untrack(async () => {
+			const changed = openedThread !== threadId;
+			const prev = chatStore.activeThreadId;
+			if (changed) {
+				if (prev && prev !== threadId && messageContainer)
+					scrollPositionStore.save(prev, messageContainer.scrollTop, isAtBottom);
+				openedThread = threadId;
+				uploadStore.clearAll();
+				cancelAnimationFrame(searchDebounceTimer);
+				chatSearchStore.close();
+				unreadCount = 0;
+				skipAnimation = true;
+				prefill = null;
+				editMessageId = '';
+				isAtBottom = true;
 			}
-
-			chatStore
-				.setActiveThread(threadId)
-				.then((loaded) => {
-					if (!loaded) {
-						toast.error('Chat thread not found');
-					}
-				})
-				.catch(() => {
-					toast.error('Failed to load chat thread');
-				});
-
-			uploadStore.clearAll();
-			cancelAnimationFrame(searchDebounceTimer);
-			chatSearchStore.close();
-			unreadCount = 0;
-			skipAnimation = true;
-			editContent = '';
-			editMessageId = '';
-
-			const draft = loadDraft(threadId);
-			if (draft) {
-				editContent = draft;
-			}
-
-			const capturedThreadId = threadId;
-			tick().then(() => {
-				if (data.threadId !== capturedThreadId) return;
-				const saved = scrollPositionStore.restore(capturedThreadId);
-				if (saved && !saved.wasAtBottom && messageContainer) {
-					messageContainer.scrollTop = saved.scrollTop;
-				} else {
-					scrollToBottom();
+			searchHit = undefined;
+			if (hit?.projectId && !projectStore.projects.some((p) => p.id === hit.projectId))
+				void projectStore.loadProject(hit.projectId);
+			try {
+				const loaded = !changed || (await chatStore.setActiveThread(threadId, !!hit));
+				if (cancelled || !userId) return;
+				if (!loaded) {
+					if (chatStore.activeThreadId === null) toast.error('Chat thread not found');
+					else toast.error('Failed to load chat thread');
+					return;
 				}
-				skipAnimation = false;
+				if (hit?.messageId) {
+					const found = await chatStore.loadHistoryPage(threadId, hit.messageId);
+					if (cancelled || chatStore.activeThreadId !== threadId) return;
+					if (found) searchHit = hit.messageId;
+					else toast.error('Message unavailable in the active conversation');
+				}
+				await tick();
+				if (cancelled || !messageContainer || chatStore.activeThreadId !== threadId) return;
+				const target = messageContainer.querySelector<HTMLElement>('[data-search-hit]');
+				if (target) {
+					isAtBottom = false;
+					target.scrollIntoView({
+						block: target.offsetHeight > messageContainer.clientHeight ? 'start' : 'center',
+						behavior: 'instant'
+					});
+					trackScroll();
+				} else if (changed) {
+					const saved = scrollPositionStore.restore(threadId);
+					if (saved && !saved.wasAtBottom) {
+						isAtBottom = false;
+						messageContainer.scrollTop = saved.scrollTop;
+					} else scrollToBottom();
+				}
 				previousMessageCount = chatStore.messages.length;
-			});
+			} catch {
+				if (!cancelled) toast.error('Failed to load chat thread');
+			} finally {
+				if (!cancelled) skipAnimation = false;
+			}
 		});
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	$effect(() => {
 		const prefill = composerBridge.pendingPrefill;
 		if (prefill) {
-			editContent = composerBridge.consume() ?? '';
+			setPrefill(composerBridge.consume() ?? '');
 			editMessageId = '';
 		}
 	});
@@ -240,7 +242,10 @@
 
 	onMount(() => {
 		shortcutStore.setActiveContext('chat');
-		shortcutStore.registerAction('toggle-canvas', () => artifactStore.toggleCanvas());
+		shortcutStore.registerAction('toggle-canvas', () => {
+			if (artifactStore.isDirty) handleCanvasBack();
+			else artifactStore.toggleCanvas();
+		});
 		shortcutStore.registerAction('stop-generation', handleStop);
 		shortcutStore.registerAction('regenerate-response', () => {
 			const messages = chatStore.messages;
@@ -273,63 +278,136 @@
 			shortcutStore.unregisterAction('focus-chat-input');
 			shortcutStore.unregisterAction('find-in-chat');
 			chatSearchStore.close();
-			observer?.disconnect();
-			cancelAnimationFrame(scrollRafId);
+
 			cancelAnimationFrame(searchDebounceTimer);
-			clearTimeout(draftSaveTimer);
-			if (lastDraftContent.trim() && chatStore.activeThreadId) {
-				saveDraft(chatStore.activeThreadId, lastDraftContent);
-			}
 			if (chatStore.activeThreadId && messageContainer) {
 				scrollPositionStore.save(chatStore.activeThreadId, messageContainer.scrollTop, isAtBottom);
 			}
+			uploadStore.clearAll();
 			corpusStore.clearKnowledgeSources();
 		};
 	});
 
+	// Observe only committed content, after restoring a search hit or scroll anchor.
 	$effect(() => {
-		observer?.disconnect();
-		if (!scrollSentinel || !messageContainer) return;
-		observer = new IntersectionObserver(
+		const root = messageContainer,
+			id = data.threadId,
+			answer = chatStore.unreadAnswerId;
+		if (
+			!root ||
+			skipAnimation ||
+			chatStore.activeThreadId !== id ||
+			chatStore.isLoadingMessages ||
+			chatStore.isSwitchingBranch ||
+			chatStore.isSynchronizing ||
+			typeof IntersectionObserver === 'undefined'
+		)
+			return;
+		const error = chatStore.streamingError;
+		if (!answer && !error) return;
+		void chatStore.messages;
+		if (answer) void artifactStore.getArtifactsForMessage(id, answer);
+		const visible = new SvelteSet<Element>();
+		function check() {
+			if (
+				document.visibilityState !== 'visible' ||
+				!document.hasFocus() ||
+				chatStore.activeThreadId !== id
+			)
+				return;
+			const bounds = root!.getBoundingClientRect();
+			for (const row of visible) {
+				const rect = row.getBoundingClientRect();
+				const top = Math.max(0, bounds.top, rect.top),
+					bottom = Math.min(innerHeight, bounds.bottom, rect.bottom);
+				if (
+					bottom - top < Math.min(12, rect.height) ||
+					!row.contains(document.elementFromPoint(rect.left + rect.width / 2, (top + bottom) / 2))
+				)
+					continue;
+				if (row.hasAttribute('data-unread')) {
+					if (answer && row.getAttribute('data-unread') === answer)
+						void chatStore.markVisible(id, answer);
+				} else if (error) chatStore.markErrorVisible(id);
+			}
+		}
+		const observer = new IntersectionObserver(
 			(entries) => {
-				isAtBottom = entries[0].isIntersecting;
-				if (isAtBottom) unreadCount = 0;
+				for (const entry of entries) {
+					if (entry.isIntersecting) visible.add(entry.target);
+					else visible.delete(entry.target);
+				}
+				check();
 			},
-			{ root: messageContainer, threshold: 0.1 }
+			{ root, threshold: [0, 0.01, 0.5] }
 		);
-		observer.observe(scrollSentinel);
+		const frame = requestAnimationFrame(() =>
+			root
+				.querySelectorAll('[data-unread],.streaming-error-container')
+				.forEach((row) => observer.observe(row))
+		);
+		window.addEventListener('focus', check);
+		document.addEventListener('visibilitychange', check);
+		root.addEventListener('scrollend', check);
+		return () => {
+			cancelAnimationFrame(frame);
+			observer.disconnect();
+			window.removeEventListener('focus', check);
+			document.removeEventListener('visibilitychange', check);
+			root.removeEventListener('scrollend', check);
+		};
+	});
+	// Following is a scroll decision. A transient change in the height of an
+	// optimistic row must not turn it off during reconciliation.
+	function trackScroll() {
+		if (!messageContainer) return;
+		isAtBottom =
+			messageContainer.scrollHeight - messageContainer.scrollTop - messageContainer.clientHeight <=
+			100;
+		if (isAtBottom) unreadCount = 0;
+	}
+
+	$effect(() => {
+		if (!messageContainer || !contentColumn || typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => {
+			if (isAtBottom) scrollToBottom();
+		});
+		observer.observe(messageContainer);
+		observer.observe(contentColumn);
+		return () => observer.disconnect();
 	});
 
 	$effect(() => {
-		const currentCount = chatStore.messages.length;
+		const count = chatStore.messages.length;
 		untrack(() => {
-			if (currentCount > previousMessageCount && !isAtBottom) {
-				unreadCount += currentCount - previousMessageCount;
-			}
-			previousMessageCount = currentCount;
+			if (
+				!isAtBottom &&
+				!chatStore.isLoadingOlderMessages &&
+				!skipAnimation &&
+				count > previousMessageCount
+			)
+				unreadCount += count - previousMessageCount;
+			previousMessageCount = count;
 		});
 	});
 
-	$effect(() => {
-		if (isAtBottom && (chatStore.streamingContent || chatStore.messages.length)) {
-			cancelAnimationFrame(scrollRafId);
-			scrollRafId = requestAnimationFrame(scrollToBottom);
+	async function loadEarlier() {
+		const list = messageContainer;
+		if (!list) return;
+		const listTop = list.getBoundingClientRect().top;
+		const anchor = Array.from(list.querySelectorAll<HTMLElement>('.message-row--chat')).find(
+			(row) => row.getBoundingClientRect().bottom > listTop
+		);
+		if (!anchor) return;
+		const top = anchor.getBoundingClientRect().top;
+		const start = list.scrollTop;
+		await chatStore.loadOlderMessages(data.threadId);
+		await tick();
+		if (anchor.isConnected && list === messageContainer && start === list.scrollTop) {
+			list.scrollTop += anchor.getBoundingClientRect().top - top;
+			trackScroll();
 		}
-	});
-
-	let previousApprovalCount = 0;
-	$effect(() => {
-		const count = chatStore.pendingApprovals.length;
-		if (count > previousApprovalCount && messageContainer) {
-			requestAnimationFrame(() => {
-				messageContainer?.scrollTo({
-					top: messageContainer.scrollHeight,
-					behavior: reducedMotionStore.active ? 'instant' : 'smooth'
-				});
-			});
-		}
-		previousApprovalCount = count;
-	});
+	}
 
 	function scrollToBottom() {
 		if (messageContainer) {
@@ -338,6 +416,7 @@
 	}
 
 	function handleScrollToBottom() {
+		isAtBottom = true;
 		scrollToBottom();
 		unreadCount = 0;
 	}
@@ -348,10 +427,11 @@
 		systemComponent?: string,
 		webSearchEnabled?: boolean
 	) {
-		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
-			toast.error('No models configured. Please contact your administrator.');
+		if (!modelStore.canGenerate) {
+			toast.error(modelStore.guidance.message);
 			return false;
 		}
+		const threadId = data.threadId;
 		const pendingEditId = editMessageId;
 		try {
 			if (pendingEditId) {
@@ -365,11 +445,9 @@
 					webSearchEnabled
 				);
 			}
-			editContent = '';
+			if (threadId !== data.threadId || chatStore.activeThreadId !== threadId) return false;
+			prefill = null;
 			editMessageId = '';
-			clearTimeout(draftSaveTimer);
-			lastDraftContent = '';
-			removeDraft(data.threadId);
 			return true;
 		} catch (err) {
 			if (err instanceof RateLimitError) {
@@ -381,20 +459,12 @@
 		}
 	}
 
-	function handleDraftChange(content: string) {
-		lastDraftContent = content;
-		clearTimeout(draftSaveTimer);
-		const threadId = data.threadId;
-		draftSaveTimer = window.setTimeout(() => {
-			saveDraft(threadId, content);
-		}, 2000);
-	}
-
 	function handleStop() {
 		chatStore.stopStreaming();
 	}
 
 	function handleRegenerate(messageId: string) {
+		cancelEdit();
 		chatStore.regenerateFrom(messageId).catch((err) => {
 			if (err instanceof RateLimitError) {
 				errorStore.setRateLimit(err.retryAfterMs);
@@ -418,9 +488,18 @@
 		chatStore.clearStreamingError();
 	}
 
+	function setPrefill(content: string) {
+		prefill = { threadId: data.threadId, content };
+	}
+
+	function cancelEdit() {
+		editMessageId = '';
+		prefill = null;
+	}
+
 	function handleEdit(messageId: string, content: string) {
 		editMessageId = messageId;
-		editContent = content;
+		setPrefill(content);
 	}
 
 	function handleDragEnter(event: DragEvent) {
@@ -509,8 +588,8 @@
 		});
 	});
 
-	function messageTransition(node: Element) {
-		if (skipAnimation || reducedMotionStore.active) return { duration: 0 };
+	function messageTransition(node: Element, options?: { assistant: boolean }) {
+		if (options?.assistant || skipAnimation || reducedMotionStore.active) return { duration: 0 };
 		if (breakpointStore.isCompact) {
 			return fade(node, { duration: 100 });
 		}
@@ -520,209 +599,236 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="chat-page-wrapper" class:split={useDockedLayout}>
-	{#if !useModalCanvas}
-		<div
-			class="chat-column"
-			class:hidden-by-maximized={canvasMaximized}
-			style={chatColumnStyle}
-			ondragenter={handleDragEnter}
-			ondragover={handleDragOver}
-			ondragleave={handleDragLeave}
-			ondrop={handleDrop}
-		>
-			{#if isDragging}
-				<div class="drop-overlay" aria-hidden="true">
-					<div class="drop-label">
-						<svg
-							width="24"
-							height="24"
-							viewBox="0 0 24 24"
-							fill="none"
-							stroke="currentColor"
-							stroke-width="2"
-							aria-hidden="true"
-						>
-							<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-							<polyline points="17 8 12 3 7 8" />
-							<line x1="12" y1="3" x2="12" y2="15" />
-						</svg>
-						<span>Drop files here</span>
-					</div>
+	<div
+		class="chat-column"
+		class:chat-hidden={canvasMaximized || useModalCanvas}
+		style={chatColumnStyle}
+		ondragenter={handleDragEnter}
+		ondragover={handleDragOver}
+		ondragleave={handleDragLeave}
+		ondrop={handleDrop}
+	>
+		{#if isDragging}
+			<div class="drop-overlay" aria-hidden="true">
+				<div class="drop-label">
+					<svg
+						width="24"
+						height="24"
+						viewBox="0 0 24 24"
+						fill="none"
+						stroke="currentColor"
+						stroke-width="2"
+						aria-hidden="true"
+					>
+						<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+						<polyline points="17 8 12 3 7 8" />
+						<line x1="12" y1="3" x2="12" y2="15" />
+					</svg>
+					<span>Drop files here</span>
 				</div>
-			{/if}
+			</div>
+		{/if}
 
-			{#if chatStore.isLoadingMessages}
-				<div class="loading-state">
-					<ChatMessageSkeleton />
-				</div>
-			{:else}
-				<ChatSearchBar
-					open={chatSearchStore.isOpen}
-					query={chatSearchStore.query}
-					currentIndex={chatSearchStore.currentIndex}
-					totalMatches={chatSearchStore.totalMatches}
-					onquery={handleSearchQueryDebounced}
-					onclose={handleSearchClose}
-					onnext={() => chatSearchStore.next()}
-					onprev={() => chatSearchStore.prev()}
-				/>
-				<KnowledgeSourcesBar
-					sources={corpusStore.knowledgeSources}
-					loading={corpusStore.isLoadingKnowledgeSources}
-				/>
-				<div class="message-area">
-					<div class="message-list" bind:this={messageContainer} role="log" aria-live="polite">
-						<div class="content-column">
-							{#if chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
+		{#if chatStore.isLoadingMessages && chatStore.messages.length === 0}
+			<div class="loading-state">
+				<ChatMessageSkeleton />
+			</div>
+		{:else}
+			<ChatSearchBar
+				open={chatSearchStore.isOpen}
+				query={chatSearchStore.query}
+				currentIndex={chatSearchStore.currentIndex}
+				totalMatches={chatSearchStore.totalMatches}
+				onquery={handleSearchQueryDebounced}
+				onclose={handleSearchClose}
+				onnext={() => chatSearchStore.next()}
+				onprev={() => chatSearchStore.prev()}
+			/>
+			<KnowledgeSourcesBar
+				sources={corpusStore.knowledgeSources}
+				loading={corpusStore.isLoadingKnowledgeSources}
+			/>
+			<div class="message-area">
+				<div
+					class="message-list"
+					bind:this={messageContainer}
+					onscroll={trackScroll}
+					role="log"
+					aria-live="polite"
+				>
+					<div class="content-column" bind:this={contentColumn}>
+						{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
+							<div class="empty-state">Send a message to start the conversation</div>
+						{/if}
+						{#each chatStore.messages as message, msgIdx (message.id)}
+							{@const prevMsg = msgIdx > 0 ? chatStore.messages[msgIdx - 1] : null}
+							{@const showModelDivider =
+								message.role === 'assistant' &&
+								message.modelId &&
+								prevMsg?.role === 'assistant' &&
+								prevMsg.modelId &&
+								message.modelId !== prevMsg.modelId}
+							{@const siblings = message.siblingIds}
+							{#if msgIdx === (chatStore.gapIndex ?? 0) && chatStore.activeThreadId && chatStore.hasMoreMessagesFor(chatStore.activeThreadId)}
 								<div class="load-older-messages">
 									<button
 										type="button"
 										class="load-older-btn"
-										disabled={chatStore.isLoadingMessages}
-										onclick={() =>
-											chatStore.activeThreadId &&
-											chatStore.loadOlderMessages(chatStore.activeThreadId)}
+										disabled={chatStore.activeThreadId !== data.threadId ||
+											chatStore.isLoadingOlderMessages ||
+											chatStore.isLoadingMessages ||
+											chatStore.isSwitchingBranch}
+										onclick={loadEarlier}
 									>
-										{#if chatStore.isLoadingMessages}
-											<Spinner size="sm" />
-										{:else}
-											Load earlier messages
-										{/if}
+										{#if chatStore.isLoadingOlderMessages}<Spinner
+												size="sm"
+											/>{:else if chatStore.gapIndex}Load intervening messages{:else}Load earlier
+											messages{/if}
 									</button>
 								</div>
 							{/if}
-							{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
-								<div class="empty-state">Send a message to start the conversation</div>
+							{#if showModelDivider}
+								<ModelSwitchDivider
+									modelName={modelStore.displayNameFor(message.modelId) ?? 'Assistant'}
+								/>
 							{/if}
-							{#each chatStore.messages as message, msgIdx (message.id)}
-								{@const prevMsg = msgIdx > 0 ? chatStore.messages[msgIdx - 1] : null}
-								{@const showModelDivider =
-									message.role === 'assistant' &&
-									message.modelId &&
-									prevMsg?.role === 'assistant' &&
-									prevMsg.modelId &&
-									message.modelId !== prevMsg.modelId}
-								{@const siblings = message.optimistic ? undefined : getSiblingInfo(message.id)}
-								{#if showModelDivider}
-									<ModelSwitchDivider
-										modelName={modelStore.models.find((m) => m.id === message.modelId)
-											?.displayName ??
-											message.modelId ??
-											''}
-									/>
-								{/if}
-								<div class="message-row message-row--chat" in:messageTransition>
-									<ChatMessage
-										{message}
-										artifacts={artifactStore.getArtifactsForMessage(message.id)}
-										showModelBadge={hasMultipleModels}
-										onregenerate={handleRegenerate}
-										onedit={handleEdit}
-										onartifactclick={(artifactId) => {
-											if (!artifactStore.isDirty || window.confirm('Discard unsaved changes?'))
-												artifactStore.setActiveArtifact(artifactId);
-										}}
-										searchQuery={chatSearchStore.query}
-										matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
-										activeMatchIndex={chatSearchStore.currentIndex}
-										onregenerateprompt={(prompt) => handleSend(prompt)}
-										onsuggestprompt={(prompt) => {
-											editContent = prompt;
-											editMessageId = '';
-										}}
-										siblingIndex={siblings?.currentIndex ?? -1}
-										siblingCount={siblings?.ids.length ?? 0}
-										onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
-									/>
-								</div>
-							{/each}
-							{#if chatStore.isStreaming}
-								<div class="message-row message-row--chat" in:messageTransition>
-									<ChatMessage
-										isStreaming={true}
-										streamingContent={chatStore.streamingContent}
-										streamingThinking={chatStore.streamingThinking}
-										streamingToolCalls={chatStore.streamingToolCalls}
-										memoryRecalledCount={chatStore.memoryRecalledCount}
-										pendingApprovals={chatStore.pendingApprovals}
-										onapprove={chatStore.approveToolCall}
-										onreject={chatStore.rejectToolCall}
-										oncancelall={chatStore.cancelAllApprovals}
-										onregenerateprompt={(prompt) => handleSend(prompt)}
-										onsuggestprompt={(prompt) => {
-											editContent = prompt;
-											editMessageId = '';
-										}}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.isStreaming && !chatStore.streamingContent && !chatStore.streamingThinking && chatStore.streamWaitPhase !== 'none'}
-								<div class="message-row message-row--chat" in:messageTransition>
-									<StreamingWaitIndicator
-										phase={chatStore.streamWaitPhase}
-										oncancel={chatStore.stopStreaming}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.activeTaskId && chatStore.activeTaskState}
-								<div class="message-row" in:messageTransition>
-									<AgentTaskProgress
-										taskId={chatStore.activeTaskId}
-										taskState={chatStore.activeTaskState}
-										steps={chatStore.taskSteps}
-										oncancel={chatStore.cancelAgentTask}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.streamingError}
-								<div class="streaming-error-container" in:messageTransition>
-									<StreamingError
-										error={chatStore.streamingError}
-										onretry={handleStreamingRetry}
-										onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
-											? handleKeepPartial
-											: undefined}
-									/>
-								</div>
-							{/if}
-							{#if chatStore.pendingApprovals.length > 0}
-								<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-									{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
-										? 's'
-										: ''} awaiting approval
-								</div>
-							{/if}
-							<div class="scroll-sentinel" bind:this={scrollSentinel}></div>
-						</div>
+							<div
+								class="message-row message-row--chat"
+								data-unread={message.role === 'assistant' &&
+								!message.optimistic &&
+								message.id === chatStore.unreadAnswerId &&
+								(message.content?.trim() ||
+									artifactStore.getArtifactsForMessage(data.threadId, message.id).length)
+									? message.id
+									: undefined}
+								data-search-hit={message.id === searchHit ? message.id : undefined}
+								in:messageTransition={{ assistant: message.role === 'assistant' }}
+							>
+								<ChatMessage
+									{message}
+									artifacts={artifactStore.getArtifactsForMessage(data.threadId, message.id)}
+									onregenerate={handleRegenerate}
+									onedit={handleEdit}
+									onartifactclick={(artifactId) => {
+										artifactStore.openMessageArtifact(data.threadId, message.id, artifactId);
+									}}
+									searchQuery={chatSearchStore.query}
+									matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
+									activeMatchIndex={chatSearchStore.currentIndex}
+									onregenerateprompt={(prompt) => handleSend(prompt)}
+									onsuggestprompt={(prompt) => {
+										setPrefill(prompt);
+										editMessageId = '';
+									}}
+									siblingIndex={siblings?.indexOf(message.id) ?? -1}
+									siblingCount={siblings?.includes(message.id) ? siblings.length : 0}
+									onsiblingnavigate={(dir) => handleSiblingNavigate(message.id, dir)}
+								/>
+							</div>
+						{/each}
+						{#if chatStore.hasLiveStream}
+							<div class="message-row message-row--chat">
+								<ChatMessage
+									isStreaming={true}
+									streamingModelId={chatStore.streamingModelId}
+									responsePhase={chatStore.responsePhase}
+									oncancel={chatStore.stopStreaming}
+									streamingContent={chatStore.streamingContent}
+									streamingThinking={chatStore.streamingThinking}
+									streamingToolCalls={chatStore.streamingToolCalls}
+									memoryRecalledCount={chatStore.memoryRecalledCount}
+									pendingApprovals={chatStore.pendingApprovals}
+									onapprove={chatStore.approveToolCall}
+									onreject={chatStore.rejectToolCall}
+									oncancelall={chatStore.cancelAllApprovals}
+									onregenerateprompt={(prompt) => handleSend(prompt)}
+									onsuggestprompt={(prompt) => {
+										setPrefill(prompt);
+										editMessageId = '';
+									}}
+								/>
+							</div>
+						{/if}
+
+						{#if chatStore.activeTaskId && chatStore.activeTaskState}
+							<div class="message-row" in:messageTransition>
+								<AgentTaskProgress
+									taskId={chatStore.activeTaskId}
+									taskState={chatStore.activeTaskState}
+									steps={chatStore.taskSteps}
+									oncancel={chatStore.cancelAgentTask}
+								/>
+							</div>
+						{/if}
+						{#if chatStore.synchronizationFailed}
+							<div role="alert">
+								Could not synchronize conversation history. <button
+									type="button"
+									onclick={() => chatStore.retrySync()}>Reload history</button
+								>
+							</div>
+						{/if}
+						{#if chatStore.streamingError}
+							<div class="streaming-error-container" in:messageTransition>
+								<StreamingError
+									error={chatStore.streamingError}
+									onretry={handleStreamingRetry}
+									onkeeppartial={chatStore.streamingError.phase === 'mid-stream'
+										? handleKeepPartial
+										: undefined}
+								/>
+							</div>
+						{/if}
+						{#if chatStore.pendingApprovals.length > 0}
+							<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
+								{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
+									? 's'
+									: ''} awaiting approval
+							</div>
+						{/if}
 					</div>
-					<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
 				</div>
-			{/if}
+				<ScrollToBottom visible={!isAtBottom} {unreadCount} onclick={handleScrollToBottom} />
+			</div>
+		{/if}
 
-			<AriaAnnouncer />
+		<AriaAnnouncer />
 
-			<div class="chat-footer">
-				<div class="footer-inner">
-					{#if chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
-						<SuggestionChips
-							suggestions={chatStore.followUpSuggestions}
-							onselect={(text) => handleSend(text)}
-							ondismiss={() => chatStore.dismissSuggestions()}
-						/>
-					{/if}
-
-					<ChatComposer
-						onsend={handleSend}
-						onstop={handleStop}
-						ondraftchange={handleDraftChange}
-						isStreaming={chatStore.isStreaming}
-						disabled={chatStore.isLoadingMessages}
-						prefill={editContent}
+		<div class="chat-footer">
+			<div class="footer-inner">
+				{#if !editMessageId && chatStore.followUpSuggestions.length > 0 && !chatStore.isStreaming}
+					<SuggestionChips
+						suggestions={chatStore.followUpSuggestions}
+						onselect={(text) => handleSend(text)}
+						ondismiss={() => chatStore.dismissSuggestions()}
 					/>
-				</div>
+				{/if}
+
+				{#if userId}
+					{#key JSON.stringify([userId, data.threadId, editMessageId])}
+						<SystemReadinessBanner />
+						<ChatComposer
+							sendBlocked={!modelStore.canGenerate || artifactStore.isDirty || artifactStore.saving}
+							onsend={handleSend}
+							onstop={handleStop}
+							draftContext={editMessageId ? '' : data.threadId}
+							unsentContent={!editMessageId && chatStore.activeThreadId === data.threadId
+								? chatStore.unsentContent
+								: null}
+							oncanceledit={editMessageId ? cancelEdit : undefined}
+							isStreaming={chatStore.isStreaming}
+							disabled={chatStore.activeThreadId !== data.threadId ||
+								chatStore.isSynchronizing ||
+								chatStore.synchronizationFailed ||
+								chatStore.isLoadingMessages ||
+								chatStore.isSwitchingBranch}
+							prefill={prefill?.threadId === data.threadId ? prefill.content : ''}
+						/>
+					{/key}
+				{/if}
 			</div>
 		</div>
-	{/if}
+	</div>
 
 	{#if useDockedLayout && canvasMode !== 'minimized'}
 		<ArtifactDivider
@@ -732,8 +838,12 @@
 	{/if}
 
 	{#if canvasVisible}
-		{#if useModalCanvas}
-			<div class="canvas-modal">
+		<div
+			class:canvas-modal={useModalCanvas}
+			class:canvas-column={!useModalCanvas}
+			style={canvasColumnStyle}
+		>
+			{#if useModalCanvas}
 				<div class="canvas-modal-header">
 					<button
 						type="button"
@@ -757,13 +867,12 @@
 						Back
 					</button>
 				</div>
-				<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
-			</div>
-		{:else}
-			<div class="canvas-column" style={canvasColumnStyle}>
-				<ArtifactCanvas streamActive={chatStore.isStreaming} threadId={data.threadId} />
-			</div>
-		{/if}
+			{/if}
+			{#key data.threadId}<ArtifactCanvas
+					streamActive={chatStore.isStreaming}
+					threadId={data.threadId}
+				/>{/key}
+		</div>
 	{/if}
 </div>
 
@@ -793,7 +902,7 @@
 		min-width: min(22rem, 50%);
 	}
 
-	.chat-column.hidden-by-maximized {
+	.chat-column.chat-hidden {
 		display: none;
 	}
 
@@ -877,6 +986,8 @@
 	}
 
 	.message-area {
+		display: flex;
+		flex-direction: column;
 		flex: 1;
 		min-height: 0;
 		position: relative;
@@ -884,7 +995,8 @@
 	}
 
 	.message-list {
-		height: 100%;
+		flex: 1;
+		min-height: 0;
 		min-width: 0;
 		overflow-y: auto;
 		overscroll-behavior-y: contain;
@@ -954,9 +1066,10 @@
 		opacity: 0.6;
 	}
 
-	.scroll-sentinel {
-		height: 1px;
-		flex-shrink: 0;
+	[data-search-hit] {
+		border-radius: var(--radius-md);
+		background: var(--color-accent-subtle-bg);
+		outline: 2px solid var(--color-accent);
 	}
 
 	.streaming-error-container {

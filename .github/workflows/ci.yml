@@ -288,6 +288,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
+      COMPOSE_FILE: compose.yaml:scripts/ci/compose.test.yaml
       COMPOSE_PROJECT_NAME: nyravio-ci-${{ github.run_id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -322,12 +323,17 @@ jobs:
           set -euo pipefail
           npx playwright install --with-deps chromium
           npx playwright test --config=playwright.production.config.ts
-      - name: Upload production test traces
+      - name: Production conversation journeys
+        run: |
+          docker compose stop
+          bash scripts/ci/production-e2e.sh --setup-only
+          bash scripts/ci/production-e2e.sh
+      - name: Upload production test summary
         if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: production-playwright-traces
-          path: frontend/test-results/
+          name: production-playwright-summary
+          path: frontend/test-results/production-*.jsonl
           retention-days: 7
       - name: Remove test environment
         if: always()

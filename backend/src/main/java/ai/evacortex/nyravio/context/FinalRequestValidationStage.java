@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.context;
 
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
+import ai.evacortex.nyravio.llm.LlmRole;
 import ai.evacortex.nyravio.llm.PipelineStage;
 import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.StageCategory;
@@ -26,8 +27,11 @@ import org.springframework.stereotype.Service;
 final class FinalRequestValidationStage implements PipelineStage {
     private final ContextAssembler assembler;
 
-    FinalRequestValidationStage(ContextAssembler assembler) {
+    private final ai.evacortex.nyravio.skill.SkillDisclosure disclosure;
+
+    FinalRequestValidationStage(ContextAssembler assembler, ai.evacortex.nyravio.skill.SkillDisclosure disclosure) {
         this.assembler = assembler;
+        this.disclosure = disclosure;
     }
 
     @Override
@@ -48,14 +52,26 @@ final class FinalRequestValidationStage implements PipelineStage {
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
         var reconciled = ai.evacortex.nyravio.memory.MemoryToolInstructionStage.removeStaleInstructions(request);
-        return sanitize(assembler.ensureWithinBudget(sanitize(reconciled), route));
+        var sanitized = sanitize(reconciled, false);
+        int budget = assembler.inputBudget(sanitized, route);
+        var expanded = disclosure.render(sanitized, route, budget);
+        return sanitize(assembler.fitInput(expanded, budget), true);
     }
 
-    private static ChatCompletionRequest sanitize(ChatCompletionRequest request) {
+    private static ChatCompletionRequest sanitize(ChatCompletionRequest request, boolean forProvider) {
         var messages = request.messages() == null ? List.<ai.evacortex.nyravio.llm.MessageEntry>of()
                 : ToolCallIntegrity.sanitize(request.messages());
+        // Exclusion diagnostics are internal. Only admitted schemas belong on the wire.
+        if (!messages.isEmpty()) messages.removeIf(message -> message.origin()
+                == ai.evacortex.nyravio.llm.MessageEntry.InstructionOrigin.TOOL_EXCLUSIONS);
         if (messages.isEmpty()) {
             throw new IllegalStateException("Model dispatch contains no valid messages");
+        }
+        // Match adapters with a separate system field. Do this after fitting so evidence
+        // and its guidance are still classified together during budget enforcement.
+        if (forProvider) {
+            messages.sort(java.util.Comparator.comparing(m ->
+                    m.role() != LlmRole.SYSTEM && m.role() != LlmRole.DEVELOPER));
         }
         if (messages.equals(request.messages())) {
             return request;

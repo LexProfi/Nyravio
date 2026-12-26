@@ -78,18 +78,35 @@ public class SseEventSerializer {
                     serializeIterationComplete(iterComplete);
             case StreamEvent.MemoryEvent memoryEvent ->
                     serializeMemoryEvent(memoryEvent);
+            case StreamEvent.ProviderProgress ignored -> null;
             case StreamEvent.AgentParentResolved ignored -> null;
             case StreamEvent.ValidatedToolsEvent ignored -> null;
-            case StreamEvent.ValidatedAuxEvent ignored -> null;
+            case StreamEvent.ValidatedAuxEvent validated -> {
+                // The envelope echoes the requested model. Only the authorized dispatch
+                // can identify the registration used for persistence.
+                var request = validated.request();
+                String registration = request == null || request.auxiliaryFields() == null
+                        ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID);
+                if (registration == null || registration.isBlank()) yield null;
+                ObjectNode root = chunkEnvelope(completionId, model, createdAt);
+                root.put("resolved_model_id", registration);
+                root.putArray("choices");
+                yield root.toString();
+            }
         };
     }
 
     public String serializeError(String message) {
+        return serializeError(message, null);
+    }
+
+    String serializeError(String message, StreamEvent.Failure failure) {
         ObjectNode root = objectMapper.createObjectNode();
         ObjectNode error = root.putObject("error");
         error.put("message", message != null ? message : "An unexpected error occurred");
         error.put("type", "provider_error");
-        error.putNull("code");
+        if (failure == null) error.putNull("code");
+        else error.put("code", failure.name().toLowerCase(java.util.Locale.ROOT));
         return root.toString();
     }
 
@@ -155,6 +172,7 @@ public class SseEventSerializer {
         ObjectNode toolResult = root.putObject("tool_result");
         toolResult.put("tool_call_id", result.toolCallId());
         toolResult.put("content", result.content());
+        if (result.failed()) toolResult.put("failed", true);
         return root.toString();
     }
 
@@ -236,7 +254,26 @@ public class SseEventSerializer {
             // Only locally generated, bounded messages from extractProviderErrorDetail()
             // are safe to expose. Arbitrary provider diagnostic strings must never
             // be reflected to the client.
+            if (finish.failure() != null) {
+                String message = switch (finish.failure()) {
+                    case INCOMPLETE_ARTIFACT -> "The artifact was incomplete and was not saved. Please retry.";
+                    case STREAM_INTERRUPTED -> "The response stream ended unexpectedly. Please retry.";
+                    case CONTEXT_LIMIT -> "Required content exceeds the context window. Shorten the request.";
+                    case PROVIDER_UNAVAILABLE -> "Model provider is currently unavailable";
+                    default -> "Completion failed";
+                };
+                return serializeError(message, finish.failure());
+            }
             String detail = finish.errorDetail();
+            if ("Stream interrupted".equals(detail) || "Invalid or incomplete provider response".equals(detail)) {
+                return serializeError("The response stream ended unexpectedly. Please retry.", StreamEvent.Failure.STREAM_INTERRUPTED);
+            }
+            if ("Provider first response timed out".equals(detail)) {
+                return serializeError("Timed out waiting for the model to respond");
+            }
+            if ("Provider stream idle timeout".equals(detail)) {
+                return serializeError("The model stopped sending data and the response timed out");
+            }
             if (detail != null && SAFE_ERROR_DETAIL.matcher(detail).matches()) {
                 return serializeError(detail);
             }
@@ -260,6 +297,8 @@ public class SseEventSerializer {
             // Provider/tool error strings must never be reflected to the client.
             if (detail.matches("Iteration limit reached \\(\\d{1,6}\\)( before tool dispatch)?")) {
                 root.put("limit_detail", detail);
+            } else if (detail.equals("Execution deadline exceeded") || detail.equals("Tool execution deadline exceeded")) {
+                root.put("limit_detail", detail);
             } else if (detail.startsWith("Wall-clock timeout exceeded")) {
                 root.put("limit_detail", "Wall-clock timeout exceeded");
             } else {
@@ -274,6 +313,7 @@ public class SseEventSerializer {
         ObjectNode root = objectMapper.createObjectNode();
         ObjectNode node = root.putObject("approval_required");
         node.put("approval_id", approval.approvalId());
+        if (approval.toolCallId() != null) node.put("tool_call_id", approval.toolCallId());
         node.put("tool_name", approval.toolName());
         if (approval.toolDescription() != null) {
             node.put("tool_description", approval.toolDescription());

@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { authService } from '#lib/auth/service.svelte.ts';
@@ -23,10 +25,11 @@
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 	import AddMemberDialog from '../AddMemberDialog.svelte';
 
-	let groups = $state<GroupResponse[]>([]);
-	let loading = $state(true);
-	let error = $state('');
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
 
+	const groups = $derived(catalogs.groups.items);
+	const loading = $derived(catalogs.groups.loading);
+	const error = $derived(catalogs.groups.error);
 	let searchQuery = $state('');
 
 	const filteredGroups = $derived(
@@ -66,26 +69,8 @@
 	let addMemberLoading = $state(false);
 
 	onMount(() => {
-		loadGroups();
+		void catalogs.groups.ensure();
 	});
-
-	async function loadGroups() {
-		const guard = authService.createSessionGuard();
-		loading = true;
-		error = '';
-		try {
-			const result = await groupApi.listGroups();
-			if (!guard.isValid()) return;
-			groups = result;
-		} catch (err) {
-			if (!guard.isValid()) return;
-			error = err instanceof Error ? err.message : 'Failed to load groups';
-		} finally {
-			if (guard.isValid()) {
-				loading = false;
-			}
-		}
-	}
 
 	/* --- Form helpers --- */
 
@@ -119,7 +104,7 @@
 					description: formDescription.trim() || undefined
 				});
 				if (!guard.isValid()) return;
-				groups = groups.map((g) => (g.id === updated.id ? updated : g));
+				catalogs.groups.update((groups) => groups.map((g) => (g.id === updated.id ? updated : g)));
 				toast.success('Group updated');
 			} else {
 				const created = await groupApi.createGroup({
@@ -127,7 +112,7 @@
 					description: formDescription.trim() || undefined
 				});
 				if (!guard.isValid()) return;
-				groups = [...groups, created];
+				catalogs.groups.update((groups) => [...groups, created]);
 				toast.success('Group created');
 			}
 			closeForm();
@@ -156,8 +141,12 @@
 		try {
 			await groupApi.deleteGroup(id);
 			if (!guard.isValid()) return;
-			groups = groups.filter((g) => g.id !== id);
+			catalogs.groups.update((groups) => groups.filter((g) => g.id !== id));
 			if (expandedGroupId === id) {
+				memberRequestGen++;
+				membersLoading = false;
+				addMemberOpen = false;
+				addMemberLoading = false;
 				expandedGroupId = null;
 				members = [];
 			}
@@ -211,8 +200,8 @@
 			const member = await groupApi.addMember(targetGroupId, { userId });
 			if (!guard.isValid()) return;
 			const selectionValid = expandedGroupId === targetGroupId && memberRequestGen === gen;
-			groups = groups.map((g) =>
-				g.id === targetGroupId ? { ...g, memberCount: g.memberCount + 1 } : g
+			catalogs.groups.update((groups) =>
+				groups.map((g) => (g.id === targetGroupId ? { ...g, memberCount: g.memberCount + 1 } : g))
 			);
 			if (selectionValid) {
 				members = [...members, member];
@@ -243,8 +232,10 @@
 			if (selectionValid) {
 				members = members.filter((m) => m.id !== member.id);
 			}
-			groups = groups.map((g) =>
-				g.id === targetGroupId ? { ...g, memberCount: Math.max(0, g.memberCount - 1) } : g
+			catalogs.groups.update((groups) =>
+				groups.map((g) =>
+					g.id === targetGroupId ? { ...g, memberCount: Math.max(0, g.memberCount - 1) } : g
+				)
 			);
 			if (selectionValid) {
 				toast.success('Member removed');
@@ -277,7 +268,7 @@
 	{:else if error}
 		<div class="error-state">
 			<p>{error}</p>
-			<Button variant="secondary" size="sm" onclick={() => loadGroups()}>Retry</Button>
+			<Button variant="secondary" size="sm" onclick={() => catalogs.groups.load()}>Retry</Button>
 		</div>
 	{:else}
 		<div class="section-toolbar">
@@ -411,12 +402,7 @@
 				aria-modal="true"
 				aria-label={formTitle}
 				tabindex="-1"
-				onclick={(e) => {
-					if (e.target === e.currentTarget) closeForm();
-				}}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') closeForm();
-				}}
+				use:modalOverlay={closeForm}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{formTitle}</h3>
@@ -449,7 +435,8 @@
 								rows="3"></textarea>
 						</div>
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
+							>
 							<Button
 								variant="primary"
 								size="sm"
@@ -505,6 +492,7 @@
 	}
 
 	.section-toolbar {
+		gap: var(--space-2);
 		display: flex;
 		align-items: center;
 		justify-content: space-between;

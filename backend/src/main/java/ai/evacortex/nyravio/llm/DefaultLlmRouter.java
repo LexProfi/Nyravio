@@ -42,7 +42,7 @@ public class DefaultLlmRouter implements LlmRouter {
                     .filter(ProviderConnection::enabled)
                     .filter(c -> c.connectionIndex() == hints.connectionIndex()
                             && c.providerType() == hints.providerType())
-                    .filter(c -> isModelAllowed(c, requestedModel))
+                    .filter(c -> c.allowsModel(requestedModel))
                     .findFirst()
                     .map(c -> new ProviderRoute(c, tenantId, correlationId));
         }
@@ -51,7 +51,7 @@ public class DefaultLlmRouter implements LlmRouter {
             Optional<ProviderRoute> local = catalogue.stream()
                     .filter(ProviderConnection::enabled)
                     .filter(c -> c.providerType() == ProviderType.LOCAL)
-                    .filter(c -> isModelAllowed(c, requestedModel))
+                    .filter(c -> c.allowsModel(requestedModel))
                     .findFirst()
                     .map(c -> new ProviderRoute(c, tenantId, correlationId));
             if (local.isPresent()) {
@@ -61,19 +61,8 @@ public class DefaultLlmRouter implements LlmRouter {
 
         return catalogue.stream()
                 .filter(ProviderConnection::enabled)
-                .filter(c -> isModelAllowed(c, requestedModel))
+                .filter(c -> c.allowsModel(requestedModel))
                 .findFirst()
                 .map(c -> new ProviderRoute(c, tenantId, correlationId));
-    }
-
-    private static boolean isModelAllowed(ProviderConnection connection, String model) {
-        List<String> allowed = connection.allowedModels();
-        if (allowed == null || allowed.isEmpty()) {
-            return true;
-        }
-        if (model == null || model.isBlank()) {
-            return true;
-        }
-        return allowed.contains(model);
     }
 }

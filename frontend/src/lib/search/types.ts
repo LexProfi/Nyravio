@@ -15,6 +15,7 @@
 
 export interface ConversationSearchResult {
 	threadId: string;
+	messageId?: string | null;
 	title: string;
 	snippet: string;
 	score: number;

@@ -17,6 +17,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 
+vi.mock('#lib/model/store.svelte.ts', () => ({ modelStore: { refreshModels: vi.fn() } }));
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
 		createLlmProvider: vi.fn(),

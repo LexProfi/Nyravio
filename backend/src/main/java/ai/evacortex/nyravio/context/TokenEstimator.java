@@ -59,11 +59,11 @@ public final class TokenEstimator {
 
     private TokenEstimator() {}
 
-    public static int estimate(String text) {
+    public static int estimate(CharSequence text) {
         return estimate(text, null);
     }
 
-    public static int estimate(String text, ProviderType provider) {
+    public static int estimate(CharSequence text, ProviderType provider) {
         if (text == null || text.isEmpty()) {
             return 0;
         }
@@ -153,7 +153,7 @@ public final class TokenEstimator {
      * Detects the dominant content type and returns a ratio adjustment factor.
      * Values &lt; 1.0 mean more tokens per character than English prose.
      */
-    static double detectContentFactor(String text) {
+    static double detectContentFactor(CharSequence text) {
         int len = text.length();
         if (len == 0) {
             return 1.0;

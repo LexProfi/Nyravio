@@ -56,6 +56,67 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void refusalAfterToolDeltaIsTerminalAndDoesNotExecute() {
+        var turns = new AtomicInteger();
+        var loop = new ToolLoopOrchestrator((call, context) -> {
+            throw new AssertionError("Refused call executed");
+        }, new ToolExecutionProperties(5, 5, 10, 120));
+        var filtered = new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null);
+        var result = loop.execute(minimalRequest(), null, null, minimalContext(), (request, route, adapter) -> {
+            turns.incrementAndGet();
+            return Flux.just(new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                    new StreamEvent.ToolCallDelta(0, "id", "fn", "{}"), filtered);
+        }).ofType(StreamEvent.FinishEvent.class).collectList().block(BLOCK_TIMEOUT);
+        assertThat(result).containsExactly(filtered);
+        assertThat(turns.get()).isOne();
+    }
+
+    @Test
+    void activeAnswerOutlivesToolWindow() {
+        var loop = defaultOrchestrator();
+        var delta = new StreamEvent.ContentDelta("<p>html</p>");
+        var finish = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        reactor.test.StepVerifier.withVirtualTime(() -> loop.execute(minimalRequest(), null, null,
+                        minimalContext(), (request, route, adapter) -> Flux.interval(Duration.ofSeconds(50))
+                                .take(3).map(i -> (StreamEvent) delta).concatWithValues(finish)))
+                .thenAwait(Duration.ofSeconds(151))
+                .expectNext(delta, delta, delta, finish)
+                .verifyComplete();
+    }
+
+    @Test
+    void sequentialToolsDoNotResetGenerationBudgetOrTruncateFinalText() {
+        var calls = new AtomicInteger();
+        var turns = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, context) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "ok"));
+        };
+        var loop = new ToolLoopOrchestrator(dispatcher, new ToolExecutionProperties(5, 5, 10, 120),
+                new CompletionProperties(0, 0, 0, 0, 0, 180));
+        var delta = new StreamEvent.ContentDelta("more");
+        reactor.test.StepVerifier.withVirtualTime(() -> loop.execute(minimalRequest(), null, null,
+                minimalContext(), (request, route, adapter) -> {
+                    int turn = turns.incrementAndGet();
+                    if (turn <= 2) {
+                        return Flux.<StreamEvent>just(new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                                new StreamEvent.ToolCallDelta(0, "call-" + turn, "fn", "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
+                                .delaySubscription(Duration.ofSeconds(10));
+                    }
+                    return Flux.interval(Duration.ofSeconds(45)).map(i -> delta);
+                }).filter(event -> event instanceof StreamEvent.ContentDelta
+                        || event instanceof StreamEvent.FinishEvent f && f.reason() != FinishReason.TOOL_CALL))
+                .thenAwait(Duration.ofSeconds(181))
+                .expectNext(delta, delta, delta,
+                        new StreamEvent.FinishEvent(FinishReason.LIMIT_REACHED, "Execution deadline exceeded"))
+                .expectComplete().verify(Duration.ofSeconds(5));
+        assertThat(calls).hasValue(2);
+        assertThat(turns).hasValue(3);
+    }
+
+    @Test
     void continuousProviderOutputCannotExtendExecutionDeadline() throws Exception {
         var cancelled = new java.util.concurrent.CountDownLatch(1);
         var loop = defaultOrchestrator();
@@ -409,6 +470,34 @@ class ToolLoopOrchestratorTest {
                 .isEqualTo(new StreamEvent.ContentDelta("B"));
         assertThat(events.get(2))
                 .isEqualTo(new StreamEvent.ContentDelta("C"));
+    }
+
+    @Test
+    void unsolicitedBackgroundToolCallsCannotExecuteSideEffects() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        var request = new ChatCompletionRequest("model", minimalRequest().messages(), true,
+                null, null, null, null, null, null, null,
+                java.util.Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true"));
+        List<StreamEvent> events = orchestrator.execute(request,
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ValidatedToolsEvent(Set.of()),
+                        new StreamEvent.ToolCallDelta(0, "single", "effect_a", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
     }
 
     @Test
@@ -880,7 +969,7 @@ class ToolLoopOrchestratorTest {
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
-                && tre.content().contains("Error: tool not found"));
+                && tre.failed() && tre.content().contains("Error: tool not found"));
     }
 
     @Test

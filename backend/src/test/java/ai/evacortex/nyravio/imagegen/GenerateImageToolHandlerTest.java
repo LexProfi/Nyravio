@@ -175,4 +175,16 @@ class GenerateImageToolHandlerTest {
         ToolCallResult.Failure failure = (ToolCallResult.Failure) toolResult;
         assertThat(failure.errorMessage()).contains("not enabled");
     }
+
+    @Test
+    void invalidOptionsNeverReachTheImageService() {
+        var handler = new GenerateImageToolHandler(imageGenerationService, objectMapper);
+        var context = new ToolDispatchContext("t1", "u1", null, "corr-1", "conv-1", Map.of());
+        for (String field : List.of("\"count\":0", "\"count\":1.5", "\"count\":5", "\"style\":\"other\"",
+                "\"quality\":false", "\"size\":\"invalid\"")) {
+            var call = new AccumulatedToolCall(0, "c", "generate_image", "{\"prompt\":\"Tree\"," + field + "}");
+            assertThat(handler.execute(call, context).join()).isInstanceOf(ToolCallResult.Failure.class);
+        }
+        org.mockito.Mockito.verifyNoInteractions(imageGenerationService);
+    }
 }

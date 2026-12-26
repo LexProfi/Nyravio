@@ -184,6 +184,19 @@ class EventStreamControllerTest {
     class StreamLifecycle {
 
         @Test
+        void handshakeFailureReleasesRegistrationBeforeFluxIsReturned() {
+            authenticateRequest();
+            Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();
+            ConnectionEntry entry = new ConnectionEntry("c1", TENANT, USER, SESSION, sink);
+            when(registry.register(eq(TENANT), eq(USER), any(), eq(SESSION), any())).thenReturn(entry);
+            doThrow(new IllegalStateException("Handshake failed")).when(publisher).sendSystemConnected(entry);
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> controller.stream(request))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("Handshake failed");
+            verify(registry).unregister(eq(TENANT), any());
+        }
+
+        @Test
         void returnsOkWithFluxBody() {
             authenticateRequest();
             Sinks.Many<ServerSentEvent<String>> sink = Sinks.many().multicast().onBackpressureBuffer();

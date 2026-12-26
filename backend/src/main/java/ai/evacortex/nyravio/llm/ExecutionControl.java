@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.memory.MemoryReference;
 import java.time.Instant;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Semaphore;
@@ -23,6 +24,29 @@ import java.util.concurrent.locks.ReentrantLock;
 
 /** Cancellation and absolute deadline shared by all tools in one request. */
 public final class ExecutionControl {
+    // Search anchors expire with the invocation. They never grant access on their own.
+    private final java.util.Set<String> conversationHits = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    private final java.util.Map<String, MemoryReference> memoryHits = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public String recordMemoryHit(MemoryReference hit) {
+        String key = "mem:" + java.util.UUID.randomUUID();
+        memoryHits.put(key, hit);
+        return key;
+    }
+
+    public MemoryReference memoryHit(String key) {
+        return isActive() ? memoryHits.get(key) : null;
+    }
+
+    public void recordConversationHit(String id) {
+        conversationHits.add(id);
+    }
+
+    public boolean hasConversationHit(String id) {
+        return conversationHits.contains(id);
+    }
+
     public static <T> reactor.core.publisher.Flux<T> untilCancelled(
             reactor.core.publisher.Flux<T> source, reactor.core.publisher.Mono<Void> cancellation) {
         return reactor.core.publisher.Flux.defer(() -> {

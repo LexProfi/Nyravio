@@ -42,9 +42,17 @@ public class ToolLoopOrchestrator {
 
     private final ToolDispatcher dispatcher;
     private final ToolExecutionProperties properties;
+    private final long maxGenerationSeconds;
 
     public ToolLoopOrchestrator(ToolDispatcher dispatcher,
                                 ToolExecutionProperties properties) {
+        this(dispatcher, properties, new CompletionProperties(0, 0, 0, 0, 0));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ToolLoopOrchestrator(ToolDispatcher dispatcher, ToolExecutionProperties properties,
+                                CompletionProperties completion) {
+        this.maxGenerationSeconds = completion.maxGenerationSeconds();
         this.dispatcher = dispatcher;
         this.properties = properties;
         log.info("ToolLoopOrchestrator initialized "
@@ -103,9 +111,11 @@ public class ToolLoopOrchestrator {
                 return Flux.error(new IllegalStateException(
                         "Tool-loop execution is single-use"));
             }
-            // Start the wall-clock budget when the first subscriber arrives.
-            Instant deadline = Instant.now().plus(
-                    Duration.ofSeconds(wallClock));
+            // Both clocks start at subscription. Expiry of tool authority must
+            // prevent late side effects without truncating an active answer.
+            long generationSeconds = limits == null ? maxGenerationSeconds
+                    : Math.min(maxGenerationSeconds, wallClock);
+            Instant deadline = Instant.now().plusSeconds(Math.min(wallClock, generationSeconds));
 
             ExecutionControl control = new ExecutionControl(
                     deadline, properties.maxConcurrentCalls(),
@@ -117,19 +127,21 @@ public class ToolLoopOrchestrator {
                     .withExecutionControl(control);
 
             AtomicBoolean completed = new AtomicBoolean();
-            Duration remaining = Duration.between(Instant.now(), deadline);
-            return executeIteration(request, route, adapter,
+            var state = new ProviderContinuation(route, request.modelIdentifier());
+            var scoped = route == null ? null : new ProviderRoute(
+                    route.connection(), route.tenantId(), route.correlationId(), state);
+            return executeIteration(request, scoped, adapter,
                     effectiveContext, dispatchFn, 0, deadline,
                     maxIter, maxCalls, perCallTimeout, authSnapshot)
                     .doOnComplete(() -> completed.set(true))
-                    .take(remaining.isNegative() ? Duration.ZERO : remaining)
+                    .take(Duration.ofSeconds(generationSeconds))
                     .concatWith(Flux.defer(() -> {
                         if (completed.get()) return Flux.empty();
                         control.cancel();
                         return Flux.just(new StreamEvent.FinishEvent(
                                 FinishReason.LIMIT_REACHED, "Execution deadline exceeded"));
                     }))
-                    .doFinally(signal -> control.cancel());
+                    .doFinally(signal -> { state.close(); control.cancel(); });
         });
     }
 
@@ -215,6 +227,8 @@ public class ToolLoopOrchestrator {
             long perCallTimeout,
             AsyncContextSnapshot snapshot) {
 
+        // Refusal terminates the turn even if a partial tool call preceded it.
+        if (accumulator.finishReason() == FinishReason.CONTENT_FILTER) return Flux.empty();
         if (accumulator.hasMalformedToolCalls()) {
             log.warn("Provider returned an invalid tool-call envelope "
                     + "(correlationId={})", context.correlationId());
@@ -223,6 +237,10 @@ public class ToolLoopOrchestrator {
         }
         if (!accumulator.hasToolCalls()) {
             return Flux.empty();
+        }
+        if (request.isBackgroundTask()) {
+            return Flux.just(new StreamEvent.FinishEvent(
+                    FinishReason.ERROR, "Background generation cannot invoke tools"));
         }
         // A provider can take longer than the entire tool-loop deadline to
         // produce its function arguments. Never begin a new external action
@@ -282,16 +300,16 @@ public class ToolLoopOrchestrator {
                         null, StatusPhase.STARTED));
 
         Flux<StreamEvent> dispatchAndRecurse =
-                dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline, snapshot)
+                withinToolWindow(dispatchInitialCalls(calls, iterationContext, perCallTimeout, deadline, snapshot), deadline)
                 .flatMapMany(initialResults -> {
                     Flux<StreamEvent> approvalEvents =
                             emitApprovalRequired(initialResults);
 
                     Flux<StreamEvent> resolveAndContinue =
-                            resolveApprovalsAsync(
+                            withinToolWindow(resolveApprovalsAsync(
                                     initialResults, perCallTimeout,
                                     iterationContext.executionControl(), deadline,
-                                    snapshot)
+                                    snapshot), deadline)
                             .flatMapMany(results -> {
                                 Flux<StreamEvent> resultEvents =
                                         emitToolResults(results);
@@ -318,6 +336,7 @@ public class ToolLoopOrchestrator {
                                         : buildFollowUpRequest(withValidatedTools(request, validatedTools), calls, results,
                                                 accumulator.validatedAux(), accumulator.validatedMessages());
 
+                                if (route != null) route.continuation().bind(followUp.messages(), results);
                                 Flux<StreamEvent> nextTurn =
                                         executeIteration(
                                                 followUp, route,
@@ -345,7 +364,15 @@ public class ToolLoopOrchestrator {
                 .onErrorResume(ToolLoopDeadlineExceeded.class,
                         ignored -> Flux.just(new StreamEvent.FinishEvent(
                                 FinishReason.LIMIT_REACHED,
-                                "Wall-clock timeout exceeded before tool dispatch"))));
+                                "Tool execution deadline exceeded"))));
+    }
+
+    private static <T> Mono<T> withinToolWindow(Mono<T> work, Instant deadline) {
+        return Mono.defer(() -> {
+            Duration remaining = Duration.between(Instant.now(), deadline);
+            if (!remaining.isPositive()) return Mono.error(new ToolLoopDeadlineExceeded());
+            return work.timeout(remaining, Mono.error(new ToolLoopDeadlineExceeded()));
+        });
     }
 
     /** A typed deadline failure, distinct from an external tool failure. */
@@ -402,7 +429,7 @@ public class ToolLoopOrchestrator {
                             ap.request().toolDescription(),
                             ap.request().arguments(),
                             ap.request().serverDisplayName(),
-                            ap.request().personal());
+                            ap.request().personal(), ap.toolCallId());
                 });
     }
 
@@ -523,8 +550,7 @@ public class ToolLoopOrchestrator {
                 .flatMapIterable(result -> {
                     List<StreamEvent> events = new ArrayList<>();
                     String content = switch (result) {
-                        case ToolCallResult.Success s ->
-                                s.content();
+                        case ToolCallResult.Success s -> s.publicContent();
                         case ToolCallResult.Failure f ->
                                 "Error: " + f.errorMessage();
                         case ToolCallResult.Denied d ->
@@ -536,7 +562,8 @@ public class ToolLoopOrchestrator {
                                 "Tool approval pending";
                     };
                     events.add(new StreamEvent.ToolResultEvent(
-                            result.toolCallId(), content));
+                            result.toolCallId(), content,
+                            result instanceof ToolCallResult.Failure || result instanceof ToolCallResult.Denied));
                     return events;
                 });
     }
@@ -576,7 +603,7 @@ public class ToolLoopOrchestrator {
         List<MessageEntry> messages = new ArrayList<>(
                 validatedMessages != null ? validatedMessages : original.messages());
 
-        String toolCallsJson = serializeToolCallsForHistory(calls);
+        String toolCallsJson = serializeToolCalls(calls, AccumulatedToolCall::arguments);
         messages.add(new MessageEntry(
                 LlmRole.ASSISTANT, null, null, toolCallsJson));
 
@@ -601,7 +628,8 @@ public class ToolLoopOrchestrator {
                     LlmRole.TOOL, content,
                     result.toolCallId(), null,
                     result instanceof ToolCallResult.Success success
-                            ? success.richContent() : null, null,
+                            ? success.richContent() : null,
+                    result instanceof ToolCallResult.Success success ? success.serverTag() : null,
                     result instanceof ToolCallResult.Success success
                             ? success.evidence() : null));
         }
@@ -635,6 +663,11 @@ public class ToolLoopOrchestrator {
 
     public static String serializeToolCallsForHistory(
             List<AccumulatedToolCall> calls) {
+        return serializeToolCalls(calls, WorkspaceHistory::storedArguments);
+    }
+
+    private static String serializeToolCalls(List<AccumulatedToolCall> calls,
+                                             java.util.function.Function<AccumulatedToolCall, String> arguments) {
         StringBuilder sb = new StringBuilder("[");
         for (int i = 0; i < calls.size(); i++) {
             if (i > 0) {
@@ -646,8 +679,8 @@ public class ToolLoopOrchestrator {
             sb.append("\",\"type\":\"function\",\"function\":{\"name\":\"");
             sb.append(escapeJson(call.name()));
             sb.append("\",\"arguments\":\"");
-            sb.append(escapeJson(call.arguments() == null
-                    || call.arguments().isBlank() ? "{}" : call.arguments()));
+            String value = arguments.apply(call);
+            sb.append(escapeJson(value == null || value.isBlank() ? "{}" : value));
             sb.append("\"}}");
         }
         sb.append("]");

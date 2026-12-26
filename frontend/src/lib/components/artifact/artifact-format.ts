@@ -96,3 +96,14 @@ export function artifactDownload(
 	const safeTitle = (title ?? 'artifact').replace(/[^a-zA-Z0-9_-]/g, '_');
 	return { filename: safeTitle + extension, mime: format?.mime ?? 'text/plain;charset=utf-8' };
 }
+
+export const MAX_DISPLAY_SIZE = 512_000;
+
+export function artifactPreview(source: string): string {
+	if (source.length <= MAX_DISPLAY_SIZE) return source;
+	const lineEnd = source.lastIndexOf('\n', MAX_DISPLAY_SIZE - 1) + 1;
+	let end = lineEnd > MAX_DISPLAY_SIZE * 0.9 ? lineEnd : MAX_DISPLAY_SIZE;
+	const last = source.charCodeAt(end - 1);
+	if (last >= 0xd800 && last <= 0xdbff) end--;
+	return source.slice(0, end);
+}

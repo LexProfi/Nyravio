@@ -211,15 +211,17 @@ class ToolBudgetEnforcerTest {
     }
 
     @Test
-    void toolWithNullFieldsHandledGracefully() {
+    void omittedParametersReserveTheObjectSchemaSentOnTheWire() {
         var tool = tool(null, null, null);
-
-        var result = ToolBudgetEnforcer.enforce(
-                List.of(tool), 100);
-
-        assertThat(result.includedTools()).hasSize(1);
-        assertThat(result.totalTokens())
-                .isEqualTo(TokenEstimator.TOOL_OVERHEAD);
+        String schema = "{\"type\":\"object\"}";
+        int cost = TokenEstimator.TOOL_OVERHEAD + TokenEstimator.estimate(schema);
+        assertThat(tool.parametersSchema()).isEqualTo(schema);
+        var result = ToolBudgetEnforcer.enforce(List.of(tool), cost);
+        assertThat(result.includedTools()).containsExactly(tool);
+        assertThat(result.totalTokens()).isEqualTo(cost);
+        var named = tool("lookup", null, null);
+        int below = cost + TokenEstimator.estimate(named.name()) - 1;
+        assertThat(ToolBudgetEnforcer.enforce(List.of(named), below).includedTools()).isEmpty();
     }
 
     @Test
@@ -278,5 +280,19 @@ class ToolBudgetEnforcerTest {
                 tools, expected + 100);
 
         assertThat(result.totalTokens()).isEqualTo(expected);
+    }
+
+    @Test
+    void dependentToolsCannotConsumeBudgetWithoutTheirPrerequisites() {
+        var read = new ToolDefinition("read_conversation", "Read", "{}");
+        var search = new ToolDefinition("search_conversations", "Find".repeat(100), "{}");
+        var remember = new ToolDefinition("remember", "Store", "{}");
+        var forget = new ToolDefinition("forget", "Remove", "{}");
+        int limit = TokenEstimator.estimateToolDefinition(read);
+        assertThat(ToolBudgetEnforcer.enforce(List.of(read, search), limit).includedTools()).isEmpty();
+        assertThat(ToolBudgetEnforcer.enforce(List.of(read), limit, true).includedTools()).containsExactly(read);
+        assertThat(ToolBudgetEnforcer.enforce(List.of(read, search), 2048).includedTools())
+                .containsExactly(search, read);
+        assertThat(ToolBudgetEnforcer.enforce(List.of(remember, forget), limit).includedTools()).isEmpty();
     }
 }

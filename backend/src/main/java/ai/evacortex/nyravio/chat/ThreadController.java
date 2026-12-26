@@ -62,6 +62,13 @@ public class ThreadController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        if (Boolean.TRUE.equals(body.deferUntilFirstTurn())) {
+            if (body.title() != null || body.modelId() != null || body.systemPromptOverride() != null) {
+                throw new IllegalArgumentException("Deferred threads accept only a project");
+            }
+            return ResponseEntity.ok(ThreadResponse.from(threadService.draftThread(
+                    claims.tenantId(), claims.subject(), body.projectId())));
+        }
         ChatThread thread = threadService.createThread(
                 claims.tenantId(), claims.subject(),
                 body.title(), body.projectId(),
@@ -108,6 +115,14 @@ public class ThreadController {
         ChatThread thread = threadService.getThread(
                 threadId, claims.tenantId(), claims.subject());
         return ResponseEntity.ok(ThreadResponse.from(thread));
+    }
+
+    @PostMapping("/{threadId}/read/{answerId}")
+    public ResponseEntity<ThreadService.ReadState> acknowledge(@PathVariable String threadId,
+            @PathVariable String answerId, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(threadService.acknowledge(threadId, claims.tenantId(), claims.subject(), answerId));
     }
 
     @GetMapping("/{threadId}/export")

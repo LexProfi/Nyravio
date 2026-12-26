@@ -37,13 +37,12 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     public static final String TOOL_NAME = "web_search";
 
     static final String DESCRIPTION =
-            "Search the web for current information. Use this tool when "
-            + "you need up-to-date facts, news, or information that may "
-            + "not be in your training data.";
+            "Find current public evidence missing from context. Exclude private data. Check "
+            + "results before citing and flag gaps.";
 
     static final String PARAMETERS_SCHEMA = """
-            {"type":"object","properties":{"query":{"type":"string",\
-            "description":"Search query"}},"required":["query"]}""";
+            {"type":"object","properties":{"query":{"type":"string","minLength":1,\
+            "description":"Focused public keywords"}},"required":["query"]}""";
 
     private static final ToolDefinition DEFINITION =
             new ToolDefinition(TOOL_NAME, DESCRIPTION, PARAMETERS_SCHEMA);
@@ -87,7 +86,7 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
 
             JsonNode args = objectMapper.readTree(call.arguments());
             JsonNode queryNode = args.get("query");
-            if (queryNode == null || queryNode.isNull()
+            if (queryNode == null || !queryNode.isString()
                     || queryNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(

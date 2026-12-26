@@ -56,6 +56,19 @@ describe('projectStore', () => {
 	});
 
 	describe('loadProjects', () => {
+		it('keeps an archived detail when the active list finishes last', async () => {
+			const list = Promise.withResolvers<{ content: never[] }>();
+			const project = { id: 'bay', name: 'Bay', archived: true };
+			vi.mocked(api.get).mockReturnValueOnce(list.promise).mockResolvedValueOnce(project);
+			const loading = projectStore.loadProjects();
+			await projectStore.loadProject('bay');
+			list.resolve({ content: [] });
+			await loading;
+			expect(projectStore.projects).toEqual([project]);
+			projectStore.setContext({ type: 'project', projectId: 'bay', projectName: 'Bay' });
+			expect(projectStore.activeContext.type).toBe('personal');
+		});
+
 		it('calls api.get with correct URL', async () => {
 			vi.mocked(api.get).mockResolvedValueOnce({ content: [] });
 			await projectStore.loadProjects();
