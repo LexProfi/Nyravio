@@ -211,15 +211,17 @@ class ToolBudgetEnforcerTest {
     }
 
     @Test
-    void toolWithNullFieldsHandledGracefully() {
+    void omittedParametersReserveTheObjectSchemaSentOnTheWire() {
         var tool = tool(null, null, null);
-
-        var result = ToolBudgetEnforcer.enforce(
-                List.of(tool), 100);
-
-        assertThat(result.includedTools()).hasSize(1);
-        assertThat(result.totalTokens())
-                .isEqualTo(TokenEstimator.TOOL_OVERHEAD);
+        String schema = "{\"type\":\"object\"}";
+        int cost = TokenEstimator.TOOL_OVERHEAD + TokenEstimator.estimate(schema);
+        assertThat(tool.parametersSchema()).isEqualTo(schema);
+        var result = ToolBudgetEnforcer.enforce(List.of(tool), cost);
+        assertThat(result.includedTools()).containsExactly(tool);
+        assertThat(result.totalTokens()).isEqualTo(cost);
+        var named = tool("lookup", null, null);
+        int below = cost + TokenEstimator.estimate(named.name()) - 1;
+        assertThat(ToolBudgetEnforcer.enforce(List.of(named), below).includedTools()).isEmpty();
     }
 
     @Test
