@@ -1048,3 +1048,203 @@ test('Canvas exports the full Markdown draft while the saved preview is shortene
 	await expect(button(page, 'Edit')).toBeVisible();
 	expect(revisions(email)).toBe(stored([body, body + '!']));
 });
+
+function fence(language: string, source: string) {
+	return ['```' + language, source, '```'].join('\n');
+}
+
+const trend = fence(
+	'chart',
+	JSON.stringify({
+		kind: 'line',
+		title: 'Orders fulfilled',
+		labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+		series: [
+			{ name: 'North', values: [42, 54, 49, 65, 70, 81, 76] },
+			{ name: 'South', values: [38, 32, 44, 52, 61, 58, 62] }
+		]
+	})
+);
+const flow = fence(
+	'mermaid',
+	'flowchart LR\n  A[Order] --> B{In stock?}\n  B -->|Yes| C[Dispatch]\n  B -->|No| D[Restock]'
+);
+
+async function visualCapture(page: Page, name: string) {
+	const body = page.locator('.chat-message.assistant .message-content').last();
+	await expect(body.locator('[aria-busy="true"]')).toHaveCount(0, { timeout: 20000 });
+	await expect(body.locator('figcaption')).toHaveCount(0);
+	await expect
+		.poll(() =>
+			body
+				.locator('img')
+				.evaluateAll((items) => items.every((el) => (el as HTMLImageElement).naturalWidth > 0))
+		)
+		.toBe(true);
+	await expect.poll(() => body.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+	if (process.env.VISUAL_SCREENSHOTS) {
+		const viewport = page.viewportSize()!;
+		await page.setViewportSize({
+			width: viewport.width,
+			height: Math.ceil((await body.boundingBox())!.height) + 600
+		});
+		await body.scrollIntoViewIfNeeded();
+		await body.screenshot({
+			path: process.env.VISUAL_SCREENSHOTS + '/' + name + '.png',
+			animations: 'disabled'
+		});
+		await page.setViewportSize(viewport);
+	}
+}
+
+test('Inline flow and chart stay in order across theme, viewport, reload and explicit promotion', async ({
+	page,
+	email
+}) => {
+	const text = [
+		'## Weekly operations',
+		'Orders are dispatched immediately when inventory is available.',
+		flow,
+		'Both regions finished above Monday’s volume.',
+		trend,
+		'North peaked on Saturday. South peaked on Sunday.'
+	].join('\n\n');
+	const reply = await plan({
+		first: text.slice(0, text.indexOf('mermaid') + 3),
+		hold: 'stream',
+		text: text.slice(text.indexOf('mermaid') + 3)
+	});
+	await send(page, reply.id);
+	await expect.poll(async () => (await reply.calls())[0]?.state).toBe('open');
+	await reply.release();
+	const url = await answered(page, 'Weekly operations');
+	expect(
+		(await reply.calls())[0].messages.some((m) => m.content.includes('closed mermaid fences'))
+	).toBe(true);
+	const figures = page.locator('.inline-visual');
+	await expect(figures).toHaveCount(2);
+	await expect(figures.first().locator('img')).toBeVisible({ timeout: 20000 });
+	await expect(figures.last().locator('canvas')).toBeVisible();
+	await expect(page.locator('.canvas-content')).toHaveCount(0);
+	expect(revisions(email)).toBe('');
+	await visualCapture(page, 'operations-light');
+	const full = figures.last().getByRole('button', { name: 'Fullscreen' });
+	await full.focus();
+	await full.press('Enter');
+	await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(true);
+	await full.click();
+	await expect.poll(() => page.evaluate(() => Boolean(document.fullscreenElement))).toBe(false);
+	await page.emulateMedia({ colorScheme: 'dark' });
+	await expect(page.locator('html')).toHaveClass(/dark/);
+	await visualCapture(page, 'operations-dark');
+	await page.setViewportSize({ width: 390, height: 844 });
+	await visualCapture(page, 'operations-mobile');
+	await page.setViewportSize({ width: 1600, height: 960 });
+	await fresh(page);
+	await page.goto(url);
+	await page.reload();
+	await expect(figures.first().locator('img')).toBeVisible({ timeout: 20000 });
+	await figures.first().getByRole('button', { name: 'Source', exact: true }).click();
+	await expect(figures.first().locator('pre')).toContainText('flowchart LR');
+	await figures.first().getByRole('button', { name: 'Preview' }).click();
+	const action = figures.last().getByRole('button', { name: 'Open in Canvas' });
+	await action.dblclick();
+	await expect(page.locator('.canvas-content canvas')).toBeVisible();
+	await button(page, 'Close canvas').click();
+	await action.click();
+	await expect(page.locator('.canvas-content canvas')).toBeVisible();
+	expect(revisions(email)).toBe(stored([trend.split('\n')[1]]));
+	await page.reload();
+	await expect(figures).toHaveCount(2);
+	await expect(page.locator('.artifact-ref-card')).toHaveCount(1);
+});
+
+test('Inline sequence and state diagrams coexist with a table and literal code across regeneration', async ({
+	page
+}) => {
+	const text = [
+		'Request lifecycle',
+		fence('mermaid', 'sequenceDiagram\n Client->>Server: Request\n Server-->>Client: Receipt'),
+		'| State | Count |\n| --- | --- |\n| Ready | 4 |',
+		fence(
+			'mermaid',
+			'stateDiagram-v2\n [*] --> Ready\n Ready --> Running: start\n Running --> Done: finish\n Done --> [*]'
+		),
+		fence('js', 'const count = 4;'),
+		fence('text', 'graph LR; A-->B')
+	].join('\n\n');
+	const reply = await plan({ text }, { text: 'Updated view\n' + trend + '\nDone' });
+	await turn(page, reply.id, 'Request lifecycle');
+	await expect(page.locator('.inline-visual img')).toHaveCount(2, { timeout: 20000 });
+	const body = page.locator('.chat-message.assistant .message-content');
+	expect(
+		await body
+			.locator('figure,table,.code-block')
+			.evaluateAll((nodes) => nodes.map((n) => n.tagName))
+	).toEqual(['FIGURE', 'TABLE', 'FIGURE', 'DIV', 'DIV']);
+	await visualCapture(page, 'sequence-state');
+	await message(page, 'Request lifecycle').hover();
+	await button(page, 'Regenerate response').click();
+	await answered(page, 'Updated view');
+	await expect(page.locator('.inline-visual canvas')).toBeVisible();
+	await expect(page.locator('.inline-visual img')).toHaveCount(0);
+});
+
+test('Inline incomplete and malformed blocks use safe source fallback', async ({ page }) => {
+	const attack = '<img src=x onerror="alert(1)">';
+	const reply = await plan(
+		{ first: 'Partial\n```mermaid\ngraph LR; A-->B\n``', text: '`', hold: 'stream' },
+		{
+			text: [
+				'Invalid examples',
+				fence('mermaid', attack),
+				fence('chart', '{invalid}'),
+				'```mermaid\nflowchart LR'
+			].join('\n\n')
+		}
+	);
+	await send(page, reply.id);
+	await expect(page.locator('.visual-pending')).toBeVisible();
+	await expect(page.locator('.inline-visual')).toHaveCount(0);
+	await button(page, 'Stop generating').click();
+	await expect(page.locator('.visual-pending')).toHaveCount(0);
+	await turn(page, reply.id + ' retry', 'Invalid examples');
+	await expect(page.locator('.inline-visual pre')).toHaveCount(2);
+	await expect(page.locator('.inline-visual pre').first()).toContainText(attack);
+	await expect(page.locator('.inline-visual img')).toHaveCount(0);
+	await expect(page.locator('.code-block')).toContainText('flowchart LR');
+});
+
+test('Inline chart download and copy retain original rows after sampling', async ({ page }) => {
+	// Keep the Markdown within the chat message limit while exercising 12,000 distinct rows.
+	const values = Array.from({ length: 12000 }, (_, i) => (i === 11999 ? i : i % 10));
+	const labels = values.map((_, i) => (i === 11999 ? 'T11999' : i.toString(36)));
+	const reply = await plan({
+		text:
+			'Series\n' +
+			fence(
+				'chart',
+				JSON.stringify({
+					kind: 'line',
+					labels,
+					series: [{ name: 'Value', values }]
+				})
+			) +
+			'\nEnd of series'
+	});
+	await turn(page, reply.id, 'End of series');
+	const figure = page.locator('.inline-visual');
+	await expect(figure.locator('figcaption')).toContainText('Sampled');
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await figure.getByRole('button', { name: 'Copy data' }).click();
+	const expected = ['Label,Value', ...values.map((value, i) => labels[i] + ',' + value)].join('\n');
+	const clipboard = await page.evaluate(() => navigator.clipboard.readText());
+	expect(clipboard.split('\n').at(-1)).toBe('T11999,11999');
+	expect(clipboard === expected).toBe(true);
+	const pending = page.waitForEvent('download');
+	await figure.getByRole('button', { name: 'Download' }).click();
+	const file = await pending;
+	const hash = createHash('sha256');
+	for await (const part of await file.createReadStream()) hash.update(part);
+	expect(hash.digest('hex')).toBe(createHash('sha256').update(expected).digest('hex'));
+});

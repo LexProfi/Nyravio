@@ -158,6 +158,27 @@ language preference. Chat style, custom instructions, model and conversation
 prompts, automatic retrieval, skills and tool schemas are excluded. Configure
 the task template directly to change its output format.
 
+## Inline visualizations
+
+Clients can set `auxiliary_fields.inline_visualizations` to the string `"true"` on interactive Markdown requests. Background tasks and requests with a response format skip the inline instructions. The web client renders closed, top-level assistant fences tagged `mermaid` or `chart`. Use `text` or `json` fences to show literal source. The original Markdown remains in the conversation.
+
+````markdown
+```mermaid
+flowchart LR
+  A[Received] --> B[Packed]
+```
+
+```chart
+{"kind":"line","labels":["Mon","Tue","Wed"],"series":[{"name":"Orders","values":[0,null,5]}]}
+```
+````
+
+Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback.
+
+Charts share the Canvas data format. Use unique series names and one label per row. For uneven numeric or time intervals, use `xAxis.scaleType` set to `linear` or `time` with ordered numeric or ISO date labels respectively. Above 10,000 plotted values, line and area previews share sampled row indices across series and preserve gap boundaries. When categories or gaps cannot fit safely the source remains available. Chart preview copy and download use the full CSV. Switch to Source for the original JSON.
+
+**Open in Canvas** saves a separate, versioned copy on demand. Authenticated clients post to `/api/threads/{threadId}/messages/{messageId}/visualizations` with `line` (zero-based opening fence line) and `source` (exact fence body with LF separators, excluding the delimiters). The server verifies the owned conversation and saved assistant message. Reopening the same block returns the same `artifactId`, including after edits. A stale or mismatched source returns HTTP 409. Canvas edits leave the chat Markdown intact.
+
 ## Canvas
 
 Use ordinary language, for example “Plot these monthly sales as a line chart.”

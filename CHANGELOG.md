@@ -8,6 +8,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Chat visualizations
+
+- Preview Mermaid diagrams and declarative charts in assistant messages. Inspect the source or open a versioned copy in Canvas.
+- Keep sampled chart rows aligned across labels and series. Copy and export all original rows, including gaps and zeros.
+
 ### Model protocols and Canvas
 
 - Keep full Canvas sources for edits, copy and download even when previews are shortened. Preserve typing during saves.

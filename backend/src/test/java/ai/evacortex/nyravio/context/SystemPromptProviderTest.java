@@ -1041,4 +1041,24 @@ class SystemPromptProviderTest {
         assertThat(wire).containsOnlyOnce("Return only JSON").doesNotContain("antArtifact", "read_skill");
         assertThat(mapper.readTree(wire).at("/response_format/json_schema/schema")).isEqualTo(mapper.readTree(schema));
     }
+
+    @Test void inlineContractRequiresExplicitInteractiveMarkdownSupport() {
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        for (String mode : java.util.List.of("enabled", "legacy", "background", "structured")) {
+            var input = new ChatCompletionRequest(MODEL_ID, java.util.List.of(
+                    new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 512,
+                    java.util.List.of(), mode.equals("structured")
+                    ? new ResponseFormatConstraint(ResponseFormatType.JSON_OBJECT, null, true) : null,
+                    null, null, new RequestMetadata(USER_ID, null, "request"),
+                    mode.equals("legacy") ? java.util.Map.of() : java.util.Map.of("inline_visualizations", "true",
+                    PipelineRequestKeys.BACKGROUND_TASK, Boolean.toString(mode.equals("background"))));
+            var result = provider.preDispatch(input, route);
+            for (var adapter : java.util.List.of(new OpenAiAdapter(mapper), new GoogleAdapter(mapper),
+                    new AnthropicAdapter(mapper), new LocalAdapter(mapper))) {
+                var wire = adapter.translateRequest(result, route);
+                if (mode.equals("enabled")) assertThat(wire).containsOnlyOnce("closed mermaid fences");
+                else assertThat(wire).doesNotContain("closed mermaid fences");
+            }
+        }
+    }
 }

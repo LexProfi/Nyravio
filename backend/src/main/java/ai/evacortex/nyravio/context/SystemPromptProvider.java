@@ -116,6 +116,13 @@ public class SystemPromptProvider implements PipelineStage {
             };
             messages.add(1, new MessageEntry(LlmRole.DEVELOPER, contract, null, null));
         }
+        if (!request.isBackgroundTask() && request.responseFormat() == null
+                && "true".equals(aux.get("inline_visualizations"))) {
+            messages.add(1, new MessageEntry(LlmRole.DEVELOPER,
+                    "For supporting visuals in chat, use closed mermaid fences for diagrams or chart fences for known data "
+                    + "with JSON such as {\"kind\":\"line\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"Units\",\"values\":[2,3]}]}. "
+                    + "Use text or json fences for source-only requests.", null, null));
+        }
         if (request.messages() != null) {
             messages.addAll(request.messages());
         }
