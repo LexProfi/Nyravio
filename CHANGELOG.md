@@ -8,6 +8,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Canvas and diagrams
+
+- Allow ampersands in nested Mermaid node and edge labels while bounding parallel edges.
+- Share pending revision reads between history and comparison. Late failures leave the current comparison intact.
+
 ### Conversation recovery
 
 - Stop now covers requests still waiting for admission. If confirmation is lost, check Stop and reload history before sending another message. A reply saved just before Stop stays visible.

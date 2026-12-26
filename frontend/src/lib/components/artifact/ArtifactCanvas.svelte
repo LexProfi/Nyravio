@@ -854,6 +854,9 @@
 			/>
 		{/if}
 
+		{#if artifactStore.diffLoadFailed}<div role="alert" class="save-error">
+				Could not load both versions. Open the comparison again to retry.
+			</div>{/if}
 		{#if saveFailed && isEditingActive}<div role="alert" class="save-error">
 				Could not save this version. Copy your changes before reloading.
 			</div>{/if}

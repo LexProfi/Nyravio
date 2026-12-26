@@ -77,14 +77,7 @@ class WorkspaceReads {
                         rs.getString(3), rs.getString(4), rs.getInt(5)));
     }
 
-    List<Page> pages(Scope scope, List<String> identifiers, int offset) {
-        return pages(scope, identifiers, offset, null);
-    }
-
-    List<Page> pages(Scope scope, List<String> identifiers, int offset, Integer historical) {
-        return jdbc.query("""
-                select a.model_identifier,a.type,a.version,char_length(a.content),
-                       substring(a.content, :start, 4096)
+    private static final String VISIBLE_ARTIFACTS = """
                 from artifacts a join chat_messages m on m.id=a.message_id
                   and m.thread_id=a.thread_id and m.tenant_id=a.tenant_id
                 join chat_threads t on t.id=m.thread_id and t.tenant_id=m.tenant_id
@@ -95,7 +88,29 @@ class WorkspaceReads {
                     and n.thread_id=b.thread_id and n.tenant_id=b.tenant_id
                     where b.tenant_id=a.tenant_id and b.thread_id=a.thread_id and n.truncated=false
                       and b.model_identifier=a.model_identifier and b.version>a.version)))
-                """, params(scope).addValue("revision", historical, java.sql.Types.INTEGER).addValue("ids", identifiers).addValue("start", offset + 1),
+                """;
+
+    private static MapSqlParameterSource artifactParams(Scope scope, List<String> identifiers, Integer historical) {
+        return params(scope).addValue("revision", historical, java.sql.Types.INTEGER).addValue("ids", identifiers);
+    }
+
+    record Revision(String identifier, int version) {}
+
+    List<Revision> revisions(Scope scope, List<String> identifiers, Integer historical) {
+        return jdbc.query("select a.model_identifier,a.version " + VISIBLE_ARTIFACTS,
+                artifactParams(scope, identifiers, historical),
+                (rs, i) -> new Revision(rs.getString(1), rs.getInt(2)));
+    }
+
+    List<Page> pages(Scope scope, List<String> identifiers, int offset) {
+        return pages(scope, identifiers, offset, null);
+    }
+
+    List<Page> pages(Scope scope, List<String> identifiers, int offset, Integer historical) {
+        return jdbc.query("""
+                select a.model_identifier,a.type,a.version,char_length(a.content),
+                       substring(a.content, :start, 4096)
+                """ + VISIBLE_ARTIFACTS, artifactParams(scope, identifiers, historical).addValue("start", offset + 1),
                 (rs, i) -> new Page(rs.getString(1), rs.getString(2), rs.getInt(3), offset,
                         rs.getInt(4), rs.getString(5)));
     }

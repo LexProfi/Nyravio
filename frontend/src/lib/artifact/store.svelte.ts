@@ -325,17 +325,36 @@ export function createArtifactStore() {
 		}
 	}
 
+	const pendingVersions = new SvelteMap<string, Promise<void>>();
+	let diffRevision = 0;
+	let diffLoadFailed = $state(false);
+
+	function ensureVersion(artifactId: string, version: number) {
+		const key = `${artifactId}@${version}`;
+		if (versionContents.has(key)) return;
+		const pending = pendingVersions.get(key);
+		if (pending) return pending;
+		const epoch = generation;
+		const guard = authService.createSessionGuard();
+		const load = fetchArtifactVersion(artifactId, version)
+			.then((full) => {
+				if (epoch === generation && guard.isValid()) versionContents.set(key, full.content ?? '');
+			})
+			.finally(() => {
+				if (pendingVersions.get(key) === load) pendingVersions.delete(key);
+			});
+		pendingVersions.set(key, load);
+		return load;
+	}
+
 	async function selectVersion(artifactId: string, version: number): Promise<void> {
 		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		selectedVersion = version;
 		versionLoadFailed = false;
 		const key = `${artifactId}@${version}`;
-		if (versionContents.has(key)) return;
 		try {
-			const full = await fetchArtifactVersion(artifactId, version);
-			if (epoch !== generation || !guard.isValid()) return;
-			versionContents.set(key, full.content ?? '');
+			await ensureVersion(artifactId, version);
 		} catch {
 			if (
 				epoch !== generation ||
@@ -380,37 +399,23 @@ export function createArtifactStore() {
 		diffBaseVersion = baseVersion;
 		diffCompareVersion = compareVersion;
 		diffMode = 'side-by-side';
-		// Ensure both version contents are loaded
-		const baseKey = `${artifactId}@${baseVersion}`;
-		const compareKey = `${artifactId}@${compareVersion}`;
-		const loads: Promise<void>[] = [];
-		if (!versionContents.has(baseKey)) {
-			loads.push(
-				fetchArtifactVersion(artifactId, baseVersion).then((full) => {
-					if (epoch !== generation || !guard.isValid()) return;
-					versionContents.set(baseKey, full.content ?? '');
-				})
-			);
-		}
-		if (!versionContents.has(compareKey)) {
-			loads.push(
-				fetchArtifactVersion(artifactId, compareVersion).then((full) => {
-					if (epoch !== generation || !guard.isValid()) return;
-					versionContents.set(compareKey, full.content ?? '');
-				})
-			);
-		}
-		if (loads.length > 0) {
-			try {
-				await Promise.all(loads);
-			} catch {
-				if (epoch !== generation || !guard.isValid()) return;
-				stopDiff();
-			}
+		const revision = ++diffRevision;
+		diffLoadFailed = false;
+		try {
+			await Promise.all([
+				ensureVersion(artifactId, baseVersion),
+				ensureVersion(artifactId, compareVersion)
+			]);
+		} catch {
+			if (revision !== diffRevision || epoch !== generation || !guard.isValid()) return;
+			stopDiff();
+			diffLoadFailed = true;
 		}
 	}
 
 	function stopDiff(): void {
+		diffRevision++;
+		diffLoadFailed = false;
 		diffMode = null;
 		diffBaseVersion = null;
 		diffCompareVersion = null;
@@ -521,6 +526,7 @@ export function createArtifactStore() {
 		artifactFiles.clear();
 		versionLists.clear();
 		versionContents.clear();
+		pendingVersions.clear();
 		activeArtifactId = null;
 		selectedVersion = null;
 		versionPanelOpen = false;
@@ -547,6 +553,9 @@ export function createArtifactStore() {
 		},
 		get versionPanelOpen() {
 			return versionPanelOpen;
+		},
+		get diffLoadFailed() {
+			return diffLoadFailed;
 		},
 		get diffMode() {
 			return diffMode;

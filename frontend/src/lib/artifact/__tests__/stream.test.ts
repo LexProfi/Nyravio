@@ -14,11 +14,13 @@
  */
 
 import { afterEach, expect, it, vi } from 'vitest';
-import { createArtifactVersion } from '../api.ts';
+import type { ArtifactFull } from '../types.ts';
+import { createArtifactVersion, fetchArtifactVersion } from '../api.ts';
 import { artifactPreview, MAX_DISPLAY_SIZE } from '../../components/artifact/artifact-format.ts';
 import { createArtifactStore } from '../store.svelte.ts';
 
 vi.mock('../api.ts', () => ({
+	fetchArtifactVersion: vi.fn(),
 	createArtifactVersion: vi.fn(async () => ({ version: 4 })),
 	fetchThreadArtifacts: vi.fn(async () => [{ artifactId: 'one', version: 3 }]),
 	fetchArtifact: vi.fn(async () => ({
@@ -93,4 +95,32 @@ it('keeps a complete draft and rebases typing during a save on the confirmed ver
 	await store.saveEditedContent('one', 1);
 	expect(createArtifactVersion).toHaveBeenNthCalledWith(1, 'one', 'first' + body, 1);
 	expect(createArtifactVersion).toHaveBeenNthCalledWith(2, 'one', 'first' + body + 'last', 4);
+});
+
+it('shares pending version reads between history and comparison', async () => {
+	const read = vi
+		.mocked(fetchArtifactVersion)
+		.mockReset()
+		.mockResolvedValue({ content: 'source' } as ArtifactFull);
+	await Promise.all([store.selectVersion('one', 1), store.startDiff('one', 1, 2)]);
+	expect(read).toHaveBeenCalledTimes(2);
+	expect(store.getVersionContent('one', 1)).toBe('source');
+});
+
+it('keeps a newer comparison open when an earlier version fails', async () => {
+	const pending = Promise.withResolvers<ArtifactFull>();
+	vi.mocked(fetchArtifactVersion)
+		.mockReset()
+		.mockReturnValueOnce(pending.promise)
+		.mockResolvedValue({ content: 'source' } as ArtifactFull);
+	const first = store.startDiff('one', 1, 2);
+	await store.startDiff('one', 2, 3);
+	pending.reject(new Error('gone'));
+	await first;
+	expect(store.diffMode).toBe('side-by-side');
+	vi.mocked(fetchArtifactVersion).mockRejectedValueOnce(new Error('offline'));
+	await store.startDiff('one', 1, 3);
+	expect(store.diffLoadFailed).toBe(true);
+	await store.startDiff('one', 1, 3);
+	expect(store.diffLoadFailed).toBe(false);
 });

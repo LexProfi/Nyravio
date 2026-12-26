@@ -289,12 +289,12 @@ class WorkspaceTools implements PipelineStage {
         if (selection != null && artifacts.containsKey(selection.identifier())
                 && artifacts.get(selection.identifier()) != selection.version()) throw revoked();
         if (selection != null && selection.historical() && artifacts.containsKey(selection.identifier())) {
-            for (var page : reads.pages(scope, List.of(selection.identifier()), 0, selection.version())) {
+            for (var page : reads.revisions(scope, List.of(selection.identifier()), selection.version())) {
                 artifacts.remove(page.identifier(), page.version());
             }
         }
         if (!artifacts.isEmpty()) {
-            for (var page : reads.pages(scope, List.copyOf(artifacts.keySet()), 0)) {
+            for (var page : reads.revisions(scope, List.copyOf(artifacts.keySet()), null)) {
                 artifacts.remove(page.identifier(), page.version());
             }
         }
