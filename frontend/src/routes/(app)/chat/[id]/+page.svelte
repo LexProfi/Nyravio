@@ -111,13 +111,15 @@
 	}
 
 	function handleCanvasBack() {
+		if (artifactStore.saving) return;
 		if (artifactStore.isDirty && !window.confirm('Discard unsaved changes?')) return;
 		artifactStore.closeCanvas();
 	}
 
 	beforeNavigate(({ from, to, willUnload, cancel }) => {
 		if (!artifactStore.isDirty || (!willUnload && from?.url.pathname === to?.url.pathname)) return;
-		if (willUnload || !window.confirm('Discard unsaved changes?')) cancel();
+		if (willUnload || artifactStore.saving || !window.confirm('Discard unsaved changes?')) cancel();
+		else artifactStore.closeCanvas();
 	});
 
 	let openedThread = $state('');
@@ -708,8 +710,7 @@
 									onregenerate={handleRegenerate}
 									onedit={handleEdit}
 									onartifactclick={(artifactId) => {
-										if (!artifactStore.isDirty || window.confirm('Discard unsaved changes?'))
-											artifactStore.openMessageArtifact(data.threadId, message.id, artifactId);
+										artifactStore.openMessageArtifact(data.threadId, message.id, artifactId);
 									}}
 									searchQuery={chatSearchStore.query}
 									matchStartIndex={chatSearchStore.getMessageMatchStart(msgIdx)}
@@ -807,7 +808,7 @@
 					{#key JSON.stringify([userId, data.threadId, editMessageId])}
 						<SystemReadinessBanner />
 						<ChatComposer
-							sendBlocked={!modelStore.canGenerate}
+							sendBlocked={!modelStore.canGenerate || artifactStore.isDirty || artifactStore.saving}
 							onsend={handleSend}
 							onstop={handleStop}
 							draftContext={editMessageId ? '' : data.threadId}

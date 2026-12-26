@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { SvelteMap, SvelteDate } from 'svelte/reactivity';
+import { SvelteMap } from 'svelte/reactivity';
 import {
 	fetchThreadArtifacts,
 	fetchArtifact,
@@ -147,7 +147,7 @@ export function createArtifactStore() {
 				threadId
 			};
 			streamingArtifacts.set(event.id, newArt);
-			if (dismissed) return;
+			if (dismissed || editingArtifactId) return;
 			if (canvasMode === 'hidden') {
 				canvasMode = 'docked';
 			}
@@ -162,35 +162,11 @@ export function createArtifactStore() {
 		threadId: string,
 		branchChanged = false
 	): Promise<void> | undefined {
-		// Move streaming artifacts to persisted list
-		const existing = artifacts.get(threadId) ?? [];
-		const newSummaries: ArtifactSummary[] = [];
-		for (const [, art] of streamingArtifacts) {
-			if (art.threadId === threadId && art.isComplete && art.content.trim()) {
-				newSummaries.push({
-					id: crypto.randomUUID(),
-					artifactId: art.artifactId,
-					threadId: art.threadId,
-					messageId: null,
-					type: art.type,
-					title: art.title,
-					language: art.language,
-					version: (existing.find((item) => item.artifactId === art.artifactId)?.version ?? 0) + 1,
-					createdAt: new SvelteDate().toISOString()
-				});
-				artifactContents.set(art.artifactId, art.content);
-				versionLists.delete(art.artifactId);
-				versionLists.delete(art.artifactId);
-			}
+		// Only the server knows the next visible version across sibling branches.
+		if (streamingArtifacts.size || (branchChanged && artifacts.get(threadId)?.length)) {
+			return loadArtifacts(threadId).finally(() => discardStreamingArtifacts(threadId));
 		}
-		if (newSummaries.length > 0) {
-			artifacts.set(threadId, [
-				...existing.filter((a) => !newSummaries.some((item) => item.artifactId === a.artifactId)),
-				...newSummaries
-			]);
-		}
-		discardStreamingArtifacts(threadId);
-		if (newSummaries.length || (branchChanged && existing.length)) return loadArtifacts(threadId);
+		dismissed = false;
 	}
 
 	function discardStreamingArtifacts(threadId: string): void {
@@ -271,6 +247,10 @@ export function createArtifactStore() {
 		try {
 			const full = await fetchArtifact(artifactId);
 			if (epoch !== generation || !guard.isValid()) return null;
+			for (const list of artifacts.values()) {
+				const item = list.find((a) => a.artifactId === artifactId);
+				if (item && item.version !== full.version) return null;
+			}
 			artifactContents.set(artifactId, full.content ?? '');
 			if (full.files && full.files.length > 0) {
 				artifactFiles.set(artifactId, full.files);
@@ -297,6 +277,11 @@ export function createArtifactStore() {
 	function openMessageArtifact(threadId: string, messageId: string, id: string) {
 		const item = artifacts.get(threadId)?.find((item) => item.artifactId === id);
 		if (!item) return;
+		if (
+			saving ||
+			(editedContent !== editOriginalContent && !window.confirm('Discard unsaved changes?'))
+		)
+			return;
 		const reference = item.earlierMessages?.find((ref) => ref.messageId === messageId);
 		setActiveArtifact(id);
 		if (reference) void selectVersion(id, reference.version);
@@ -309,16 +294,21 @@ export function createArtifactStore() {
 		const persisted = artifacts.get(threadId) ?? [];
 		const streaming: StreamingArtifact[] = [];
 		for (const [, art] of streamingArtifacts) {
-			if (art.threadId === threadId) streaming.push(art);
+			if (art.threadId === threadId && art.artifactId !== editingArtifactId) streaming.push(art);
 		}
-		return [...persisted.filter((a) => !streamingArtifacts.has(a.artifactId)), ...streaming];
+		return [
+			...persisted.filter(
+				(a) => a.artifactId === editingArtifactId || !streamingArtifacts.has(a.artifactId)
+			),
+			...streaming
+		];
 	}
 
 	function getActiveArtifactContent(): string | null {
 		if (!activeArtifactId) return null;
 		// Check streaming artifacts first (still in progress)
 		const streaming = streamingArtifacts.get(activeArtifactId);
-		if (streaming) return streaming.content;
+		if (streaming && editingArtifactId !== activeArtifactId) return streaming.content;
 		// Fall back to persisted content cache
 		return artifactContents.get(activeArtifactId) ?? null;
 	}
@@ -450,7 +440,13 @@ export function createArtifactStore() {
 		}
 	}
 
-	function startEditing(artifactId: string, content: string): void {
+	let editBaseVersion: number | undefined;
+	let saving = $state(false);
+	let editSession = 0;
+	function startEditing(artifactId: string, content: string, version?: number): void {
+		editSession++;
+		versionPanelOpen = false;
+		editBaseVersion = version;
 		editingArtifactId = artifactId;
 		editedContent = content;
 		editOriginalContent = content;
@@ -469,7 +465,9 @@ export function createArtifactStore() {
 	}
 
 	async function saveEditedContent(artifactId: string, baseVersion: number): Promise<boolean> {
-		if (editedContent === null) return false;
+		if (editedContent === null || editingArtifactId !== artifactId || saving) return false;
+		saving = true;
+		const session = editSession;
 		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		const contentSnapshot = editedContent;
@@ -477,9 +475,10 @@ export function createArtifactStore() {
 			const response: ArtifactVersionCreateResponse = await createArtifactVersion(
 				artifactId,
 				contentSnapshot,
-				baseVersion
+				editBaseVersion ?? baseVersion
 			);
 			if (epoch !== generation || !guard.isValid()) return false;
+			loadRevision++;
 			versionLists.delete(artifactId);
 			artifactContents.set(artifactId, contentSnapshot);
 			// Update version in artifact summaries
@@ -493,10 +492,16 @@ export function createArtifactStore() {
 					break;
 				}
 			}
-			if (editingArtifactId === artifactId && editedContent === contentSnapshot) cancelEditing();
+			if (session === editSession && editingArtifactId === artifactId) {
+				editOriginalContent = contentSnapshot;
+				editBaseVersion = response.version;
+				if (editedContent === contentSnapshot) cancelEditing();
+			}
 			return true;
 		} catch {
 			return false;
+		} finally {
+			saving = false;
 		}
 	}
 
@@ -557,6 +562,9 @@ export function createArtifactStore() {
 		},
 		get editedContent() {
 			return editedContent;
+		},
+		get saving() {
+			return saving;
 		},
 		get isDirty() {
 			return editedContent !== null && editedContent !== editOriginalContent;

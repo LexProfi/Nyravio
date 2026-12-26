@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Model protocols and Canvas
 
+- Keep full Canvas sources for edits, copy and download even when previews are shortened. Preserve typing during saves.
+- Allow read-only historical selections. Reject generated replacements based on stale, incompatible or incomplete sources.
+- Validate streamed Canvas metadata and support escaped literal tags in code and chat.
+
 - Accept explicit JSON object and schema contracts through the completion API. Require opt-in text fallback for unsupported modes. Account for schema cost across tool rounds.
 - Treat streaming refusals as filtered responses and reject malformed tool schemas before sending the request.
 - Bound automatic output independently of large registered ceilings. Count reasoning once on protocols with inclusive output limits.

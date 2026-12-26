@@ -14,6 +14,7 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
+	import { MAX_DISPLAY_SIZE } from './artifact-format';
 	import type { Editor } from '@tiptap/core';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
@@ -24,6 +25,7 @@
 
 	let {
 		content,
+		source,
 		isStreaming,
 		type = 'document',
 		isEditing = false,
@@ -31,6 +33,7 @@
 		oncontentchange
 	}: {
 		content: string;
+		source?: string;
 		isStreaming: boolean;
 		type?: string;
 		isEditing?: boolean;
@@ -51,16 +54,8 @@
 	const isDark = $derived(themeStore.resolved === 'dark');
 	const canEdit = $derived(!isStreaming && onstartedit !== undefined);
 
-	let localEditContent = $state('');
-	let wasEditingLast = false;
-
-	$effect(() => {
-		const editing = isEditing;
-		if (editing && !wasEditingLast) {
-			localEditContent = content;
-		}
-		wasEditingLast = editing;
-	});
+	const localEditContent = $derived(source ?? content);
+	const largeSource = $derived(isEditing && localEditContent.length > MAX_DISPLAY_SIZE);
 
 	const editPreviewRendered = $derived(isEditing ? renderMarkdown(localEditContent) : null);
 
@@ -101,11 +96,6 @@
 		}, 150);
 	}
 
-	function handleRichChange(newContent: string) {
-		localEditContent = newContent;
-		oncontentchange?.(newContent);
-	}
-
 	function handleTocNavigate(pos: number) {
 		if (!tiptapEditor) return;
 		tiptapEditor.commands.focus();
@@ -118,7 +108,6 @@
 	}
 
 	function handleEditChange(newContent: string) {
-		localEditContent = newContent;
 		oncontentchange?.(newContent);
 	}
 
@@ -128,7 +117,7 @@
 	});
 
 	function copyContent() {
-		navigator.clipboard.writeText(content).catch(() => {});
+		navigator.clipboard.writeText(source ?? content).catch(() => {});
 		copied = true;
 		if (copyTimeout) clearTimeout(copyTimeout);
 		copyTimeout = setTimeout(() => {
@@ -137,7 +126,7 @@
 	}
 
 	function downloadMarkdown() {
-		const blob = new Blob([content], { type: 'text/markdown;charset=utf-8' });
+		const blob = new Blob([localEditContent], { type: 'text/markdown;charset=utf-8' });
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
@@ -155,6 +144,7 @@
 				<button
 					type="button"
 					class="header-action-btn"
+					disabled={largeSource}
 					onclick={() => (showSource = !showSource)}
 					aria-label={showSource ? 'Show preview' : 'View source'}
 				>
@@ -283,7 +273,7 @@
 		</div>
 	</div>
 	{#if isRichDocument}
-		{#if showSource}
+		{#if showSource || largeSource}
 			{#if isEditing}
 				{#await import('./CodeEditor.svelte')}
 					<div class="editor-loading-fallback" aria-label="Loading editor" aria-busy="true">
@@ -293,7 +283,7 @@
 					</div>
 				{:then CodeEditorModule}
 					<CodeEditorModule.default
-						code={content}
+						code={localEditContent}
 						language="markdown"
 						dark={isDark}
 						wordWrap={true}
@@ -318,7 +308,7 @@
 					content={isEditing ? localEditContent : content}
 					editable={isEditing}
 					{isStreaming}
-					onchange={handleRichChange}
+					onchange={handleEditChange}
 					onfocus={handleRichFocus}
 					onblur={handleRichBlur}
 					oneditor={handleEditorInstance}
@@ -326,7 +316,7 @@
 			</div>
 		{/if}
 	{:else if isEditing}
-		{#if isFormatted && !showSource}
+		{#if isFormatted && !showSource && !largeSource}
 			<div class="markdown-content">
 				<!-- eslint-disable-next-line svelte/no-at-html-tags -->
 				{@html editPreviewRendered?.html ?? ''}
@@ -340,7 +330,7 @@
 				</div>
 			{:then CodeEditorModule}
 				<CodeEditorModule.default
-					code={content}
+					code={localEditContent}
 					language="markdown"
 					dark={isDark}
 					wordWrap={true}

@@ -49,9 +49,10 @@
 
 		if (!containerEl) return;
 
+		const initial = content;
 		createTiptapEditor({
 			element: containerEl,
-			content,
+			content: initial,
 			editable: effectiveEditable,
 			onUpdate: (md) => {
 				lastContentFromProp = md;
@@ -69,7 +70,7 @@
 				return;
 			}
 			editor = ed;
-			lastContentFromProp = content;
+			lastContentFromProp = initial;
 			loading = false;
 			oneditor?.(ed);
 		});

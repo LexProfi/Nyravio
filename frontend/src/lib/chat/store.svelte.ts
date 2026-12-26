@@ -151,6 +151,8 @@ function pruneConversations() {
 		if (conversations.size <= 24) break;
 		if (
 			entry.busy ||
+			entry.artifacts.isDirty ||
+			entry.artifacts.saving ||
 			id === activeThreadId ||
 			entry.activity === 'approval' ||
 			entry.activity === 'running' ||
@@ -578,7 +580,6 @@ function changeConversation(threadId: string | null) {
 	isLoadingOlderMessages = false;
 	creatingConversation = false;
 	if (activeThreadId !== threadId) {
-		if (active.artifacts.isDirty) active.artifacts.closeCanvas();
 		composerBridge.consume();
 		activeThreadId = threadId;
 		if (threadId) {
@@ -715,6 +716,8 @@ async function sendMessage(
 			throw new Error('Conversation changed while loading history');
 		}
 	}
+	if (active.artifacts.isDirty || active.artifacts.saving)
+		throw new Error('Save or discard your Canvas changes before sending.');
 	active.followUpSuggestions = [];
 
 	const expectedHeadId = branch
@@ -1019,6 +1022,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
 			finalized = true;
 			run.artifacts.discardStreamingArtifacts(capturedThreadId);
+			if (run.artifacts.hasArtifacts) void run.artifacts.loadArtifacts(capturedThreadId);
 			run.unseenError = true;
 			run.activeTaskState = null;
 			run.activeTaskId = null;
@@ -1367,6 +1371,7 @@ const branchChanges = new SvelteMap<string, symbol>();
 async function switchToBranch(threadId: string, targetMessageId: string): Promise<void> {
 	if (threadId !== activeThreadId || active.busy || branchChanges.has(threadId)) return;
 	const run = active;
+	if (run.artifacts.saving) return;
 	if (run.artifacts.isDirty && !window.confirm('Discard unsaved changes?')) return;
 	const token = Symbol();
 	branchChanges.set(threadId, token);
@@ -1394,6 +1399,7 @@ async function switchToBranch(threadId: string, targetMessageId: string): Promis
 }
 
 function prepareBranchChange() {
+	if (active.artifacts.saving) throw new Error('Wait for Canvas to finish saving');
 	if (active.responsePhase === 'sync_failed')
 		throw new Error('Reload the conversation before editing');
 	if (active.artifacts.isDirty) {

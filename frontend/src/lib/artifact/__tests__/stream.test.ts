@@ -14,10 +14,13 @@
  */
 
 import { afterEach, expect, it, vi } from 'vitest';
+import { createArtifactVersion } from '../api.ts';
+import { artifactPreview, MAX_DISPLAY_SIZE } from '../../components/artifact/artifact-format.ts';
 import { createArtifactStore } from '../store.svelte.ts';
 
 vi.mock('../api.ts', () => ({
-	fetchThreadArtifacts: vi.fn(async () => []),
+	createArtifactVersion: vi.fn(async () => ({ version: 4 })),
+	fetchThreadArtifacts: vi.fn(async () => [{ artifactId: 'one', version: 3 }]),
 	fetchArtifact: vi.fn(async () => ({
 		content: null,
 		files: [{ path: 'index.html', content: 'Hi' }]
@@ -41,16 +44,17 @@ function emit(id: string, contentDelta?: string, version?: 'complete') {
 	});
 }
 
-it('keeps completed content when a sibling is blank or interrupted', () => {
+it('keeps completed content when a sibling is blank or interrupted', async () => {
 	emit('one', 'valid');
 	emit('one', undefined, 'complete');
 	emit('two', ' ');
 	emit('two', undefined, 'complete');
 	emit('three', 'unfinished');
-	store.finalizeStreamingArtifacts('thread');
+	await store.finalizeStreamingArtifacts('thread');
+	expect(store.getCurrentThreadArtifacts('thread')[0]).toMatchObject({ version: 3 });
 	expect(store.getCurrentThreadArtifacts('thread').map((a) => a.artifactId)).toEqual(['one']);
 	expect(store.activeArtifactId).toBe('one');
-	expect(store.getActiveArtifactContent()).toBe('valid');
+	expect(store.getActiveArtifactContent()).toBeNull(); // fetch the persisted body
 });
 
 it('discards a failed opening and can reuse the handle on retry', () => {
@@ -75,4 +79,18 @@ it('ignores editor updates outside an active edit session', () => {
 	store.updateEditedContent('late notification');
 	expect(store.isDirty).toBe(false);
 	expect(store.editedContent).toBeNull();
+});
+
+it('keeps a complete draft and rebases typing during a save on the confirmed version', async () => {
+	const body = 'x\n' + 'y'.repeat(MAX_DISPLAY_SIZE - 3) + '🌏tail';
+	expect(artifactPreview(body)).toEqual(body.slice(0, MAX_DISPLAY_SIZE - 1));
+	store.startEditing('one', body, 1);
+	store.updateEditedContent('first' + body);
+	const pending = store.saveEditedContent('one', 1);
+	store.updateEditedContent('first' + body + 'last');
+	expect(await pending).toBe(true);
+	expect(store.isDirty).toBe(true);
+	await store.saveEditedContent('one', 1);
+	expect(createArtifactVersion).toHaveBeenNthCalledWith(1, 'one', 'first' + body, 1);
+	expect(createArtifactVersion).toHaveBeenNthCalledWith(2, 'one', 'first' + body + 'last', 4);
 });
