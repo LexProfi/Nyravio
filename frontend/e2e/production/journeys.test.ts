@@ -72,7 +72,16 @@ async function answered(page: Page, text: string) {
 	return page.url();
 }
 
+// Docker may reassign the published port on restart, including across worker retries.
+function applicationOrigin() {
+	return (
+		'http://' +
+		execFileSync('docker', ['port', process.env.E2E_APP!, '8080/tcp'], { encoding: 'utf8' }).trim()
+	);
+}
+
 const test = base.extend<{ email: string }>({
+	baseURL: async ({ baseURL }, use) => use(process.env.E2E_APP ? applicationOrigin() : baseURL),
 	email: [
 		async ({ page }, use) => {
 			const email = account();
@@ -629,7 +638,7 @@ test('an artifact-only turn survives reload in the next provider context', async
 let adminSession: Awaited<ReturnType<typeof loginAdministrator>> | undefined;
 
 async function administration() {
-	return (adminSession ??= await loginAdministrator(process.env.PRODUCTION_URL!));
+	return (adminSession ??= await loginAdministrator(applicationOrigin()));
 }
 
 async function loginAdministrator(origin: string) {
@@ -819,8 +828,7 @@ base(
 		const app = process.env.E2E_APP!;
 		adminSession = undefined;
 		execFileSync('docker', ['restart', app]);
-		const origin =
-			'http://' + execFileSync('docker', ['port', app, '8080/tcp'], { encoding: 'utf8' }).trim();
+		const origin = applicationOrigin();
 		await expect
 			.poll(
 				async () =>
@@ -848,6 +856,7 @@ base(
 		const binding = page.locator('#m-provider');
 		await expect(binding).toHaveValue(String(a));
 		await expect(binding.locator('option:checked')).toBeDisabled();
+		await captureViewport(page, 'model-settings');
 		await binding.selectOption(String(b));
 		const saved = page.waitForResponse(
 			(r) => r.url().endsWith('/models/' + model.id) && r.request().method() === 'PATCH'
@@ -1150,6 +1159,7 @@ test('Inline flow and chart stay in order across theme, viewport, reload and exp
 	const action = figures.last().getByRole('button', { name: 'Open in Canvas' });
 	await action.dblclick();
 	await expect(page.locator('.canvas-content canvas')).toBeVisible();
+	await captureViewport(page, 'promoted-chart');
 	await button(page, 'Close canvas').click();
 	await action.click();
 	await expect(page.locator('.canvas-content canvas')).toBeVisible();
@@ -1247,4 +1257,137 @@ test('Inline chart download and copy retain original rows after sampling', async
 	const hash = createHash('sha256');
 	for await (const part of await file.createReadStream()) hash.update(part);
 	expect(hash.digest('hex')).toBe(createHash('sha256').update(expected).digest('hex'));
+});
+
+async function captureViewport(page: Page, name: string) {
+	const path = process.env.VISUAL_SCREENSHOTS;
+	if (!path) return;
+	await page.evaluate(() => document.fonts.ready.then(() => undefined));
+	await page.screenshot({ path: path + '/' + name + '.png', animations: 'disabled' });
+}
+
+test('Operational analysis preserves visual order and readable actions across viewport changes', async ({
+	page
+}) => {
+	const report = [
+		'## Dispatch latency · weekly review',
+		'The queue separates order intake from fulfillment. Workers check available inventory before reserving stock.',
+		fence(
+			'mermaid',
+			'flowchart LR\nA[Gateway] --> B[Order queue] --> C[Worker]\nC --> D["Inventory"]\nC --> E["Audit log"]'
+		),
+		'### Regional throughput',
+		'North reached its peak on Saturday. South finished the week at its highest volume.',
+		trend,
+		'| Region | Monday | Sunday | Change |\n| --- | ---: | ---: | ---: |\n| North | 42 | 76 | +34 |\n| South | 38 | 62 | +24 |',
+		'Relative change is $\\Delta = (V_1 - V_0) / V_0$.',
+		fence(
+			'typescript',
+			'const change = (start: number, end: number) =>\n  start === 0 ? null : (end - start) / start;'
+		),
+		'Track queue age alongside throughput.'
+	].join('\n\n');
+	const reply = await plan({ text: report });
+	await turn(page, reply.id, 'Track queue age');
+	const body = page.locator('.chat-message.assistant .message-content');
+	await expect(body.locator('.inline-visual img')).toBeVisible({ timeout: 20000 });
+	await expect(body.locator('.inline-visual canvas')).toBeVisible();
+	await expect(body.locator('.katex')).toBeVisible();
+	await expect(body.locator('table')).toBeVisible();
+	await expect(body.locator('.code-block')).toBeVisible();
+	for (const colorScheme of ['light', 'dark'] as const) {
+		await page.emulateMedia({ colorScheme });
+		await expect(page.locator('html')).toHaveClass(new RegExp(colorScheme));
+		for (const [width, height] of [
+			[1920, 1080],
+			[1440, 900],
+			[1366, 768],
+			[1024, 768],
+			[768, 1024],
+			[390, 844],
+			[360, 800]
+		]) {
+			await page.setViewportSize({ width, height });
+			await body.locator('canvas').scrollIntoViewIfNeeded();
+			await expect
+				.poll(() =>
+					body.evaluate(
+						(el) =>
+							el.scrollWidth <= el.clientWidth + 1 &&
+							document.documentElement.scrollWidth <= innerWidth
+					)
+				)
+				.toBe(true);
+			await expect(body.locator('[aria-busy=true],figcaption')).toHaveCount(0);
+			await expect(body.getByRole('button', { name: 'Open in Canvas' })).toHaveCount(2);
+			await captureViewport(page, 'report-' + colorScheme + '-' + width);
+		}
+	}
+});
+
+test('Charts without a safe categorical preview still export complete CSV and JSON', async ({
+	page
+}) => {
+	const values = Array.from({ length: 10001 }, (_, i) => i);
+	const data = JSON.stringify({ kind: 'bar', series: [{ name: 'Units', values }] });
+	const reply = await plan({ text: fence('chart', data) + '\n\nSource series' });
+	await turn(page, reply.id, 'Source series');
+	const figure = page.locator('.inline-visual');
+	await expect(figure).toContainText('Cannot safely preview');
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await button(page, 'Copy data').click();
+	expect(
+		await page.evaluate(() => navigator.clipboard.readText().then((v) => v.split('\n').at(-1)))
+	).toBe('10001,10000');
+	await figure.getByRole('button', { name: 'JSON', exact: true }).click();
+	await figure.getByRole('button', { name: 'Copy source', exact: true }).click();
+	expect((await page.evaluate(() => navigator.clipboard.readText())) === data).toBe(true);
+});
+
+test('Capacity plan keeps a versioned document and an isolated interactive calculator', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const planDocument = (target: number) => {
+		const sections = [
+			'## Capacity forecast',
+			'The service processes 240 requests per second during normal hours. During peak demand the target rises to ' +
+				target +
+				' requests per second.',
+			'| Metric | Baseline | Peak |\n| --- | ---: | ---: |\n| Requests / s | 240 | ' +
+				target +
+				' |\n| Latency objective | 120 ms | 200 ms |',
+			'### Operational controls',
+			'- Watch p95 latency and queue depth.\n- Verify headroom before rollout.\n- Roll back if the error rate exceeds the agreed threshold.'
+		];
+		for (let i = 1; i <= 40; i++)
+			sections.push(
+				'### Batch ' + i,
+				'Increase the test load to ' +
+					(240 + Math.floor(((target - 240) * i) / 40)) +
+					' requests per second. Record throughput, queue depth, latency and errors before starting the next batch.'
+			);
+		return (
+			'<antArtifact identifier="capacity" type="formatted_document" title="Capacity plan" language="markdown">' +
+			sections.join('\n\n') +
+			'</antArtifact>'
+		);
+	};
+	const app = `<antArtifact identifier="estimate" type="interactive_component" title="Capacity calculator" language="html"><!doctype html><html><head><style>body{color-scheme:light dark;font:16px/1.6 system-ui;padding:5%;background:Canvas;color:CanvasText}h1{font-size:1.6em}output{display:block;font-size:2em;color:#3585cc}button{padding:.7em;border-radius:8px;border:1px solid #6484a3}</style></head><body><h1>Capacity calculator</h1><p>At 120 requests per second per worker</p><output>480 requests / s</output><button>Add worker</button><script>let workers=4; document.querySelector('button').onclick=()=>document.querySelector('output').textContent=120*(++workers)+' requests / s'</script></body></html></antArtifact>`;
+	const reply = await plan({ text: planDocument(480) }, { text: planDocument(600) }, { text: app });
+	await send(page, reply.id);
+	const preview = page.locator('.canvas-content');
+	await expect(preview).toContainText('480 requests per second');
+	await expect(preview).toContainText('Batch 40');
+	await send(page, reply.id + ' update target');
+	await expect(preview).toContainText('600 requests per second');
+	await button(page, 'Open version history').click();
+	await expect(page.locator('.version-item')).toHaveCount(2);
+	await captureViewport(page, 'capacity-history');
+	await button(page, 'Close canvas').click();
+	await send(page, reply.id + ' build calculator');
+	const frame = preview.frameLocator('iframe');
+	await frame.getByRole('button', { name: 'Add worker' }).click();
+	await expect(frame.locator('output')).toHaveText('600 requests / s');
+	await captureViewport(page, 'capacity-application');
 });

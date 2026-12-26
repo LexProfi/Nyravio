@@ -35,7 +35,7 @@ export default defineConfig({
 		: journeys
 			? 'test-results/journeys'
 			: 'test-results/security',
-	use: { baseURL: PRODUCTION_URL, trace: 'off', video: 'off' },
+	use: { ...(process.env.E2E_APP ? {} : { baseURL: PRODUCTION_URL }), trace: 'off', video: 'off' },
 	// No webServer — targets an already-running Docker deployment.
 	testDir: 'e2e/production',
 	timeout: 120_000,
