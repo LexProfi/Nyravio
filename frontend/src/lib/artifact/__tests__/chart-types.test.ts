@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { updateChartTheme } from '../chart-service.ts';
 import { describe, it, expect } from 'vitest';
 import {
 	parseChartContent,
@@ -241,4 +242,104 @@ describe('chartDataToJson', () => {
 		const parsed = JSON.parse(json);
 		expect(parsed[1].A).toBeNull();
 	});
+});
+
+describe('source integrity', () => {
+	it('uses the first interior bucket and the centroid of the following bucket', () => {
+		expect(downsampleLTTB([0, 100, 0, 0, 0, 5], 3)).toEqual([0, 100, 5]);
+		expect(downsampleLTTB([], 0)).toEqual([]);
+		expect(downsampleLTTB([8], 1)).toEqual([8]);
+		expect(downsampleLTTB([1, 2, 3], 1)).toEqual([1, 3]);
+		for (let n = 3; n < 50; n++)
+			for (let target = 2; target < n; target++) {
+				const selected = downsampleLTTB(
+					Array.from({ length: n }, (_, i) => i),
+					target
+				);
+				expect(new Set(selected).size).toBe(target);
+				expect(selected.at(-1)).toBe(n - 1);
+			}
+	});
+	it('uses one row index for all series, labels and gaps and exports every row', () => {
+		const values = Array.from({ length: 12000 }, (_, i) => i);
+		const other: (number | null)[] = values.map(() => 0);
+		other[8244] = 99;
+		other[97] = null;
+		const { payload, view, downsampled } = parseChartContent(
+			JSON.stringify({
+				kind: 'line',
+				labels: values.map((i) => 'T' + i),
+				series: [
+					{ name: 'A', values },
+					{ name: 'B', values: other }
+				]
+			})
+		);
+		expect(downsampled).toBe(true);
+		expect(view!.indices).toEqual(expect.arrayContaining([96, 97, 98, 8244, 11999]));
+		expect(view!.indices!.length).toBeLessThanOrEqual(5000);
+		expect(view!.series[0].values).toEqual(view!.indices);
+		expect(view!.labels).toEqual(view!.indices!.map((i) => 'T' + i));
+		expect(view!.series[1].values).toEqual(view!.indices!.map((i) => other[i]));
+		expect(chartDataToCsv(payload!).split('\n').at(-1)).toBe('T11999,11999,0');
+		const rows = JSON.parse(chartDataToJson(payload!));
+		expect(rows).toHaveLength(12000);
+		expect(rows[97]).toEqual({ label: 'T97', A: 97, B: null });
+	});
+	it('preserves row alignment on irregular numeric axes and uneven lengths', () => {
+		const labels = Array.from({ length: 12000 }, (_, i) => i * i);
+		const result = parseChartContent(
+			JSON.stringify({
+				kind: 'area',
+				xAxis: { scaleType: 'linear' },
+				labels,
+				series: [{ values: labels }, { values: [0, 1] }]
+			})
+		);
+		expect(result.view!.labels).toEqual(result.view!.indices!.map((i) => String(i * i)));
+		expect(result.view!.series[1].values.slice(0, 3)).toEqual([0, 1, null]);
+	});
+	it('shares the original payload when no sampling is necessary and refuses lossy categories', () => {
+		const small = parseChartContent(VALID_PAYLOAD);
+		expect(small.view).toBe(small.payload);
+		for (const kind of ['bar', 'radar', 'pie', 'scatter']) {
+			const large = parseChartContent(
+				JSON.stringify({ kind, series: [{ values: Array(10001).fill(0) }] })
+			);
+			expect(large.view).toBeUndefined();
+			expect(large.downsampled).toBe(false);
+			expect(large.payload?.series[0].values).toHaveLength(10001);
+		}
+	});
+	it('rejects ambiguous labels, metadata collisions and non-scalar values', () => {
+		for (const data of [
+			{ kind: 'constructor' },
+			{ labels: ['one', 'two'] },
+			{ series: [{ name: 'label', values: [1] }] },
+			{ series: [{ values: [{}] }] }
+		]) {
+			expect(
+				parseChartContent(JSON.stringify({ kind: 'bar', series: [{ values: [1] }], ...data }))
+					.payload
+			).toBeNull();
+		}
+	});
+});
+
+it('keeps the original tooltip and nonuniform position when rebuilding sampled series', async () => {
+	const labels = Array.from({ length: 12000 }, (_, i) => 'T' + i);
+	const { view } = parseChartContent(
+		JSON.stringify({
+			kind: 'line',
+			labels,
+			series: [{ name: 'Y', values: labels.map((_, i) => i) }]
+		})
+	);
+	const chart = { update() {} } as Parameters<typeof updateChartTheme>[0];
+	await updateChartTheme(chart, view!, true);
+	const title = chart.options.plugins?.tooltip?.callbacks?.title as unknown as (
+		items: { dataIndex: number }[]
+	) => string;
+	expect(title([{ dataIndex: 9999 }])).toBe('T11999');
+	expect(chart.data.datasets[0].data).toHaveProperty('9999', { x: 12000, y: 11999 });
 });

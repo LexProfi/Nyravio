@@ -15,7 +15,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { parseChartContent, chartDataToCsv, chartDataToJson } from '#lib/artifact/chart-types.ts';
-	import { createChart, updateChartTheme, exportChartPng } from '#lib/artifact/chart-service.ts';
+	import { createChart, exportChartPng } from '#lib/artifact/chart-service.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 
 	let {
@@ -68,14 +68,14 @@
 	});
 
 	$effect(() => {
-		const payload = parsed?.payload;
+		const payload = parsed?.view;
 		const canvas = canvasEl;
 		const streaming = isStreaming;
 		const source = showSource;
 
 		if (!payload || !canvas || streaming || source) return;
 
-		let cancelled = false;
+		const controller = new AbortController();
 		rendering = true;
 
 		if (chartInstance) {
@@ -83,10 +83,10 @@
 			chartInstance = null;
 		}
 
-		const dark = themeStore.resolved === 'dark';
-		createChart(canvas, payload, dark)
+		const dark = isDark;
+		createChart(canvas, payload, dark, controller.signal)
 			.then((chart) => {
-				if (cancelled) {
+				if (controller.signal.aborted) {
 					chart.destroy();
 					return;
 				}
@@ -94,21 +94,16 @@
 				rendering = false;
 			})
 			.catch((e) => {
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 				renderError = e instanceof Error ? e.message : 'Failed to render chart';
 				rendering = false;
 			});
 
 		return () => {
-			cancelled = true;
+			controller.abort();
+			chartInstance?.destroy();
+			chartInstance = null;
 		};
-	});
-
-	$effect(() => {
-		const dark = themeStore.resolved === 'dark';
-		const payload = parsed?.payload;
-		if (!chartInstance || !payload) return;
-		updateChartTheme(chartInstance, payload, dark);
 	});
 
 	onDestroy(() => {
@@ -401,8 +396,8 @@
 		<div class="chart-viewport">
 			{#if parsed.downsampled}
 				<div class="downsample-notice" aria-live="polite">
-					Data down-sampled from {parsed.originalCount.toLocaleString()} to 10,000 points for performance.
-					Download the full dataset for complete data.
+					Sampled preview of {parsed.originalCount.toLocaleString()} values. Download the full dataset
+					for complete data.
 				</div>
 			{/if}
 			<div class="chart-canvas-wrapper">
