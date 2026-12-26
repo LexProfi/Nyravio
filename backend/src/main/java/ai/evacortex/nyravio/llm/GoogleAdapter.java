@@ -525,15 +525,7 @@ public class GoogleAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 decl.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    decl.set(jsonSchema ? "parametersJsonSchema" : "parameters",
-                            objectMapper.readTree(
-                                    tool.parametersSchema()));
-                } catch (Exception e) {
-                    log.warn("Failed to parse tool parameters schema");
-                }
-            }
+            decl.set(jsonSchema ? "parametersJsonSchema" : "parameters", tool.parameters());
         }
     }
 

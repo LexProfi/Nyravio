@@ -539,15 +539,7 @@ public class AnthropicAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 toolNode.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    toolNode.set("input_schema",
-                            objectMapper.readTree(
-                                    tool.parametersSchema()));
-                } catch (Exception e) {
-                    log.warn("Failed to parse tool input schema");
-                }
-            }
+            toolNode.set("input_schema", tool.parameters());
         }
     }
 

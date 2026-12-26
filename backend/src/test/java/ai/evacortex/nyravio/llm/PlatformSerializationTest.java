@@ -53,6 +53,22 @@ class PlatformSerializationTest {
     }
 
     @Test
+    void invalidToolSchemaAbortsTheWholePayload() {
+        var mapper = new ObjectMapper();
+        for (var adapter : List.of(new GoogleAdapter(mapper), new LocalAdapter(mapper),
+                new OpenAiAdapter(mapper), new AnthropicAdapter(mapper))) {
+            for (String schema : List.of("{", "[]", "null", "{} {}", "{\"type\":\"array\"}",
+                    "{\"properties\":42}", "{\"required\":[true]}", "{\"type\":\"array\",\"type\":\"object\"}")) {
+                var request = new ChatCompletionRequest("example", List.of(new MessageEntry(LlmRole.USER, "q", null, null)),
+                        true, null, 512, List.of(new ToolDefinition("good", "", "{}"),
+                        new ToolDefinition("bad", "", schema)), null, null, null, null, null);
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.translateRequest(request, null))
+                        .isInstanceOf(IllegalArgumentException.class);
+            }
+        }
+    }
+
+    @Test
     void nativeOutputContractsSurviveToolResultsWithoutChangingSamplingOrLimits() {
         var mapper = new ObjectMapper();
         String schema = """

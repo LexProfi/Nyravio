@@ -18,4 +18,12 @@ public record ToolDefinition(
         String name,
         String description,
         String parametersSchema
-) {}
+) {
+    tools.jackson.databind.node.ObjectNode parameters() {
+        var schema = SchemaDocument.parse(parametersSchema == null ? "{\"type\":\"object\"}" : parametersSchema);
+        if (schema.has("type") && !"object".equals(schema.get("type").asString(""))) {
+            throw new IllegalArgumentException("Tool parameters must be an object schema");
+        }
+        return schema;
+    }
+}

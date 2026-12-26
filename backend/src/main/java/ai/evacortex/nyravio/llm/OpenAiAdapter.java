@@ -338,14 +338,7 @@ public class OpenAiAdapter implements LlmAdapter {
             if (tool.description() != null) {
                 fn.put("description", tool.description());
             }
-            if (tool.parametersSchema() != null) {
-                try {
-                    fn.set("parameters",
-                            objectMapper.readTree(tool.parametersSchema()));
-                } catch (Exception e) {
-                    throw new IllegalArgumentException("Invalid tool schema");
-                }
-            }
+            fn.set("parameters", tool.parameters());
         }
     }
 
