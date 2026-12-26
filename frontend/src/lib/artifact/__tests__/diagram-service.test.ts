@@ -127,7 +127,13 @@ it('separates labels from parallel edge syntax and keeps math portable', async (
 	);
 	expect(mockRender).toHaveBeenCalledWith(expect.any(String), expect.stringContaining('E=mc²'));
 	for (const source of [
+		'graph LR\n%% [\nA & B --> C & D\n%% ]',
 		'graph LR\nA & B --> C & D',
+		'graph LR\nA & B\n --> C & D',
+		'flowchart TD\nA{R&D} & B --> C',
+		'flowchart LR\nA --- B & C --> D',
+		'flowchart LR\nA -->|R&D| B & C',
+		'flowchart LR\nA -- Sales & Marketing --> B & C',
 		'graph TD\nA["<script>alert(1)</script>"]',
 		'graph TD\nA["$$\\badcommand$$"]'
 	]) {

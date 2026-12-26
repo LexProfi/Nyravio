@@ -137,13 +137,42 @@ async function mathLabels(source: string) {
 
 function hasParallelEdges(source: string) {
 	if (!source.includes('&')) return false;
-	// Only flowcharts allow node lists on either side of an edge. Remove
-	// quoted labels, rectangular node bodies and edge labels before checking.
 	if (!/^\s*(graph|flowchart)\b/im.test(source)) return false;
-	return source.split('\n').some((line) => {
-		const syntax = line.replace(/"[^"\n]*"|\[[^\]\n]*\]|\|[^|\n]*\|/g, '');
-		return syntax.includes('&') && /--|==|-\.-|~~/.test(syntax);
-	});
+	source = source.replace(/^[ \t]*%%[^\n]*/gm, '');
+	// Mermaid expands bare node lists into a Cartesian product. Scan label
+	// delimiters before layout, including nested node shapes and edge text.
+	const close: Record<string, string> = { '[': ']', '(': ')', '{': '}' };
+	const stack: string[] = [];
+	let quoted = false;
+	let edge = '';
+	for (let i = 0; i < source.length; i++) {
+		const c = source[i];
+		if (c === '"') {
+			quoted = !quoted;
+			continue;
+		}
+		if (quoted) continue;
+		if (edge) {
+			if (c === '\n' || c === ';') return true;
+			if (source.startsWith(edge, i)) {
+				i += edge.length - 1;
+				edge = '';
+			}
+			continue;
+		}
+		if (close[c]) stack.push(close[c]);
+		else if (stack.length && c === stack.at(-1)) stack.pop();
+		else if (!stack.length) {
+			if (c === '&') return true;
+			if (c === '|') edge = '|';
+			else if (!'-=.'.includes(source[i - 1]) && /\s/.test(source[i + 2])) {
+				const opener = source.slice(i, i + 2);
+				if (opener === '--' || opener === '==') edge = opener;
+				if (opener === '-.') edge = '.-';
+			}
+		}
+	}
+	return quoted || stack.length > 0 || !!edge;
 }
 
 export async function renderDiagram(source: string, id?: string): Promise<DiagramRenderResult> {

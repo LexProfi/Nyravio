@@ -350,6 +350,12 @@ test.describe('Mermaid diagram rendering', () => {
 			['R&D', 'Sales & Marketing', 'x < y', 'Данные'],
 			3
 		],
+		[
+			'nested node shapes and edge labels',
+			'flowchart TD\nA(R&D) -->|R&D| B{Sales & Marketing}\nB -- Отдел & Маркетинг --> C((R&D))\nC --> D([Анализ & отчёт]) --> E{{Данные & API}}',
+			['R&D', 'Sales & Marketing', 'Отдел & Маркетинг', 'Анализ & отчёт', 'Данные & API'],
+			4
+		],
 		['class inheritance', 'classDiagram\nVehicle <|-- Truck', ['Vehicle', 'Truck'], 1],
 		[
 			'entity relationship',
