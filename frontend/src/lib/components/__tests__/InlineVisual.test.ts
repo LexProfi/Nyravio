@@ -66,3 +66,26 @@ it('keeps user examples, unfinished responses and search hits accessible as code
 	await view.rerender({ message: { ...message, role: 'assistant' }, searchQuery: 'Alpha' });
 	expect(view.container.querySelector('.code-block')).toBeTruthy();
 });
+
+it('retains CSV and the JSON source when the chart engine fails', async () => {
+	draw.mockRejectedValueOnce(new Error('Canvas initialization failed'));
+	const code = JSON.stringify({ kind: 'line', series: [{ name: 'Orders', values: [0, null, 8] }] });
+	const view = render(ChatMessage, {
+		message: {
+			id: 'chart',
+			threadId: 'thread',
+			role: 'assistant',
+			content: '```chart\n' + code + '\n```',
+			createdAt: new Date().toISOString()
+		}
+	});
+	await waitFor(() =>
+		expect(view.container.querySelector('[aria-label="CSV preview"]')?.textContent).toBe(
+			'Label,Orders\n1,0\n2,\n3,8'
+		)
+	);
+	expect(screen.getByRole('button', { name: 'Copy data' }).hasAttribute('disabled')).toBe(false);
+	await fireEvent.click(screen.getByRole('button', { name: 'JSON' }));
+	expect(view.container.querySelector('pre')?.textContent).toBe(code);
+	expect(screen.getByRole('button', { name: 'Copy source' }).hasAttribute('disabled')).toBe(false);
+});

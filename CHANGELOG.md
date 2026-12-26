@@ -8,6 +8,12 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Generation and visualization controls
+
+- Configure the default generation target independently of the context reserve. Model registration explains the input window and output ceiling.
+- Render multilingual Mermaid labels and common mathematical expressions in isolated SVG previews. Use hover, keyboard focus or touch to access visualization actions.
+- Keep complete CSV and JSON available when chart rendering fails or categories exceed the preview limit. Opening a promoted block follows its latest visible revision.
+
 ### Chat visualizations
 
 - Preview Mermaid diagrams and declarative charts in assistant messages. Inspect the source or open a versioned copy in Canvas.

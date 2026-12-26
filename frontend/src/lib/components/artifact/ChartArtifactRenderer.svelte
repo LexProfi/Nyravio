@@ -226,7 +226,7 @@
 					Data
 				{/if}
 			</button>
-			{#if parsed?.payload && !showSource}
+			{#if parsed?.payload}
 				<div class="export-wrapper">
 					<button
 						type="button"
@@ -256,9 +256,13 @@
 					{#if showExportMenu}
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div class="export-menu" onmousedown={(e) => e.preventDefault()}>
-							<button type="button" class="export-menu-item" onclick={downloadPng}>
-								Download PNG
-							</button>
+							{#if !renderError && !showSource && !rendering && canvasEl}<button
+									type="button"
+									class="export-menu-item"
+									onclick={downloadPng}
+								>
+									Download PNG
+								</button>{/if}
 							<button type="button" class="export-menu-item" onclick={downloadCsv}>
 								Download CSV
 							</button>
@@ -388,7 +392,7 @@
 					<line x1="12" y1="8" x2="12" y2="12" />
 					<line x1="12" y1="16" x2="12.01" y2="16" />
 				</svg>
-				<span>Chart parse error: {renderError}</span>
+				<span>{parsed?.payload ? 'Preview unavailable' : 'Invalid chart'} — {renderError}</span>
 			</div>
 			<pre class="error-source"><code>{content}</code></pre>
 		</div>

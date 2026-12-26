@@ -126,12 +126,15 @@ persisted user message.
 
 Register the context window actually served by the provider. A model's advertised training window may be larger. Nyravio uses the smaller of the registered window and the Context Engine total budget. The provider still controls its own runtime context size.
 
-A positive registered ceiling caps both explicit `max_tokens` and automatic
-limits, including background calls. Without a requested length, automatic
-sizing sends one quarter of the effective window up to 4096 tokens. A smaller configured output reserve also bounds this default. The
-provider receives that limit even without a registered ceiling. Increasing
-a ceiling cannot reduce the automatic limit. A lower ceiling that invalidates
-an in-flight tool continuation stops the dispatch.
+The web chat normally omits `max_tokens`. Set `NYRAVIO_DEFAULT_GENERATION_BUDGET` in the deployment environment (or `nyravio.context-engine.default-generation-budget` in application configuration) and recreate the application container to change the generation target. This applies across registrations. Larger targets can increase cost and leave less room for history, retrieval and tools.
+
+| Setting | Applied limit before the registration ceiling |
+| --- | --- |
+| Omitted or zero | At most 4096 and one quarter of the effective window. For compatibility, a smaller configured reserve also bounds this mode. |
+| Positive target | The smaller of the target and half the effective window, keeping at least half for input before other reservations. |
+| Explicit positive `max_tokens` | The requested limit, subject to input and output fitting together. |
+
+A registered **Max output tokens** value caps every mode, including background requests. Leave it blank when unknown. A reduced ceiling that invalidates a tool continuation stops dispatch. With a 128000-token effective window, a target of 32768 and a ceiling of 64000, ordinary chat sends 32768. Explicit background limits still take precedence.
 
 Anthropic, Google and OpenAI routes using `max_completion_tokens` include
 reasoning in the output limit. Legacy compatible and local routes reserve
@@ -173,9 +176,9 @@ flowchart LR
 ```
 ````
 
-Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback.
+Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback. Quote node labels containing punctuation. Common `$$...$$` math labels use a portable single-line representation of KaTeX output. Unsupported layouts fall back to source.
 
-Charts share the Canvas data format. Use unique series names and one label per row. For uneven numeric or time intervals, use `xAxis.scaleType` set to `linear` or `time` with ordered numeric or ISO date labels respectively. Above 10,000 plotted values, line and area previews share sampled row indices across series and preserve gap boundaries. When categories or gaps cannot fit safely the source remains available. Chart preview copy and download use the full CSV. Switch to Source for the original JSON.
+Charts share the Canvas data format. Use unique series names and one label per row. For uneven numeric or time intervals, use `xAxis.scaleType` set to `linear` or `time` with ordered numeric or ISO date labels respectively. Above 10,000 plotted values, line and area previews share sampled row indices across series and preserve gap boundaries. When categories or gaps cannot fit safely the source remains available. Chart preview copy and download use the full CSV. Switch to Source for the original JSON. If a valid chart cannot be drawn, use the CSV and JSON tabs to copy or download all rows.
 
 **Open in Canvas** saves a separate, versioned copy on demand. Authenticated clients post to `/api/threads/{threadId}/messages/{messageId}/visualizations` with `line` (zero-based opening fence line) and `source` (exact fence body with LF separators, excluding the delimiters). The server verifies the owned conversation and saved assistant message. Reopening the same block returns the same `artifactId`, including after edits. A stale or mismatched source returns HTTP 409. Canvas edits leave the chat Markdown intact.
 

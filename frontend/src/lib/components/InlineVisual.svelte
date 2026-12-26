@@ -48,7 +48,8 @@
 	const chart = $derived(format === 'chart' ? parseChartContent(definition) : null);
 	const label = $derived(chart ? 'Chart' : 'Diagram');
 	const raw = $derived(source || !!error);
-	const copyLabel = $derived(!raw && chart ? 'Copy data' : 'Copy source');
+	const csv = $derived(!source && !!chart?.payload);
+	const copyLabel = $derived(csv ? 'Copy data' : 'Copy source');
 	const dark = $derived(themeStore.resolved === 'dark');
 	const icons = {
 		copy: 'M9 9h11v12H9z M15 6V3H4v12h2',
@@ -79,6 +80,8 @@
 			}
 		}
 		error = '';
+		svg = '';
+		status = '';
 		loading = true;
 		draw()
 			.catch(() => {
@@ -94,7 +97,7 @@
 		};
 	});
 	function data() {
-		return !raw && chart?.payload ? chartDataToCsv(chart.payload) : code;
+		return csv && chart?.payload ? chartDataToCsv(chart.payload) : code;
 	}
 	async function copy() {
 		try {
@@ -105,7 +108,6 @@
 		}
 	}
 	function download() {
-		const csv = !raw && chart?.payload;
 		const image = !raw && svg;
 		const a = document.createElement('a');
 		a.download = csv ? 'chart.csv' : image ? 'diagram.svg' : chart ? 'chart.json' : 'diagram.mmd';
@@ -141,11 +143,23 @@
 			const item = await openVisualization(thread, message, line, code);
 			if (chatStore.artifacts !== store || thread !== chatStore.activeThreadId) return;
 			await store.loadArtifacts(thread);
-			if (chatStore.artifacts !== store || message !== messageId) return;
+			if (
+				chatStore.artifacts !== store ||
+				message !== messageId ||
+				thread !== chatStore.activeThreadId ||
+				!root?.isConnected
+			)
+				return;
 			if (!store.getCurrentThreadArtifacts(thread).some((a) => a.artifactId === item.artifactId))
 				throw new Error();
 			if (document.fullscreenElement === root) await document.exitFullscreen();
-			store.openMessageArtifact(thread, message, item.artifactId);
+			if (store.saving || store.isDirty) {
+				status = 'Save or discard your Canvas edits first.';
+				return;
+			}
+			// Promotion follows the latest visible revision. Historical cards keep their own version.
+			if (root?.isConnected && thread === chatStore.activeThreadId && message === messageId)
+				store.setActiveArtifact(item.artifactId);
 		} catch {
 			status = 'Unable to open Canvas. Reload the conversation and try again.';
 		} finally {
@@ -167,28 +181,37 @@
 		stroke-linecap="round"><path d={icons[name]} /></svg
 	>
 {/snippet}
-<figure bind:this={root} class="inline-visual" aria-label={label}>
+<figure bind:this={root} class="inline-visual" class:fallback={!!error} aria-label={label}>
 	<div class="visual-header">
 		<div class="tabs">
 			<button
-				aria-pressed={!raw}
-				disabled={!!error}
+				aria-pressed={!source}
+				disabled={!!error && !chart?.payload}
 				onclick={() => {
 					source = false;
 					status = '';
-				}}>Preview</button
+				}}>{error && chart?.payload ? 'CSV' : 'Preview'}</button
 			>
 			<button
-				aria-pressed={raw}
+				aria-pressed={source || (!!error && !chart?.payload)}
 				onclick={() => {
 					source = true;
 					status = '';
-				}}>Source</button
+				}}>{chart?.payload && error ? 'JSON' : 'Source'}</button
 			>
 		</div>
 		<button aria-label={copyLabel} title={copyLabel} onclick={copy}>{@render icon('copy')}</button>
-		<button aria-label="Download" title="Download" onclick={download}
-			>{@render icon('download')}</button
+		<button
+			aria-label="Download"
+			title={csv
+				? 'Download CSV'
+				: chart
+					? 'Download JSON'
+					: raw
+						? 'Download source'
+						: 'Download SVG'}
+			disabled={loading && !raw && !chart}
+			onclick={download}>{@render icon('download')}</button
 		>
 		<button aria-label="Fullscreen" title="Fullscreen" onclick={expand}
 			>{@render icon('expand')}</button
@@ -197,13 +220,21 @@
 			<button
 				aria-label="Open in Canvas"
 				title="Open in Canvas"
-				disabled={busy || loading || !!error}
+				disabled={busy || loading || (!!error && !chart?.payload)}
 				onclick={open}>{@render icon('canvas')}<span>Canvas</span></button
 			>
 		{/if}
 	</div>
 	{#if error}<figcaption>{error}</figcaption>{/if}
-	{#if raw}<pre aria-label="Visualization source"><code>{code}</code></pre>{/if}
+	{#if error && csv && chart?.payload}<pre aria-label="CSV preview"><code
+				>{chartDataToCsv({
+					...chart.payload,
+					labels: chart.payload.labels?.slice(0, 10),
+					series: chart.payload.series.map((s) => ({ ...s, values: s.values.slice(0, 10) }))
+				})}</code
+			></pre>
+		<figcaption>First 10 rows · Copy or download all rows</figcaption>{:else if raw}<pre
+			aria-label="Visualization source"><code>{code}</code></pre>{/if}
 	<div hidden={raw} class="preview" class:plot={!!chart} aria-busy={loading}>
 		{#if chart}
 			<canvas bind:this={canvas} aria-label={chart.payload?.title || 'Chart'}></canvas>
@@ -239,6 +270,17 @@
 	.visual-header {
 		margin-bottom: 0.65rem;
 		flex-wrap: wrap;
+	}
+	@media (hover: hover) and (pointer: fine) and (min-width: 769px) {
+		.inline-visual:not(.fallback, :hover, :focus-within, :fullscreen)
+			.visual-header:not(:has([aria-pressed='true']:last-child)) {
+			opacity: 0;
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		.visual-header {
+			transition: opacity 120ms;
+		}
 	}
 	.tabs {
 		padding: 3px;
@@ -282,6 +324,9 @@
 		min-height: 0;
 		overflow: auto;
 	}
+	.preview:not(.plot) {
+		max-height: min(72dvh, 40rem);
+	}
 	.preview[aria-busy='true'] {
 		min-height: 12rem;
 	}
@@ -292,8 +337,8 @@
 	img {
 		display: block;
 		margin: auto;
-		max-width: 100%;
-		max-height: 540px;
+		max-width: max(100%, 26rem);
+		max-height: 64rem;
 		object-fit: contain;
 	}
 	.loading {
@@ -324,6 +369,7 @@
 		padding: 1rem;
 		overflow: auto;
 	}
+	:fullscreen .preview:not(.plot),
 	:fullscreen .preview,
 	:fullscreen pre {
 		height: calc(100dvh - 6rem);
@@ -332,6 +378,7 @@
 	:fullscreen img {
 		width: 100%;
 		height: 100%;
+		max-width: none;
 		max-height: none;
 	}
 	@container (max-width:380px) {
