@@ -1218,8 +1218,32 @@ test('Inline incomplete and malformed blocks use safe source fallback', async ({
 	await send(page, reply.id);
 	await expect(page.locator('.visual-pending')).toBeVisible();
 	await expect(page.locator('.inline-visual')).toHaveCount(0);
-	await button(page, 'Stop generating').click();
+	await expect(page.locator('.conv-title').filter({ hasText: reply.id })).toHaveCount(1);
+	const cancellation = /\/turns\/[^/]+\/cancel/;
+	let resume!: () => void;
+	const pending = new Promise<void>((resolve) => {
+		resume = resolve;
+	});
+	await page.route(
+		cancellation,
+		async (route) => {
+			await pending;
+			await route.continue();
+		},
+		{ times: 1 }
+	);
+	const ack = page.waitForResponse(cancellation);
+	try {
+		await button(page, 'Stop generating').click();
+		await expect(button(page, 'Stop generating')).toBeHidden();
+		await expect(input(page)).toBeDisabled();
+	} finally {
+		resume();
+	}
+	expect((await ack).status()).toBe(204);
+	await expect.poll(async () => (await reply.calls())[0].state).toBe('disconnected');
 	await expect(page.locator('.visual-pending')).toHaveCount(0);
+	await expect(input(page)).toBeEditable();
 	await turn(page, reply.id + ' retry', 'Invalid examples');
 	await expect(page.locator('.inline-visual pre')).toHaveCount(2);
 	await expect(page.locator('.inline-visual pre').first()).toContainText(attack);

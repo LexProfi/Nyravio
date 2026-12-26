@@ -779,6 +779,10 @@ it('keeps the original waiting clock and ignores superseded callbacks', async ()
 		expect(chatStore.responsePhase).toBe('slow');
 		expect(chatStore.streamingModelId).toBe('registered');
 		chatStore.stopStreaming();
+		expect(chatStore.isSynchronizing).toBe(true);
+		await expect(chatStore.sendMessage('new turn', 'clock')).rejects.toThrow(
+			'A message is already being streamed'
+		);
 		cb.onContent('late');
 		expect(chatStore.streamingContent).toBe('');
 		expect(chatStore.responsePhase).toBe('idle');

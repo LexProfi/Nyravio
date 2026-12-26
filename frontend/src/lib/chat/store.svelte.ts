@@ -92,7 +92,7 @@ class Conversation {
 		);
 	}
 	get busy() {
-		return this.running || this.responsePhase === 'syncing';
+		return this.running || this.cancelling || this.responsePhase === 'syncing';
 	}
 	get activity(): ConversationActivity {
 		if (this.pendingApprovals.length || this.activeTaskState === 'waiting_for_approval')
@@ -103,6 +103,7 @@ class Conversation {
 		return null;
 	}
 	unseenError = $state(false);
+	cancelling = $state(false);
 	streamStoppedByUser: boolean = $state(false);
 	streamingToolCalls: ToolCallInfo[] = $state([]);
 	lastUsage: UsageInfo | null = $state(null);
@@ -1113,8 +1114,9 @@ function stopStreaming(): void {
 		run.streamingContent = '';
 		run.streamingThinking = '';
 		run.streamingToolCalls = [];
-		// Release the UI immediately — the user should not wait for the
-		// server acknowledgment before being able to interact again.
+		// Stop rendering immediately. The next turn must use the persisted head
+		// after cancellation, never an optimistic message or a concurrent reload.
+		run.cancelling = !!threadId;
 		releaseStream(run);
 		const acknowledgement = requestId
 			? api.post<void>(`/api/chat/turns/${encodeURIComponent(requestId)}/cancel`, {})
@@ -1129,7 +1131,13 @@ function stopStreaming(): void {
 				};
 			})
 			.then(() => {
-				if (threadId && revision === run.streamRevision) void loadMessages(threadId, true);
+				if (threadId && revision === run.streamRevision) return loadMessages(threadId, true, true);
+				return false;
+			})
+			.then((loaded) => {
+				if (revision !== run.streamRevision) return;
+				run.cancelling = false;
+				if (threadId && !loaded) run.setPhase('sync_failed');
 			});
 	}
 	run.followUpSuggestions = [];
@@ -1733,7 +1741,7 @@ export const chatStore = {
 		return active.streamingError;
 	},
 	get isSynchronizing() {
-		return active.responsePhase === 'syncing';
+		return active.cancelling || active.responsePhase === 'syncing';
 	},
 	get synchronizationFailed() {
 		return active.responsePhase === 'sync_failed';
