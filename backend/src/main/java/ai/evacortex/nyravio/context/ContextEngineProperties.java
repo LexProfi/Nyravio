@@ -59,9 +59,8 @@ public record ContextEngineProperties(
         return Math.max(0, reservedOutputBudget);
     }
 
-    int defaultReserve(int window) {
-        return reservedOutputBudget > 0 ? reservedOutputBudget
-                : Math.min(DEFAULT_RESERVED_OUTPUT_BUDGET, Math.max(1, window / 4));
+    int automaticOutput(int window) {
+        return Math.min(Math.min(DEFAULT_RESERVED_OUTPUT_BUDGET, reservedOutputBudget()), Math.max(1, window / 4));
     }
 
     public ContextEngineProperties {

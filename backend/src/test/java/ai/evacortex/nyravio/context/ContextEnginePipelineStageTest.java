@@ -87,14 +87,16 @@ class ContextEnginePipelineStageTest {
     }
 
     @Test
-    void disabledReturnsRequestUnchanged() {
+    void disabledStillAppliesTheOutputLimitWithoutChangingOtherFields() {
         var stg = stage(disabledProps());
         ChatCompletionRequest request = simpleRequest();
 
         ChatCompletionRequest result =
                 stg.preDispatch(request, ROUTE);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.maxOutputTokens()).isEqualTo(4096);
+        assertThat(result).usingRecursiveComparison().ignoringFields("maxOutputTokens").isEqualTo(request);
+        assertThat(stg.preDispatch(result, ROUTE)).isSameAs(result);
     }
 
     @Test

@@ -2902,6 +2902,16 @@ class ContextAssemblerTest {
     }
 
     @Test
+    void aLargeConfiguredReserveDoesNotIncreaseAutomaticGenerationCost() {
+        var asm = assembler(new ContextEngineProperties(true, 128000, 16000, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600));
+        var input = request(List.of(user("Question")));
+        var output = asm.assemble(input, route());
+        assertThat(output.maxOutputTokens()).isEqualTo(4096);
+        assertThat(asm.inputBudget(output, route())).isEqualTo(112000);
+    }
+
+    @Test
     void defaultOutputIsBoundedAcrossCeilingsAndNativeReasoningIsCountedOnce() {
         var asm = assembler(new ContextEngineProperties(true, 128000, 0, 20, 5,
                 0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600));

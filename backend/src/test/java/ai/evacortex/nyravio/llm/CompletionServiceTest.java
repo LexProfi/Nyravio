@@ -66,7 +66,7 @@ class CompletionServiceTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "provider", "thread", "project", "disabled", "missing", "other-tenant"})
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"model", "provider", "thread", "project", "disabled", "missing", "other-tenant", "ceiling", "capabilities"})
     void dispatchRechecksModelProjectAndConversationBeforeSendingAContinuation(String revoked) throws Exception {
         var models = mock(ai.evacortex.nyravio.model.ModelRepository.class);
         var modelService = mock(ai.evacortex.nyravio.model.ModelService.class);
@@ -119,7 +119,7 @@ class CompletionServiceTest {
                 "test-tenant", "test-request");
         catalogueService.saveCatalogue(List.of(route.connection()), "user");
         var initial = new ChatCompletionRequest("provider-model",
-                List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, null, List.of(),
+                List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 4096, List.of(),
                 null, null, null, new RequestMetadata("user", "project", "test-request", ai.evacortex.nyravio.identity.Role.ADMIN),
                 java.util.Map.of("chat_id", "thread", PipelineRequestKeys.RESOLVED_MODEL_ID, "model"));
 
@@ -130,6 +130,8 @@ class CompletionServiceTest {
         var continuation = defaultOrchestrator().buildFollowUpRequest(initial,
                 List.of(new AccumulatedToolCall(0, "call", "lookup", "{}")),
                 List.of(new ToolCallResult.Success("call", "lookup", "result")));
+        if ("ceiling".equals(revoked)) model.setMaxOutputTokens(1024);
+        if ("capabilities".equals(revoked)) model.setCapabilities("STRUCTURED_OUTPUT_JSON");
         if ("provider".equals(revoked)) catalogueService.saveCatalogue(List.of(), "user");
         StepVerifier.create(service.dispatch(continuation, route, adapter))
                 .expectNextMatches(event -> event instanceof StreamEvent.FinishEvent finish
@@ -137,7 +139,7 @@ class CompletionServiceTest {
                 .verifyComplete();
         org.mockito.Mockito.verify(http).send(any(), any());
         boolean rejectedPrincipal = List.of("disabled", "missing", "other-tenant").contains(revoked);
-        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times(List.of("model", "provider").contains(revoked) || rejectedPrincipal ? 1 : 2))
+        org.mockito.Mockito.verify(threads, org.mockito.Mockito.times(List.of("model", "provider", "ceiling", "capabilities").contains(revoked) || rejectedPrincipal ? 1 : 2))
                 .getThread("thread", "test-tenant", "user");
         org.mockito.Mockito.verify(modelService, org.mockito.Mockito.times(rejectedPrincipal ? 1 : 2))
                 .getModel("model", "test-tenant", "user", ai.evacortex.nyravio.identity.Role.USER);

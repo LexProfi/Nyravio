@@ -527,7 +527,7 @@ public class ContextAssembler {
             limit = Math.min(asked, ceiling);
         } else {
             // A registration is a ceiling, not a request to generate that much.
-            limit = Math.min(ceiling, properties.defaultReserve(window));
+            limit = Math.min(ceiling, properties.automaticOutput(window));
         }
         if (asked != null && asked == limit) return request;
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
@@ -537,7 +537,8 @@ public class ContextAssembler {
 
     private int reserve(ChatCompletionRequest request, int window, ProviderRoute route) {
         boolean limited = request.maxOutputTokens() != null;
-        int floor = limited ? properties.reserveFloor() : properties.defaultReserve(window);
+        int floor = properties.reserveFloor();
+        if (!limited) floor = Math.max(floor, properties.automaticOutput(window));
         // Native generation limits include reasoning. Keep a conservative
         // separate reservation for unknown and legacy compatible transports.
         if (limited && request.includesThinkingInOutput(route)) {

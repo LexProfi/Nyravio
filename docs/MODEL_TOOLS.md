@@ -22,12 +22,11 @@ the registration before starting a new turn.
 For managed chats, a model with the skill tool receives a short catalog.
 It can load more than one entry. The server fits compact guidance before
 adding detail and prioritizes the verified open Canvas format when space is tight. With
-Canvas closed, it uses the most recent artifact in the available history.
+Canvas closed, previous artifacts remain available in retained history without activating detailed skills.
 A tool request can yield full guidance, compact guidance or an unavailable
 result. Repeated or unavailable requests disable further skill reads for that turn.
 Without the skill tool, the server supplies compact format contracts as space
-permits. Detailed guidance is reserved for the selected or most recent artifact
-format. Skill receipts expire at the end of the turn. User and model prompts can specify goals, language and design choices.
+permits. Detailed guidance is reserved for the selected artifact format or explicit skill reads. Skill receipts expire at the end of the turn. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
 
 Analysis stays in chat regardless of length. Ask for a standalone deliverable
@@ -116,7 +115,17 @@ persisted user message.
 
 Register the context window actually served by the provider. A model's advertised training window may be larger. Nyravio uses the smaller of the registered window and the Context Engine total budget. The provider still controls its own runtime context size.
 
-A positive model output ceiling bounds explicit requests, including background calls. Without a requested length, a registered ceiling up to half the effective window is used directly. For a larger ceiling or a missing ceiling, automatic planning reserves one quarter of the window up to 4096 tokens. The smaller fallback is also sent to the provider on small windows. With no registered ceiling and the full default reserve, provider defaults still apply. A separate thinking budget counts once, including after reasoning adaptation.
+A positive registered ceiling caps both explicit `max_tokens` and automatic
+limits, including background calls. Without a requested length, automatic
+sizing sends one quarter of the effective window up to 4096 tokens. A smaller configured output reserve also bounds this default. The
+provider receives that limit even without a registered ceiling. Increasing
+a ceiling cannot reduce the automatic limit. A lower ceiling that invalidates
+an in-flight tool continuation stops the dispatch.
+
+Anthropic, Google and OpenAI routes using `max_completion_tokens` include
+reasoning in the output limit. Legacy compatible and local routes reserve
+a separate explicit thinking budget conservatively. Input planning accounts
+for schemas and provider continuation data separately.
 
 An explicit positive `nyravio.context-engine.reserved-output-budget` sets a minimum reservation. Omit it for automatic sizing. If the configured floor consumes the entire window, generation cannot proceed. For example, a 4096-token window and 768-token registered ceiling leave 3328 tokens for the prompt, tools and history in automatic mode without thinking.
 
