@@ -751,6 +751,7 @@ async function sendMessage(
 
 	const auxiliaryFields: Record<string, string> = {
 		managed_history: 'true',
+		inline_visualizations: 'true',
 		request_id: crypto.randomUUID()
 	};
 	if (active.deferredThread?.id === targetThreadId) {
@@ -1446,6 +1447,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 		chat_id: threadId,
 		auxiliary_fields: {
 			managed_history: 'true',
+			inline_visualizations: 'true',
 			request_id: crypto.randomUUID(),
 			branch_action: 'regenerate',
 			...(target.role === 'user' ? selectedArtifact() : {}),

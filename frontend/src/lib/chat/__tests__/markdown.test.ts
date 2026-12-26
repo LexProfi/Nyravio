@@ -807,3 +807,29 @@ describe('delimiter pairing and flanking (R4-10)', () => {
 		expect(strongOpens).toBe(strongCloses);
 	});
 });
+
+it('keeps visual fences pending up to the matching delimiter and preserves exact source order', () => {
+	const source = [
+		'Text',
+		'````mermaid',
+		'A-->B',
+		'```',
+		'````',
+		'~~~chart',
+		'{}',
+		'~~~',
+		'```js',
+		'0',
+		'```'
+	].join('\r\n');
+	const blocks = renderMarkdown(source).codeBlocks;
+	expect(blocks.map((b) => [b.visual, b.closed, b.line])).toEqual([
+		['mermaid', true, 1],
+		['chart', true, 5],
+		[undefined, true, 8]
+	]);
+	expect(blocks[0].code).toBe('A-->B\n```');
+	for (const suffix of ['', '`', '``', '```x', '~~~']) {
+		expect(renderMarkdown('```chart\n{}\n' + suffix).codeBlocks[0].closed).toBe(false);
+	}
+});

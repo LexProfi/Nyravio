@@ -31,6 +31,7 @@
 	import type { ArtifactSummary } from '#lib/artifact/store.svelte.ts';
 	import StreamingWaitIndicator from './StreamingWaitIndicator.svelte';
 	import ThinkingBlock from './ThinkingBlock.svelte';
+	import InlineVisual from './InlineVisual.svelte';
 	import CodeBlock from './CodeBlock.svelte';
 	import ToolCallBlock from './ToolCallBlock.svelte';
 	import MessageActions from './MessageActions.svelte';
@@ -241,13 +242,9 @@
 		return renderMarkdown(displayContent, !isUser && webSourceMap.size ? webSourceMap : undefined);
 	});
 
-	interface Segment {
-		type: 'html' | 'code';
-		html?: string;
-		codeIndex?: number;
-		codeMatchStart?: number;
-	}
-
+	type Segment =
+		| { type: 'html'; html: string }
+		| { type: 'code' | 'visual'; codeIndex: number; codeMatchStart: number };
 	const segments: Segment[] = $derived.by(() => {
 		let cumulativeOffset = matchStartIndex;
 
@@ -268,6 +265,7 @@
 
 		const result: Segment[] = [];
 		let remaining = parsed.html;
+		let visualCount = 0;
 
 		for (let idx = 0; idx < parsed.codeBlocks.length; idx++) {
 			const placeholder = `<div data-code-block="${idx}"></div>`;
@@ -288,10 +286,22 @@
 					result.push({ type: 'html' as const, html: before });
 				}
 			}
-			result.push({ type: 'code' as const, codeIndex: idx, codeMatchStart: cumulativeOffset });
-			if (hasSearchQuery) {
-				cumulativeOffset += countTextMatches(parsed.codeBlocks[idx].code, searchQuery);
-			}
+			const block = parsed.codeBlocks[idx];
+			const matches = hasSearchQuery ? countTextMatches(block.code, searchQuery) : 0;
+			// Bound live canvases and layout jobs for messages with many small fences.
+			const render =
+				!isUser &&
+				(isStreaming || message?.role === 'assistant') &&
+				block.visual &&
+				(block.closed || isStreaming) &&
+				matches === 0 &&
+				visualCount++ < 12;
+			result.push({
+				type: render ? 'visual' : 'code',
+				codeIndex: idx,
+				codeMatchStart: cumulativeOffset
+			});
+			cumulativeOffset += matches;
 			remaining = remaining.slice(pos + placeholder.length);
 		}
 
@@ -468,7 +478,22 @@
 				: undefined}
 		>
 			{#each segments as segment, i (i)}
-				{#if segment.type === 'code' && segment.codeIndex !== undefined}
+				{#if segment.type === 'visual'}
+					{@const block = parsed.codeBlocks[segment.codeIndex]}
+					{#if block.closed}
+						<InlineVisual
+							language={block.visual!}
+							code={block.code}
+							line={block.line}
+							messageId={readonly || isStreaming ? undefined : message?.id}
+							threadId={message?.threadId}
+						/>
+					{:else}
+						<div class="visual-pending" role="status">
+							Receiving {block.visual === 'chart' ? 'chart' : 'diagram'}…
+						</div>
+					{/if}
+				{:else if segment.type === 'code'}
 					<CodeBlock
 						code={parsed.codeBlocks[segment.codeIndex].code}
 						language={parsed.codeBlocks[segment.codeIndex].language}
@@ -476,7 +501,7 @@
 						matchStartIndex={segment.codeMatchStart ?? 0}
 						{activeMatchIndex}
 					/>
-				{:else if segment.html}
+				{:else if segment.type === 'html' && segment.html}
 					{@html segment.html}
 				{/if}
 			{/each}
@@ -602,6 +627,15 @@
 </div>
 
 <style>
+	.visual-pending {
+		display: grid;
+		place-items: center;
+		min-height: 12rem;
+		color: var(--color-text-secondary);
+		font-size: var(--font-size-sm);
+		background: var(--color-surface-sunken);
+		border-radius: var(--radius-md);
+	}
 	.document-source {
 		margin-block: 0.75rem;
 	}

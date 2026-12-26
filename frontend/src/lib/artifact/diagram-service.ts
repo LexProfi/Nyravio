@@ -13,6 +13,39 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import DOMPurify from 'dompurify';
+
+const strictConfig = {
+	startOnLoad: false,
+	securityLevel: 'strict' as const,
+	suppressErrorRendering: true,
+	htmlLabels: false,
+	flowchart: { htmlLabels: false },
+	maxEdges: 200,
+	maxTextSize: 16000
+};
+
+function config(dark: boolean) {
+	const background = dark ? '#101419' : '#f5f7fa';
+	const surface = dark ? '#1b3045' : '#e7f1fc';
+	const border = dark ? '#76b6ee' : '#3979b1';
+	const text = dark ? '#e0ecfa' : '#162f46';
+	return {
+		...strictConfig,
+		theme: dark ? ('dark' as const) : ('default' as const),
+		themeVariables: {
+			primaryColor: surface,
+			primaryBorderColor: border,
+			primaryTextColor: text,
+			edgeLabelBackground: background
+		},
+		themeCSS: `.edgeLabel rect, .edgeLabel .label rect {opacity:1!important;fill:${background}!important;}
+  .edgeLabel text {paint-order:stroke;stroke:${background};stroke-width:3px;stroke-linejoin:round;}
+  .node rect, .node polygon, rect.actor {fill:${surface};stroke:${border};}
+  .node text, text.actor {fill:${text};}`
+	};
+}
+
 interface MermaidAPI {
 	initialize(config: Record<string, unknown>): void;
 	render(id: string, definition: string): Promise<{ svg: string }>;
@@ -26,12 +59,7 @@ function getMermaid(): Promise<MermaidAPI> {
 		mermaidPromise = import('mermaid')
 			.then((mod) => {
 				const mermaid = mod.default;
-				mermaid.initialize({
-					startOnLoad: false,
-					theme: currentThemeDark ? 'dark' : 'default',
-					securityLevel: 'strict',
-					suppressErrorRendering: true
-				});
+				mermaid.initialize(config(currentThemeDark));
 				return mermaid as unknown as MermaidAPI;
 			})
 			.catch((err) => {
@@ -52,6 +80,22 @@ export interface DiagramRenderResult {
 const RENDER_TIMEOUT_MS = 5000;
 
 export async function renderDiagram(source: string, id?: string): Promise<DiagramRenderResult> {
+	// Bound work before loading the synchronous parser/layout engine. Directives
+	// could change the rendering policy. Reject multiplicative flow edges as well.
+	if (
+		!source.trim() ||
+		source.length > strictConfig.maxTextSize ||
+		source.split(/[\n;]/).length > 300 ||
+		(source.includes('&') &&
+			source
+				.split('\n')
+				.some((line) => line.includes('&') && (line.includes('--') || line.includes('==')))) ||
+		/%%\s*\{|^\s*---|^\s*(?:click|linkStyle|style|classDef|cssClass)\s|<\s*\/?[a-z]|@\{/im.test(
+			source
+		) ||
+		(source.match(/--|==|->|\b(?:subgraph|loop|state|alt|opt|par)\b/g)?.length ?? 0) > 400
+	)
+		return { svg: null, error: 'Unsupported markup or diagram too complex' };
 	const renderId = id ?? `mermaid-${++renderCounter}`;
 	try {
 		const mermaid = await getMermaid();
@@ -66,7 +110,26 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 					))
 			)
 		]).finally(() => clearTimeout(timeout));
-		return { svg: result.svg, error: null };
+		const svg = DOMPurify.sanitize(result.svg, {
+			USE_PROFILES: { svg: true, svgFilters: true },
+			FORBID_TAGS: [
+				'foreignObject',
+				'image',
+				'a',
+				'use',
+				'animate',
+				'set',
+				'animateTransform',
+				'script'
+			],
+			FORBID_ATTR: ['href', 'xlink:href']
+		});
+		if (
+			!svg.startsWith('<svg') ||
+			/@import|url\(/i.test(svg.replace(/url\(\s*['"]?#[\w:.-]+['"]?\s*\)/gi, ''))
+		)
+			return { svg: null, error: 'Unsafe diagram resource' };
+		return { svg, error: null };
 	} catch (e) {
 		return { svg: null, error: e instanceof Error ? e.message : 'Failed to render diagram' };
 	}
@@ -77,12 +140,7 @@ export async function updateMermaidTheme(dark: boolean): Promise<void> {
 	if (!mermaidPromise) return;
 	try {
 		const mermaid = await mermaidPromise;
-		mermaid.initialize({
-			startOnLoad: false,
-			theme: dark ? 'dark' : 'default',
-			securityLevel: 'strict',
-			suppressErrorRendering: true
-		});
+		mermaid.initialize(config(dark));
 	} catch {
 		// mermaid not yet loaded or failed to load — theme will apply on next successful load
 	}

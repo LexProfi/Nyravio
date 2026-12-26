@@ -96,3 +96,26 @@ describe('updateMermaidTheme', () => {
 		expect(mockInitialize).toHaveBeenCalledWith(expect.objectContaining({ theme: 'default' }));
 	});
 });
+
+it('rejects oversized input, resource directives and unsafe markup before layout', async () => {
+	for (const input of [
+		'x'.repeat(16001),
+		'flowchart LR\n' + 'A-->B\n'.repeat(310),
+		'%%{init: {}}%%\nflowchart LR',
+		'graph TD; A[<img src=x>]'
+	]) {
+		expect((await renderDiagram(input)).svg).toBeNull();
+	}
+	expect(mockRender).not.toHaveBeenCalled();
+});
+
+it('filters active SVG content and rejects remote CSS resources', async () => {
+	mockRender.mockResolvedValueOnce({
+		svg: '<svg onload="bad()"><script>bad()</script><image href="https://example.org"/></svg>'
+	});
+	expect((await renderDiagram('graph LR')).svg).toBe('<svg></svg>');
+	mockRender.mockResolvedValueOnce({
+		svg: '<svg><style>path{fill:url(https://example.org)}</style></svg>'
+	});
+	expect((await renderDiagram('graph LR')).svg).toBeNull();
+});

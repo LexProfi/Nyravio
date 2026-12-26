@@ -338,7 +338,12 @@ function renderInline(text: string, citations?: CitationLookup): string {
 	return result;
 }
 
+export type VisualLanguage = 'mermaid' | 'chart';
+const fenceStart = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 interface CodeBlock {
+	visual?: VisualLanguage;
+	closed: boolean;
+	line: number;
 	language: string;
 	code: string;
 }
@@ -350,7 +355,7 @@ interface ParseResult {
 
 export function renderMarkdown(source: string, citations?: CitationLookup): ParseResult {
 	const inline = (text: string) => renderInline(text, citations);
-	const lines = source.split('\n');
+	const lines = source.split(/\r\n?|\n/);
 	const htmlParts: string[] = [];
 	const codeBlocks: CodeBlock[] = [];
 	let i = 0;
@@ -379,18 +384,26 @@ export function renderMarkdown(source: string, citations?: CitationLookup): Pars
 			continue;
 		}
 
-		if (line.startsWith('```')) {
-			const language = line.slice(3).trim();
+		const fence = fenceStart.exec(line);
+		if (fence) {
+			const opening = i;
+			const delimiter = fence[1];
+			const language = fence[2].trim();
+			const format = language.toLowerCase();
+			const visual = format === 'mermaid' || format === 'chart' ? format : undefined;
 			const codeLines: string[] = [];
 			i++;
-			while (i < lines.length && !lines[i].startsWith('```')) {
+			while (i < lines.length) {
+				const closing = lines[i].trimEnd();
+				if (closing.trimStart().startsWith(delimiter) && /^ {0,3}(`+|~+)$/.test(closing)) break;
 				codeLines.push(lines[i]);
 				i++;
 			}
-			if (i < lines.length) i++;
+			const closed = i < lines.length;
+			if (closed) i++;
 			const code = codeLines.join('\n');
 			const blockIndex = codeBlocks.length;
-			codeBlocks.push({ language, code });
+			codeBlocks.push({ language, code, visual, closed, line: opening });
 			htmlParts.push(`<div data-code-block="${blockIndex}"></div>`);
 			continue;
 		}
@@ -447,7 +460,7 @@ export function renderMarkdown(source: string, citations?: CitationLookup): Pars
 					`data-code-block="${baseIndex + ci}"`
 				);
 			}
-			codeBlocks.push(...inner.codeBlocks);
+			codeBlocks.push(...inner.codeBlocks.map((b) => ({ ...b, visual: undefined })));
 			htmlParts.push(`<blockquote>${reindexedHtml}</blockquote>`);
 			continue;
 		}
@@ -488,7 +501,7 @@ export function renderMarkdown(source: string, citations?: CitationLookup): Pars
 			i < lines.length &&
 			lines[i].trim() !== '' &&
 			!/^#{1,6}\s/.test(lines[i]) &&
-			!lines[i].startsWith('```') &&
+			!fenceStart.test(lines[i]) &&
 			lines[i].trimEnd() !== '$$' &&
 			!lines[i].startsWith('> ') &&
 			lines[i] !== '>' &&
