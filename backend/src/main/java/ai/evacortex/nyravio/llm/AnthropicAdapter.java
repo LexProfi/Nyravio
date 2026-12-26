@@ -78,7 +78,8 @@ public class AnthropicAdapter implements LlmAdapter {
         root.put("max_tokens", maxTokens);
 
         buildSystemField(root, request.messages());
-        buildMessages(root, request.messages(), state);
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildMessages(root, messages, state);
         if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING) && request.thinkingBudget() == null
                 && !flags.contains(ModelCapability.ADAPTIVE_THINKING)) {
             applySamplingParameters(root, request);
@@ -90,7 +91,6 @@ public class AnthropicAdapter implements LlmAdapter {
             applyThinking(root, request.thinkingBudget());
         }
 
-        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 

@@ -146,8 +146,12 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         Flux<StreamEvent> events;
         ChatCompletionRequest internalRequest = null;
         try {
-            internalRequest = mapRequest(body, claims, correlationId);
+            var format = ResponseFormatConstraint.fromInput(body.responseFormat());
+            internalRequest = mapRequest(body, claims, correlationId, format);
             events = completionService.complete(internalRequest);
+        } catch (ResponseFormatConstraint.InvalidFormat invalid) {
+            if (internalRequest != null) failPreparedTurn(internalRequest, claims);
+            return errorStream(invalid.getMessage(), Failure.INVALID_INPUT);
         } catch (PromptPipeline.BudgetExceeded exceeded) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
             return errorStream("Required content exceeds the context window", Failure.CONTEXT_LIMIT);
@@ -308,7 +312,8 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
 
     private ChatCompletionRequest mapRequest(SseCompletionRequest body,
                                              TokenClaims claims,
-                                             String correlationId) {
+                                             String correlationId,
+                                             ResponseFormatConstraint format) {
         boolean managed = body.auxiliaryFields() != null
                 && "true".equals(body.auxiliaryFields().get("managed_history"));
         boolean verifiedLegacy = !managed
@@ -487,7 +492,7 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
 
         return new ChatCompletionRequest(
                 body.model(), messages, true, sampling,
-                body.maxTokens(), tools, null, null,
+                body.maxTokens(), tools, format, null,
                 hints, metadata, auxiliaryFields);
         } catch (RuntimeException failure) {
             if (managedRequestId != null) {

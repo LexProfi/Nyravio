@@ -64,7 +64,8 @@ public class LocalAdapter implements LlmAdapter {
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
 
-        buildMessages(root, request.messages());
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildMessages(root, messages);
         if (!flags.contains(ModelCapability.RESTRICTED_SAMPLING)) {
             applySamplingParameters(root, request, flags);
         }
@@ -74,7 +75,6 @@ public class LocalAdapter implements LlmAdapter {
             root.put("max_tokens", request.maxOutputTokens());
         }
 
-        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 

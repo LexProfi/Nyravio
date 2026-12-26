@@ -10,7 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Model protocols and Canvas
 
-- Forward explicit JSON output constraints to compatible registered providers across tool rounds and account for schema input cost.
+- Accept explicit JSON object and schema contracts through the completion API. Require opt-in text fallback for unsupported modes. Account for schema cost across tool rounds.
+- Treat streaming refusals as filtered responses and reject malformed tool schemas before sending the request.
+- Bound automatic output independently of large registered ceilings. Count reasoning once on protocols with inclusive output limits.
+- Keep closed Canvas artifacts in history without loading detailed guidance. Reuse the space freed by removing skill discovery.
 
 - Keep organization policy ahead of Canvas guidance, preserve requested formats under context pressure and limit detailed skills to relevant formats. Separate web citation rules from search results.
 

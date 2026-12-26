@@ -62,16 +62,47 @@ class ProviderExchangeTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    @org.junit.jupiter.api.Test
+    void malformedDefinitionProducesNoReceiptOrExchange() {
+        var http = mock(java.net.http.HttpClient.class);
+        var auth = mock(ProviderAuthenticator.class);
+        TenantContext.set("tenant");
+        try {
+            for (var adapter : List.of(new GoogleAdapter(json), new AnthropicAdapter(json),
+                    new OpenAiAdapter(json), new LocalAdapter(json))) {
+                var service = new CompletionService(null, null, List.of(adapter), auth,
+                        new PromptPipeline(List.of()), null, null, null, null, http);
+                var connection = new ProviderConnection(adapter.providerType(), 0, "http://127.0.0.1",
+                        null, AuthStrategy.NONE, true, null, null, null, null);
+                var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.USER, "q", null, null)),
+                        true, null, 512, List.of(new ToolDefinition("lookup", "Read", "{")),
+                        null, null, null, null, null);
+                var result = service.dispatch(request, new ProviderRoute(connection, "tenant", "trace"), adapter)
+                        .collectList().block(Duration.ofSeconds(5));
+                assertThat(result).containsExactly(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INVALID_INPUT));
+            }
+            org.mockito.Mockito.verifyNoInteractions(http, auth);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
     @ParameterizedTest
     @EnumSource(ProviderType.class)
     void parallelToolsRoundTripOverHttp(ProviderType protocol) throws Exception {
+        exchange(protocol, false);
+        exchange(protocol, true);
+    }
+
+    private void exchange(ProviderType protocol, boolean structured) throws Exception {
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var calls = new CopyOnWriteArrayList<String>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
                 requests.add(json.readTree(exchange.getRequestBody()));
-                byte[] body = stream(protocol, requests.size()).getBytes(StandardCharsets.UTF_8);
+                var frames = stream(protocol, requests.size());
+                byte[] body = (structured ? frames.replace("Done", "{}") : frames).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
@@ -110,10 +141,16 @@ class ProviderExchangeTest {
             history.add(new MessageEntry(LlmRole.SYSTEM, "Contract", null, null));
             history.addAll(recovered);
             history.add(new MessageEntry(LlmRole.USER, "Question", null, null));
+            var flags = ai.evacortex.nyravio.model.ModelCapability.parse(
+                    "STRUCTURED_OUTPUT_SCHEMA,STRUCTURED_OUTPUT_WITH_TOOLS,RESTRICTED_SAMPLING,ADAPTIVE_THINKING,DEVELOPER_INSTRUCTIONS,COMPLETION_TOKEN_LIMIT");
+            var format = new ResponseFormatConstraint(ResponseFormatType.JSON_SCHEMA, """
+                    {"type":"object","properties":{},"additionalProperties":false}
+                    """);
             var request = new ChatCompletionRequest("registered",
                     history,
                     true, null, 4096, List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")),
-                    null, null, null, null, null);
+                    structured ? format : null, null, null,
+                    structured ? new RequestMetadata("user", null, "trace").withCapabilities(flags) : null, null);
             var result = loop.execute(request, route, adapter,
                     new ToolDispatchContext("tenant", "user", null, "trace", null), service::dispatch)
                     .collectList().block(Duration.ofSeconds(15));
@@ -121,6 +158,26 @@ class ProviderExchangeTest {
             assertThat(result.toString()).doesNotContain("hidden", "opaque", "sealed");
             assertThat(calls).containsExactlyInAnyOrder("a", "b", "c", "d");
             assertThat(requests).hasSize(3);
+            if (structured) {
+                var finalAnswer = new ResponseAccumulator();
+                result.forEach(finalAnswer::observe);
+                assertThat(finalAnswer.getContent()).isEqualTo("{}");
+                for (var payload : requests) {
+                    var path = switch (protocol) {
+                        case GOOGLE -> "/generationConfig/responseJsonSchema";
+                        case ANTHROPIC -> "/output_config/format/schema";
+                        default -> "/response_format/json_schema/schema";
+                    };
+                    assertThat(payload.at(path)).isEqualTo(json.readTree(format.schema()));
+                    assertThat(payload.toString()).containsOnlyOnce("additionalProperties").contains("4096", "lookup");
+                    if (protocol == ProviderType.ANTHROPIC) {
+                        assertThat(payload.at("/thinking/type").asString()).isEqualTo("adaptive");
+                    } else if (protocol == ProviderType.OPENAI_COMPATIBLE) {
+                        assertThat(payload.at("/messages/0/role").asString()).isEqualTo("developer");
+                        assertThat(payload.path("max_completion_tokens").asInt()).isEqualTo(4096);
+                    }
+                }
+            }
             assertThat(requests.toString()).doesNotContain("expired-value", "expired-reference", "remember", "forget");
             assertThat(requests.getFirst().toString()).containsOnlyOnce("Contract").contains("lookup");
             var next = requests.getLast();

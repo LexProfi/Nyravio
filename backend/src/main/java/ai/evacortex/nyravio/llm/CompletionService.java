@@ -199,6 +199,9 @@ public class CompletionService {
 
         ChatCompletionRequest prepared =
                 pipeline.applyPreDispatch(resolved, route);
+        if (prepared.responseFormat() != null) {
+            prepared.responseFormat().requireSupport(prepared, adapter.providerType());
+        }
 
         log.info("Dispatching completion (model={}, provider={}, connection={})",
                 prepared.modelIdentifier(),
@@ -278,7 +281,12 @@ public class CompletionService {
                         } catch (NumberFormatException ignored) { }
                     }
                 }
-                String body = adapter.translateRequest(validated, route);
+                String body;
+                try {
+                    body = adapter.translateRequest(validated, route);
+                } catch (IllegalArgumentException invalidPayload) {
+                    return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INVALID_INPUT));
+                }
                 String endpoint = adapter.resolveEndpoint(route, validated);
                 String url = route.connection().baseUrl() + endpoint;
 

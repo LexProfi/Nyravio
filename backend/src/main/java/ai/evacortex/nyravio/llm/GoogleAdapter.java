@@ -76,12 +76,12 @@ public class GoogleAdapter implements LlmAdapter {
         ObjectNode root = objectMapper.createObjectNode();
 
         buildSystemInstruction(root, request.messages());
-        buildContents(root, request.messages(), state,
-                flags.contains(ModelCapability.MULTIMODAL_TOOL_RESULTS));
         buildGenerationConfig(root, request, flags);
+        var messages = ResponseFormatConstraint.apply(request, providerType(), root);
+        buildContents(root, messages, state,
+                flags.contains(ModelCapability.MULTIMODAL_TOOL_RESULTS));
         buildTools(root, request.tools(), route != null && nativeEndpoint(route.connection()));
 
-        ResponseFormatConstraint.apply(request, providerType(), objectMapper, root);
         return root.toString();
     }
 

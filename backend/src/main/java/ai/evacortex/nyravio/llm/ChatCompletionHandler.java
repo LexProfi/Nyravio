@@ -182,7 +182,7 @@ public class ChatCompletionHandler {
                     }
                     // Managed turn attachment links were committed atomically
                     // with the reserved user message before streaming starts.
-                    return artifactDetector.apply(events).map(handles::resolve);
+                    return request.responseFormat() == null ? artifactDetector.apply(events).map(handles::resolve) : events;
                 })
                 .doOnNext(event -> {
                     accumulator.observe(event);

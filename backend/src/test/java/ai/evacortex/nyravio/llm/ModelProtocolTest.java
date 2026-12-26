@@ -104,7 +104,7 @@ class ModelProtocolTest {
             var conn = new ProviderConnection(type, 0, "https://gateway.example", null,
                     AuthStrategy.NONE, true, null, null, null, null);
             var options = mapper.valueToTree(ProviderConnectionResponse.from(conn)).path("protocolOptions");
-            assertThat(options.size()).isEqualTo(7);
+            assertThat(options.size()).isEqualTo(8);
             ProtocolOption.validate(type, java.util.Set.of());
             for (var option : options) {
                 var flags = java.util.Set.of(ModelCapability.valueOf(option.path("flag").asString()));

@@ -433,6 +433,22 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void filteredStructuredTurnDoesNotPersistAnAnswerOrRaiseEmptyResponse() {
+        var base = requestWithChatId("Hello");
+        var request = new ChatCompletionRequest(base.modelIdentifier(), base.messages(), true, null, 512, List.of(),
+                new ResponseFormatConstraint(ResponseFormatType.JSON_OBJECT, null), null, null,
+                base.metadata(), base.auxiliaryFields());
+        stubUserMessageCreation();
+        var filtered = new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null);
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(filtered), request, TENANT_ID, OWNER_ID))
+                .expectNext(filtered).verifyComplete();
+        var roles = ArgumentCaptor.forClass(MessageRole.class);
+        verify(messageService).createMessage(any(), any(), any(), roles.capture(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any());
+        assertThat(roles.getValue()).isEqualTo(MessageRole.USER);
+    }
+
+    @Test
     void emptyContentNotPersistedForAssistant() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();

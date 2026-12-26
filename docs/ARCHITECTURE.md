@@ -86,15 +86,61 @@ guidance supplied separately.
 
 Managed interactive requests pass through [skill disclosure](MODEL_TOOLS.md) after tool filtering. SkillSource supplies scoped manifests. SkillRegistry assigns trust on the server and rejects ambiguous names. Only packaged resources loaded at startup qualify as platform instructions. A successful built-in read returns an internal activation marker and a bounded receipt. Ordinary results remain tool data. Final validation rebuilds one platform block from retained activations and the actual tool set, spending spare input budget on details after accounting for schemas, messages and output reserve. Background requests bypass this stage.
 
-Internal callers can set a response format on the completion request. The
-input budget accounts for its schema separately from the output reserve.
-A structured request skips Canvas disclosure. With the matching registered
-capability, OpenAI-compatible and Local adapters send `response_format`,
-Google uses `generationConfig` and Anthropic uses `output_config.format`
-for JSON Schema. Use a raw schema object valid for the target provider.
-Anthropic has no separate JSON object mode here. Unsupported modes log a
-warning and leave formatting to the prompt. Ordinary chat text does not
-activate native constraints. Callers must validate results before using them.
+### Structured chat completions
+
+`POST /api/v1/chat/completions` and its aliases accept an optional
+`response_format` (also `responseFormat`). Omitting it keeps ordinary chat
+behavior, including for questions that mention JSON.
+
+```json
+{
+  "model": "registered-model",
+  "messages": [{"role": "user", "content": "Sum 1 and 2."}],
+  "max_tokens": 512,
+  "response_format": {
+    "type": "json_schema",
+    "schema": {
+      "type": "object",
+      "properties": {"total": {"type": "integer"}},
+      "required": ["total"],
+      "additionalProperties": false
+    },
+    "allow_text_fallback": false
+  }
+}
+```
+
+Use `{"type":"json_object"}` for a single JSON object without a schema.
+Type names are case insensitive. Supply the schema directly as a JSON
+object with root type `object`. The server checks its structure, limits
+the compact representation to 32,768 UTF-16 code units and nesting depth
+to 32, and rejects external references. Use the target provider's supported
+JSON Schema subset. For native Anthropic and OpenAI-style schemas, close
+objects with `additionalProperties: false`. OpenAI-style strict mode also
+requires every property in `required`. Other dialect checks remain the
+provider's responsibility.
+
+| Provider | JSON object | JSON schema |
+| --- | --- | --- |
+| OpenAI-compatible and Local | `response_format.type=json_object` | `response_format.json_schema` with strict mode |
+| Anthropic | Text fallback only | `output_config.format.schema` |
+| Google | `generationConfig.responseMimeType=application/json` | Also `generationConfig.responseJsonSchema` |
+
+Register JSON output or Schema output for the corresponding native mode.
+For Google, enable JSON output with tools only on registrations that support
+the combination. Otherwise, requests carrying functions or tool results require
+explicit text fallback. This flag cannot enable tools or JSON by itself.
+
+Invalid contracts and unsupported strict modes return an SSE error with
+`invalid_input` before provider dispatch. With `allow_text_fallback: true`,
+an unsupported native mode retains the JSON instruction and projects the
+schema into a separate user message on each dispatch. The schema consumes
+input budget and never enters stored chat history. This option does not
+retry provider errors. Structured turns bypass Canvas disclosure and parsing.
+
+Consume only a final, successful turn. A refusal produces `content_filter`,
+and interrupted or truncated generations are incomplete. Validate the
+result before use, especially with best-effort text fallback.
 
 Workspace lookups recheck scope before execution and batch-check provenance on subsequent dispatch. Conversation search consent lives outside general settings imports. Result anchors expire with the execution. Artifact continuation requires a matching version.
 

@@ -69,6 +69,39 @@ class PlatformSerializationTest {
     }
 
     @Test
+    void nativeObjectRestrictionsApplyOnlyToSchemaPositions() {
+        var json = new ObjectMapper();
+        var schema = json.readTree("""
+                {"type":"object","additionalProperties":false,"properties":{"value":{"type":"integer"}},
+                 "examples":[{"type":"object"}]}
+                """);
+        assertThat(SchemaDocument.supportsClosedObjects(schema, false)).isTrue();
+        assertThat(SchemaDocument.supportsClosedObjects(schema, true)).isFalse();
+        assertThat(SchemaDocument.supportsClosedObjects(json.readTree("""
+                {"type":"object","additionalProperties":false,"properties":{"value":{"type":"object"}}}
+                """), false)).isFalse();
+    }
+
+    @Test
+    void googleRequiresIndependentSupportForFunctionDeclarationsAlongsideJson() {
+        var adapter = new GoogleAdapter(new ObjectMapper());
+        var flags = java.util.Set.of(ModelCapability.STRUCTURED_OUTPUT_SCHEMA, ModelCapability.FUNCTION_CALLING);
+        for (boolean fallback : List.of(false, true)) {
+            var format = new ResponseFormatConstraint(ResponseFormatType.JSON_SCHEMA, "{\"type\":\"object\"}", fallback);
+            var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.USER, "q", null, null)),
+                    true, null, 512, List.of(new ToolDefinition("lookup", "", null)), format,
+                    null, null, new RequestMetadata("user", null, "trace").withCapabilities(flags), null);
+            if (fallback) {
+                assertThat(adapter.translateRequest(request, null)).containsOnlyOnce("Output schema")
+                        .contains("functionDeclarations").doesNotContain("responseMimeType");
+            } else {
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.translateRequest(request, null))
+                        .isInstanceOf(ResponseFormatConstraint.InvalidFormat.class);
+            }
+        }
+    }
+
+    @Test
     void nativeOutputContractsSurviveToolResultsWithoutChangingSamplingOrLimits() {
         var mapper = new ObjectMapper();
         String schema = """
@@ -84,7 +117,8 @@ class PlatformSerializationTest {
                 new OpenAiAdapter(mapper), new AnthropicAdapter(mapper))) {
             for (var type : ResponseFormatType.values()) {
                 for (boolean supported : List.of(true, false)) {
-                    var flags = java.util.EnumSet.of(ModelCapability.RESTRICTED_SAMPLING);
+                    var flags = java.util.EnumSet.of(ModelCapability.RESTRICTED_SAMPLING,
+                            ModelCapability.STRUCTURED_OUTPUT_WITH_TOOLS);
                     if (supported) flags.add(type == ResponseFormatType.JSON_OBJECT
                             ? ModelCapability.STRUCTURED_OUTPUT_JSON : ModelCapability.STRUCTURED_OUTPUT_SCHEMA);
                     for (int count : List.of(2, 4)) {
@@ -93,10 +127,25 @@ class PlatformSerializationTest {
                                 List.of(new ToolDefinition("values", "Get values", "{\"type\":\"object\"}")),
                                 new ResponseFormatConstraint(type, type == ResponseFormatType.JSON_SCHEMA ? schema : null),
                                 null, null, new RequestMetadata("owner", null, "request").withCapabilities(flags), null);
-                        var body = mapper.readTree(adapter.translateRequest(input, null));
+                        boolean nativeMode = supported && !(adapter instanceof AnthropicAdapter && type == ResponseFormatType.JSON_OBJECT);
+                        if (!nativeMode) {
+                            org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.translateRequest(input, null))
+                                    .isInstanceOf(ResponseFormatConstraint.InvalidFormat.class);
+                        }
+                        var fallback = new ChatCompletionRequest(input.modelIdentifier(), input.messages(), true,
+                                input.samplingParameters(), 512, input.tools(),
+                                new ResponseFormatConstraint(type, input.responseFormat().schema(), true),
+                                null, null, input.metadata(), null);
+                        var body = mapper.readTree(adapter.translateRequest(nativeMode ? input : fallback, null));
                         assertThat(body.toString()).doesNotContain("temperature").contains("512");
                         assertThat(body.has("tools")).isTrue();
-                        if (!supported || adapter instanceof AnthropicAdapter && type == ResponseFormatType.JSON_OBJECT) {
+                        if (!nativeMode) {
+                            if (type == ResponseFormatType.JSON_SCHEMA) {
+                                assertThat(body.toString()).containsOnlyOnce("Output schema").containsOnlyOnce("additionalProperties");
+                                String path = adapter instanceof GoogleAdapter ? "/contents/0/role" :
+                                        adapter instanceof AnthropicAdapter ? "/messages/0/role" : "/messages/1/role";
+                                assertThat(body.at(path).asString()).isEqualTo("user");
+                            }
                             assertThat(body.toString()).doesNotContain("responseMimeType", "output_config", "response_format");
                             continue;
                         }

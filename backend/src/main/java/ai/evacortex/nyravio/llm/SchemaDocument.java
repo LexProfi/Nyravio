@@ -30,6 +30,9 @@ final class SchemaDocument {
                     DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).build();
     private static final Set<String> TYPES = Set.of("object", "array", "string", "number", "integer", "boolean", "null");
 
+    private static final Set<String> SCHEMA_MAPS = Set.of("properties", "patternProperties", "$defs", "definitions");
+    private static final Set<String> SCHEMA_ARRAYS = Set.of("anyOf", "allOf", "oneOf", "prefixItems");
+
     private SchemaDocument() {}
 
     static ObjectNode parse(String raw) {
@@ -55,6 +58,8 @@ final class SchemaDocument {
 
     private static void checkSchema(JsonNode schema) {
         require(schema.isObject());
+        if (schema.has("description")) require(schema.get("description").isString());
+        if (schema.has("title")) require(schema.get("title").isString());
         var type = schema.get("type");
         if (type != null) {
             if (type.isArray()) {
@@ -65,7 +70,7 @@ final class SchemaDocument {
                 require(TYPES.contains(type.asString("")));
             }
         }
-        for (String key : new String[]{"properties", "patternProperties", "$defs", "definitions"}) {
+        for (String key : SCHEMA_MAPS) {
             var fields = schema.get(key);
             if (fields == null) continue;
             require(fields.isObject());
@@ -77,7 +82,7 @@ final class SchemaDocument {
             var names = new HashSet<String>();
             for (var item : required) require(item.isString() && names.add(item.asString()));
         }
-        for (String key : new String[]{"anyOf", "allOf", "oneOf", "prefixItems"}) {
+        for (String key : SCHEMA_ARRAYS) {
             var alternatives = schema.get(key);
             if (alternatives == null) continue;
             require(alternatives.isArray() && !alternatives.isEmpty());
@@ -88,6 +93,34 @@ final class SchemaDocument {
         if (additional != null && !additional.isBoolean()) checkSchema(additional);
         if (schema.has("enum")) require(schema.get("enum").isArray() && !schema.get("enum").isEmpty());
         if (schema.has("$ref")) require(schema.get("$ref").asString("").startsWith("#"));
+    }
+
+    /** Follow schema positions only. Examples, defaults and enum values are user data. */
+    static boolean supportsClosedObjects(JsonNode schema, boolean requireEveryProperty) {
+        if (schema == null) return true;
+        var type = schema.path("type");
+        boolean object = "object".equals(type.asString("")) || schema.has("properties");
+        if (type.isArray()) {
+            for (var member : type) object |= "object".equals(member.asString(""));
+        }
+        if (object) {
+            var extra = schema.get("additionalProperties");
+            if (extra == null || !extra.isBoolean() || extra.asBoolean()) return false;
+            var fields = schema.path("properties").propertyNames();
+            var required = schema.path("required");
+            if (requireEveryProperty && fields.size() != required.size()) return false;
+            for (var key : required) {
+                if (!fields.contains(key.asString())) return false;
+            }
+        }
+        for (var entry : schema.properties()) {
+            if (SCHEMA_MAPS.contains(entry.getKey()) || SCHEMA_ARRAYS.contains(entry.getKey())) {
+                for (var child : entry.getValue()) {
+                    if (!supportsClosedObjects(child, requireEveryProperty)) return false;
+                }
+            }
+        }
+        return supportsClosedObjects(schema.get("items"), requireEveryProperty);
     }
 
     private static void require(boolean condition) {
