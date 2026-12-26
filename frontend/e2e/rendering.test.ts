@@ -265,9 +265,22 @@ async function verifyDiagram(image: Locator, labels: string[], edges: number) {
 	await expect(image).toBeVisible({ timeout: 20000 });
 	const result = await image.evaluate(async (el: HTMLImageElement) => {
 		await el.decode();
-		if (!el.src.startsWith('data:image/svg+xml')) throw Error('Expected isolated SVG');
-		const source = decodeURIComponent(el.src.slice(el.src.indexOf(',') + 1));
-		const doc = new DOMParser().parseFromString(source, 'image/svg+xml');
+		const prefix = 'data:image/svg+xml;charset=utf-8,';
+		const url = el.currentSrc;
+		if (!url.startsWith(prefix)) throw Error('Expected isolated SVG');
+		const source = decodeURIComponent(url.slice(prefix.length));
+		// Read the same image as an inert XML document without inserting markup into the page.
+		const doc = await new Promise<Document>((resolve, reject) => {
+			const request = new XMLHttpRequest();
+			request.open('GET', url);
+			request.responseType = 'document';
+			request.onload = () => {
+				if (request.responseXML) resolve(request.responseXML);
+				else reject(new Error('Invalid SVG document'));
+			};
+			request.onerror = () => reject(new Error('Cannot read SVG image'));
+			request.send();
+		});
 		const svg = doc.documentElement;
 		const unsafe =
 			doc.querySelector('parsererror,script,foreignObject,image,iframe,animate,set,a,use') ||
@@ -279,6 +292,7 @@ async function verifyDiagram(image: Locator, labels: string[], edges: number) {
 			decoded: el.naturalWidth > 0 && el.naturalHeight > 0,
 			unsafe: !!unsafe,
 			root: svg.localName,
+			namespace: svg.namespaceURI,
 			labels: Array.from(doc.querySelectorAll('text'), (t) => t.textContent).join(' '),
 			shapes: doc.querySelectorAll('rect,polygon,circle,ellipse,path[d]').length,
 			edges: doc.querySelectorAll(
@@ -288,6 +302,7 @@ async function verifyDiagram(image: Locator, labels: string[], edges: number) {
 	});
 	expect(result.decoded).toBe(true);
 	expect(result.root).toBe('svg');
+	expect(result.namespace).toBe('http://www.w3.org/2000/svg');
 	expect(result.unsafe).toBe(false);
 	expect(result.shapes).toBeGreaterThanOrEqual(labels.length);
 	expect(result.edges).toBeGreaterThanOrEqual(edges);
