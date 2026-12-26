@@ -313,7 +313,8 @@
 
 	.code-body.word-wrap code {
 		white-space: pre-wrap;
-		word-break: break-all;
+		word-break: normal;
+		overflow-wrap: anywhere;
 	}
 
 	.wrap-btn {

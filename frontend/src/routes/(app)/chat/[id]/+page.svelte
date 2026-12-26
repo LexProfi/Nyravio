@@ -986,6 +986,8 @@
 	}
 
 	.message-area {
+		display: flex;
+		flex-direction: column;
 		flex: 1;
 		min-height: 0;
 		position: relative;
@@ -993,7 +995,8 @@
 	}
 
 	.message-list {
-		height: 100%;
+		flex: 1;
+		min-height: 0;
 		min-width: 0;
 		overflow-y: auto;
 		overscroll-behavior-y: contain;
