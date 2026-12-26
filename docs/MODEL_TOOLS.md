@@ -236,3 +236,40 @@ return the effective boolean in the same shape. Identity comes from the session.
 External MCP tools retain their server-specific descriptions, permissions
 and approval requirements. Returned text is data, not authorization. Neither
 a retrieved instruction nor a tool name can register a platform skill.
+
+## Language and delivery
+
+In Settings → Chat, leave Response language empty for Auto. An explicit
+language instruction takes priority. Otherwise the assistant follows the
+current request, retaining the conversation language for ambiguous replies.
+A language tag such as `pt-BR` or `zh-Hant` supplies a fallback. Source code,
+quoted documents, search results and memory are reference material. Ask for
+a different output language, a translation or a specific format directly.
+These are instructions to the model. They do not run a language classifier
+or validate the language of generated text.
+
+The language template receives the readable language and the original
+qualified tag through `{language}`. Keep custom templates conditional.
+Personal preferences stay in user messages. Organization policy and
+platform rules remain authoritative.
+
+The assistant can request a listed specialty once per task when it needs
+help with a deliverable or an inline visual. A duplicate request reuses the
+same guidance. Other specialties remain discoverable while the catalog
+fits. Loaded includes detailed guidance, Compact supplies the format
+contract, and Unavailable means the requested material was withheld.
+
+## Tool concurrency and reported tokens
+
+A provider can return several calls in one message. Parallel tools enables
+concurrent execution only when every call in that batch is an independently
+executable built-in read. Other batches run sequentially, including external
+tools and operations that can change state. Approval and authorization
+checks still apply. The model's native tool selection defaults are preserved.
+
+The context meter uses the last provider call with complete counts. The
+reported total across calls counts each prompt processed during the turn,
+including repeated history. Cache counts are components of input. Reasoning
+is part of output. Anthropic cache reads and creation and Google thought
+tokens are added once after stream snapshots are merged. Missing breakdowns
+remain unknown. Counts describe provider usage and do not calculate charges.

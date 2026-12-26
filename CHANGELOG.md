@@ -8,6 +8,13 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Assistant behavior and tools
+
+- Follow the current request language by default and preserve regional and script tags in fallback preferences. Output language and exact formats can be specified independently.
+- Keep unused specialties available after repeated skill calls. Expand guidance for seven types of creative and technical work.
+- Run independent reads concurrently only for parallel-capable registrations. Serialize batches containing writes or external operations.
+- Include cache input and reasoning in provider totals where reported separately. Distinguish the latest context window from usage across calls.
+
 ### Canvas and diagrams
 
 - Allow ampersands in nested Mermaid node and edge labels while bounding parallel edges.
