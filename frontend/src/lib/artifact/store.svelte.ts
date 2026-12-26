@@ -392,13 +392,14 @@ export function createArtifactStore() {
 	async function startDiff(
 		artifactId: string,
 		baseVersion: number,
-		compareVersion: number
+		compareVersion: number,
+		style: DiffViewStyle = 'side-by-side'
 	): Promise<void> {
 		const epoch = generation;
 		const guard = authService.createSessionGuard();
 		diffBaseVersion = baseVersion;
 		diffCompareVersion = compareVersion;
-		diffMode = 'side-by-side';
+		diffMode = style;
 		const revision = ++diffRevision;
 		diffLoadFailed = false;
 		try {
@@ -425,7 +426,7 @@ export function createArtifactStore() {
 		diffMode = style;
 	}
 
-	function toggleDiffView(artifactId: string): void {
+	function toggleDiffView(artifactId: string, style?: DiffViewStyle): void {
 		if (diffMode !== null) {
 			stopDiff();
 			return;
@@ -441,7 +442,7 @@ export function createArtifactStore() {
 		}
 		if (currentVer > 1) {
 			activeArtifactId = artifactId;
-			startDiff(artifactId, currentVer - 1, currentVer);
+			startDiff(artifactId, currentVer - 1, currentVer, style);
 		}
 	}
 

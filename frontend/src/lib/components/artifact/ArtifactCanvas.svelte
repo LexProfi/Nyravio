@@ -289,9 +289,22 @@
 		artifactStore.clearSelectedVersion();
 	}
 
+	let canvasContent = $state<HTMLDivElement>();
+	function initialDiffStyle() {
+		return canvasContent &&
+			getComputedStyle(canvasContent).getPropertyValue('--initial-diff-view').trim() === 'inline'
+			? 'inline'
+			: 'side-by-side';
+	}
+
 	function handleCompare(baseVersion: number, compareVersion: number) {
 		if (!activeArtifactIdForVersions) return;
-		artifactStore.startDiff(activeArtifactIdForVersions, baseVersion, compareVersion);
+		artifactStore.startDiff(
+			activeArtifactIdForVersions,
+			baseVersion,
+			compareVersion,
+			initialDiffStyle()
+		);
 	}
 
 	function handleDiffChangeStyle(style: import('#lib/artifact/diff.ts').DiffViewStyle) {
@@ -411,7 +424,7 @@
 		shortcutStore.registerAction('toggle-canvas-fullscreen', handleMaximize);
 		shortcutStore.registerAction('toggle-diff-view', () => {
 			if (!activeArtifactIdForVersions) return;
-			artifactStore.toggleDiffView(activeArtifactIdForVersions);
+			artifactStore.toggleDiffView(activeArtifactIdForVersions, initialDiffStyle());
 		});
 
 		return () => {
@@ -861,7 +874,7 @@
 				Could not save this version. Copy your changes before reloading.
 			</div>{/if}
 		<div class="canvas-body" class:with-version-panel={versionPanelOpen}>
-			<div class="canvas-content" inert={saving}>
+			<div class="canvas-content" bind:this={canvasContent} inert={saving}>
 				{#if isDiffActive && diffBaseVer !== null && diffCompareVer !== null}
 					<DiffViewer
 						oldContent={diffOldContent}
@@ -1245,6 +1258,9 @@
 	}
 
 	@container canvas (max-width: 40rem) {
+		.canvas-content {
+			--initial-diff-view: inline;
+		}
 		.canvas-body.with-version-panel {
 			flex-direction: column;
 		}

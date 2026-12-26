@@ -120,7 +120,8 @@ async function setupArtifactThread(
 	type = 'diagram',
 	content = MERMAID_DIAGRAM_SOURCE,
 	titles?: string[],
-	reply = 'Here is the diagram.'
+	reply = 'Here is the diagram.',
+	version = 1
 ) {
 	await mockAuthenticatedApi(page);
 	await page.route('**/api/folders', (r) => r.fulfill({ json: [] }));
@@ -133,7 +134,7 @@ async function setupArtifactThread(
 		type,
 		title: 'Math Diagram',
 		language: null,
-		version: 1,
+		version,
 		createdAt: new Date().toISOString()
 	};
 
@@ -623,4 +624,39 @@ test('a sibling reply opens its own artifact version after reload', async ({ pag
 	await expect(page.locator('.version-viewing-badge')).toHaveText('v1');
 	await expect(page.locator('.canvas-content')).toContainText('original');
 	await expect(page.locator('.canvas-content')).not.toContainText('latest');
+});
+
+test('narrow Canvas opens a readable wrapped diff and allows explicit column comparison', async ({
+	page
+}) => {
+	await page.setViewportSize({ width: 390, height: 844 });
+	const source = 'const target = "' + 'worker-'.repeat(50);
+	await setupArtifactThread(page, 'code', source + 'new";', undefined, 'Capacity update', 2);
+	const versions = [2, 1].map((version) => ({
+		id: 'v' + version,
+		artifactId: 'art-diagram-1',
+		version,
+		title: 'Capacity',
+		createdAt: new Date().toISOString(),
+		createdBy: 'Ops'
+	}));
+	await page.route('**/api/artifacts/art-diagram-1/versions', (route) =>
+		route.fulfill({ json: versions })
+	);
+	await page.route(/art-diagram-1\/versions\/[12]$/, (route) =>
+		route.fulfill({
+			json: { content: source + (route.request().url().endsWith('1') ? 'old";' : 'new";') }
+		})
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await page.getByRole('button', { name: 'Open version history' }).click();
+	await page.locator('.version-item').filter({ hasText: 'v1' }).click();
+	await page.getByRole('button', { name: 'Compare with current' }).click();
+	const diff = page.locator('.inline-diff');
+	await expect(diff).toContainText('old";');
+	await expect(diff).toContainText('new";');
+	expect(await diff.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+	await page.getByRole('button', { name: 'Side-by-side view' }).click();
+	await expect(page.locator('.side-panel')).toHaveCount(2);
 });

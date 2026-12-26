@@ -12,6 +12,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 - Allow ampersands in nested Mermaid node and edge labels while bounding parallel edges.
 - Share pending revision reads between history and comparison. Late failures leave the current comparison intact.
+- Open comparisons in a single wrapped column on narrow Canvas panels. Switch back to side-by-side view using the comparison toolbar.
 
 ### Conversation recovery
 
