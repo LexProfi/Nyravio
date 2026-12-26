@@ -24,6 +24,7 @@
 	import { extractWebSources } from '#lib/chat/citations.ts';
 	import { api } from '#lib/api/client.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
 	import { formatTimestamp } from '#lib/utils/time.ts';
 	import { isImageType } from '#lib/upload/types.ts';
@@ -458,6 +459,7 @@
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
 		<div
 			class="message-content"
+			data-size={preferencesStore.preferences.messageFontSize}
 			class:typing={phase === 'text'}
 			{@attach cursor}
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
@@ -694,6 +696,14 @@
 		color: var(--color-text-primary);
 		overflow-wrap: anywhere;
 		min-width: 0;
+	}
+
+	.message-content[data-size='SMALL'] {
+		font-size: var(--font-size-sm);
+	}
+
+	.message-content[data-size='LARGE'] {
+		font-size: var(--font-size-lg);
 	}
 
 	.message-content :global(p) {

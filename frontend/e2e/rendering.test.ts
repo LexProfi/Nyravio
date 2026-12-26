@@ -660,3 +660,28 @@ test('narrow Canvas opens a readable wrapped diff and allows explicit column com
 	await page.getByRole('button', { name: 'Side-by-side view' }).click();
 	await expect(page.locator('.side-panel')).toHaveCount(2);
 });
+
+for (const [size, scale] of [
+	['SMALL', 0.875],
+	['MEDIUM', 1],
+	['LARGE', 1.125]
+] as const) {
+	test(`renders both chat roles at the saved ${size} size relative to the root`, async ({
+		page
+	}) => {
+		await setupMathThread(page, 'A plain response');
+		await page.route('**/api/preferences', (route) =>
+			route.fulfill({ json: { messageFontSize: size } })
+		);
+		await navigateToThread(page, 't-render');
+		const root = await page
+			.locator('html')
+			.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+		for (const role of ['user', 'assistant']) {
+			await expect(page.locator(`.chat-message.${role} .message-content`)).toHaveCSS(
+				'font-size',
+				`${root * scale}px`
+			);
+		}
+	});
+}
