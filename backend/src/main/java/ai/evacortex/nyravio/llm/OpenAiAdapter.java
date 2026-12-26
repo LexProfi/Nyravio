@@ -69,8 +69,7 @@ public class OpenAiAdapter implements LlmAdapter {
         applyTools(root, request.tools());
 
         if (request.maxOutputTokens() != null) {
-            boolean official = route != null && route.connection() != null && route.connection().hasHost("api.openai.com");
-            root.put(official || flags.contains(ModelCapability.COMPLETION_TOKEN_LIMIT)
+            root.put(request.usesCompletionTokenLimit(route)
                     ? "max_completion_tokens" : "max_tokens", request.maxOutputTokens());
         }
 

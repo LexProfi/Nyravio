@@ -36,6 +36,20 @@ public record ChatCompletionRequest(
         return metadata == null ? Set.of() : metadata.capabilities();
     }
 
+    public boolean includesThinkingInOutput(ProviderRoute route) {
+        if (route == null || route.connection() == null) return false;
+        return switch (route.connection().providerType()) {
+            case GOOGLE, ANTHROPIC -> true;
+            case OPENAI_COMPATIBLE -> usesCompletionTokenLimit(route);
+            case LOCAL -> false;
+        };
+    }
+
+    boolean usesCompletionTokenLimit(ProviderRoute route) {
+        return capabilities().contains(ModelCapability.COMPLETION_TOKEN_LIMIT)
+                || route != null && route.connection() != null && route.connection().hasHost("api.openai.com");
+    }
+
     /** Only the resolved registration can opt in. Raw routes and unknown capabilities use text. */
     public boolean supportsTools() {
         return !isBackgroundTask() && auxiliaryFields != null

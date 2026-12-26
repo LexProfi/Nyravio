@@ -2902,6 +2902,29 @@ class ContextAssemblerTest {
     }
 
     @Test
+    void defaultOutputIsBoundedAcrossCeilingsAndNativeReasoningIsCountedOnce() {
+        var asm = assembler(new ContextEngineProperties(true, 128000, 0, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600));
+        for (int ceiling : List.of(0, 2048, 64000, 65000, 128000)) {
+            var input = new ChatCompletionRequest("model", List.of(user("Long document ".repeat(3000))), true,
+                    null, null, List.of(), null, 1024, null, null, ceiling == 0 ? Map.of()
+                    : Map.of(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, Integer.toString(ceiling)));
+            for (var provider : ai.evacortex.nyravio.llm.ProviderType.values()) {
+                var connection = new ai.evacortex.nyravio.llm.ProviderConnection(provider, 0,
+                        "https://api.openai.com", null, ai.evacortex.nyravio.llm.AuthStrategy.NONE,
+                        true, null, null, null, null);
+                var route = new ProviderRoute(connection, "tenant", "trace");
+                int limit = ceiling == 2048 ? 2048 : 4096;
+                for (var prepared : List.of(asm.assemble(input, route), asm.assembleRetrievalOnly(input, route))) {
+                    assertThat(prepared.maxOutputTokens()).isEqualTo(limit);
+                    assertThat(asm.inputBudget(prepared, route)).isEqualTo(128000 - limit
+                            - (provider == ai.evacortex.nyravio.llm.ProviderType.LOCAL ? 1024 : 0));
+                }
+            }
+        }
+    }
+
+    @Test
     void adaptedReasoningRetainsThinkingAndHonorsTheValidatedWindow() {
         var p = new ContextEngineProperties(true, 128000, 0, 20, 5,
                 0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);

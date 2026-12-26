@@ -186,7 +186,7 @@ public class ContextAssembler {
                 resolvedModelId);
 
         request = limitOutput(request, effectiveContextBudget);
-        int effectiveOutputReserve = reserve(request, effectiveContextBudget);
+        int effectiveOutputReserve = reserve(request, effectiveContextBudget, route);
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
@@ -525,15 +525,9 @@ public class ContextAssembler {
         if (asked != null) {
             if (asked <= 0) throw new IllegalArgumentException("Output limit must be positive");
             limit = Math.min(asked, ceiling);
-        } else if (ceiling <= window / 2) {
-            limit = ceiling;
         } else {
-            // Avoid reserving most of a small window for a theoretical output maximum.
-            int fallback = properties.defaultReserve(window);
-            if (declared == null && fallback >= ContextEngineProperties.DEFAULT_RESERVED_OUTPUT_BUDGET) {
-                return request;
-            }
-            limit = Math.min(ceiling, fallback);
+            // A registration is a ceiling, not a request to generate that much.
+            limit = Math.min(ceiling, properties.defaultReserve(window));
         }
         if (asked != null && asked == limit) return request;
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
@@ -541,9 +535,15 @@ public class ContextAssembler {
                 request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
     }
 
-    private int reserve(ChatCompletionRequest request, int window) {
+    private int reserve(ChatCompletionRequest request, int window, ProviderRoute route) {
         boolean limited = request.maxOutputTokens() != null;
-        return effectiveOutputReserve(request, limited ? properties.reserveFloor() : properties.defaultReserve(window));
+        int floor = limited ? properties.reserveFloor() : properties.defaultReserve(window);
+        // Native generation limits include reasoning. Keep a conservative
+        // separate reservation for unknown and legacy compatible transports.
+        if (limited && request.includesThinkingInOutput(route)) {
+            return Math.max(floor, request.maxOutputTokens());
+        }
+        return effectiveOutputReserve(request, floor);
     }
 
     static int effectiveOutputReserve(ChatCompletionRequest request,
@@ -639,7 +639,7 @@ public class ContextAssembler {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));
         }
-        return (int) Math.max(0L, (long) window - reserve(request, window)
+        return (int) Math.max(0L, (long) window - reserve(request, window, route)
                 - route.continuationTokens(TokenEstimator::estimate) - formatTokens(request));
     }
 
