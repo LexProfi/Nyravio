@@ -147,10 +147,21 @@ class OutboundEndpointValidatorTest {
     }
 
     @Test
-    void acceptsValidHttpUrl() {
-        var uri = validator.validate("http://example.com:8080/api");
-        assertThat(uri.getHost()).isEqualTo("example.com");
-        assertThat(uri.getPort()).isEqualTo(8080);
+    void acceptsPublicHttpHostButRejectsMixedDnsAnswers() throws Exception {
+        var external = InetAddress.getByName("93.184.216.34");
+        var internal = InetAddress.getByName("192.168.1.1");
+        try (var dns = org.mockito.Mockito.mockStatic(InetAddress.class)) {
+            dns.<InetAddress[]>when(() -> InetAddress.getAllByName("provider.example"))
+                    .thenReturn(new InetAddress[]{external})
+                    .thenReturn(new InetAddress[]{external, internal});
+            String url = "http://provider.example:8080/api";
+            var uri = validator.validate(url);
+            assertThat(uri.getHost()).isEqualTo("provider.example");
+            assertThat(uri.getPort()).isEqualTo(8080);
+            assertThatThrownBy(() -> validator.validate(url))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("prohibited network address");
+        }
     }
 
     @Test
