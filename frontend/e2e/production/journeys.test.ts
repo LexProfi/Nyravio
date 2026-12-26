@@ -15,6 +15,7 @@
 import { expect, test as base, type Page } from '@playwright/test';
 import type { ArtifactType } from '../../src/lib/artifact/types.js';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { sql, marker, plan, planAt, type Call } from './provider.js';
 
 function account() {
@@ -860,3 +861,190 @@ base(
 		expect(await (await fetch(secondary + '/attempts')).json()).toBe(1);
 	}
 );
+
+function canvasBlock(text: string, identifier = 'source') {
+	return `<antArtifact identifier="${identifier}" type="code" title="Source" language="text">${text}</antArtifact>`;
+}
+function revisions(email: string) {
+	return sql(
+		`select a.version,length(a.content),md5(a.content) from artifacts a join chat_threads t on a.thread_id=t.id join users u on u.id=t.owner_id where u.email='${email}' order by a.version`
+	);
+}
+function stored(bodies: string[]) {
+	return bodies
+		.map((body, i) =>
+			[i + 1, Array.from(body).length, createHash('md5').update(body).digest('hex')].join('|')
+		)
+		.join('\n');
+}
+async function editSource(page: Page) {
+	await button(page, 'Edit code').click();
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('Control+Home');
+}
+async function saveSource(page: Page) {
+	await button(page, 'Save changes').click();
+	await expect(button(page, 'Edit code')).toBeVisible();
+}
+
+test('Canvas saves the entire large Unicode document through bounded preview and reload', async ({
+	page,
+	email
+}) => {
+	test.setTimeout(90000);
+	const half = 'x'.repeat(257000);
+	const original = half + '\n🌏' + half;
+	const edited = 'A' + half + '\nB🌏' + half + 'C';
+	const reply = await plan({ text: canvasBlock(original) });
+	await send(page, reply.id);
+	await expect(page.locator('.truncation-notice')).toBeVisible({ timeout: 30000 });
+	await editSource(page);
+	await page.keyboard.insertText('A');
+	await page.keyboard.press('Control+End');
+	await page.keyboard.insertText('C');
+	await page.keyboard.press('Control+Home');
+	await page.keyboard.press('Control+ArrowDown');
+	await page.keyboard.press('Home');
+	await page.keyboard.insertText('B');
+	await expect(button(page, 'Send to chat')).toHaveCount(0);
+	await saveSource(page);
+	expect(revisions(email)).toBe(stored([original, edited]));
+	await page.reload();
+	await page.locator('.artifact-ref-card').click();
+	await expect(page.locator('.truncation-notice')).toBeVisible();
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await button(page, 'Copy code').click();
+	expect(await page.evaluate(() => navigator.clipboard.readText().then((t) => t.length))).toEqual(
+		edited.length
+	);
+});
+
+test('Canvas pins source, compares history and rejects a concurrent stale revision', async ({
+	page,
+	email
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	const original = 'line'.repeat(2300) + 'original-end';
+	const reply = await plan(
+		{ text: canvasBlock(original) },
+		{ text: canvasBlock('model revision') },
+		{ text: 'Explanation' },
+		{ text: canvasBlock('stale'), hold: 'before' }
+	);
+	await send(page, reply.id);
+	await expect(button(page, 'Edit code')).toBeVisible();
+	await send(page, reply.id + ' revise');
+	await expect(page.locator('.canvas-content')).toContainText('model revision');
+	await expect(button(page, 'Open version history')).toBeVisible();
+	expect((await reply.calls())[1].messages.some((m) => m.content?.includes('original-end'))).toBe(
+		true
+	);
+	await button(page, 'Open version history').click();
+	await page.locator('.version-item').filter({ hasText: 'v1' }).click();
+	await expect(page.locator('.canvas-content')).toContainText('original-end');
+	await expect(button(page, 'Modify')).toBeDisabled();
+	await button(page, 'Compare with current').click();
+	await expect(page.getByRole('region', { name: 'Version diff' })).toContainText('model revision');
+	await button(page, 'Close diff view').click();
+	await button(page, 'Send to chat').click();
+	await expect(input(page)).toHaveValue(/v1/);
+	await send(page, reply.id + ' explain');
+	await answered(page, 'Explanation');
+	expect(
+		(await reply.calls())[2].messages.some(
+			(m) => m.content?.includes('historical') && m.content.includes('original-end')
+		)
+	).toBe(true);
+	await page.locator('.version-item').filter({ hasText: 'v2' }).click();
+	await button(page, 'Close version history').click();
+	await send(page, reply.id + ' conflict');
+	await expect.poll(async () => (await reply.calls())[3]?.state).toBe('open');
+	await editSource(page);
+	await page.keyboard.insertText('manual ');
+	await saveSource(page);
+	await reply.release();
+	await expect(page.getByRole('log').getByRole('alert')).toContainText('Canvas revision not saved');
+	await expect(button(page, 'Stop generating')).toBeHidden();
+	await page.reload();
+	await page.locator('.artifact-ref-card').last().click();
+	await expect(page.locator('.canvas-content')).toContainText('manual model revision');
+	expect(revisions(email)).toBe(stored([original, 'model revision', 'manual model revision']));
+	expect(
+		sql(
+			`select count(distinct artifact_id) from artifacts a join users u on u.id=a.created_by where u.email='${email}'`
+		)
+	).toBe('1');
+});
+
+test('Canvas keeps sibling documents on their branch and drops a cancelled update', async ({
+	page,
+	email
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	const first = 'First pair';
+	const alternate = 'Alternate pair';
+	const reply = await plan(
+		{ text: first + canvasBlock('first') + canvasBlock('second', 'other') },
+		{ text: alternate + canvasBlock('third') + canvasBlock('fourth', 'other') },
+		{
+			first: '<antArtifact identifier="source" type="code">unfinished',
+			hold: 'stream',
+			text: '</antArtifact>'
+		}
+	);
+	await send(page, reply.id);
+	await answered(page, first);
+	await button(page, 'Close canvas').click();
+	await message(page, first).hover();
+	await button(page, 'Regenerate response').click();
+	await answered(page, alternate);
+	await button(page, 'Close canvas').click();
+	await message(page, alternate).hover();
+	await message(page, alternate).getByRole('button', { name: 'Previous response' }).click();
+	await answered(page, first);
+	await page.reload();
+	await expect(page.locator('.artifact-ref-card')).toHaveCount(2);
+	await page.locator('.artifact-ref-card').first().click();
+	await expect(page.locator('.canvas-content')).toHaveText(/first|second/);
+	await send(page, reply.id + ' cancel');
+	await expect(page.locator('.canvas-content')).toContainText('unfinished');
+	const ack = page.waitForResponse(/\/turns\/[^/]+\/cancel/);
+	await button(page, 'Stop generating').click();
+	expect((await ack).ok()).toBe(true);
+	await page.reload();
+	await expect(page.locator('.artifact-ref-card')).toHaveCount(2);
+	expect(
+		sql(
+			`select a.model_identifier,count(distinct a.artifact_id),string_agg(a.content,',' order by a.version) from artifacts a join users u on u.id=a.created_by where u.email='${email}' group by a.model_identifier order by 1`
+		)
+	).toBe('other|1|second,fourth\nsource|1|first,third');
+});
+
+test('Canvas exports the full Markdown draft while the saved preview is shortened', async ({
+	page,
+	email
+}) => {
+	const body = 'Heading\n\n' + 'a'.repeat(512001) + '🌏tail';
+	const reply = await plan({
+		text: canvasBlock(body).replace('type="code"', 'type="formatted_document"')
+	});
+	await send(page, reply.id);
+	await expect(page.locator('.truncation-notice')).toBeVisible({ timeout: 30000 });
+	await button(page, 'Edit').click();
+	await page.locator('.cm-content').click();
+	await page.keyboard.press('Control+End');
+	await page.keyboard.insertText('!');
+	const pending = page.waitForEvent('download');
+	await button(page, 'Download as markdown').click();
+	const download = await pending;
+	const hash = createHash('md5');
+	for await (const chunk of await download.createReadStream()) hash.update(chunk);
+	expect(hash.digest('hex')).toBe(
+		createHash('md5')
+			.update(body + '!')
+			.digest('hex')
+	);
+	await button(page, 'Save changes').click();
+	await expect(button(page, 'Edit')).toBeVisible();
+	expect(revisions(email)).toBe(stored([body, body + '!']));
+});

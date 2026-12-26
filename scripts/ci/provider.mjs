@@ -62,7 +62,7 @@ function complete(res, body) {
       chunk({}, "tool_calls");
       return res.end("data: [DONE]\n\n");
     }
-    chunk({ content: step.text });
+    for (const content of step.text.match(/[^]{1,32768}/gu) ?? [""]) chunk({ content });
     chunk({}, "stop");
     res.end("data: [DONE]\n\n");
   }

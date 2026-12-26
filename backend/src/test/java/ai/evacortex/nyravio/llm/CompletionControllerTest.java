@@ -539,6 +539,18 @@ class CompletionControllerTest {
     }
 
     @Test
+    void failedCanvasCommitSuppressesProvisionalStop() {
+        var events = Flux.<StreamEvent>just(new StreamEvent.FinishEvent(FinishReason.STOP, null))
+                .concatWith(Flux.error(new ai.evacortex.nyravio.artifact.ArtifactService.RevisionConflict()));
+        var result = controllerWith(stubService(events)).complete(minimalRequest(), requestWithClaims())
+                .filter(sse -> sse.data() != null).collectList().block(Duration.ofSeconds(5));
+        assertThat(result).hasSize(2);
+        assertContainsError(result.getFirst(), "Canvas revision not saved");
+        assertThat(result.getFirst().data()).contains("history_changed").doesNotContain("finish_reason");
+        assertThat(result.getLast().data()).isEqualTo("[DONE]");
+    }
+
+    @Test
     void distinguishesAnEmptyProviderAnswerFromTransportLoss() {
         var controller = controllerWith(stubService(Flux.error(new ChatCompletionHandler.EmptyResponse())));
         var events = controller.complete(minimalRequest(), requestWithClaims())
