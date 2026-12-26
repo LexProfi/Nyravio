@@ -30,6 +30,24 @@ class ProviderStreamIntegrityTest {
     }
 
     @Test
+    void refusalOverridesToolFinishAndNeverBecomesAnswerText() {
+        for (var adapter : List.of(new OpenAiAdapter(new ObjectMapper()), new LocalAdapter(new ObjectMapper()))) {
+            String refusal = """
+                    {"choices":[{"delta":{"refusal":"declined"}}]}
+                    """.strip();
+            for (var reason : List.of("stop", "tool_calls", "content_filter")) {
+                var events = read(adapter, refusal, refusal,
+                        "{\"choices\":[{\"delta\":{},\"finish_reason\":\"" + reason + "\"}]}", "[DONE]");
+                assertThat(events).containsExactly(new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null));
+            }
+            var incomplete = read(adapter, refusal, "[DONE]");
+            assertThat(((StreamEvent.FinishEvent) incomplete.getLast()).reason()).isEqualTo(FinishReason.ERROR);
+            assertThat(read(adapter, "{\"choices\":[{\"delta\":{\"refusal\":null},\"finish_reason\":\"stop\"}]}", "[DONE]"))
+                    .containsExactly(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        }
+    }
+
+    @Test
     void malformedAnthropicIndicesAndGoogleFunctionFieldsAreRejected() {
         var json = new ObjectMapper();
         for (String index : List.of("", "\"index\":null,", "\"index\":0.5,", "\"index\":\"0\",")) {

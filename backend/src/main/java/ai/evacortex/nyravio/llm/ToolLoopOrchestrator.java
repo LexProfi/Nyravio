@@ -227,6 +227,8 @@ public class ToolLoopOrchestrator {
             long perCallTimeout,
             AsyncContextSnapshot snapshot) {
 
+        // Refusal terminates the turn even if a partial tool call preceded it.
+        if (accumulator.finishReason() == FinishReason.CONTENT_FILTER) return Flux.empty();
         if (accumulator.hasMalformedToolCalls()) {
             log.warn("Provider returned an invalid tool-call envelope "
                     + "(correlationId={})", context.correlationId());

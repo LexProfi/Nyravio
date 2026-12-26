@@ -101,6 +101,7 @@ public class OpenAiAdapter implements LlmAdapter {
                     new InputStreamReader(responseStream,
                             StandardCharsets.UTF_8))) {
                 boolean terminated = false;
+                boolean refused = false;
                 String line;
                 while ((line = reader.readLine()) != null) {
                     if (sink.isCancelled()) {
@@ -117,7 +118,7 @@ public class OpenAiAdapter implements LlmAdapter {
                         terminated = true;
                         break;
                     }
-                    parseAndEmit(payload, sink);
+                    refused = parseAndEmit(payload, sink, refused);
                 }
                 if (!terminated && !sink.isCancelled()) {
                     throw new IllegalStateException("Missing provider terminal marker");
@@ -134,15 +135,15 @@ public class OpenAiAdapter implements LlmAdapter {
         }));
     }
 
-    private void parseAndEmit(String json,
-                              reactor.core.publisher.FluxSink<StreamEvent> sink) {
+    private boolean parseAndEmit(String json,
+                              reactor.core.publisher.FluxSink<StreamEvent> sink, boolean refused) {
         try {
             JsonNode chunk = objectMapper.readTree(json);
             if (chunk == null || !chunk.isObject() || chunk.has("error")) {
                 throw new IllegalStateException("Invalid provider response");
             }
             emitUsage(chunk, sink);
-            emitChoiceEvents(chunk, sink);
+            return emitChoiceEvents(chunk, sink, refused);
         } catch (Exception e) {
             throw new IllegalStateException("Malformed provider response");
         }
@@ -169,14 +170,14 @@ public class OpenAiAdapter implements LlmAdapter {
                 cacheReadTokens, cacheWriteTokens));
     }
 
-    private void emitChoiceEvents(JsonNode chunk,
-                                  reactor.core.publisher.FluxSink<StreamEvent> sink) {
+    private boolean emitChoiceEvents(JsonNode chunk,
+                                  reactor.core.publisher.FluxSink<StreamEvent> sink, boolean refused) {
         JsonNode choices = chunk.get("choices");
         if (choices != null && !choices.isArray()) {
             throw new IllegalStateException("Invalid choices");
         }
         if (choices == null || choices.isEmpty()) {
-            return;
+            return refused;
         }
         JsonNode choice = choices.get(0);
         if (!choice.isObject()) throw new IllegalStateException("Invalid choice");
@@ -187,15 +188,24 @@ public class OpenAiAdapter implements LlmAdapter {
             if (!delta.path("reasoning_content").asString("").isEmpty()) {
                 sink.next(StreamEvent.ProviderProgress.INSTANCE);
             }
-            emitContentDelta(delta, sink);
-            emitToolCallDeltas(delta, sink);
+            var refusal = delta.get("refusal");
+            if (refusal != null && !refusal.isNull()) {
+                if (!refusal.isString()) throw new IllegalStateException("Invalid refusal");
+                refused |= !refusal.asString().isEmpty();
+            }
+            if (!refused) {
+                emitContentDelta(delta, sink);
+                emitToolCallDeltas(delta, sink);
+            }
         }
 
         JsonNode finishReason = choice.get("finish_reason");
         if (finishReason != null && !finishReason.isNull()) {
+            var reason = mapFinishReason(finishReason.asString());
             sink.next(new StreamEvent.FinishEvent(
-                    mapFinishReason(finishReason.asString()), null));
+                    refused && reason != FinishReason.ERROR ? FinishReason.CONTENT_FILTER : reason, null));
         }
+        return refused;
     }
 
     private void emitContentDelta(JsonNode delta,

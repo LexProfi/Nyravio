@@ -56,6 +56,22 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void refusalAfterToolDeltaIsTerminalAndDoesNotExecute() {
+        var turns = new AtomicInteger();
+        var loop = new ToolLoopOrchestrator((call, context) -> {
+            throw new AssertionError("Refused call executed");
+        }, new ToolExecutionProperties(5, 5, 10, 120));
+        var filtered = new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null);
+        var result = loop.execute(minimalRequest(), null, null, minimalContext(), (request, route, adapter) -> {
+            turns.incrementAndGet();
+            return Flux.just(new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                    new StreamEvent.ToolCallDelta(0, "id", "fn", "{}"), filtered);
+        }).ofType(StreamEvent.FinishEvent.class).collectList().block(BLOCK_TIMEOUT);
+        assertThat(result).containsExactly(filtered);
+        assertThat(turns.get()).isOne();
+    }
+
+    @Test
     void activeAnswerOutlivesToolWindow() {
         var loop = defaultOrchestrator();
         var delta = new StreamEvent.ContentDelta("<p>html</p>");
