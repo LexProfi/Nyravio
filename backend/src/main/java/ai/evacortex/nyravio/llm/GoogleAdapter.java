@@ -140,7 +140,9 @@ public class GoogleAdapter implements LlmAdapter {
             }
             if (state != null) state.stage(nativeParts);
             sink.complete();
-        }));
+        }), usage -> usage.reasoningTokens() == null || usage.outputTokens() == null ? usage : new StreamEvent.UsageReport(
+                usage.inputTokens(), Math.addExact(usage.outputTokens(), usage.reasoningTokens()),
+                usage.reasoningTokens(), usage.cacheReadTokens(), usage.cacheWriteTokens()));
     }
 
     private void parseAndEmit(
@@ -253,13 +255,11 @@ public class GoogleAdapter implements LlmAdapter {
             JsonNode chunk,
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode usage = chunk.get("usageMetadata");
-        if (usage == null || usage.isNull()) {
+        if (usage == null || usage.isEmpty()) {
             return;
         }
-        int inputTokens =
-                usage.path("promptTokenCount").asInt(0);
-        int outputTokens =
-                usage.path("candidatesTokenCount").asInt(0);
+        Integer inputTokens = nullableInt(usage, "promptTokenCount");
+        Integer outputTokens = nullableInt(usage, "candidatesTokenCount");
         Integer cacheRead = nullableInt(usage,
                 "cachedContentTokenCount");
         sink.next(new StreamEvent.UsageReport(

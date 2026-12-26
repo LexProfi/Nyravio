@@ -146,7 +146,14 @@ public class AnthropicAdapter implements LlmAdapter {
                 }
             }
             sink.complete();
-        }));
+        }), usage -> {
+            if (usage.inputTokens() == null) return usage;
+            int input = usage.inputTokens();
+            if (usage.cacheReadTokens() != null) input = Math.addExact(input, usage.cacheReadTokens());
+            if (usage.cacheWriteTokens() != null) input = Math.addExact(input, usage.cacheWriteTokens());
+            return new StreamEvent.UsageReport(input, usage.outputTokens(), usage.reasoningTokens(),
+                    usage.cacheReadTokens(), usage.cacheWriteTokens());
+        });
     }
 
     /** Messages streams delimit each block explicitly, including redacted blocks. */
@@ -223,7 +230,7 @@ public class AnthropicAdapter implements LlmAdapter {
             switch (type) {
                 case "error" -> throw new IllegalStateException("Provider error event");
                 case "message_start" ->
-                        emitMessageStartUsage(chunk, sink);
+                        emitUsage(chunk.path("message").get("usage"), sink);
                 case "content_block_start" ->
                         emitContentBlockStart(chunk, sink, blocks);
                 case "content_block_delta" ->
@@ -240,24 +247,17 @@ public class AnthropicAdapter implements LlmAdapter {
         }
     }
 
-    private void emitMessageStartUsage(
-            JsonNode chunk,
-            reactor.core.publisher.FluxSink<StreamEvent> sink) {
-        JsonNode message = chunk.get("message");
-        if (message == null) {
+    private void emitUsage(JsonNode usage, reactor.core.publisher.FluxSink<StreamEvent> sink) {
+        if (usage == null || usage.isEmpty()) {
             return;
         }
-        JsonNode usage = message.get("usage");
-        if (usage == null || usage.isNull()) {
-            return;
-        }
-        int inputTokens = usage.path("input_tokens").asInt(0);
+        Integer inputTokens = nullableInt(usage, "input_tokens");
         Integer cacheRead =
                 nullableInt(usage, "cache_read_input_tokens");
         Integer cacheWrite =
                 nullableInt(usage, "cache_creation_input_tokens");
         sink.next(new StreamEvent.UsageReport(
-                inputTokens, usage.path("output_tokens").asInt(0), null, cacheRead, cacheWrite));
+                inputTokens, nullableInt(usage, "output_tokens"), null, cacheRead, cacheWrite));
     }
 
     private void emitContentBlockStart(
@@ -332,12 +332,7 @@ public class AnthropicAdapter implements LlmAdapter {
     private void emitMessageDelta(
             JsonNode chunk,
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
-        JsonNode usage = chunk.get("usage");
-        if (usage != null && !usage.isNull()) {
-            int outputTokens = usage.path("output_tokens").asInt(0);
-            sink.next(new StreamEvent.UsageReport(
-                    0, outputTokens, null, null, null));
-        }
+        emitUsage(chunk.get("usage"), sink);
         JsonNode delta = chunk.get("delta");
         if (delta == null) {
             return;

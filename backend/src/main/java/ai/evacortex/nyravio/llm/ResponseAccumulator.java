@@ -167,8 +167,8 @@ public final class ResponseAccumulator {
             return incoming;
         }
         return new StreamEvent.UsageReport(
-                Math.addExact(existing.inputTokens(), incoming.inputTokens()),
-                Math.addExact(existing.outputTokens(), incoming.outputTokens()),
+                sumOptional(existing.inputTokens(), incoming.inputTokens()),
+                sumOptional(existing.outputTokens(), incoming.outputTokens()),
                 sumOptional(existing.reasoningTokens(), incoming.reasoningTokens()),
                 sumOptional(existing.cacheReadTokens(), incoming.cacheReadTokens()),
                 sumOptional(existing.cacheWriteTokens(), incoming.cacheWriteTokens()));

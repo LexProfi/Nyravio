@@ -888,6 +888,15 @@ it('retains reasoning and one task step across navigation, then ignores late tas
 	await chatStore.sendMessage('investigate', 'one');
 	const cb = stream.mock.calls[0][1];
 	cb.onThinking('progress');
+	cb.onUsage({ promptTokens: 100, completionTokens: 12, reasoningTokens: 5 });
+	cb.onUsage({ promptTokens: 130, completionTokens: 10, cacheReadTokens: 50 });
+	expect(chatStore.lastUsage).toEqual({
+		promptTokens: 130,
+		completionTokens: 10,
+		cacheReadTokens: 50,
+		totalTokens: 140,
+		reportedTokens: 252
+	});
 	await chatStore.setActiveThread('two');
 	expect(chatStore.streamingThinking).toBe('');
 	const task = { taskId: 'task', state: 'running' };

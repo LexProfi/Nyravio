@@ -668,3 +668,34 @@ test('a lost Stop acknowledgement survives navigation and reload without replayi
 	expect(attempts).toEqual([attempts[0], attempts[0], attempts[0]]);
 	expect(turns).toEqual(['alpha']);
 });
+
+test('context meter opens on the first click and distinguishes the latest window from total usage', async ({
+	page
+}) => {
+	const { send, emit } = await workspace(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await send('alpha');
+	await emit('alpha', { choices: [], usage: { prompt_tokens: 10240, completion_tokens: 830 } });
+	await emit('alpha', {
+		choices: [],
+		usage: {
+			prompt_tokens: 12450,
+			completion_tokens: 1200,
+			reasoning_tokens: 327,
+			cache_read_tokens: 4200,
+			cache_write_tokens: 500
+		}
+	});
+	const trigger = page.getByRole('button', { name: 'Context usage 11%' });
+	await trigger.click();
+	const panel = page.locator('.usage-panel');
+	await expect(panel).toContainText('Reported across calls');
+	await expect(panel).toContainText((24720).toLocaleString('en-US'));
+	await expect(panel).toContainText('Cache read');
+	await expect(panel).toContainText('Cache write');
+	await expect(panel).toBeInViewport({ ratio: 1 });
+	await trigger.press('Escape');
+	await expect(panel).toBeHidden();
+	await trigger.press('Enter');
+	await expect(panel).toBeVisible();
+});

@@ -198,4 +198,30 @@ class ProviderStreamIntegrityTest {
             }
         }
     }
+
+    @Test
+    void cacheAndThoughtCountsAreIncludedOnceAcrossPartialSnapshots() {
+        var claude = read(new AnthropicAdapter(new ObjectMapper()),
+                "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":25}}}",
+                "{\"type\":\"message_delta\",\"usage\":{\"cache_read_input_tokens\":25,\"cache_creation_input_tokens\":5}}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}",
+                "{\"type\":\"message_stop\"}");
+        assertThat(claude).containsExactly(new StreamEvent.UsageReport(40, 4, null, 25, 5),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        var google = read(new GoogleAdapter(new ObjectMapper()),
+                "{\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":10,\"thoughtsTokenCount\":6}}",
+                "{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"candidatesTokenCount\":3}}",
+                "{\"usageMetadata\":{\"thoughtsTokenCount\":6,\"candidatesTokenCount\":3}}");
+        assertThat(google).containsExactly(new StreamEvent.UsageReport(20, 9, 6, 10, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
+
+    @Test
+    void omittedCountsStayUnknownAndExplicitZeroIsPreserved() {
+        var events = read(new OpenAiAdapter(new ObjectMapper()),
+                "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                "{\"choices\":[],\"usage\":{\"completion_tokens\":0}}", "[DONE]");
+        assertThat(events).containsExactly(new StreamEvent.UsageReport(null, 0, null, null, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
 }

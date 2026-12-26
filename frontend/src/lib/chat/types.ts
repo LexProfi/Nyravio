@@ -41,10 +41,17 @@ export interface ToolCallInfo {
 	error?: string;
 }
 
-export interface UsageInfo {
+export interface UsageCounters {
 	promptTokens: number;
 	completionTokens: number;
 	reasoningTokens?: number;
+	cacheReadTokens?: number;
+	cacheWriteTokens?: number;
+}
+
+export interface UsageInfo extends UsageCounters {
+	/** Current context is the last reported provider call, even when earlier calls used the same history. */
+	reportedTokens?: number;
 	totalTokens: number;
 }
 
@@ -175,9 +182,11 @@ export interface StreamChunk {
 		finish_reason?: string | null;
 	}>;
 	usage?: {
-		prompt_tokens: number;
-		completion_tokens: number;
+		prompt_tokens?: number;
+		completion_tokens?: number;
 		reasoning_tokens?: number;
+		cache_read_tokens?: number;
+		cache_write_tokens?: number;
 	};
 	error?: { message: string; type: string };
 	limit_detail?: string;

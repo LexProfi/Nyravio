@@ -154,13 +154,11 @@ public class LocalAdapter implements LlmAdapter {
             JsonNode chunk,
             reactor.core.publisher.FluxSink<StreamEvent> sink) {
         JsonNode usage = chunk.get("usage");
-        if (usage == null || usage.isNull()) {
+        if (usage == null || usage.isEmpty()) {
             return;
         }
-        int inputTokens =
-                usage.path("prompt_tokens").asInt(0);
-        int outputTokens =
-                usage.path("completion_tokens").asInt(0);
+        Integer inputTokens = nullableInt(usage, "prompt_tokens");
+        Integer outputTokens = nullableInt(usage, "completion_tokens");
         sink.next(new StreamEvent.UsageReport(
                 inputTokens, outputTokens,
                 nullableInt(usage.path("completion_tokens_details"), "reasoning_tokens"),

@@ -77,10 +77,6 @@
 		};
 	});
 
-	function handleFocusIn() {
-		showPanel = true;
-	}
-
 	function handleFocusOut(e: FocusEvent) {
 		if (containerEl && !containerEl.contains(e.relatedTarget as Node)) {
 			showPanel = false;
@@ -102,7 +98,7 @@
 		<button
 			type="button"
 			class="usage-trigger"
-			onfocusin={handleFocusIn}
+			aria-label="Context usage {percentage}%"
 			onfocusout={handleFocusOut}
 			onclick={() => (showPanel = !showPanel)}
 			aria-expanded={showPanel}
@@ -161,7 +157,7 @@
 
 				<div class="panel-breakdown">
 					<div class="breakdown-row">
-						<span class="breakdown-key">Conversation history</span>
+						<span class="breakdown-key">Prompt input</span>
 						<span class="breakdown-value"
 							>{formatNumber(usage.promptTokens)}<span class="breakdown-pct"
 								>{componentPercentage(usage.promptTokens)}%</span
@@ -176,18 +172,16 @@
 							></span
 						>
 					</div>
-					{#if usage.reasoningTokens}
-						<div class="breakdown-row">
-							<span class="breakdown-key">Reasoning</span>
-							<span class="breakdown-value"
-								>{formatNumber(usage.reasoningTokens)}<span class="breakdown-pct"
-									>{componentPercentage(usage.reasoningTokens)}%</span
-								></span
-							>
-						</div>
-					{/if}
+					{#each [['Cache read', usage.cacheReadTokens], ['Cache write', usage.cacheWriteTokens], ['Reasoning', usage.reasoningTokens]] as [label, count] (label)}
+						{#if typeof count === 'number'}
+							<div class="breakdown-row">
+								<span class="breakdown-key"><span>{label}</span> · included</span>
+								<span class="breakdown-value">{formatNumber(count)}</span>
+							</div>
+						{/if}
+					{/each}
 					<div class="breakdown-row breakdown-row--available">
-						<span class="breakdown-key">Available for response</span>
+						<span class="breakdown-key">Remaining window</span>
 						<span class="breakdown-value"
 							>{formatNumber(availableTokens)}<span class="breakdown-pct"
 								>{availablePercentage}%</span
@@ -196,6 +190,12 @@
 					</div>
 				</div>
 
+				{#if usage.reportedTokens !== undefined && usage.reportedTokens > usage.totalTokens}
+					<div class="breakdown-row">
+						<span class="breakdown-key">Reported across calls</span>
+						<span class="breakdown-value">{formatNumber(usage.reportedTokens)}</span>
+					</div>
+				{/if}
 				{#if warningLabel}
 					<div class="panel-warning" class:alert={thresholdLevel === 'alert'}>
 						{warningLabel}
@@ -290,7 +290,7 @@
 		position: absolute;
 		top: calc(100% + var(--space-1));
 		right: 0;
-		min-width: 260px;
+		min-width: 280px;
 		padding: var(--space-3);
 		background: var(--color-surface-elevated);
 		border: 1px solid var(--color-border-subtle);

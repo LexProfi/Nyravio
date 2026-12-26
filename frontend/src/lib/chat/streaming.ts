@@ -16,7 +16,7 @@
 import { api, getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
-import type { CompletionRequest, StreamChunk, MemoryEventInfo } from './types.ts';
+import type { CompletionRequest, StreamChunk, UsageCounters, MemoryEventInfo } from './types.ts';
 
 export interface StreamCallbacks {
 	onContent(text: string): void;
@@ -27,11 +27,7 @@ export interface StreamCallbacks {
 		name: string | undefined,
 		args: string | undefined
 	): void;
-	onUsage(usage: {
-		promptTokens: number;
-		completionTokens: number;
-		reasoningTokens?: number;
-	}): void;
+	onUsage(usage: UsageCounters): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
 	onInterrupted?(error: Error): void;
@@ -182,11 +178,14 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		return true;
 	}
 
-	if (chunk.usage) {
+	// An incomplete report cannot establish context occupancy.
+	if (chunk.usage?.prompt_tokens != null && chunk.usage.completion_tokens != null) {
 		callbacks.onUsage({
 			promptTokens: chunk.usage.prompt_tokens,
 			completionTokens: chunk.usage.completion_tokens,
-			reasoningTokens: chunk.usage.reasoning_tokens
+			reasoningTokens: chunk.usage.reasoning_tokens,
+			cacheReadTokens: chunk.usage.cache_read_tokens,
+			cacheWriteTokens: chunk.usage.cache_write_tokens
 		});
 	}
 

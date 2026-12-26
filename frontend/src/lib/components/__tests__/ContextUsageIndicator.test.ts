@@ -93,9 +93,9 @@ describe('ContextUsageIndicator', () => {
 		});
 		const trigger = screen.getByRole('button');
 		await fireEvent.click(trigger);
-		expect(screen.getByText('Conversation history')).toBeTruthy();
+		expect(screen.getByText('Prompt input')).toBeTruthy();
 		expect(screen.getByText('Completion')).toBeTruthy();
-		expect(screen.getByText('Available for response')).toBeTruthy();
+		expect(screen.getByText('Remaining window')).toBeTruthy();
 	});
 
 	it('shows available tokens in panel', async () => {
@@ -148,12 +148,20 @@ describe('ContextUsageIndicator', () => {
 
 	it('shows reasoning tokens when present', async () => {
 		render(ContextUsageIndicator, {
-			usage: makeUsage({ reasoningTokens: 150, totalTokens: 850 }),
+			usage: makeUsage({
+				reasoningTokens: 150,
+				cacheReadTokens: 0,
+				reportedTokens: 850,
+				totalTokens: 700
+			}),
 			contextWindow: 4096
 		});
 		const trigger = screen.getByRole('button');
 		await fireEvent.click(trigger);
 		expect(screen.getByText('Reasoning')).toBeTruthy();
+		expect(screen.getByText('Cache read')).toBeTruthy();
+		expect(screen.queryByText('Cache write')).toBeNull();
+		expect(screen.getByText('Reported across calls')).toBeTruthy();
 	});
 
 	it('shows panel header with context window total', async () => {

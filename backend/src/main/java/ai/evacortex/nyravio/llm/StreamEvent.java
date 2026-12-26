@@ -52,7 +52,7 @@ public sealed interface StreamEvent {
     record CodeResultEvent(String stdout, String stderr, int exitStatus,
                            List<String> outputFiles) implements StreamEvent {}
 
-    record UsageReport(int inputTokens, int outputTokens,
+    record UsageReport(Integer inputTokens, Integer outputTokens,
                        Integer reasoningTokens, Integer cacheReadTokens,
                        Integer cacheWriteTokens) implements StreamEvent {}
 

@@ -166,6 +166,12 @@ describe('dispatchChunk', () => {
 		expect(cb.toolCalls[0].name).toBe('search');
 	});
 
+	it('leaves context occupancy unknown for partial usage frames', () => {
+		const cb = makeCallbacks();
+		dispatchChunk({ usage: { completion_tokens: 7 } }, cb);
+		expect(cb.usages).toHaveLength(0);
+	});
+
 	it('dispatches usage report', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
@@ -250,13 +256,21 @@ describe('dispatchChunk', () => {
 	it('handles usage with reasoning tokens', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
-			usage: { prompt_tokens: 100, completion_tokens: 50, reasoning_tokens: 25 }
+			usage: {
+				prompt_tokens: 100,
+				completion_tokens: 50,
+				reasoning_tokens: 25,
+				cache_read_tokens: 40,
+				cache_write_tokens: 0
+			}
 		};
 		dispatchChunk(chunk, cb);
 		expect(cb.usages[0]).toEqual({
 			promptTokens: 100,
 			completionTokens: 50,
-			reasoningTokens: 25
+			reasoningTokens: 25,
+			cacheReadTokens: 40,
+			cacheWriteTokens: 0
 		});
 	});
 

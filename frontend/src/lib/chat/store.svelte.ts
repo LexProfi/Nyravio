@@ -42,6 +42,7 @@ import type {
 	CompletionRequest,
 	PageResponse,
 	ToolCallInfo,
+	UsageCounters,
 	UsageInfo,
 	TaskStepInfo
 } from './types.ts';
@@ -1024,13 +1025,14 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			if (run.activeTaskId === event.taskId && !TERMINAL_TASK_STATES.has(run.activeTaskState ?? ''))
 				run.activeTaskState = event.state.toLowerCase();
 		},
-		onUsage(usage: { promptTokens: number; completionTokens: number; reasoningTokens?: number }) {
+		onUsage(usage: UsageCounters) {
 			if (revision !== run.streamRevision || !run.abortController) return;
+			// The server emits one normalized usage event per provider call.
+			const totalTokens = usage.promptTokens + usage.completionTokens;
 			run.lastUsage = {
-				promptTokens: usage.promptTokens,
-				completionTokens: usage.completionTokens,
-				reasoningTokens: usage.reasoningTokens,
-				totalTokens: usage.promptTokens + usage.completionTokens
+				...usage,
+				totalTokens,
+				reportedTokens: (run.lastUsage?.reportedTokens ?? 0) + totalTokens
 			};
 		},
 		onFinish() {
