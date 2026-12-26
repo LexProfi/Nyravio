@@ -74,30 +74,39 @@ public interface ArtifactRepository extends JpaRepository<Artifact, String> {
                          @Param("ids") Collection<String> ids);
 
     interface Selection extends Excerpt {
-        int getVersion();
+        int getLatest();
     }
 
     @Query("""
             select a.modelIdentifier as identifier, a.type as type, a.version as version,
-                case when lower(a.type) = 'image' then null else substring(a.content, 1, 8193) end as body
+                length(a.content) as total,
+                (select max(b.version) from Artifact b join ChatMessage n on n.id=b.messageId
+                    and n.tenantId=b.tenantId and n.threadId=b.threadId
+                    where b.artifactId=a.artifactId and b.threadId=a.threadId and b.tenantId=a.tenantId
+                    and n.truncated=false) as latest,
+                case when lower(a.type) = 'image' then null else substring(a.content, 1, :limitChars) end as body
             from Artifact a join ChatMessage m on m.id = a.messageId and m.threadId = a.threadId
                 and m.tenantId = a.tenantId
             where a.threadId = :thread and a.tenantId = :tenant and a.artifactId = :handle
+              and (:revision is null or a.version = :revision)
               and m.truncated = false and m.role = ai.evacortex.nyravio.chat.MessageRole.ASSISTANT
             order by a.version desc
             """)
     List<Selection> selected(@Param("thread") String thread, @Param("tenant") String tenant,
-                             @Param("handle") String handle, Pageable page);
+                             @Param("handle") String handle, @Param("revision") Integer revision,
+                             @Param("limitChars") int limit, Pageable page);
 
     interface Excerpt {
         String getIdentifier();
         String getType();
         String getBody();
+        int getVersion();
+        int getTotal();
     }
 
     @Query("""
-            select a.modelIdentifier as identifier, a.type as type,
-                case when lower(a.type) = 'image' then null else substring(a.content, 1, 8193) end as body
+            select a.modelIdentifier as identifier, a.type as type, a.version as version, length(a.content) as total,
+                case when lower(a.type) = 'image' then null else substring(a.content, 1, 8192) end as body
             from Artifact a where a.threadId = :threadId and a.tenantId = :tenantId and a.messageId = :anchor
               and a.version = (select max(b.version) from Artifact b where b.tenantId = a.tenantId
                   and b.threadId = a.threadId and b.messageId = a.messageId and b.artifactId = a.artifactId)

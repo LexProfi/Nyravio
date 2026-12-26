@@ -81,9 +81,20 @@ checks and storage policy remain server responsibilities.
 `read_conversation` requires an available search or revalidated hits in the
 current execution. Only an actual search hit authorizes a particular message ID.
 For `read_artifact`, copy the identifier from the artifact markup. Start at
-offset zero. For each further page pass the returned `nextOffset` and the
+offset zero or use the selected excerpt’s next offset and version. For each further page pass the returned `nextOffset` and the
 same `version`. A null cursor marks the end. Offsets still count Unicode
-code points. Restart at zero if the version changes and discard stale pages.
+code points. A selected historical version is read-only and pins reads to that revision.
+If the source changes, reopen it and start a new turn. Generated edits require
+the complete source in the final request and a matching current version and type
+at commit. A conflict rolls back the assistant response and all its artifacts.
+
+Canvas uses double-quoted attributes on an opening `<antArtifact>` tag.
+The opening tag is limited to 2048 UTF-16 units. Identifier, title and language
+are limited to 255, 500 and 64 characters respectively. Use a unique identifier
+per item. Missing identifiers get a new handle and omitted types default to code.
+For literal examples, emit `<\antArtifact` and `<\/antArtifact>`. The stream
+decoder removes the escape in both ordinary text and artifact bodies.
+Markdown fences alone do not escape Canvas tags.
 
 ## Streaming time limits
 
@@ -179,7 +190,7 @@ instructions use calculated values and do not assume formula execution.
 | remember, forget | Existing memory operations, subject to their own policies |
 | search_conversations | Up to five message matches in other non-archived chats owned by the caller in the same project scope |
 | read_conversation | Up to five messages around a returned message ID in this execution |
-| read_artifact | Up to 4096 characters of the latest active text version in the current chat, with offset and version for continuation |
+| read_artifact | Up to 4096 characters of the selected or latest active text version in the current chat, with offset and version for continuation |
 | search_knowledge | Authorized collections when the retrieval configuration allows tool use |
 | web_search | Current external information when web search and tool mode are enabled |
 | generate_image | Explicit raster-image requests when image generation is enabled |

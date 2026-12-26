@@ -156,8 +156,8 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
                 "Page", "html", "<main>before</main>");
         artifacts.saveEdit(base, owner, "<main>edited</main>");
         artifacts.saveArtifact(thread, tenant, owner, chart, id(), "chart", "Sales", "json", "chart-body");
-        assertThatThrownBy(() -> artifacts.selectedContext(thread, tenant, handle, "1"))
-                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(artifacts.selectedContext(thread, tenant, handle, "1"))
+                .contains("historical", "read only", "<main>before</main>").doesNotContain("edited");
         assertThatThrownBy(() -> artifacts.selectedContext(thread, id(), handle, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> artifacts.selectedContext(chat(owner, "Other"), tenant, handle, null))
@@ -187,6 +187,35 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
         assertThat(((ToolCallResult.Success) run(scope, "read_artifact",
                 args + ",\"offset\":4096,\"version\":1}")).content())
                 .contains("\"text\":\"tail\"").doesNotContain("\"nextOffset\":4100");
+    }
+
+    @Test void revalidatedPagesCertifyOnlyTheirOwnUnicodeRangesUntilEdited() {
+        String owner = user(), thread = chat(owner, "Source"), key = id();
+        var base = artifacts.saveArtifact(thread, tenant, owner, message(thread, "Create"), key,
+                "code", "Example", "js", "🌱".repeat(4096) + "tail");
+        var scope = context(owner, thread);
+        var stage = stages.stream().filter(s -> s.getClass().getSimpleName().equals("WorkspaceTools"))
+                .findFirst().orElseThrow();
+        var route = new ProviderRoute(null, tenant, id());
+        int offset = 0;
+        while (offset < 4100) {
+            var result = (ToolCallResult.Success) run(scope, "read_artifact",
+                    "{\"identifier\":\"" + key + "\",\"offset\":" + offset + ",\"version\":1}");
+            var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.TOOL,
+                    result.content(), result.toolCallId(), null, null, result.serverTag())), true, null, null,
+                    List.of(registry.handler("read_artifact").orElseThrow().toolDefinition()),
+                    null, null, null, new RequestMetadata(owner, null, id()),
+                    Map.of("chat_id", thread, PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+            var page = stage.beforeModelDispatch(request, route).messages().getFirst().canvas().getFirst();
+            assertThat(page.start()).isEqualTo(offset);
+            assertThat(page.end()).isBetween(offset + 1, 4100);
+            assertThat(page.length()).isEqualTo(4100);
+            offset = page.end();
+            if (offset == 4100) {
+                artifacts.saveEdit(base, owner, "v2");
+                assertThatThrownBy(() -> stage.beforeModelDispatch(request, route)).isInstanceOf(IllegalStateException.class);
+            }
+        }
     }
 
     @Test

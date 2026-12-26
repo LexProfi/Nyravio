@@ -621,7 +621,9 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         var other = users.save(new User(tenant, tenant + "-2@test.local", "Other", "$2a$04$dummy", Role.USER));
         var sameOwner = threads.save(new ChatThread(tenant, first.getOwnerId(), "Second", null, null, null));
         var differentOwner = threads.save(new ChatThread(tenant, other.getId(), "Third", null, null, null));
-        var legacy = artifacts.saveArtifact(first.getId(), tenant, first.getOwnerId(), null,
+        generate(first, "Legacy answer").blockLast();
+        var legacy = artifacts.saveArtifact(first.getId(), tenant, first.getOwnerId(),
+                threads.findById(first.getId()).orElseThrow().getActiveHeadMessageId(),
                 "plot", "code", "Legacy", null, "original");
         var handles = new java.util.HashSet<String>();
         for (var thread : java.util.List.of(first, sameOwner, differentOwner, fixture())) {
@@ -640,6 +642,38 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         TenantContext.set(tenant);
         assertThat(artifacts.getArtifactVersion("plot", tenant, 1).getId()).isEqualTo(legacy.getId());
         assertThat(artifacts.getLatestArtifact("plot", tenant).getVersion()).isEqualTo(3);
+    }
+
+    @Test void concurrentEditRejectsEntireStaleAnswerAndPreservesRevisionChain() {
+        var thread = fixture();
+        String tenant = thread.getTenantId();
+        generate(thread, block("doc", "base")).blockLast();
+        var base = artifacts.listByThread(thread.getId(), tenant).getFirst();
+        String id = UUID.randomUUID().toString();
+        var pending = generate(thread, block("another", "first") + block("doc", "obsolete"), id);
+        artifacts.saveEdit(base, thread.getOwnerId(), "user changes");
+        StepVerifier.create(pending).thenConsumeWhile(e -> true).expectError(ArtifactService.RevisionConflict.class).verify();
+        history.finishTurn(id, tenant, thread.getOwnerId(), false);
+        assertThat(artifacts.listByThread(thread.getId(), tenant)).singleElement().satisfies(row -> {
+            assertThat(row.getContent()).isEqualTo("user changes");
+            assertThat(row.getVersion()).isEqualTo(2);
+        });
+        generate(thread, block("doc", "merged")).blockLast();
+        assertThat(artifacts.getLatestArtifact(base.getArtifactId(), tenant).getVersion()).isEqualTo(3);
+    }
+
+    @Test void incompleteAutomaticSourceAndIncompatibleTypeCannotReplaceDocument() {
+        for (var large : java.util.List.of(true, false)) {
+            var thread = fixture();
+            String text = large ? "🌏".repeat(70000) : "original";
+            generate(thread, block("doc", text)).blockLast();
+            var base = artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst();
+            var source = artifacts.selectedSource(thread.getId(), thread.getTenantId(), base.getArtifactId(), "1");
+            if (large) assertThat(source.text()).contains("nextOffset=65536", "total=70000");
+            var pending = generate(thread, block("doc", "replacement").replace("code", large ? "code" : "document"));
+            StepVerifier.create(pending).thenConsumeWhile(e -> true).expectError(ArtifactService.RevisionConflict.class).verify();
+            assertThat(artifacts.getLatestArtifact(base.getArtifactId(), thread.getTenantId()).getContent()).isEqualTo(text);
+        }
     }
 
     @Test void malformedOrRepeatedNamesDoNotMergeBlocks() {

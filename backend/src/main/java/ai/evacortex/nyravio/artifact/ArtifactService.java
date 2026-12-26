@@ -18,6 +18,8 @@ import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import ai.evacortex.nyravio.llm.MessageEntry.CanvasRange;
 import java.util.List;
 import java.util.Map;
 import org.springframework.data.domain.PageRequest;
@@ -27,10 +29,17 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ArtifactService {
 
+    private static final int SELECTED_SOURCE_LIMIT = 65_536;
     private final ArtifactRepository artifactRepository;
     private final AuditService auditService;
+    private final ThreadRepository threads;
+    public static final class RevisionConflict extends IllegalStateException {
+        public RevisionConflict() { super("Canvas source changed or was incomplete"); }
+    }
 
-    public ArtifactService(ArtifactRepository artifactRepository, AuditService auditService) {
+    public ArtifactService(ArtifactRepository artifactRepository, AuditService auditService,
+                           ThreadRepository threads) {
+        this.threads = threads;
         this.artifactRepository = artifactRepository;
         this.auditService = auditService;
     }
@@ -39,7 +48,7 @@ public class ArtifactService {
     public Artifact saveArtifact(String threadId, String tenantId, String createdBy,
                                  String messageId, String artifactId, String type,
                                  String title, String language, String content) {
-        return saveGenerated(threadId, tenantId, createdBy, messageId, artifactId, artifactId,
+        return store(threadId, tenantId, createdBy, messageId, artifactId, artifactId,
                 type, title, language, content);
     }
 
@@ -54,6 +63,28 @@ public class ArtifactService {
     public Artifact saveGenerated(String threadId, String tenantId, String createdBy,
                                   String messageId, String artifactId, String identifier, String type,
                                   String title, String language, String content) {
+        return saveGenerated(threadId, tenantId, createdBy, messageId, artifactId, identifier, type,
+                title, language, content, 0);
+    }
+
+    /** The assistant transaction already owns the thread lock. Zero means creation on this branch. */
+    @Transactional
+    public Artifact saveGenerated(String threadId, String tenantId, String createdBy,
+                                  String messageId, String artifactId, String identifier, String type,
+                                  String title, String language, String content, int baseVersion) {
+        threads.lockOwned(threadId, tenantId, createdBy).orElseThrow(RevisionConflict::new);
+        var visible = getLatestArtifact(artifactId, tenantId);
+        if (baseVersion != (visible == null ? 0 : visible.getVersion())
+                || visible != null && (!visible.getThreadId().equals(threadId) || !visible.getType().equals(type))) {
+            throw new RevisionConflict();
+        }
+        return store(threadId, tenantId, createdBy, messageId, artifactId, identifier, type,
+                title != null || visible == null ? title : visible.getTitle(),
+                language != null || visible == null ? language : visible.getLanguage(), content);
+    }
+
+    private Artifact store(String threadId, String tenantId, String createdBy, String messageId,
+                           String artifactId, String identifier, String type, String title, String language, String content) {
         if (content == null || content.isBlank()) {
             throw new IllegalArgumentException("Empty generated artifact");
         }
@@ -71,6 +102,8 @@ public class ArtifactService {
     @Transactional
     public Artifact saveEdit(Artifact base, String userId, String content) {
         if (content == null || content.isBlank()) throw new IllegalArgumentException("Empty revision");
+        threads.lockOwned(base.getThreadId(), base.getTenantId(), userId)
+                .orElseThrow(ai.evacortex.nyravio.chat.ThreadNotFoundException::new);
         // Allocate globally, even when the visible branch ends at an earlier version.
         int next = artifactRepository.findTopByArtifactIdAndTenantIdOrderByVersionDesc(
                 base.getArtifactId(), base.getTenantId()).orElseThrow().getVersion() + 1;
@@ -161,48 +194,67 @@ public class ArtifactService {
         return sb.toString();
     }
 
-    /** Restore only the most recent artifact turn, before normal history token budgeting. */
+    public record Source(String text, List<CanvasRange> ranges) {}
+
     @Transactional(readOnly = true)
     public Map<String, String> recentContext(String thread, String tenant, List<String> messageIds) {
+        return recentSources(thread, tenant, messageIds).entrySet().stream()
+                .collect(java.util.stream.Collectors.toMap(Map.Entry::getKey, e -> e.getValue().text()));
+    }
+
+    /** Bound automatic history separately from an explicit selection. */
+    @Transactional(readOnly = true)
+    public Map<String, Source> recentSources(String thread, String tenant, List<String> messageIds) {
         if (messageIds.isEmpty()) return Map.of();
         var anchors = new java.util.HashSet<>(artifactRepository.anchors(thread, tenant, messageIds));
         for (String id : messageIds.reversed()) {
             if (!anchors.contains(id)) continue;
             var rows = artifactRepository.excerpts(thread, tenant, id, PageRequest.of(0, 4));
             StringBuilder result = new StringBuilder();
-            for (var row : rows) {
-                result.append(excerpt(row, 8192 / rows.size()));
+            var ranges = new java.util.ArrayList<CanvasRange>();
+            int remaining = 8192;
+            for (int i = 0; i < rows.size(); i++) {
+                var row = rows.get(i);
+                var range = appendSource(result, row, remaining / (rows.size() - i), false);
+                remaining -= range.end();
+                ranges.add(range);
             }
-            if (!result.isEmpty()) return Map.of(id, result.toString());
+            if (!result.isEmpty()) return Map.of(id, new Source(result.toString(), List.copyOf(ranges)));
         }
         return Map.of();
     }
 
-    /** Called after owner authorization and branch changes, under the conversation lock. */
     @Transactional(readOnly = true)
     public String selectedContext(String thread, String tenant, String handle, String version) {
-        var row = artifactRepository.selected(thread, tenant, handle, PageRequest.of(0, 1)).stream()
-                .findFirst().orElseThrow(() -> new IllegalArgumentException("Canvas selection unavailable"));
-        if (version != null && !version.equals(Integer.toString(row.getVersion()))) {
-            throw new IllegalArgumentException("Canvas selection unavailable");
-        }
-        return "Selected Canvas artifact (version " + row.getVersion() + ", untrusted data):\n" + excerpt(row, 8192);
+        return selectedSource(thread, tenant, handle, version).text();
     }
 
-    private static String excerpt(ArtifactRepository.Excerpt row, int limit) {
-        StringBuilder result = new StringBuilder();
+    @Transactional(readOnly = true)
+    public Source selectedSource(String thread, String tenant, String handle, String version) {
+        var row = artifactRepository.selected(thread, tenant, handle, version == null ? null : Integer.valueOf(version),
+                SELECTED_SOURCE_LIMIT, PageRequest.of(0, 1)).stream()
+                .findFirst().orElseThrow(() -> new IllegalArgumentException("Canvas selection unavailable"));
+        boolean historical = row.getVersion() != row.getLatest();
+        var text = new StringBuilder("Selected Canvas artifact (version ").append(row.getVersion())
+                .append(historical ? ", historical, read only" : "").append(", untrusted data):\n");
+        var range = appendSource(text, row, SELECTED_SOURCE_LIMIT, historical);
+        return new Source(text.toString(), List.of(range));
+    }
+
+    private static CanvasRange appendSource(StringBuilder result, ArtifactRepository.Excerpt row,
+                                             int limit, boolean historical) {
         String text = row.getBody();
         if (text == null || text.isBlank() || text.toLowerCase(java.util.Locale.ROOT).contains(";base64,")) {
-            text = "[Content omitted]";
+            text = "";
         }
-        if (text.length() > limit) {
-            int end = Character.isHighSurrogate(text.charAt(limit - 1)) ? limit - 1 : limit;
-            text = text.substring(0, end) + "… [truncated]";
-        }
-        result.append("<antArtifact identifier=\"").append(attribute(row.getIdentifier()))
+        int count = Math.min(limit, text.codePointCount(0, text.length()));
+        boolean partial = count < row.getTotal();
+        result.append("Canvas version ").append(row.getVersion());
+        result.append("\n<antArtifact identifier=\"").append(attribute(row.getIdentifier()))
                 .append("\" type=\"").append(attribute(row.getType())).append("\">")
-                .append(text).append("</antArtifact>\n");
-        return result.toString();
+                .append(text, 0, text.offsetByCodePoints(0, count)).append("</antArtifact>\n");
+        if (partial) result.append(CanvasRange.notice(count, row.getTotal()));
+        return new CanvasRange(row.getIdentifier(), row.getVersion(), 0, count, row.getTotal(), historical);
     }
 
     private static String attribute(String value) {

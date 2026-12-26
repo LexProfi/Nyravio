@@ -187,6 +187,8 @@ public class ContextAssembler {
 
         request = limitOutput(request, effectiveContextBudget);
         int effectiveOutputReserve = reserve(request, effectiveContextBudget, route);
+        request = fitSelection(request, effectiveContextBudget - effectiveOutputReserve
+                - formatTokens(request) - route.continuationTokens(TokenEstimator::estimate));
 
         String currentQuery = extractLastUserMessage(
                 request.messages());
@@ -651,6 +653,45 @@ public class ContextAssembler {
         return TokenEstimator.estimate("""
                 {"response_format":{"type":"json_schema","json_schema":{"name":"response","strict":true,"schema":{}}}}
                 """) + TokenEstimator.estimate(format.schema());
+    }
+
+    /** Fit the selected source before planning. A shortened prefix proves only the transmitted range. */
+    private ChatCompletionRequest fitSelection(ChatCompletionRequest request, int budget) {
+        var selected = request.messages().stream()
+                .filter(m -> m.origin() == MessageEntry.InstructionOrigin.CANVAS && m.canvas().size() == 1)
+                .findFirst().orElse(null);
+        if (selected == null) return request;
+        var groups = classifyMessages(request.messages());
+        int available = budget - TokenEstimator.estimateToolDefinitions(request.tools()) - estimateMaxRuntimeNotesCost();
+        for (var group : List.of(ContentClass.BASE_INSTRUCTIONS, ContentClass.CURRENT_INTERACTION)) {
+            for (var message : groups.getOrDefault(group, List.of())) {
+                if (message != selected) available -= TokenEstimator.estimateMessage(message);
+            }
+        }
+        int cost = TokenEstimator.estimateMessage(selected);
+        if (cost <= available) return request;
+        var range = selected.canvas().getFirst();
+        String text = selected.content();
+        int start = text.indexOf('>') + 1;
+        if (start == 0) return request;
+        int count = range.end();
+        var messages = new ArrayList<>(request.messages());
+        while (count > 0) {
+            count = (int) ((long) count * Math.max(0, available - 64) / cost);
+            String body = text.substring(0, text.offsetByCodePoints(start, count))
+                    + "</antArtifact>\n" + MessageEntry.CanvasRange.notice(count, range.length());
+            var partial = new MessageEntry(selected.role(), body, null, null, null, selected.name(), null,
+                    selected.origin(), List.of(new MessageEntry.CanvasRange(range.identifier(), range.version(),
+                            0, count, range.length(), range.historical())));
+            cost = TokenEstimator.estimateMessage(partial);
+            if (cost <= available || count == 0) {
+                messages.set(messages.indexOf(selected), partial);
+                break;
+            }
+        }
+        return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(messages), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
     }
 
     ChatCompletionRequest fitInput(ChatCompletionRequest request, int budget) {

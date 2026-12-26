@@ -2961,4 +2961,16 @@ class ContextAssemblerTest {
         assertThat(ContextAssembler.recallQuery(List.of(user("first"), user(""))).current()).isEmpty();
         assertThat(ContextAssembler.recallQuery(List.of(user("2 + 2?"))).current()).isEmpty();
     }
+
+    @Test void selectedCanvasFitsSmallWindowAndOnlyCertifiesVisibleUnicodePrefix() {
+        var selected = new MessageEntry(LlmRole.USER,
+                "<antArtifact identifier=\"doc\">" + "🌱".repeat(50000) + "</antArtifact>\n",
+                null, null, null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS,
+                List.of(new MessageEntry.CanvasRange("doc", 7, 0, 50000, 50000, false)));
+        var result = assembler(props(16000)).assemble(request(List.of(system("Policy"), selected, user("Edit"))), route());
+        var source = result.messages().stream().filter(m -> !m.canvas().isEmpty()).findFirst().orElseThrow();
+        int end = source.canvas().getFirst().end();
+        assertThat(end).isBetween(1, 49999);
+        assertThat(source.content()).contains("🌱".repeat(end) + "</antArtifact>", "nextOffset=" + end);
+    }
 }

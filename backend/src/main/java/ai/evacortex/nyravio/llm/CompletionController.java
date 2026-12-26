@@ -241,7 +241,17 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                     });
         }
 
+        // A provider STOP is provisional until the assistant transaction commits.
+        var pendingStop = new java.util.concurrent.atomic.AtomicReference<StreamEvent.FinishEvent>();
         Flux<ServerSentEvent<String>> dataEvents = events
+                .filter(event -> {
+                    if (event instanceof StreamEvent.FinishEvent finish && finish.reason() == FinishReason.STOP) {
+                        pendingStop.set(finish);
+                        return false;
+                    }
+                    return true;
+                })
+                .concatWith(Mono.defer(() -> Mono.justOrEmpty(pendingStop.get())))
                 .mapNotNull(event -> {
                     String json = serializer.serialize(
                             event, completionId, body.model(), createdAt);
@@ -250,6 +260,13 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 .concatWith(Mono.just(sseData("[DONE]")))
                 .onErrorResume(e -> {
                     log.warn("Completion failed [correlationId={}, type={}]", correlationId, e.getClass().getSimpleName());
+                    if (e instanceof ai.evacortex.nyravio.artifact.ArtifactDetectionOperator.InvalidMarkup) {
+                        return errorStream("Invalid Canvas markup. The response was not saved.", Failure.INCOMPLETE_ARTIFACT);
+                    }
+                    if (e instanceof ai.evacortex.nyravio.artifact.ArtifactService.RevisionConflict) {
+                        return errorStream("Canvas revision not saved. The source is incomplete, historical, "
+                                + "incompatible or changed. Reopen the latest version and retry.", Failure.HISTORY_CHANGED);
+                    }
                     String detail = e instanceof ChatCompletionHandler.EmptyResponse
                             ? "The provider returned an empty response. Please retry."
                             : "Stream interrupted";

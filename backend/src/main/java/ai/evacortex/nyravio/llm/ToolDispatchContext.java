@@ -35,12 +35,19 @@ public record ToolDispatchContext(
 
     /** Per-execution, text-free proof from the most recent accepted provider request. */
     public static final class DispatchedFacts {
+        private volatile MessageEntry.CanvasRange selection;
+
+        public MessageEntry.CanvasRange selection() { return selection; }
+
         private volatile Map<String, Integer> versions = Map.of();
 
         public static final String IDS = "nyravio.memory_fact_ids";
         public static final String BLOCK = "nyravio.memory_facts";
 
         void record(ChatCompletionRequest request) {
+            selection = request.messages().stream()
+                    .filter(m -> m.origin() == MessageEntry.InstructionOrigin.CANVAS)
+                    .flatMap(m -> m.canvas().stream()).findFirst().orElse(null);
             var aux = request.auxiliaryFields();
             versions = aux != null && aux.containsKey(IDS)
                     && request.messages().stream().anyMatch(m -> BLOCK.equals(m.name()))

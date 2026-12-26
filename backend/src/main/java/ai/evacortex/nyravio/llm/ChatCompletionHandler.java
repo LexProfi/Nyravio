@@ -164,6 +164,7 @@ public class ChatCompletionHandler {
         List<String> fileIds = extractFileIds(request);
         ResponseAccumulator accumulator = new ResponseAccumulator();
         ArtifactHandles handles = new ArtifactHandles(artifactService.identities(chatId, tenantId));
+        handles.capture(request.messages());
         ToolHistoryCollector toolCollector = new ToolHistoryCollector(
                 toolExecutionProperties.maxCallsPerResponse());
         AtomicBoolean subscribed = new AtomicBoolean(false);
@@ -428,7 +429,9 @@ public class ChatCompletionHandler {
             try {
                 artifactService.saveGenerated(chatId, tenantId, ownerId,
                         messageId, art.artifactId(), handles.identifier(art.artifactId()), art.type(),
-                        art.title(), art.language(), art.content());
+                        art.title(), art.language(), art.content(), handles.baseVersion(art.artifactId()));
+            } catch (ArtifactService.RevisionConflict conflict) {
+                throw conflict;
             } catch (Exception e) {
                 log.error("Failed to persist artifact (artifactId={})", art.artifactId(), e);
                 throw new IllegalStateException("Failed to save artifact", e);

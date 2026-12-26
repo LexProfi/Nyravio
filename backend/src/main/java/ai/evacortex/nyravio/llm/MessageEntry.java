@@ -22,8 +22,27 @@ public record MessageEntry(
         RichToolOutput richToolContent,
         String name,
         ai.evacortex.nyravio.corpus.DocumentEvidence evidence,
-        @com.fasterxml.jackson.annotation.JsonIgnore InstructionOrigin origin
+        @com.fasterxml.jackson.annotation.JsonIgnore InstructionOrigin origin,
+        @com.fasterxml.jackson.annotation.JsonIgnore java.util.List<CanvasRange> canvas
 ) {
+    /** Server-authored ranges in Unicode code points, never inferred from message text. */
+    public record CanvasRange(String identifier, int version, int start, int end, int length, boolean historical) {
+        public static String notice(int count, int total) {
+            return "(truncated, nextOffset=" + count + ", total=" + total
+                    + "). Obtain the missing source before revising.\n";
+        }
+    }
+
+    public MessageEntry {
+        canvas = canvas == null ? java.util.List.of() : java.util.List.copyOf(canvas);
+    }
+
+    public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
+                        RichToolOutput richToolContent, String name,
+                        ai.evacortex.nyravio.corpus.DocumentEvidence evidence, InstructionOrigin origin) {
+        this(role, content, toolCallId, toolCalls, richToolContent, name, evidence, origin, null);
+    }
+
     public enum InstructionOrigin { PLATFORM, MEMORY, TOOL_EXCLUSIONS, CANVAS }
 
     public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
@@ -33,7 +52,7 @@ public record MessageEntry(
     }
 
     public MessageEntry withRole(LlmRole target) {
-        return new MessageEntry(target, content, toolCallId, toolCalls, richToolContent, name, evidence, origin);
+        return new MessageEntry(target, content, toolCallId, toolCalls, richToolContent, name, evidence, origin, canvas);
     }
 
     public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,

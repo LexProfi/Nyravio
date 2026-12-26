@@ -400,7 +400,7 @@ public class ManagedConversationHistoryService {
         }
         var context = selectedArtifact == null
                 ? restoreArtifacts(threadId, tenantId, live.subList(start, live.size()))
-                : java.util.Map.<String, String>of();
+                : java.util.Map.<String, ArtifactService.Source>of();
         for (int i = start; i < live.size(); i++) {
             ChatMessage msg = live.get(i);
             if (msg.getRole() == MessageRole.SYSTEM) {
@@ -420,9 +420,9 @@ public class ManagedConversationHistoryService {
         if (selectedArtifact != null) {
             // Treat the open item like an attached source for the current question.
             // It is neither a policy nor an example of an assistant response.
-            String selected = artifacts.selectedContext(threadId, tenantId, selectedArtifact, selectedVersion);
-            result.add(result.size() - 1, new MessageEntry(LlmRole.USER, selected, null, null,
-                    null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS));
+            var selected = artifacts.selectedSource(threadId, tenantId, selectedArtifact, selectedVersion);
+            result.add(result.size() - 1, new MessageEntry(LlmRole.USER, selected.text(), null, null,
+                    null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS, selected.ranges()));
         }
         String userMsgId = persistedUser != null ? persistedUser.getId() : null;
         // assistantParentId: the message the assistant response should be a
@@ -755,20 +755,22 @@ public class ManagedConversationHistoryService {
         return List.copyOf(sanitizeToolHistory(prefix));
     }
 
-    private java.util.Map<String, String> restoreArtifacts(String thread, String tenant,
+    private java.util.Map<String, ArtifactService.Source> restoreArtifacts(String thread, String tenant,
                                                             List<ChatMessage> branch) {
         if (artifacts == null) return java.util.Map.of();
         var ids = branch.stream().filter(m -> m.getRole() == MessageRole.ASSISTANT && !m.isTruncated()
                 && (m.getToolCalls() == null || m.getToolCalls().isBlank()))
                 .map(ChatMessage::getId).toList();
-        return artifacts.recentContext(thread, tenant, ids);
+        return artifacts.recentSources(thread, tenant, ids);
     }
 
-    private static MessageEntry entry(ChatMessage message, java.util.Map<String, String> context) {
+    private static MessageEntry entry(ChatMessage message, java.util.Map<String, ArtifactService.Source> context) {
+        ArtifactService.Source source = null;
         String text = message.getContent();
         if (message.getRole() == MessageRole.ASSISTANT
                 && (message.getToolCalls() == null || message.getToolCalls().isBlank())) {
-            String excerpt = message.getId() == null ? null : context.get(message.getId());
+            if (message.getId() != null) source = context.get(message.getId());
+            String excerpt = source == null ? null : source.text();
             if (excerpt != null) {
                 text = text == null || text.isBlank() ? excerpt : text + "\n" + excerpt;
             } else if (text == null || text.isBlank()) {
@@ -776,7 +778,8 @@ public class ManagedConversationHistoryService {
             }
         }
         return new MessageEntry(LlmRole.valueOf(message.getRole().name()),
-                text, message.getToolCallId(), message.getToolCalls());
+                text, message.getToolCallId(), message.getToolCalls(), null, null, null, null,
+                source == null ? null : source.ranges());
     }
 
     static List<MessageEntry> sanitizeToolHistory(List<MessageEntry> history) {
