@@ -83,6 +83,7 @@
 			| 'createdAt'
 			| 'edited'
 			| 'modelId'
+			| 'finishReason'
 			| 'attachments'
 			| 'thinkingContent'
 			| 'toolCalls'
@@ -454,6 +455,11 @@
 		{#if editSaveError}
 			<div class="edit-error" role="alert">{editSaveError}</div>
 		{/if}
+	{:else if message?.finishReason === 'partial'}
+		<small>Partial response · Saved</small>
+		<div class="message-content" style="white-space: pre-wrap; overflow-wrap:anywhere">
+			{message.content}
+		</div>
 	{:else if displayContent.trim()}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -724,3 +724,47 @@ test('persistent sidebar reports partial turns without stale occupancy', async (
 	await page.keyboard.press('Escape');
 	await expect(panel).toBeHidden();
 });
+
+test('Stop preserves a selectable draft and keeps only the acknowledged answer', async ({
+	page
+}) => {
+	const { send, emit, turns, saved } = await workspace(page);
+	const text = 'Throughput rose by 18% while latency stayed flat.';
+	let saves = 0;
+	await page.route('**/api/chat/turns/*/partial', (r) => {
+		expect(r.request().postDataJSON()).toEqual({ threadId: 'alpha', text, receipt: 'prefix' });
+		saves++;
+		saved.set('alpha', text);
+		return r.fulfill({ status: 204 });
+	});
+	await send('alpha');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: text, partial_receipt: 'prefix' } }]
+	});
+	await expect(page.getByText(text)).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	const draft = page.getByLabel('Unsaved response');
+	await expect(draft.getByText(text)).toBeVisible();
+	await expect(draft.getByRole('button', { name: 'Copy' })).toBeVisible();
+	await draft.getByRole('button', { name: 'Keep partial' }).press('Enter');
+	await expect(draft).toHaveCount(0);
+	await expect(page.getByText(text)).toHaveCount(1);
+	await page.reload();
+	await expect(page.getByText(text)).toHaveCount(1);
+	expect(saves).toBe(1);
+	expect(turns).toEqual(['alpha']);
+});
+
+test('a disconnected draft stays local until discarded', async ({ page }) => {
+	const { send, emit, turns } = await workspace(page);
+	await send('alpha');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: 'Visible excerpt', partial_receipt: 'prefix' } }]
+	});
+	await emit('alpha', { error: { message: 'Interrupted', type: 'provider_error' } });
+	const draft = page.getByLabel('Unsaved response');
+	await expect(draft.getByRole('button', { name: 'Keep partial' })).toBeVisible();
+	await draft.getByRole('button', { name: 'Discard' }).click();
+	await expect(page.getByText('Visible excerpt')).toHaveCount(0);
+	expect(turns).toEqual(['alpha']);
+});

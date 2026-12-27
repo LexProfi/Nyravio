@@ -288,6 +288,42 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(threads.findById(existing.getId())).isPresent();
     }
 
+    @Test void keepsOnlyAnAuthenticatedDeliveredPrefixOnceAfterCancellation() {
+        var thread = fixture();
+        String tenant = thread.getTenantId(), owner = thread.getOwnerId(), chat = thread.getId();
+        String id = UUID.randomUUID().toString();
+        var prepared = history.prepareTurn(chat, tenant, owner, "Question", id, null, null,
+                thread.getActiveHeadMessageId());
+        String text = "Visible result ✓";
+        prepared.receipt().append("Visible ");
+        String receipt = prepared.receipt().append("result ✓");
+        prepared.receipt().append("late output");
+        assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isFalse();
+        assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        assertThat(history.keepPartial(id, chat, tenant, "other", text, receipt)).isFalse();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text + " altered", receipt)).isFalse();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isTrue();
+        String head = threads.findById(chat).orElseThrow().getActiveHeadMessageId();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isTrue();
+        assertThat(threads.findById(chat).orElseThrow().getActiveHeadMessageId()).isEqualTo(head);
+        var answer = messages.findById(head).orElseThrow();
+        assertThat(answer.getFinishReason()).isEqualTo("partial");
+        assertThat(answer.getContent()).isEqualTo(text);
+        assertThat(answer.getParentMessageId()).isEqualTo(prepared.userMessageId());
+        assertThat(answer.getToolCalls()).isNull();
+    }
+
+    @Test void anotherAdmissionInvalidatesAnEarlierDraft() {
+        var thread = fixture();
+        String tenant = thread.getTenantId(), owner = thread.getOwnerId(), chat = thread.getId();
+        String id = UUID.randomUUID().toString();
+        var first = history.prepareTurn(chat, tenant, owner, "Question", id, null, null, thread.getActiveHeadMessageId());
+        String receipt = first.receipt().append("draft");
+        history.finishTurn(id, tenant, owner, false);
+        history.prepareTurn(chat, tenant, owner, "Next", UUID.randomUUID().toString(), null, null, first.userMessageId());
+        assertThat(history.keepPartial(id, chat, tenant, owner, "draft", receipt)).isFalse();
+    }
+
     private ChatCompletionRequest prepare(ChatThread thread, String id) {
         var prepared = history.prepareTurn(thread.getId(), thread.getTenantId(), thread.getOwnerId(),
                 "Question", id, null, null, thread.getActiveHeadMessageId());

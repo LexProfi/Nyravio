@@ -163,6 +163,7 @@ export interface TaskStepInfo {
 }
 
 export interface StreamDelta {
+	partial_receipt?: string;
 	content?: string;
 	reasoning_content?: string;
 	tool_calls?: Array<{

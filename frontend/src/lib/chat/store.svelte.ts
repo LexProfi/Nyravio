@@ -85,6 +85,14 @@ class Conversation {
 	streamRevision = 0;
 	readRevisionAtStart = 0;
 	streamingContent: string = $state('');
+	receipt?: string;
+	partial = $state<{
+		text: string;
+		requestId: string;
+		receipt?: string;
+		error?: string;
+		saving?: boolean;
+	} | null>(null);
 	streamingThinking: string = $state('');
 	get running() {
 		return (
@@ -157,6 +165,7 @@ function pruneConversations() {
 		if (
 			entry.busy ||
 			entry.pendingStop ||
+			entry.partial ||
 			entry.artifacts.isDirty ||
 			entry.artifacts.saving ||
 			id === activeThreadId ||
@@ -495,6 +504,13 @@ async function loadMessages(
 		}
 		return true;
 	} catch (cause) {
+		if (
+			guard.isValid() &&
+			cause instanceof HttpError &&
+			cause.status === 403 &&
+			messageLoads.get(threadId) === load
+		)
+			forgetThread(threadId, true);
 		// The first turn may fail before admission (for example attachment
 		// extraction). Retry can safely repeat the insert-only operation.
 		if (
@@ -821,10 +837,11 @@ async function sendMessage(
 
 function responseCallbacks(run: Conversation, revision: number) {
 	return {
-		onContent(text: string) {
+		onContent(text: string, receipt?: string) {
 			if (revision !== run.streamRevision || !run.abortController) return;
 			if (text.trim()) run.setPhase('text');
 			run.streamingContent += text;
+			run.receipt = receipt;
 		},
 		onModelResolved: (id) => {
 			if (revision !== run.streamRevision || !run.abortController || run.streamingModelId === id)
@@ -919,6 +936,8 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.streamingModelId = null;
 	run.memoryRecalledCount = 0;
 	run.lastUsage = null;
+	run.receipt = undefined;
+	if (run.partial) run.partial.receipt = undefined;
 	run.streamingError = null;
 	run.unseenError = false;
 	run.streamStoppedByUser = false;
@@ -1082,21 +1101,11 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			}
 			const correlationId = extractCorrelationId(error);
 			if (run.streamingContent) {
-				const partialToolCalls =
-					run.streamingToolCalls.length > 0 ? [...run.streamingToolCalls] : undefined;
-				const partialMessage: ChatMessage = {
-					id: crypto.randomUUID(),
-					optimistic: true,
-					threadId: capturedThreadId,
-					role: 'assistant',
-					modelId: run.streamingModelId ?? undefined,
-					content: run.streamingContent,
-					createdAt: new Date().toISOString(),
-					thinkingContent: run.streamingThinking || undefined,
-					toolCalls: partialToolCalls,
-					usage: run.lastUsage ?? undefined
-				};
-				appendMessage(capturedThreadId, partialMessage);
+				freezePartial(run);
+				if (run.partial?.receipt && run.activeManagedRequestId) {
+					run.pendingStop = run.activeManagedRequestId;
+					storedStop(capturedThreadId, run.pendingStop);
+				}
 				run.streamingError = {
 					phase: 'mid-stream',
 					message: error.message || 'Connection lost during response',
@@ -1157,6 +1166,7 @@ async function settleStop(run: Conversation, threadId: string, revision: number)
 			);
 			if (revision !== run.streamRevision) return;
 			if (result?.status === 'completed') {
+				if (run.partial?.requestId === requestId) run.partial = null;
 				run.streamingError = null;
 				run.streamStoppedByUser = false;
 			}
@@ -1182,10 +1192,57 @@ async function settleStop(run: Conversation, threadId: string, revision: number)
 	}
 }
 
+function freezePartial(run: Conversation) {
+	if (run.streamingContent.trim() && run.activeManagedRequestId) {
+		run.partial = {
+			text: run.streamingContent,
+			receipt: run.receipt,
+			requestId: run.activeManagedRequestId
+		};
+	}
+}
+
+async function keepPartial() {
+	const run = active,
+		threadId = activeThreadId,
+		draft = run.partial;
+	if (!threadId || !draft?.receipt || run.busy || run.pendingStop || run.responsePhase !== 'idle')
+		return;
+	const guard = authService.createSessionGuard();
+	draft.saving = true;
+	draft.error = undefined;
+	run.setPhase('syncing');
+	try {
+		await api.post(`/api/chat/turns/${encodeURIComponent(draft.requestId)}/partial`, {
+			threadId,
+			text: draft.text,
+			receipt: draft.receipt
+		});
+		if (!guard.isValid() || run.partial !== draft) return;
+		run.partial = null;
+		run.streamingError = null;
+		run.streamStoppedByUser = false;
+		await reconcileStream(run, threadId, run.streamRevision);
+	} catch (error) {
+		if (!guard.isValid()) return;
+		draft.saving = false;
+		if (error instanceof HttpError && [403, 404].includes(error.status)) {
+			forgetThread(threadId, true);
+			return;
+		}
+		if (error instanceof HttpError && error.status === 409) {
+			draft.error = 'History changed. Copy this text before discarding it.';
+			draft.receipt = undefined;
+		} else draft.error = 'Save not confirmed. Try again or copy the text.';
+		run.setPhase('idle');
+	}
+}
+
 function stopStreaming(): void {
 	const run = active;
 	if (run.abortController && !run.abortController.signal.aborted) {
 		const revision = ++run.streamRevision;
+		freezePartial(run);
 		run.streamStoppedByUser = true;
 		if (run.lastUsage) run.lastUsage = accumulateUsage(run.lastUsage, {});
 		run.activeTaskId = null;
@@ -1780,6 +1837,13 @@ export const chatStore = {
 	},
 	get messages() {
 		return activeMessages();
+	},
+	get partial() {
+		return active.partial;
+	},
+	keepPartial,
+	discardPartial() {
+		if (!active.partial?.saving) active.partial = null;
 	},
 	get streamingContent() {
 		return active.streamingContent;

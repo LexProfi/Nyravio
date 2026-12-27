@@ -158,6 +158,11 @@ public class ThreadService {
                 .orElseThrow(ThreadNotFoundException::new);
     }
 
+    public boolean canAccessProject(ChatThread thread) {
+        return thread.getProjectId() == null || projectAccessPolicy.canAccess(
+                thread.getTenantId(), thread.getOwnerId(), thread.getProjectId());
+    }
+
     /** Acquire the same lock used by server-managed chat operations. */
     @Transactional
     public ChatThread lockThreadForOwner(String threadId, String tenantId,

@@ -47,7 +47,7 @@ public class SseEventSerializer {
                             String model, long createdAt) {
         return switch (event) {
             case StreamEvent.ContentDelta delta ->
-                    serializeContentDelta(delta, completionId, model, createdAt);
+                    serializeContentDelta(delta, completionId, model, createdAt, null);
             case StreamEvent.ThinkingDelta delta ->
                     serializeThinkingDelta(delta, completionId, model, createdAt);
             case StreamEvent.StatusEvent status ->
@@ -110,12 +110,13 @@ public class SseEventSerializer {
         return root.toString();
     }
 
-    private String serializeContentDelta(StreamEvent.ContentDelta delta,
+    String serializeContentDelta(StreamEvent.ContentDelta delta,
                                          String completionId, String model,
-                                         long createdAt) {
+                                         long createdAt, String receipt) {
         ObjectNode root = chunkEnvelope(completionId, model, createdAt);
         ObjectNode deltaNode = objectMapper.createObjectNode();
         deltaNode.put("content", delta.text());
+        if (receipt != null) deltaNode.put("partial_receipt", receipt);
         addChoice(root, deltaNode, null);
         return root.toString();
     }

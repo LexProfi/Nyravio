@@ -28,6 +28,8 @@ public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest
             """, nativeQuery = true)
     int preventAdmission(String id, String tenant, String owner);
 
+    Optional<ChatTurnRequest> findFirstByThreadIdOrderByCreatedAtDesc(String threadId);
+
     List<ChatTurnRequest> findAllByStatus(String status);
 
     Optional<ChatTurnRequest> findFirstByThreadIdAndStatusOrderByCreatedAtDesc(

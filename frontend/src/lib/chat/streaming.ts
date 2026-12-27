@@ -19,7 +19,7 @@ import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk, UsageCounters, MemoryEventInfo } from './types.ts';
 
 export interface StreamCallbacks {
-	onContent(text: string): void;
+	onContent(text: string, receipt?: string): void;
 	onThinking(text: string): void;
 	onToolCall(
 		index: number,
@@ -202,7 +202,7 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	const delta = choice.delta;
 
 	if (delta.content) {
-		callbacks.onContent(delta.content);
+		callbacks.onContent(delta.content, delta.partial_receipt);
 	}
 
 	if (delta.reasoning_content) {

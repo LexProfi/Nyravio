@@ -130,7 +130,12 @@ public class ManagedConversationHistoryService {
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
                                String assistantParentId, int assistantParentEditCount,
-                               List<String> restoredFileIds) {}
+                               List<String> restoredFileIds, PartialReceipt receipt) {
+        public PreparedTurn(List<MessageEntry> messages, String userMessageId, String assistantParentId,
+                            int assistantParentEditCount, List<String> restoredFileIds) {
+            this(messages, userMessageId, assistantParentId, assistantParentEditCount, restoredFileIds, null);
+        }
+    }
 
     /** Commit the conversation and its first user message together, or neither. */
     @Transactional
@@ -443,7 +448,39 @@ public class ManagedConversationHistoryService {
         }
         return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
                 userMsgId, assistantParentId, assistantParentEditCount,
-                restoredFileIds);
+                restoredFileIds, operation.replacedMessageIds().isEmpty() && assistantParentId != null
+                        ? new PartialReceipt(operation.partialKey(), assistantParentEditCount) : null);
+    }
+
+    /** Serialize with both turn admission and terminal rollback. Never re-enter generation. */
+    @Transactional
+    public boolean keepPartial(String id, String threadId, String tenant, String owner, String text, String receipt) {
+        if (text == null || text.isBlank() || receipt == null || threadId == null) return false;
+        var thread = threadRepository.lockOwned(threadId, tenant, owner).orElse(null);
+        if (thread == null) return false;
+        if (!threadService.canAccessProject(thread)) {
+            throw new ai.evacortex.nyravio.error.ForbiddenOperationException("Project access unavailable");
+        }
+        if (thread.isArchived()) return false;
+        var turn = operations.findFirstByThreadIdOrderByCreatedAtDesc(threadId).orElse(null);
+        if (turn == null || !turn.getId().equals(id) || !tenant.equals(turn.getTenantId())
+                || !owner.equals(turn.getOwnerId()) || !"FAILED".equals(turn.getStatus())) return false;
+        if (turn.keptMessageId() != null) {
+            return turn.keptMessageId().equals(thread.getActiveHeadMessageId())
+                    && messageRepository.findByIdAndThreadId(turn.keptMessageId(), threadId)
+                            .filter(m -> "partial".equals(m.getFinishReason()) && text.equals(m.getContent())).isPresent();
+        }
+        String parentId = turn.replacementUserMessageId();
+        if (parentId == null || !parentId.equals(thread.getActiveHeadMessageId())
+                || !turn.replacedMessageIds().isEmpty() || turn.partialKey() == null) return false;
+        var parent = messageRepository.findByIdAndThreadId(parentId, threadId).orElse(null);
+        if (parent == null || !tenant.equals(parent.getTenantId()) || parent.getRole() != MessageRole.USER
+                || parent.isTruncated()
+                || !new PartialReceipt(turn.partialKey(), parent.getEditCount()).verifies(text, receipt)) return false;
+        var saved = messageService.createMessage(threadId, tenant, owner, MessageRole.ASSISTANT, text,
+                null, null, null, parentId, null, null, "partial", null);
+        turn.markKept(saved.getId());
+        return true;
     }
 
     public enum StopOutcome { STOPPED, COMPLETED, UNCONFIRMED }

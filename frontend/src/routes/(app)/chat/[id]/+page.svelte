@@ -484,8 +484,13 @@
 		});
 	}
 
-	function handleKeepPartial() {
-		chatStore.clearStreamingError();
+	async function copyPartial(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			toast.success('Copied');
+		} catch {
+			toast.error('Select the text and copy it manually.');
+		}
 	}
 
 	function setPrefill(content: string) {
@@ -657,7 +662,7 @@
 					aria-live="polite"
 				>
 					<div class="content-column" bind:this={contentColumn}>
-						{#if chatStore.messages.length === 0 && !chatStore.isStreaming}
+						{#if chatStore.messages.length === 0 && !chatStore.isStreaming && !chatStore.partial}
 							<div class="empty-state">Send a message to start the conversation</div>
 						{/if}
 						{#each chatStore.messages as message, msgIdx (message.id)}
@@ -760,15 +765,30 @@
 								/>
 							</div>
 						{/if}
+						{#if chatStore.partial}
+							{@const draft = chatStore.partial}
+							<section class="message-row partial" aria-label="Unsaved response">
+								<div role="status" class="sync-status">
+									{draft.saving ? 'Saving…' : 'Partial response · Unsaved'}
+								</div>
+								<div class="partial-text">{draft.text}</div>
+								<div class="sync-status">
+									{#if draft.receipt && !chatStore.stopUnconfirmed && !chatStore.synchronizationFailed && !chatStore.isSynchronizing}
+										<button type="button" onclick={chatStore.keepPartial}>Keep partial</button>
+									{/if}
+									<button type="button" onclick={() => copyPartial(draft.text)}>Copy</button>
+									<button type="button" disabled={draft.saving} onclick={chatStore.discardPartial}
+										>Discard</button
+									>
+								</div>
+								{#if draft.error}<span role="alert">{draft.error}</span>{/if}
+							</section>
+						{/if}
 						{#if chatStore.streamingError && !chatStore.isSynchronizing && !chatStore.synchronizationFailed}
 							<div class="streaming-error-container" in:messageTransition>
 								<StreamingError
 									error={chatStore.streamingError}
 									onretry={chatStore.canRetryStream ? handleStreamingRetry : undefined}
-									onkeeppartial={chatStore.streamingError.phase === 'mid-stream' &&
-									chatStore.messages.at(-1)?.optimistic
-										? handleKeepPartial
-										: undefined}
 								/>
 							</div>
 						{/if}
@@ -1078,6 +1098,23 @@
 		outline: 2px solid var(--color-accent);
 	}
 
+	.partial-text {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		margin-block: var(--space-2);
+	}
+	.partial button {
+		color: var(--color-text-primary);
+		border: 1px solid var(--color-border);
+		background: transparent;
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-md);
+		cursor: pointer;
+	}
+	.partial button:hover,
+	.partial button:focus-visible {
+		border-color: var(--color-accent);
+	}
 	.streaming-error-container {
 		padding: 0 var(--space-4);
 	}
@@ -1091,7 +1128,7 @@
 		color: var(--color-text-secondary);
 		padding-block: var(--space-2);
 	}
-	.sync-status button {
+	.chat-footer .sync-status button {
 		color: var(--color-accent);
 		text-decoration: underline;
 		cursor: pointer;

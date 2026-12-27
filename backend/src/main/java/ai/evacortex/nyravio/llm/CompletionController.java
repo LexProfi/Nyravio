@@ -79,6 +79,19 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         this.attachments = attachments;
     }
 
+    public record PartialAnswer(String threadId, String text, String receipt) {
+        @Override public String toString() { return "Partial answer [redacted]"; }
+    }
+
+    @PostMapping("/api/chat/turns/{requestId}/partial")
+    public ResponseEntity<Void> keepPartial(@PathVariable String requestId, @RequestBody PartialAnswer answer,
+                                             HttpServletRequest request) {
+        var claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        return managedHistory.keepPartial(requestId, answer.threadId(), claims.tenantId(), claims.subject(),
+                answer.text(), answer.receipt()) ? ResponseEntity.noContent().build() : ResponseEntity.status(409).build();
+    }
+
     /**
      * Explicit cancellation is idempotent and owner-scoped. The reply is sent
      * only AFTER the managed conversation rollback transaction commits.
@@ -151,10 +164,11 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         long createdAt = Instant.now().getEpochSecond();
 
         Flux<StreamEvent> events;
+        var receipt = new java.util.concurrent.atomic.AtomicReference<PartialReceipt>();
         ChatCompletionRequest internalRequest = null;
         try {
             var format = ResponseFormatConstraint.fromInput(body.responseFormat());
-            internalRequest = mapRequest(body, claims, correlationId, format);
+            internalRequest = mapRequest(body, claims, correlationId, format, receipt);
             events = completionService.complete(internalRequest);
         } catch (ResponseFormatConstraint.InvalidFormat invalid) {
             if (internalRequest != null) failPreparedTurn(internalRequest, claims);
@@ -260,8 +274,10 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 })
                 .concatWith(Mono.defer(() -> Mono.justOrEmpty(pendingStop.get())))
                 .mapNotNull(event -> {
-                    String json = serializer.serialize(
-                            event, completionId, body.model(), createdAt);
+                    String json = event instanceof StreamEvent.ContentDelta delta && receipt.get() != null
+                            ? serializer.serializeContentDelta(delta, completionId, body.model(), createdAt,
+                                    receipt.get().append(delta.text()))
+                            : serializer.serialize(event, completionId, body.model(), createdAt);
                     return json != null ? sseData(json) : null;
                 })
                 .concatWith(Mono.just(sseData("[DONE]")))
@@ -337,7 +353,8 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
     private ChatCompletionRequest mapRequest(SseCompletionRequest body,
                                              TokenClaims claims,
                                              String correlationId,
-                                             ResponseFormatConstraint format) {
+                                             ResponseFormatConstraint format,
+                                             java.util.concurrent.atomic.AtomicReference<PartialReceipt> receipt) {
         boolean managed = body.auxiliaryFields() != null
                 && "true".equals(body.auxiliaryFields().get("managed_history"));
         boolean verifiedLegacy = !managed
@@ -408,6 +425,7 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                     body.auxiliaryFields().get("branch_target_id"),
                     body.auxiliaryFields().get("expected_head_id"),
                     body.fileIds());
+            if (format == null) receipt.set(prepared.receipt());
             messages = prepared.messages();
             preparedUserMessageId = prepared.assistantParentId();
             preparedUserMessageRevision = prepared.assistantParentEditCount();

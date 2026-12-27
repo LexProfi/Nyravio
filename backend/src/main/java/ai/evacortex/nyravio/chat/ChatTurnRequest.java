@@ -76,9 +76,24 @@ public class ChatTurnRequest implements org.springframework.data.domain.Persista
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    @Column(name = "partial_key")
+    private byte[] partialKey;
+
+    @Column(name = "kept_message_id")
+    private String keptMessageId;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public byte[] partialKey() { return partialKey == null ? null : partialKey.clone(); }
+    public String keptMessageId() { return keptMessageId; }
+    public void markKept(String id) { keptMessageId = id; partialKey = null; }
+
     protected ChatTurnRequest() {}
 
     public ChatTurnRequest(String id, String threadId, String tenantId, String ownerId) {
+        this.partialKey = new byte[32];
+        RANDOM.nextBytes(partialKey);
         this.id = id;
         this.threadId = threadId;
         this.tenantId = tenantId;
@@ -119,6 +134,7 @@ public class ChatTurnRequest implements org.springframework.data.domain.Persista
     }
 
     public void finish(boolean succeeded) {
+        if (succeeded) partialKey = null;
         this.status = succeeded ? "COMPLETED" : "FAILED";
         this.activeThreadKey = null;
         this.updatedAt = Instant.now();
