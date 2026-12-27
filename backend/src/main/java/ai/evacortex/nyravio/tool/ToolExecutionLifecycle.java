@@ -249,7 +249,7 @@ final class ToolExecutionLifecycle {
         try {
             started = context.executionControl() == null
                     ? operation.get()
-                    : context.executionControl().startIfActive(operation);
+                    : context.executionControl().boundOperation(context.executionControl().startIfActive(operation));
         } catch (RuntimeException startFailure) {
             executionLedger.markUnknown(context, call, reservation);
             if (permit != null) permit.close();

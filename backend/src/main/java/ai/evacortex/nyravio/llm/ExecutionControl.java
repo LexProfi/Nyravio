@@ -108,6 +108,7 @@ public final class ExecutionControl {
     private final Semaphore concurrentOperations;
     private final AtomicLong remainingCostUnits;
     private final AtomicLong remainingResultBytes;
+    private final long operationSeconds;
     private final AtomicBoolean cancelled = new AtomicBoolean();
     private final CopyOnWriteArrayList<Runnable> hooks = new CopyOnWriteArrayList<>();
     private final ReentrantLock lifecycleLock = new ReentrantLock();
@@ -118,6 +119,12 @@ public final class ExecutionControl {
 
     public ExecutionControl(Instant deadline, int maxConcurrent,
                             long maxResultBytes, long maxCostUnits) {
+        this(deadline, maxConcurrent, maxResultBytes, maxCostUnits, 0);
+    }
+
+    ExecutionControl(Instant deadline, int maxConcurrent, long maxResultBytes,
+                     long maxCostUnits, long operationSeconds) {
+        this.operationSeconds = operationSeconds;
         this.deadline = java.util.Objects.requireNonNull(deadline);
         if (maxConcurrent < 1 || maxResultBytes < 1 || maxCostUnits < 1) {
             throw new IllegalArgumentException("Execution budgets must be positive");
@@ -173,6 +180,14 @@ public final class ExecutionControl {
                 concurrentOperations.release();
             }
         }
+    }
+
+    /** Start the operation clock after any human review, independently of the overall deadline. */
+    public <T> java.util.concurrent.CompletableFuture<T> boundOperation(
+            java.util.concurrent.CompletableFuture<T> operation) {
+        return operationSeconds > 0
+                ? operation.copy().orTimeout(operationSeconds, java.util.concurrent.TimeUnit.SECONDS)
+                : operation;
     }
 
     public Instant deadline() { return deadline; }
