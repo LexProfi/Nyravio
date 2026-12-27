@@ -536,6 +536,9 @@ describe('conversation boundaries', () => {
 		stream.mock.calls[0][1].onError(new TypeError('Disconnected'));
 		await vi.waitFor(() => expect(chatStore.isStreaming).toBe(false));
 		await vi.waitFor(() => expect(chatStore.isSynchronizing).toBe(false));
+		expect(chatStore.partial?.text).toBe('Partial');
+		await expect(chatStore.sendMessage('Next', 'active')).rejects.toThrow('unsaved response');
+		chatStore.discardPartial();
 		const history = Promise.withResolvers<Response>();
 		fetchMock.mockReturnValueOnce(history.promise);
 		const next = chatStore.sendMessage('Next', 'active');
@@ -961,6 +964,7 @@ it.each([409, 'network', 'timeout'])(
 			chatStore.stopStreaming();
 			await vi.waitFor(() => expect(chatStore.synchronizationFailed).toBe(true));
 			expect(chatStore.streamingError).toBeNull();
+			expect(chatStore.stopUnconfirmed).toBe(true);
 			await expect(chatStore.sendMessage('next', 'one')).rejects.toThrow();
 			await chatStore.setActiveThread('two');
 			expect(chatStore.synchronizationFailed).toBe(false);
@@ -971,6 +975,13 @@ it.each([409, 'network', 'timeout'])(
 			expect(attempts).toEqual([attempts[0], attempts[0]]);
 			expect(chatStore.synchronizationFailed).toBe(false);
 			expect(chatStore.messages).toHaveLength(0);
+			expect(chatStore.partial?.text).toBe('unfinished');
+			await expect(chatStore.sendMessage('next', 'one')).rejects.toThrow('unsaved response');
+			await expect(chatStore.regenerateFrom('previous')).rejects.toThrow('unsaved response');
+			await expect(chatStore.editAndResend('previous', 'edit')).rejects.toThrow('unsaved response');
+			await expect(chatStore.switchToBranch('one', 'sibling')).rejects.toThrow('unsaved response');
+			expect(stream).toHaveBeenCalledTimes(1);
+			chatStore.discardPartial();
 			await chatStore.sendMessage('next', 'one');
 			callbacks.onContent('late');
 			expect(chatStore.streamingContent).toBe('');
