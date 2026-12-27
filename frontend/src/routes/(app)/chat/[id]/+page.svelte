@@ -30,6 +30,7 @@
 
 	const artifactStore = $derived(chatStore.artifacts);
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
+	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
 	import SystemReadinessBanner from '#lib/components/SystemReadinessBanner.svelte';
@@ -69,6 +70,39 @@
 	let isDragging = $state(false);
 	let dragCounter = 0;
 	let searchTriggerElement: Element | null = null;
+	const canKeep = $derived(
+		!!chatStore.partial?.receipt &&
+			!chatStore.stopUnconfirmed &&
+			!chatStore.synchronizationFailed &&
+			!chatStore.isSynchronizing
+	);
+	let decision = $state<((discard: boolean) => void) | null>(null);
+
+	function resolvePartial() {
+		const draft = chatStore.partial;
+		const thread = data.threadId;
+		return new Promise<boolean>((resolve) => {
+			if (decision || !draft || draft.saving) return resolve(false);
+			decision = (confirmed) => {
+				decision = null;
+				if (
+					!confirmed ||
+					thread !== chatStore.activeThreadId ||
+					draft !== chatStore.partial ||
+					draft.saving
+				)
+					return resolve(false);
+				chatStore.discardPartial();
+				resolve(true);
+			};
+		});
+	}
+
+	function keepAndStay() {
+		decision?.(false);
+		void chatStore.keepPartial();
+	}
+
 	async function handleSiblingNavigate(messageId: string, direction: 'previous' | 'next') {
 		const ids = chatStore.messages.find((m) => m.id === messageId)?.siblingIds;
 		const threadId = data.threadId;
@@ -77,6 +111,7 @@
 		const index = ids.indexOf(messageId);
 		const target = ids[index + (direction === 'previous' ? -1 : 1)];
 		if (index < 0 || !target) return;
+		if (chatStore.partial && !(await resolvePartial())) return;
 		try {
 			cancelEdit();
 			searchHit = undefined;
@@ -117,6 +152,8 @@
 	}
 
 	beforeNavigate(({ from, to, willUnload, cancel }) => {
+		decision?.(false);
+		if (willUnload && chatStore.hasUnsavedResponses) return cancel();
 		if (!artifactStore.isDirty || (!willUnload && from?.url.pathname === to?.url.pathname)) return;
 		if (willUnload || artifactStore.saving || !window.confirm('Discard unsaved changes?')) cancel();
 		else artifactStore.closeCanvas();
@@ -433,6 +470,7 @@
 		}
 		const threadId = data.threadId;
 		const pendingEditId = editMessageId;
+		if (chatStore.partial && !(await resolvePartial())) return false;
 		try {
 			if (pendingEditId) {
 				await chatStore.editAndResend(pendingEditId, content);
@@ -463,7 +501,8 @@
 		chatStore.stopStreaming();
 	}
 
-	function handleRegenerate(messageId: string) {
+	async function handleRegenerate(messageId: string) {
+		if (chatStore.partial && !(await resolvePartial())) return;
 		cancelEdit();
 		chatStore.regenerateFrom(messageId).catch((err) => {
 			if (err instanceof RateLimitError) {
@@ -474,7 +513,8 @@
 		});
 	}
 
-	function handleStreamingRetry() {
+	async function handleStreamingRetry() {
+		if (chatStore.partial && !(await resolvePartial())) return;
 		chatStore.retryLastMessage().catch((err) => {
 			if (err instanceof RateLimitError) {
 				errorStore.setRateLimit(err.retryAfterMs);
@@ -601,6 +641,18 @@
 		return fly(node, { y: 8, duration: 200 });
 	}
 </script>
+
+<ConfirmDialog
+	open={!!decision}
+	title="Unsaved response"
+	message={canKeep
+		? 'Keep the partial response in this chat, or discard it to continue.'
+		: 'Continuing will remove this response. Cancel to copy it first.'}
+	confirmLabel="Discard"
+	alternative={canKeep ? { label: 'Keep partial', action: keepAndStay } : undefined}
+	oncancel={() => decision?.(false)}
+	onconfirm={() => decision?.(true)}
+/>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="chat-page-wrapper" class:split={useDockedLayout}>
@@ -773,7 +825,7 @@
 								</div>
 								<div class="partial-text">{draft.text}</div>
 								<div class="sync-status">
-									{#if draft.receipt && !chatStore.stopUnconfirmed && !chatStore.synchronizationFailed && !chatStore.isSynchronizing}
+									{#if canKeep}
 										<button type="button" onclick={chatStore.keepPartial}>Keep partial</button>
 									{/if}
 									<button type="button" onclick={() => copyPartial(draft.text)}>Copy</button>

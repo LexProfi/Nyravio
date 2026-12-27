@@ -721,6 +721,10 @@ async function startConversation(
 	}
 }
 
+function requireResolvedPartial() {
+	if (active.partial) throw new Error('Keep or discard the unsaved response first.');
+}
+
 async function sendMessage(
 	content: string,
 	targetThreadId: string,
@@ -729,6 +733,7 @@ async function sendMessage(
 	webSearchEnabled?: boolean,
 	branch?: { action: 'edit'; targetId: string; expectedHeadId: string | null }
 ): Promise<string> {
+	requireResolvedPartial();
 	if (active.deferredThread?.id === targetThreadId)
 		requireActiveProject(active.deferredThread.projectId);
 	if (!targetThreadId || targetThreadId !== activeThreadId)
@@ -839,12 +844,7 @@ async function sendMessage(
 }
 
 function warningForModel(model: import('#lib/model/types.ts').ModelInfo) {
-	if (
-		!activeThreadId ||
-		(active.usageModel?.id === model.id &&
-			active.usageModel.window === (model.effectiveWindow ?? model.contextWindow))
-	)
-		return '';
+	if (!activeThreadId) return '';
 	return switchWarning(
 		model,
 		active.usageModel,
@@ -854,7 +854,13 @@ function warningForModel(model: import('#lib/model/types.ts').ModelInfo) {
 	);
 }
 
-function responseCallbacks(run: Conversation, revision: number) {
+function responseCallbacks(run: Conversation, revision: number, threadId: string) {
+	const previous = {
+		model: run.usageModel,
+		usage: run.lastUsage,
+		tools: run.lastAttemptHadToolActivity
+	};
+	const automatic = modelStore.isAutoMode;
 	return {
 		onContent(text: string, receipt?: string) {
 			if (revision !== run.streamRevision || !run.abortController) return;
@@ -864,11 +870,22 @@ function responseCallbacks(run: Conversation, revision: number) {
 		},
 		onModelResolved: (id, window) => {
 			if (revision !== run.streamRevision || !run.abortController) return;
+			const priorWindow = run.dispatchModel?.window;
 			run.dispatchModel = snapshotModel(modelStore.models, id, window);
+			const capacity = run.dispatchModel?.window ?? null;
+			if (automatic && (run.streamingModelId !== id || priorWindow !== capacity)) {
+				const target = modelStore.models.find((m) => m.id === id);
+				run.routeWarning = target
+					? switchWarning(
+							{ ...target, effectiveWindow: capacity, contextWindow: capacity },
+							previous.model,
+							previous.usage,
+							messagesCache.get(threadId) ?? [],
+							previous.tools
+						)
+					: '';
+			}
 			if (run.streamingModelId === id) return;
-			const target = modelStore.models.find((m) => m.id === id);
-			if (target && run === active && modelStore.isAutoMode)
-				run.routeWarning = warningForModel(target);
 			run.streamingModelId = id;
 			if (run === active) modelStore.setAutoResolvedModel(id);
 		},
@@ -958,11 +975,13 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.streamingToolCalls = [];
 	run.streamingModelId = null;
 	run.memoryRecalledCount = 0;
+	const revision = ++run.streamRevision;
+	const response = responseCallbacks(run, revision, capturedThreadId);
+	run.usageModel = null;
 	run.dispatchModel = snapshotModel(modelStore.models, request.model);
 	run.routeWarning = '';
 	run.lastUsage = null;
 	run.receipt = undefined;
-	if (run.partial) run.partial.receipt = undefined;
 	run.streamingError = null;
 	run.unseenError = false;
 	run.streamStoppedByUser = false;
@@ -971,7 +990,6 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 
 	run.readRevisionAtStart = receipts.get(capturedThreadId)?.readRevision ?? 0;
 	run.setPhase('waiting');
-	const revision = ++run.streamRevision;
 	run.abortController = new AbortController();
 
 	run.activeManagedRequestId = request.auxiliary_fields?.request_id ?? null;
@@ -1025,7 +1043,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	}
 
 	const callbacks: StreamCallbacks = {
-		...responseCallbacks(run, revision),
+		...response,
 		onApprovalRequired(request) {
 			if (revision !== run.streamRevision || !run.abortController) return;
 			run.setPhase('tools');
@@ -1532,6 +1550,7 @@ function recentThreads(): ThreadSummary[] {
 const branchChanges = new SvelteMap<string, symbol>();
 
 async function switchToBranch(threadId: string, targetMessageId: string): Promise<void> {
+	requireResolvedPartial();
 	if (
 		threadId !== activeThreadId ||
 		active.busy ||
@@ -1554,7 +1573,6 @@ async function switchToBranch(threadId: string, targetMessageId: string): Promis
 		run.usageModel = null;
 		run.routeWarning = '';
 		run.lastAttemptHadToolActivity = false;
-		if (run.partial) run.partial.receipt = undefined;
 		run.followUpSuggestions = [];
 		run.streamingError = null;
 		run.unseenError = false;
@@ -1582,6 +1600,7 @@ function prepareBranchChange() {
 	}
 }
 async function regenerateFrom(messageId: string): Promise<void> {
+	requireResolvedPartial();
 	if (active.busy) throw new Error('A message is already being streamed');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	const threadId = activeThreadId;
@@ -1634,6 +1653,7 @@ async function regenerateFrom(messageId: string): Promise<void> {
 }
 
 async function editAndResend(messageId: string, newContent: string): Promise<string> {
+	requireResolvedPartial();
 	if (active.busy) throw new Error('A message is already being streamed');
 	if (activeThreadId && branchChanges.has(activeThreadId)) throw new Error('Switching response');
 	const threadId = activeThreadId;
@@ -1665,6 +1685,7 @@ function clearStreamingError(): void {
 }
 
 async function retryLastMessage(): Promise<string | void> {
+	requireResolvedPartial();
 	const run = active;
 	if (run.busy || run.responsePhase === 'sync_failed' || !run.streamingError) return;
 	const revision = navigationRevision;
@@ -1869,6 +1890,9 @@ export const chatStore = {
 	},
 	get messages() {
 		return activeMessages();
+	},
+	get hasUnsavedResponses() {
+		return Array.from(conversations.values()).some((run) => !!run.partial);
 	},
 	get partial() {
 		return active.partial;

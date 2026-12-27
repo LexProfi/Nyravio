@@ -769,8 +769,8 @@ test('a disconnected draft stays local until discarded', async ({ page }) => {
 	expect(turns).toEqual(['alpha']);
 });
 
-test('a smaller selection cannot change the observed window or replay a turn', async ({ page }) => {
-	const { send, emit, saved, turns } = await workspace(page);
+async function observedWideCall(page: Page) {
+	const { send, emit, saved, turns, open } = await workspace(page);
 	await page.route(/\/api\/models(\?|$)/, (r) =>
 		r.fulfill({
 			json: [
@@ -801,6 +801,90 @@ test('a smaller selection cannot change the observed window or replay a turn', a
 	await emit('alpha', '[DONE]');
 	const meter = page.getByRole('button', { name: 'Context usage 7%' });
 	await expect(meter).toBeVisible();
+	return { meter, send, emit, turns, open };
+}
+
+test('automatic routing compares against the last input before resetting counters', async ({
+	page
+}) => {
+	const { send, emit, turns, open } = await observedWideCall(page);
+	await page.locator('body').evaluate((el) => el.removeAttribute('data-readyalpha'));
+	await send('alpha');
+	await open('beta');
+	await emit('alpha', { resolved_model_id: 'small', effective_window: 8000, choices: [] });
+	await expect(page.getByText(/Some history may be excluded/)).toHaveCount(0);
+	await open('alpha');
+	await expect(page.getByText(/Some history may be excluded/)).toBeVisible();
+	expect(turns).toEqual(['alpha', 'alpha']);
+});
+
+test('a stopped response needs a decision before another generation', async ({ page }) => {
+	const { send, emit, turns, open } = await workspace(page);
+	await send('alpha');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: 'First excerpt', partial_receipt: 'first' } }]
+	});
+	await expect(page.getByText('First excerpt')).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	const draft = page.getByLabel('Unsaved response');
+	await expect(draft.getByRole('button', { name: 'Keep partial' })).toBeVisible();
+	await open('beta');
+	const unloadCancelled = await page.evaluate(
+		() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+	);
+	expect(unloadCancelled).toBe(true);
+	await open('alpha');
+	await send('alpha');
+	const dialog = page.getByRole('alertdialog');
+	await expect(dialog).toBeVisible();
+	expect(turns).toEqual(['alpha']);
+	await page.keyboard.press('Escape');
+	await expect(dialog).toBeHidden();
+	await expect(page.getByLabel('Message input', { exact: true })).toHaveValue('question');
+	await expect(draft.getByRole('button', { name: 'Keep partial' })).toBeVisible();
+	await page.getByRole('button', { name: 'Send message' }).click();
+	await page.locator('body').evaluate((el) => el.removeAttribute('data-readyalpha'));
+	await dialog.getByRole('button', { name: 'Discard' }).click();
+	await expect(page.locator('body')).toHaveAttribute('data-readyalpha', 'yes');
+	expect(turns).toEqual(['alpha', 'alpha']);
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: 'Second excerpt', partial_receipt: 'second' } }]
+	});
+	await expect(page.getByText('Second excerpt')).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	await expect(draft).toContainText('Second excerpt');
+});
+
+test('a failed save never replays an interrupted turn or erases the draft', async ({ page }) => {
+	const { send, emit, turns } = await workspace(page);
+	let saves = 0;
+	await page.route('**/api/chat/turns/*/partial', (r) =>
+		++saves === 1 ? r.abort() : r.fulfill({ status: 409, json: { message: 'Changed' } })
+	);
+	await send('alpha');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: 'Interrupted text', partial_receipt: 'signed' } }]
+	});
+	await emit('alpha', { error: { message: 'Interrupted', type: 'provider_error' } });
+	const draft = page.getByRole('region', { name: 'Unsaved response' });
+	const dialog = page.getByRole('alertdialog');
+	await expect(draft.getByRole('button', { name: 'Keep partial' })).toBeVisible();
+	await page.getByRole('button', { name: 'Retry', exact: true }).click();
+	await dialog.getByRole('button', { name: 'Keep partial' }).click();
+	await expect(draft).toContainText('Save not confirmed');
+	await draft.getByRole('button', { name: 'Keep partial' }).click();
+	await expect(draft).toContainText('History changed');
+	await send('alpha');
+	await expect(dialog).toContainText('Cancel to copy');
+	await expect(dialog.getByRole('button', { name: 'Keep partial' })).toHaveCount(0);
+	await dialog.getByRole('button', { name: 'Cancel' }).click();
+	await expect(draft).toContainText('Interrupted text');
+	expect(turns).toEqual(['alpha']);
+	expect(saves).toBe(2);
+});
+
+test('a smaller selection cannot change the observed window or replay a turn', async ({ page }) => {
+	const { meter, turns } = await observedWideCall(page);
 	await page.getByRole('button', { name: 'Select model', exact: true }).click();
 	await page.getByText('Small', { exact: true }).first().click();
 	await expect(page.getByRole('alertdialog')).toContainText('Some history may be excluded');

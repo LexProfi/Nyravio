@@ -26,6 +26,7 @@
 		busy = false,
 		confirmLabel = 'Confirm',
 		variant = 'destructive',
+		alternative,
 		onconfirm,
 		oncancel
 	}: {
@@ -35,6 +36,7 @@
 		busy?: boolean;
 		confirmLabel?: string;
 		variant?: 'destructive' | 'primary';
+		alternative?: { label: string; action: () => void };
 		onconfirm: () => void;
 		oncancel: () => void;
 	} = $props();
@@ -106,6 +108,11 @@
 		<p class="confirm-message">{message}</p>
 		<div class="confirm-actions">
 			<Button variant="secondary" size="sm" disabled={busy} onclick={oncancel}>Cancel</Button>
+			{#if alternative}
+				<Button variant="primary" size="sm" disabled={busy} onclick={alternative.action}
+					>{alternative.label}</Button
+				>
+			{/if}
 			<Button {variant} size="sm" disabled={busy} onclick={onconfirm}>{confirmLabel}</Button>
 		</div>
 	</div>
@@ -157,6 +164,7 @@
 
 	.confirm-actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-2);
 		margin-top: var(--space-1);
