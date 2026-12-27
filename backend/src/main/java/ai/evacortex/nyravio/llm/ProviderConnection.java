@@ -28,8 +28,13 @@ public record ProviderConnection(
         List<String> tags,
         Map<String, String> customHeaders,
         ConnectionTimeouts timeouts,
-        boolean managedCredential
+        Boolean managedCredential
 ) {
+    public ProviderConnection {
+        // Catalogues written before managed bindings contain only encrypted literals.
+        managedCredential = Boolean.TRUE.equals(managedCredential);
+    }
+
     public ProviderConnection(ProviderType providerType, int connectionIndex, String baseUrl,
             String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
             List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts) {

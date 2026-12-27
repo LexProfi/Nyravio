@@ -38,6 +38,28 @@ class ProviderCatalogueServiceTest {
     @Autowired
     private AdminConfigRepository adminConfigRepository;
 
+    @Autowired
+    private ai.evacortex.nyravio.admin.AdminConfigService config;
+
+    @Autowired
+    private ai.evacortex.nyravio.admin.AdminConfigEncryption encryption;
+
+    @Test
+    void encryptedLegacyCredentialsAreNeverInterpretedAsOperatorReferences() {
+        String literal = "file:/" + java.util.UUID.randomUUID();
+        String encrypted = encryption.encrypt(literal);
+        assertThat(encryption.isEncrypted(encrypted)).isTrue();
+        var json = new tools.jackson.databind.ObjectMapper().createArrayNode();
+        json.addObject().put("providerType", "LOCAL").put("connectionIndex", 0)
+                .put("enabled", true).put("baseUrl", "http://localhost")
+                .put("authStrategy", "BEARER_TOKEN").put("credential", encrypted);
+        config.write("llm.provider.catalogue", json, "admin");
+
+        var loaded = catalogueService.getCatalogue().getFirst();
+        assertThat(loaded.managedCredential()).isFalse();
+        assertThat(literal.equals(loaded.credential())).isTrue();
+    }
+
     @BeforeEach
     void setUp() {
         TenantContext.set("test-tenant");
