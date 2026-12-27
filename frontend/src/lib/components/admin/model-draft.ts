@@ -19,8 +19,36 @@ import type {
 	AdminUpdateModelRequest
 } from '#lib/admin/types.ts';
 
+const clearable = [
+	'shortDescription',
+	'longDescription',
+	'parameterOverrides',
+	'contextWindow',
+	'maxOutputTokens',
+	'tags',
+	'pricingInputPerM',
+	'pricingOutputPerM',
+	'costTier',
+	'iconBadge',
+	'metadata'
+] as const;
+export function groupIds(value: string): string[] {
+	if (!value.trim()) return [];
+	if (!value.trimStart().startsWith('['))
+		return value
+			.split(',')
+			.map((v) => v.trim())
+			.filter(Boolean);
+	try {
+		const parsed = JSON.parse(value);
+		return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+	} catch {
+		return [];
+	}
+}
 export function modelDraft(model?: AdminModelResponse) {
 	return {
+		populated: clearable.filter((k) => model?.[k] != null),
 		originalCapabilities: model?.capabilities,
 		displayName: model?.displayName ?? '',
 		baseModelId: model?.baseModelId ?? '',
@@ -96,7 +124,8 @@ export function buildCreateRequest(
 	req.contextWindow = optNum(draft.contextWindow);
 	req.maxOutputTokens = optNum(draft.maxOutputTokens);
 	req.visibility = draft.visibility;
-	if (draft.visibility === 'GROUP_RESTRICTED') req.accessGroupIds = optStr(draft.accessGroupIds);
+	if (draft.visibility === 'GROUP_RESTRICTED')
+		req.accessGroupIds = JSON.stringify(groupIds(draft.accessGroupIds));
 	req.pricingInputPerM = optNum(draft.pricingInputPerM);
 	req.pricingOutputPerM = optNum(draft.pricingOutputPerM);
 	req.costTier = optStr(draft.costTier);
@@ -122,6 +151,8 @@ export function buildUpdateRequest(
 	else if (!capabilities.size && previous.size) req.capabilities = '';
 	req.providerConnectionId = draft.providerConnectionId.trim();
 	if (!draft.promptProfile) req.customSystemPrompt = draft.customSystemPrompt.trim();
+	const clear = draft.populated.filter((key) => !draft[key].trim());
+	if (clear.length) req.clearFields = clear;
 	req.pinned = draft.pinned;
 	req.displayOrder = parseInt(draft.displayOrder, 10) || 0;
 	req.locked = draft.locked;

@@ -21,6 +21,7 @@
 	import type { AdminModelResponse, ModelVisibility, ModelOrigin } from '#lib/admin/types.ts';
 	import {
 		modelDraft,
+		groupIds,
 		parseCapabilities,
 		isValidJsonOrEmpty,
 		buildCreateRequest,
@@ -191,13 +192,25 @@
 		draft.metadata.trim() && !isValidJsonOrEmpty(draft.metadata) ? 'Invalid JSON' : ''
 	);
 
+	$effect(() => {
+		if (draft.visibility === 'GROUP_RESTRICTED') void catalogs.groups.ensure();
+	});
 	function validTokenLimit(value: string) {
 		const text = value.trim();
-		return !text || (/^\d+$/.test(text) && Number.isSafeInteger(Number(text)) && Number(text) > 0);
+		return (
+			!text ||
+			(/^\d+$/.test(text) &&
+				Number.isSafeInteger(Number(text)) &&
+				Number(text) > 0 &&
+				Number(text) <= 2147483647)
+		);
 	}
 	const canSave = $derived(
 		validTokenLimit(draft.contextWindow) &&
 			validTokenLimit(draft.maxOutputTokens) &&
+			[draft.pricingInputPerM, draft.pricingOutputPerM].every(
+				(raw) => !raw.trim() || (/^\d+(?:\.\d+)?$/.test(raw.trim()) && Number.isFinite(Number(raw)))
+			) &&
 			draft.displayName.trim().length > 0 &&
 			draft.baseModelId.trim().length > 0 &&
 			!paramsJsonError &&
@@ -820,15 +833,32 @@
 									</div>
 									{#if draft.visibility === 'GROUP_RESTRICTED'}
 										<div class="form-row">
-											<label class="form-label" for="m-groups">Access group IDs</label>
-											<input
-												id="m-groups"
-												type="text"
-												class="form-input form-input-mono"
-												bind:value={draft.accessGroupIds}
-												placeholder="group-1, group-2"
-											/>
-											<span class="form-hint">JSON array of group identifiers</span>
+											<fieldset>
+												<legend>Access groups</legend>
+												{#each catalogs.groups.items as group (group.id)}
+													<label
+														><input
+															type="checkbox"
+															checked={groupIds(draft.accessGroupIds).includes(group.id)}
+															onchange={(event) => {
+																const ids = groupIds(draft.accessGroupIds);
+																draft.accessGroupIds = JSON.stringify(
+																	event.currentTarget.checked
+																		? [...ids, group.id]
+																		: ids.filter((id) => id !== group.id)
+																);
+															}}
+														/>{group.name}</label
+													>
+												{:else}
+													<span class="form-hint"
+														>{catalogs.groups.error ||
+															(catalogs.groups.loading
+																? 'Loading groups…'
+																: 'No groups available')}</span
+													>
+												{/each}
+											</fieldset>
 										</div>
 									{/if}
 								</div>
@@ -1003,7 +1033,7 @@
 												? 'Built-in · editing creates a custom copy'
 												: draft.customSystemPrompt
 													? 'Custom · select a profile to restore it'
-													: 'Inherited · platform behavior only'}
+													: 'No model-specific instructions'}
 										</p>
 										<label class="form-label" for="m-sys">Custom system prompt</label>
 										<textarea
@@ -1018,7 +1048,10 @@
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
-										<label class="form-label" for="m-params">Parameter overrides</label>
+										<label class="form-label" for="m-params">Parameter overrides</label><span
+											class="form-hint"
+											>Stored as metadata. These values are not applied during generation.</span
+										>
 										<textarea
 											id="m-params"
 											class="form-textarea form-textarea-mono"

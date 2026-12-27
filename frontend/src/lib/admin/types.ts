@@ -360,6 +360,7 @@ export interface ConnectionTestResult {
 // --- Admin Config ---
 
 export interface AdminConfigEntry<T = unknown> {
+	moduleState?: string;
 	configKey: string;
 	value: T;
 	description: string | null;
@@ -393,6 +394,9 @@ export interface BackgroundTasksConfig {
 }
 
 export interface PersonalMemoryConfig {
+	memoryToolInstruction?: string;
+	userProfileOpeningLine?: string;
+	userProfileTrailingLine?: string;
 	memoryModuleEnabled?: boolean;
 	autoInjectionEnabled?: boolean;
 	toolExposureEnabled?: boolean;
@@ -447,6 +451,7 @@ export interface SystemPromptCascadeConfig {
 }
 
 export interface AdminUpdateModelRequest {
+	clearFields?: string[];
 	displayName?: string;
 	baseModelId?: string;
 	shortDescription?: string;

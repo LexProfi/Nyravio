@@ -39,5 +39,10 @@ public record UpdateModelRequest(
         String costTier,
         String iconBadge,
         Boolean locked,
-        String metadata
-) {}
+        String metadata,
+        java.util.Set<String> clearFields
+) {
+    boolean clears(String field) {
+        return clearFields != null && clearFields.contains(field);
+    }
+}

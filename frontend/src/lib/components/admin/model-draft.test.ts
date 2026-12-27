@@ -49,7 +49,7 @@ it('preserves zero prices, group restrictions and ordered capabilities on edit',
 	const selected = new Set(parseCapabilities(' VISION_INPUT,,TEXT_OUTPUT, VISION_INPUT'));
 	expect(buildUpdateRequest(draft, selected)).toMatchObject({
 		visibility: 'GROUP_RESTRICTED',
-		accessGroupIds: 'a,b',
+		accessGroupIds: '["a","b"]',
 		capabilities: 'VISION_INPUT,TEXT_OUTPUT',
 		pricingInputPerM: 0,
 		pricingOutputPerM: 2.25,
@@ -91,4 +91,16 @@ it('round trips unknown flags, clears the last override and protects legacy obje
 	expect(buildUpdateRequest(draft, flags).capabilities).toBe('');
 	draft.originalCapabilities = '{"knowledgeRetrievalMode":"HYBRID"}';
 	expect(buildUpdateRequest(draft, flags).capabilities).toBeUndefined();
+});
+
+it('explicitly clears only formerly populated values and the last access group', () => {
+	const draft = modelDraft();
+	draft.populated = ['contextWindow', 'pricingInputPerM'];
+	draft.pricingInputPerM = '0';
+	draft.visibility = 'GROUP_RESTRICTED';
+	expect(buildUpdateRequest(draft, new Set())).toMatchObject({
+		clearFields: ['contextWindow'],
+		pricingInputPerM: 0,
+		accessGroupIds: '[]'
+	});
 });

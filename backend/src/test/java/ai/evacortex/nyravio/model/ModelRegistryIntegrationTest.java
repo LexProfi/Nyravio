@@ -135,6 +135,20 @@ class ModelRegistryIntegrationTest {
     // --- CRUD tests ---
 
     @Test
+    void patchDistinguishesOmittedLimitsFromExplicitRemoval() throws Exception {
+        String url = "/api/models/" + createTestModel("Clear limits", "text");
+        for (String body : java.util.List.of("{\"contextWindow\":8192}", "{\"shortDescription\":\"Updated\"}")) {
+            mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.contextWindow").value(8192));
+        }
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"clearFields\":[\"contextWindow\"]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.contextWindow").doesNotExist())
+                .andExpect(jsonPath("$.shortDescription").value("Updated"));
+    }
+
+    @Test
     void createModelReturns201() throws Exception {
         mockMvc.perform(post("/api/models")
                         .header("Authorization", "Bearer " + adminToken)
