@@ -826,7 +826,7 @@ test('a stopped response needs a decision before another generation', async ({ p
 	});
 	await expect(page.getByText('First excerpt')).toBeVisible();
 	await page.getByRole('button', { name: 'Stop generating' }).click();
-	const draft = page.getByLabel('Unsaved response');
+	const draft = page.getByRole('region', { name: 'Unsaved response' });
 	await expect(draft.getByRole('button', { name: 'Keep partial' })).toBeVisible();
 	await open('beta');
 	const unloadCancelled = await page.evaluate(
