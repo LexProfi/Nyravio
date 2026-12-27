@@ -809,6 +809,9 @@
 
 		<div class="chat-footer">
 			<div class="footer-inner">
+				{#if chatStore.modelWarning}<div class="sync-status" role="status">
+						{chatStore.modelWarning}
+					</div>{/if}
 				{#if chatStore.isStopping}
 					<div class="sync-status" role="status">Stopping generation and checking history…</div>
 				{:else if chatStore.synchronizationFailed}

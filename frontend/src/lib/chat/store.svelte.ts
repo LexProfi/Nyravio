@@ -23,7 +23,7 @@ import { uploadStore } from '#lib/upload/store.svelte.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
-import { accumulateUsage } from './usage.ts';
+import { accumulateUsage, snapshotModel, switchWarning, type UsageModel } from './usage.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { draftKey, removeDraft } from './draftStore.svelte.ts';
 import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
@@ -118,6 +118,9 @@ class Conversation {
 	streamStoppedByUser: boolean = $state(false);
 	streamingToolCalls: ToolCallInfo[] = $state([]);
 	lastUsage: UsageInfo | null = $state(null);
+	usageModel = $state<UsageModel | null>(null);
+	dispatchModel: UsageModel | null = null;
+	routeWarning = $state('');
 	streamingError: StreamingErrorInfo | null = $state(null);
 	pendingApprovals: ApprovalRequest[] = $state([]);
 	activeTaskId: string | null = $state(null);
@@ -835,6 +838,22 @@ async function sendMessage(
 	return targetThreadId;
 }
 
+function warningForModel(model: import('#lib/model/types.ts').ModelInfo) {
+	if (
+		!activeThreadId ||
+		(active.usageModel?.id === model.id &&
+			active.usageModel.window === (model.effectiveWindow ?? model.contextWindow))
+	)
+		return '';
+	return switchWarning(
+		model,
+		active.usageModel,
+		active.lastUsage,
+		activeMessages(),
+		active.lastAttemptHadToolActivity
+	);
+}
+
 function responseCallbacks(run: Conversation, revision: number) {
 	return {
 		onContent(text: string, receipt?: string) {
@@ -843,9 +862,13 @@ function responseCallbacks(run: Conversation, revision: number) {
 			run.streamingContent += text;
 			run.receipt = receipt;
 		},
-		onModelResolved: (id) => {
-			if (revision !== run.streamRevision || !run.abortController || run.streamingModelId === id)
-				return;
+		onModelResolved: (id, window) => {
+			if (revision !== run.streamRevision || !run.abortController) return;
+			run.dispatchModel = snapshotModel(modelStore.models, id, window);
+			if (run.streamingModelId === id) return;
+			const target = modelStore.models.find((m) => m.id === id);
+			if (target && run === active && modelStore.isAutoMode)
+				run.routeWarning = warningForModel(target);
 			run.streamingModelId = id;
 			if (run === active) modelStore.setAutoResolvedModel(id);
 		},
@@ -935,6 +958,8 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.streamingToolCalls = [];
 	run.streamingModelId = null;
 	run.memoryRecalledCount = 0;
+	run.dispatchModel = snapshotModel(modelStore.models, request.model);
+	run.routeWarning = '';
 	run.lastUsage = null;
 	run.receipt = undefined;
 	if (run.partial) run.partial.receipt = undefined;
@@ -1055,7 +1080,9 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 		},
 		onUsage(usage: UsageCounters, callIndex?: number) {
 			if (revision !== run.streamRevision || !run.abortController) return;
-			run.lastUsage = accumulateUsage(run.lastUsage, usage, callIndex);
+			const next = accumulateUsage(run.lastUsage, usage, callIndex);
+			if (next !== run.lastUsage) run.usageModel = run.dispatchModel;
+			run.lastUsage = next;
 		},
 		onFinish() {
 			// Finalize only after [DONE] confirms backend persistence.
@@ -1523,6 +1550,11 @@ async function switchToBranch(threadId: string, targetMessageId: string): Promis
 		);
 		if (branchChanges.get(threadId) !== token || conversations.get(threadId) !== run) return;
 		run.artifacts.clearOnLogout();
+		run.lastUsage = null;
+		run.usageModel = null;
+		run.routeWarning = '';
+		run.lastAttemptHadToolActivity = false;
+		if (run.partial) run.partial.receipt = undefined;
 		run.followUpSuggestions = [];
 		run.streamingError = null;
 		run.unseenError = false;
@@ -1862,6 +1894,15 @@ export const chatStore = {
 	},
 	get memoryRecalledCount(): number {
 		return active.memoryRecalledCount;
+	},
+	warningForModel,
+	get usageModel() {
+		return active.usageModel;
+	},
+	get modelWarning() {
+		if (modelStore.isAutoMode) return active.routeWarning;
+		const selected = modelStore.resolveEffectiveModelInfo();
+		return selected ? warningForModel(selected) : '';
 	},
 	get lastUsage(): UsageInfo | null {
 		return active.lastUsage;

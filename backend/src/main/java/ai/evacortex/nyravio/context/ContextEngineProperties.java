@@ -35,7 +35,18 @@ public record ContextEngineProperties(
         int telemetryMaxRecords,
         long telemetryMaxAgeSeconds,
         int defaultGenerationBudget
-) {
+) implements ai.evacortex.nyravio.model.ModelCapacity {
+
+    @Override
+    public int effectiveWindow(int registeredWindow) {
+        return registeredWindow > 0 ? Math.min(registeredWindow, totalContextBudget) : totalContextBudget;
+    }
+
+    @Override
+    public int automaticReserve(int window, Integer outputCeiling) {
+        int budget = automaticOutput(window);
+        return Math.max(reserveFloor(), outputCeiling == null ? budget : Math.min(budget, outputCeiling));
+    }
 
     static final int DEFAULT_TOTAL_CONTEXT_BUDGET = 128_000;
     static final int DEFAULT_RESERVED_OUTPUT_BUDGET = 4096;

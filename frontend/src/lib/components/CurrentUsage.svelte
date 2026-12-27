@@ -14,18 +14,13 @@
  -->
 <script lang="ts">
 	import ContextUsageIndicator from './ContextUsageIndicator.svelte';
-	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	let { compact = false }: { compact?: boolean } = $props();
-	const contextWindow = $derived.by(() => {
-		if (modelStore.selectedModel) return modelStore.selectedModel.contextWindow;
-		if (modelStore.isAutoMode && modelStore.autoResolvedModelId) {
-			const resolved = modelStore.models.find((m) => m.id === modelStore.autoResolvedModelId);
-			if (resolved) return resolved.contextWindow;
-		}
-		if (modelStore.personalDefaultModel) return modelStore.personalDefaultModel.contextWindow;
-		return modelStore.defaultModel?.contextWindow ?? null;
-	});
 </script>
 
-<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} {compact} />
+<ContextUsageIndicator
+	usage={chatStore.lastUsage}
+	contextWindow={chatStore.usageModel?.window ?? null}
+	modelName={chatStore.usageModel?.name}
+	{compact}
+/>

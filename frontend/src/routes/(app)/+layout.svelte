@@ -19,6 +19,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import Sidebar from '#lib/layouts/Sidebar.svelte';
+	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import AppHeader from '#lib/layouts/AppHeader.svelte';
 	import { breakpointStore } from '#lib/stores/breakpoint.svelte.ts';
 	import { displaySettingsStore } from '#lib/stores/displaySettings.svelte.ts';
@@ -326,6 +327,8 @@
 	<div class="app-main">
 		{#if showHeader}
 			<AppHeader ontogglesidebar={toggleSidebar} sidebaropen={sidebarOpen} />
+		{:else if page.url.pathname.startsWith('/chat/')}
+			<div class="chat-picker"><ModelPicker /></div>
 		{/if}
 
 		<ErrorBanner />
@@ -382,6 +385,11 @@
 		}
 	}
 
+	.chat-picker {
+		padding-inline: var(--space-3);
+		align-self: flex-start;
+		max-width: 100%;
+	}
 	.app-main {
 		display: flex;
 		flex-direction: column;

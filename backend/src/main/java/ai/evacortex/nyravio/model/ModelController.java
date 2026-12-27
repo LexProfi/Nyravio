@@ -36,14 +36,16 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/models")
 public class ModelController {
 
-    private static ModelResponse visible(RegisteredModel model, TokenClaims claims) {
-        return ModelResponse.from(model, claims.role() == Role.ADMIN || claims.role() == Role.SYSTEM_ADMIN);
+    private ModelResponse visible(RegisteredModel model, TokenClaims claims) {
+        return ModelResponse.from(model, claims.role() == Role.ADMIN || claims.role() == Role.SYSTEM_ADMIN, capacity);
     }
 
+    private final ModelCapacity capacity;
     private final ModelService modelService;
     private final ModelConnections connections;
 
-    public ModelController(ModelService modelService, ModelConnections connections) {
+    public ModelController(ModelService modelService, ModelConnections connections, ModelCapacity capacity) {
+        this.capacity = capacity;
         this.connections = connections;
         this.modelService = modelService;
     }

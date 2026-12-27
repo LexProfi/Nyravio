@@ -18,8 +18,14 @@
 	let {
 		usage,
 		contextWindow,
+		modelName,
 		compact = false
-	}: { usage: UsageInfo | null; compact?: boolean; contextWindow: number | null } = $props();
+	}: {
+		modelName?: string;
+		usage: UsageInfo | null;
+		compact?: boolean;
+		contextWindow: number | null;
+	} = $props();
 
 	const names: Record<keyof UsageCounters, string> = {
 		promptTokens: 'Input',
@@ -39,13 +45,15 @@
 		return Math.min(100, Math.round((usage.totalTokens / contextWindow) * 100));
 	});
 
-	const known = $derived(usage?.totalTokens != null);
+	const known = $derived(usage?.totalTokens != null && !!contextWindow && contextWindow > 0);
 	const partial = $derived(usage?.partial?.promptTokens || usage?.partial?.completionTokens);
 	const label = $derived(
 		known
 			? `Context usage ${percentage}%`
 			: usage?.reportedTokens != null
-				? 'Partial usage'
+				? usage.totalTokens != null
+					? 'Context usage unavailable'
+					: 'Partial usage'
 				: 'Usage unavailable'
 	);
 
@@ -109,7 +117,7 @@
 	}
 </script>
 
-{#if usage && contextWindow && contextWindow > 0}
+{#if usage}
 	<div class="context-usage" class:compact role="status" aria-label={label} bind:this={containerEl}>
 		<button
 			type="button"
@@ -152,15 +160,20 @@
 				>
 					{percentage}%
 				</span>{:else}<span class="usage-label"
-					>{usage.reportedTokens != null ? 'Partial' : '—'}</span
+					>{usage.reportedTokens != null && usage.totalTokens == null ? 'Partial' : '—'}</span
 				>{/if}
 		</button>
 
 		{#if showPanel}
 			<div class="usage-panel" id={panelId}>
+				{#if modelName}<div class="breakdown-key">Last call · {modelName}</div>{/if}
 				<div class="panel-header">
 					<span class="panel-title">Context window</span>
-					<span class="panel-total">{formatNumber(contextWindow)} tokens</span>
+					<span class="panel-total"
+						>{contextWindow && contextWindow > 0
+							? formatNumber(contextWindow) + ' tokens'
+							: 'Unknown'}</span
+					>
 				</div>
 
 				{#if known}<div class="panel-bar">

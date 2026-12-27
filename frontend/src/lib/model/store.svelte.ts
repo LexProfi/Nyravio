@@ -41,6 +41,8 @@ interface ModelResponse {
 	providerConnectionId: string | null;
 	capabilities: string | null;
 	contextWindow: number | null;
+	effectiveWindow?: number | null;
+	automaticReserve?: number | null;
 	maxOutputTokens: number | null;
 	costTier: string | null;
 	iconBadge: string | null;
@@ -132,6 +134,8 @@ function toModelInfo(r: ModelResponse): ModelInfo {
 		providerConnectionId: r.providerConnectionId ?? null,
 		capabilities: r.capabilities ?? '',
 		contextWindow: r.contextWindow,
+		effectiveWindow: r.effectiveWindow,
+		automaticReserve: r.automaticReserve,
 		maxOutputTokens: r.maxOutputTokens,
 		costTier: r.costTier,
 		iconBadge: r.iconBadge,

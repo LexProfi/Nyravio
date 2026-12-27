@@ -39,7 +39,15 @@ public class SseEventSerializer {
 
     private final ObjectMapper objectMapper;
 
+    private final ai.evacortex.nyravio.model.ModelCapacity capacity;
+
     public SseEventSerializer(ObjectMapper objectMapper) {
+        this(objectMapper, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public SseEventSerializer(ObjectMapper objectMapper, ai.evacortex.nyravio.model.ModelCapacity capacity) {
+        this.capacity = capacity;
         this.objectMapper = objectMapper;
     }
 
@@ -90,6 +98,11 @@ public class SseEventSerializer {
                 if (registration == null || registration.isBlank()) yield null;
                 ObjectNode root = chunkEnvelope(completionId, model, createdAt);
                 root.put("resolved_model_id", registration);
+                String window = request.auxiliaryFields().get(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW);
+                if (window != null && capacity != null) {
+                    if (window.isBlank() || Integer.parseInt(window) <= 0) root.putNull("effective_window");
+                    else root.put("effective_window", capacity.effectiveWindow(Integer.parseInt(window)));
+                }
                 root.putArray("choices");
                 yield root.toString();
             }

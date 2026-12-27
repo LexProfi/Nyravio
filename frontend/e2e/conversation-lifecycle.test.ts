@@ -768,3 +768,46 @@ test('a disconnected draft stays local until discarded', async ({ page }) => {
 	await expect(page.getByText('Visible excerpt')).toHaveCount(0);
 	expect(turns).toEqual(['alpha']);
 });
+
+test('a smaller selection cannot change the observed window or replay a turn', async ({ page }) => {
+	const { send, emit, saved, turns } = await workspace(page);
+	await page.route(/\/api\/models(\?|$)/, (r) =>
+		r.fulfill({
+			json: [
+				{
+					id: 'wide',
+					displayName: 'Wide',
+					contextWindow: 256000,
+					capabilities: 'CHAT,FUNCTION_CALLING',
+					defaultModel: true
+				},
+				{
+					id: 'small',
+					displayName: 'Small',
+					contextWindow: 8000,
+					automaticReserve: 2000,
+					capabilities: 'CHAT'
+				}
+			]
+		})
+	);
+	await page.reload();
+	await send('alpha');
+	saved.set('alpha', 'Ready');
+	await emit('alpha', { resolved_model_id: 'wide', effective_window: 128000, choices: [] });
+	await emit('alpha', { choices: [{ index: 0, delta: { content: 'Ready' } }] });
+	await emit('alpha', { choices: [], usage: { prompt_tokens: 8000, completion_tokens: 1000 } });
+	await emit('alpha', { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await emit('alpha', '[DONE]');
+	const meter = page.getByRole('button', { name: 'Context usage 7%' });
+	await expect(meter).toBeVisible();
+	await page.getByRole('button', { name: 'Select model', exact: true }).click();
+	await page.getByText('Small', { exact: true }).first().click();
+	await expect(page.getByRole('alertdialog')).toContainText('Some history may be excluded');
+	await page.getByRole('button', { name: 'Switch model', exact: true }).click();
+	await meter.click();
+	const panel = page.locator('.usage-panel');
+	await expect(panel).toContainText('Last call · Wide');
+	await expect(panel).toContainText('128,000 tokens');
+	expect(turns).toEqual(['alpha']);
+});

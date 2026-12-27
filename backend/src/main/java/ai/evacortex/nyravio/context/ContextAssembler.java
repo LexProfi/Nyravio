@@ -262,7 +262,7 @@ public class ContextAssembler {
                 if (selected.isPresent()) {
                     Integer window = selected.get().getContextWindow();
                     if (window != null && window > 0) {
-                        return Math.min(window, globalBudget);
+                        return properties.effectiveWindow(window);
                     }
                 }
             } catch (Exception e) {
@@ -636,8 +636,7 @@ public class ContextAssembler {
         int window;
         if (checkedWindow != null) {
             int declared = checkedWindow.isEmpty() ? 0 : Integer.parseInt(checkedWindow);
-            window = declared > 0 ? Math.min(declared, properties.totalContextBudget())
-                    : properties.totalContextBudget();
+            window = properties.effectiveWindow(declared);
         } else {
             window = resolveContextBudget(route.tenantId(), request.modelIdentifier(),
                     auxiliary == null ? null : auxiliary.get(PipelineRequestKeys.RESOLVED_MODEL_ID));

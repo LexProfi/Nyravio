@@ -13,7 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { UsageCounters, UsageInfo } from './types.ts';
+import type { ModelInfo } from '#lib/model/types.ts';
+import type { ChatMessage, UsageCounters, UsageInfo } from './types.ts';
 
 const counters = [
 	'promptTokens',
@@ -58,4 +59,68 @@ export function accumulateUsage(
 				? undefined
 				: (totals.promptTokens ?? 0) + (totals.completionTokens ?? 0)
 	};
+}
+
+export interface UsageModel {
+	id: string;
+	name: string;
+	window: number | null;
+}
+
+export function snapshotModel(
+	models: ModelInfo[],
+	id?: string,
+	window?: number | null
+): UsageModel | null {
+	if (!id) return null;
+	const model = models.find((m) => m.id === id);
+	return {
+		id,
+		name: model?.displayName ?? id,
+		window: window === undefined ? (model?.effectiveWindow ?? model?.contextWindow ?? null) : window
+	};
+}
+
+/** Compare like-for-like prior input only. A future assembly can omit or compress history. */
+export function switchWarning(
+	target: ModelInfo,
+	previous: UsageModel | null,
+	usage: UsageInfo | null,
+	messages: ChatMessage[],
+	toolsUsed: boolean
+) {
+	const warnings: string[] = [];
+	const capacity = target.effectiveWindow ?? target.contextWindow;
+	if (capacity && capacity > 0) {
+		const reserve = target.automaticReserve;
+		const room = Math.max(0, capacity - (reserve ?? 0));
+		if (previous?.window && capacity < previous.window)
+			warnings.push('Smaller context window (' + capacity.toLocaleString() + ' tokens).');
+		if (room === 0) warnings.push('The response reserve leaves no room for input.');
+		else if (usage?.promptTokens != null && usage.promptTokens >= room * 0.9) {
+			const scope =
+				reserve != null
+					? 'after reserving ' + reserve.toLocaleString() + ' tokens for output'
+					: 'before reserving output';
+			warnings.push(
+				usage.promptTokens > room
+					? 'The previous input would exceed capacity ' + scope + '. Some history may be excluded.'
+					: 'The previous input would use at least 90% of capacity ' + scope + '.'
+			);
+		}
+	}
+	const capabilities = target.capabilities.split(',').map((c) => c.trim());
+	if (
+		target.capabilities &&
+		!capabilities.includes('FUNCTION_CALLING') &&
+		(toolsUsed || messages.some((m) => m.toolCalls?.length))
+	)
+		warnings.push('Tools used in this chat are unavailable.');
+	if (
+		target.capabilities &&
+		!capabilities.includes('VISION_INPUT') &&
+		messages.some((m) => m.attachments?.some((a) => a.contentType?.startsWith('image/')))
+	)
+		warnings.push('This model cannot process the attached images.');
+	return warnings.join(' ');
 }

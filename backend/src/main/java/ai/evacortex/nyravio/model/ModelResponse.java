@@ -48,13 +48,17 @@ public record ModelResponse(
         String metadata,
         Instant createdAt,
         Instant updatedAt,
-        String updatedBy
+        String updatedBy,
+        Integer effectiveWindow,
+        Integer automaticReserve
 ) {
     public static ModelResponse from(RegisteredModel model) {
-        return from(model, true);
+        return from(model, true, null);
     }
 
-    static ModelResponse from(RegisteredModel model, boolean disclosePrompt) {
+    static ModelResponse from(RegisteredModel model, boolean disclosePrompt, ModelCapacity policy) {
+        Integer window = policy == null || model.getContextWindow() == null || model.getContextWindow() <= 0
+                ? null : policy.effectiveWindow(model.getContextWindow());
         return new ModelResponse(
                 model.getId(),
                 model.getOwnerId(),
@@ -86,6 +90,7 @@ public record ModelResponse(
                 model.getMetadata(),
                 model.getCreatedAt(),
                 model.getUpdatedAt(),
-                model.getUpdatedBy());
+                model.getUpdatedBy(), window,
+                window == null ? null : policy.automaticReserve(window, model.getMaxOutputTokens()));
     }
 }

@@ -39,20 +39,22 @@ describe('ContextUsageIndicator', () => {
 		expect(container.querySelector('.context-usage')).toBeNull();
 	});
 
-	it('renders nothing when contextWindow is null', () => {
+	it('preserves counters without occupancy when contextWindow is null', () => {
 		const { container } = render(ContextUsageIndicator, {
 			usage: makeUsage(),
 			contextWindow: null
 		});
-		expect(container.querySelector('.context-usage')).toBeNull();
+		expect(container.querySelector('.context-usage')).toBeTruthy();
+		expect(container.querySelector('.usage-bar')).toBeNull();
 	});
 
-	it('renders nothing when contextWindow is 0', () => {
+	it('preserves counters without occupancy when contextWindow is 0', () => {
 		const { container } = render(ContextUsageIndicator, {
 			usage: makeUsage(),
 			contextWindow: 0
 		});
-		expect(container.querySelector('.context-usage')).toBeNull();
+		expect(container.querySelector('.context-usage')).toBeTruthy();
+		expect(container.querySelector('.usage-bar')).toBeNull();
 	});
 
 	it('shows percentage label', () => {

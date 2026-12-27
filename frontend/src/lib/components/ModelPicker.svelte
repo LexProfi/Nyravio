@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { onDestroy } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { modelStore } from '#lib/model/store.svelte.ts';
@@ -112,7 +114,17 @@
 		triggerRef?.focus();
 	}
 
+	let pending = $state<{ id: string; thread: string; warning: string } | null>(null);
 	function selectModel(id: string) {
+		const target = modelStore.models.find((m) => m.id === id);
+		if (target && chatStore.activeThreadId && modelStore.selectedModelId !== id) {
+			const warning = chatStore.warningForModel(target);
+			if (warning) {
+				pending = { id, thread: chatStore.activeThreadId, warning };
+				close();
+				return;
+			}
+		}
 		modelStore.selectModel(id);
 		close();
 	}
@@ -319,6 +331,18 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
+<ConfirmDialog
+	open={!!pending && pending.thread === chatStore.activeThreadId}
+	title="Switch model?"
+	message={pending?.warning ?? ''}
+	confirmLabel="Switch model"
+	variant="primary"
+	oncancel={() => (pending = null)}
+	onconfirm={() => {
+		if (pending?.thread === chatStore.activeThreadId && pending) modelStore.selectModel(pending.id);
+		pending = null;
+	}}
+/>
 <div class="model-picker">
 	<button
 		type="button"

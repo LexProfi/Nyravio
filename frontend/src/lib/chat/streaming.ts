@@ -49,7 +49,7 @@ export interface StreamCallbacks {
 		contentDelta: string | undefined;
 		version: number | 'complete' | undefined;
 	}): void;
-	onModelResolved?(modelId: string): void;
+	onModelResolved?(modelId: string, window?: number | null): void;
 	onTaskStarted?(event: { taskId: string; state: string; mode?: string }): void;
 	onTaskStep?(event: {
 		taskId: string;
@@ -91,7 +91,7 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	}
 
 	if (chunk.resolved_model_id && callbacks.onModelResolved) {
-		callbacks.onModelResolved(chunk.resolved_model_id);
+		callbacks.onModelResolved(chunk.resolved_model_id, chunk.effective_window);
 	}
 
 	if (chunk.status?.phase === 'started' && chunk.status.id) {

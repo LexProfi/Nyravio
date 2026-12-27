@@ -31,6 +31,23 @@ class SseEventSerializerTest {
     private static final long CREATED_AT = 1700000000L;
 
     @Test
+    void announcesTheEffectiveWindowOfTheAuthorizedDispatch() {
+        var policy = org.mockito.Mockito.mock(ai.evacortex.nyravio.model.ModelCapacity.class);
+        org.mockito.Mockito.when(policy.effectiveWindow(128000)).thenReturn(64000);
+        var writer = new SseEventSerializer(objectMapper, policy);
+        for (String window : List.of("128000", "")) {
+            var request = new ChatCompletionRequest("base", List.of(), true, null, null, null, null, null,
+                    null, null, java.util.Map.of(PipelineRequestKeys.RESOLVED_MODEL_ID, "registered",
+                            PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, window));
+            var node = objectMapper.readTree(writer.serialize(new StreamEvent.ValidatedAuxEvent(request),
+                    COMPLETION_ID, MODEL, CREATED_AT));
+            assertThat(node.get("resolved_model_id").stringValue()).isEqualTo("registered");
+            if (window.isEmpty()) assertThat(node.get("effective_window").isNull()).isTrue();
+            else assertThat(node.get("effective_window").intValue()).isEqualTo(64000);
+        }
+    }
+
+    @Test
     void firstOutputAndIdleTimeoutsAreDistinctAndDoNotReflectProviderData() {
         for (String detail : List.of("Provider first response timed out", "Provider stream idle timeout")) {
             String json = serializer.serialize(new StreamEvent.FinishEvent(FinishReason.ERROR, detail),
