@@ -91,6 +91,7 @@ export function switchWarning(
 ) {
 	const warnings: string[] = [];
 	const capacity = target.effectiveWindow ?? target.contextWindow;
+	if (previous?.id === target.id && previous.window === capacity) return '';
 	if (capacity && capacity > 0) {
 		const reserve = target.automaticReserve;
 		const room = Math.max(0, capacity - (reserve ?? 0));

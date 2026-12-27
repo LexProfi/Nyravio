@@ -54,3 +54,15 @@ it('compares input to usable space without treating cumulative counters as histo
 	expect(switchWarning({ ...small, contextWindow: null }, large, prior, [], false)).toBe('');
 	expect(switchWarning(small, large, { promptTokens: 5400 }, [], false)).toContain('90%');
 });
+
+it('compares the final call of a tool chain only when the route or capacity changes', () => {
+	const prior = snapshotModel([wide], 'w');
+	const first = accumulateUsage(null, { promptTokens: 10000 }, 0);
+	const last = accumulateUsage(first, { promptTokens: 1000 }, 1);
+	expect(switchWarning(small, prior, last, [], true)).toContain('Tools used');
+	expect(switchWarning(small, prior, last, [], true)).not.toContain('exceed');
+	expect(switchWarning(small, snapshotModel([small], 's'), first, [], false)).toBe('');
+	expect(switchWarning(small, snapshotModel([small], 's', 128000), first, [], false)).toContain(
+		'exceed capacity'
+	);
+});
