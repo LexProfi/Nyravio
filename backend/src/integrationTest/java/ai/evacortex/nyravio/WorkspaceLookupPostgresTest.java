@@ -242,6 +242,40 @@ class WorkspaceLookupPostgresTest extends PostgresIntegrationTestBase {
 
     @Autowired ai.evacortex.nyravio.memory.UserFactRepository facts;
 
+    @Autowired ai.evacortex.nyravio.admin.AdminConfigRepository settings;
+
+    @Test
+    void injectionOptOutAllowsSearchButInvalidConfigurationRevokesEvenPriorResults() {
+        var owner = user();
+        var current = chat(owner, "Memory");
+        var context = context(owner, current).withAllowedToolNames(Set.of("search_memory"));
+        var entry = new ai.evacortex.nyravio.admin.AdminConfigEntry(tenant, "personal-memory");
+        entry.setConfigValue("{\"autoInjectionEnabled\":false}");
+        entry.setUpdatedAt(Instant.now());
+        settings.save(entry);
+        facts.save(new ai.evacortex.nyravio.memory.UserFact(
+                tenant, owner, "alpine QuartzBridge77", "preference", current, null, 1.0));
+        String query = "{\"query\":\"alpine\"}";
+        var result = (ToolCallResult.Success) run(context, "search_memory", query);
+        assertThat(result.content()).contains("QuartzBridge77");
+        var stage = stages.stream().filter(s -> s.getClass().getSimpleName().equals("WorkspaceTools"))
+                .findFirst().orElseThrow();
+        var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.TOOL,
+                result.content(), result.toolCallId(), null, null, result.serverTag())), true, null, null,
+                List.of(registry.handler("search_memory").orElseThrow().toolDefinition()),
+                null, null, null, new RequestMetadata(owner, null, id()),
+                Map.of("chat_id", current, PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+        var route = new ProviderRoute(null, tenant, id());
+        assertThat(stage.beforeModelDispatch(request, route).messages().getFirst().content())
+                .contains("QuartzBridge77");
+
+        entry.setConfigValue("{\"autoInjectionEnabled\":\"false\"}");
+        settings.save(entry);
+        assertThat(run(context, "search_memory", query)).isInstanceOf(ToolCallResult.Failure.class);
+        assertThatThrownBy(() -> stage.beforeModelDispatch(request, route))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("Workspace context changed");
+    }
+
     @Test
     void manualRecallUsesTheCallersVisibleActiveFacts() {
         var owner = user();

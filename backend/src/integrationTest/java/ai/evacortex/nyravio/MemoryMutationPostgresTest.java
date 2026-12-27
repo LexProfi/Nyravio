@@ -128,6 +128,33 @@ class MemoryMutationPostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void malformedInjectionFlagRevokesWritesAndSearchButPreservesOwnerManagement() {
+        var fact = store("AsterQuartz72");
+        var chat = source.getThreadId();
+        configure("""
+                {"memoryModuleEnabled":true,"toolExposureEnabled":true,"autoInjectionEnabled":"false"}
+                """);
+
+        assertThat(memory.search(tenant, user, null, fact.getContent(), chat).facts()).isEmpty();
+        assertThat(memory.storeFact(tool("NoWrite73", INDEPENDENT, null, null))).isInstanceOf(PolicyDenied.class);
+        assertThat(memory.storeFact(new StoreFactCommand.UserDirect(
+                tenant, user, "NoCreate74", "preference", null, null))).isInstanceOf(PolicyDenied.class);
+        assertThat(load(entry("NoImport75", null)).message()).startsWith("Import denied");
+        assertThat(memory.forgetByDescription(tenant, user, null, fact.getContent(), UUID.randomUUID().toString(),
+                chat, null, java.util.Map.of(fact.getId(), fact.getVersion()))).isInstanceOf(PolicyDenied.class);
+
+        assertThat(memory.listFacts(tenant, user, null, null, PageRequest.of(0, 10)).getContent())
+                .extracting(UserFact::getContent).containsExactly(fact.getContent());
+        assertThat(mapper.writeValueAsString(memory.exportFacts(tenant, user))).contains(fact.getContent());
+        assertThat(memory.updateFact(tenant, user, fact.getId(), "OwnerEdit76", fact.getCategory(),
+                fact.getVersion(), false, null)).isInstanceOf(Edited.class);
+        var edited = facts.findById(fact.getId()).orElseThrow();
+        assertThat(edited.getContent()).isEqualTo("OwnerEdit76");
+        assertThat(memory.forgetById(tenant, user, fact.getId(), edited.getVersion())).isInstanceOf(Forgotten.class);
+        assertThat(active()).isEmpty();
+    }
+
+    @Test
     void extractionDefaultAppliesAtCreationAndNeverOverridesExistingChoices() {
         var original = threadService.createThread(tenant, user, null, null, null, null);
         assertThat(original.isMemoryExtractionEnabled()).isTrue();

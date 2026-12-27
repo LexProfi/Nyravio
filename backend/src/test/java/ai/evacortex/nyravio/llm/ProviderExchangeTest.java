@@ -229,7 +229,7 @@ class ProviderExchangeTest {
              {"functionCall":{"name":"lookup","args":{"n":2},"id":"b"}}]
             """;
 
-    private static String stream(ProviderType type, int turn) {
+    static String stream(ProviderType type, int turn) {
         if (turn == 2) {
             return stream(type, 1).replace("\"id\":\"a\"", "\"id\":\"c\"")
                     .replace("\"id\":\"b\"", "\"id\":\"d\"")

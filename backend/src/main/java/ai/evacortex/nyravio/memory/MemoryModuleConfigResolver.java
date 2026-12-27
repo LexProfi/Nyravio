@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
  *       safety-critical field has wrong type</li>
  * </ul>
  *
- * <p>Safety-critical fields ({@code memoryModuleEnabled},
+ * <p>Safety-critical fields ({@code memoryModuleEnabled}, {@code autoInjectionEnabled},
  * {@code toolExposureEnabled}, {@code maxFactsPerUser}) use fail-closed
  * extraction: a present but mistyped value yields SUSPENDED.
  * Non-safety fields fall back to code defaults on invalid values.
@@ -248,6 +248,7 @@ public class MemoryModuleConfigResolver {
      */
     private static boolean hasMistypedSafetyField(JsonNode node) {
         return isMistypedBoolean(node, "memoryModuleEnabled")
+                || isMistypedBoolean(node, "autoInjectionEnabled")
                 || isMistypedBoolean(node, "toolExposureEnabled")
                 || isMistypedInt(node, "maxFactsPerUser");
     }
