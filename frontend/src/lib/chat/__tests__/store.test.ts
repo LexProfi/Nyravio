@@ -898,7 +898,9 @@ it('retains reasoning and one task step across navigation, then ignores late tas
 		completionTokens: 10,
 		cacheReadTokens: 50,
 		totalTokens: 140,
-		reportedTokens: 252
+		reportedTokens: 252,
+		totals: { promptTokens: 230, completionTokens: 22, reasoningTokens: 5, cacheReadTokens: 50 },
+		partial: { reasoningTokens: true, cacheReadTokens: true, cacheWriteTokens: true }
 	});
 	await chatStore.setActiveThread('two');
 	expect(chatStore.streamingThinking).toBe('');
@@ -918,6 +920,9 @@ it('retains reasoning and one task step across navigation, then ignores late tas
 	cb.onTaskStateChange?.(task);
 	expect(chatStore.activityFor('one')).toBe('running');
 	chatStore.stopStreaming();
+	expect(chatStore.lastUsage?.reportedTokens).toBe(252);
+	expect(chatStore.lastUsage?.totalTokens).toBeUndefined();
+	expect(chatStore.lastUsage?.partial?.completionTokens).toBe(true);
 	cb.onTaskStarted?.(task);
 	cb.onTaskStep?.(step);
 	expect(chatStore.activityFor('one')).toBeNull();

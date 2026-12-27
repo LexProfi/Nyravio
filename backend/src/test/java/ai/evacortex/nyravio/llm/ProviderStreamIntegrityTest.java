@@ -178,6 +178,48 @@ class ProviderStreamIntegrityTest {
         assertThat(response.getUsageReport()).isEqualTo(new StreamEvent.UsageReport(30, 12, 6, 8, null));
     }
 
+    @Test
+    void missingCallsAndReplayPreserveKnownLowerBounds() {
+        var accumulator = new ResponseAccumulator();
+        var first = new StreamEvent.UsageReport(5000, 300, null, 10, null, 0);
+        var second = new StreamEvent.UsageReport(null, 800, 90, null, 0, 1);
+        var last = new StreamEvent.UsageReport(8000, 1000, 0, 100, 0, 2);
+        for (var report : List.of(first, second, second, first, last)) accumulator.observe(report);
+        assertThat(accumulator.getUsageReport()).isEqualTo(new StreamEvent.UsageReport(13000, 2100, 90, 110, 0));
+        assertThat(accumulator.complete(ResponseAccumulator.Counter.INPUT)).isFalse();
+        assertThat(accumulator.complete(ResponseAccumulator.Counter.CACHE_READ)).isFalse();
+        assertThat(accumulator.complete(ResponseAccumulator.Counter.OUTPUT)).isTrue();
+        assertThat(accumulator.getOutputTokens()).isEqualTo(2100);
+        accumulator.observe(new StreamEvent.UsageReport(null, null, null, null, null, 3));
+        assertThat(accumulator.getOutputTokens()).isNull();
+        assertThat(accumulator.getUsageReport().outputTokens()).isEqualTo(2100);
+    }
+
+    @Test
+    void partialProviderFramesRemainPartialOnTheWire() throws Exception {
+        var json = new ObjectMapper();
+        for (var adapter : adapters()) {
+            var events = switch (adapter.providerType()) {
+                case ANTHROPIC -> read(adapter,
+                        "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}",
+                        "{\"type\":\"message_stop\"}");
+                case GOOGLE -> read(adapter,
+                        "{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"candidatesTokenCount\":5,\"thoughtsTokenCount\":2}}");
+                default -> read(adapter, "{\"usage\":{\"completion_tokens\":7}}",
+                        "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                        "{\"usage\":{\"completion_tokens\":7}}", "[DONE]");
+            };
+            var turn = LlmAdapter.normalizeCall(reactor.core.publisher.Flux.fromIterable(events), 1)
+                    .collectList().block();
+            assertThat(turn).hasSize(2);
+            var wire = json.readTree(new SseEventSerializer(json).serialize(turn.getFirst(), "id", "model", 0));
+            assertThat(wire.get("usage_call").asInt()).isOne();
+            assertThat(wire.get("usage").has("prompt_tokens")).isFalse();
+            assertThat(wire.get("usage").get("completion_tokens").asInt()).isEqualTo(7);
+            assertThat(turn.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        }
+    }
+
     private List<LlmAdapter> adapters() {
         var json = new ObjectMapper();
         return List.of(new OpenAiAdapter(json), new LocalAdapter(json),

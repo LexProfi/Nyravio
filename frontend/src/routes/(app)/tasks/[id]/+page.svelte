@@ -16,7 +16,7 @@
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
 	import { agentTaskStore } from '#lib/agent/store.svelte.ts';
-	import { taskStateLabel, isActiveState, formatTokenCount } from '#lib/agent/types.ts';
+	import { taskStateLabel, isActiveState } from '#lib/agent/types.ts';
 	import type { TaskState } from '#lib/agent/types.ts';
 	import { formatAbsoluteTime } from '#lib/utils/time.ts';
 	import Spinner from '#lib/components/Spinner.svelte';
@@ -94,6 +94,12 @@
 				return '';
 		}
 	}
+	const inputTokens = $derived(task && reportedCount(task.totalInputTokens, task.inputUsage));
+	const outputTokens = $derived(task && reportedCount(task.totalOutputTokens, task.outputUsage));
+	function reportedCount(value: number, coverage?: string) {
+		if (coverage === 'UNAVAILABLE' || (!coverage && value === 0)) return null;
+		return (coverage === 'COMPLETE' ? '' : '≥') + value.toLocaleString();
+	}
 </script>
 
 <div class="task-detail-page">
@@ -159,13 +165,13 @@
 					<span class="meta-label">Tool calls</span>
 					<span class="meta-value">{task.totalToolCalls} / {task.maxToolCalls}</span>
 				</div>
-				{#if task.totalInputTokens > 0 || task.totalOutputTokens > 0}
+				{#if inputTokens || outputTokens}
 					<div class="meta-item">
 						<span class="meta-label">Tokens</span>
 						<span class="meta-value token-counts">
-							<span title="Input tokens">{formatTokenCount(task.totalInputTokens)} in</span>
+							<span title="Input tokens">{inputTokens ?? '—'} in</span>
 							<span class="token-sep">/</span>
-							<span title="Output tokens">{formatTokenCount(task.totalOutputTokens)} out</span>
+							<span title="Output tokens">{outputTokens ?? '—'} out</span>
 						</span>
 					</div>
 				{/if}

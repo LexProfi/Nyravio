@@ -202,7 +202,7 @@ public class ToolLoopOrchestrator {
             return Flux.error(e);
         }
 
-        return LlmAdapter.normalizeTurn(modelStream)
+        return LlmAdapter.normalizeCall(modelStream, iteration)
                 .doOnNext(accumulator::observe)
                 .concatWith(Flux.defer(() ->
                         continueIfToolCalls(

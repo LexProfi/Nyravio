@@ -699,3 +699,28 @@ test('context meter opens on the first click and distinguishes the latest window
 	await trigger.press('Enter');
 	await expect(panel).toBeVisible();
 });
+
+test('persistent sidebar reports partial turns without stale occupancy', async ({ page }) => {
+	const { send, emit } = await workspace(page);
+	await page.setViewportSize({ width: 1366, height: 768 });
+	await send('alpha');
+	for (const [usage_call, usage] of [
+		[0, { prompt_tokens: 5000, completion_tokens: 300 }],
+		[1, { completion_tokens: 800 }],
+		[1, { completion_tokens: 800 }],
+		[2, { prompt_tokens: 8000, completion_tokens: 1000 }]
+	] as const)
+		await emit('alpha', { choices: [], usage_call, usage });
+	const trigger = page.getByRole('button', { name: 'Context usage 7%' });
+	await trigger.press('Enter');
+	const panel = page.locator('.usage-panel');
+	await expect(panel).toBeInViewport({ ratio: 1 });
+	await expect(panel).toContainText('At least 15,100 tokens');
+	await expect(panel).toContainText('At least 13,000');
+	await expect(panel).toContainText('2,100');
+	await emit('alpha', { choices: [], usage_call: 3, usage: {} });
+	await expect(panel).toContainText('Context usage unavailable');
+	await expect(panel).not.toContainText('Remaining window');
+	await page.keyboard.press('Escape');
+	await expect(panel).toBeHidden();
+});

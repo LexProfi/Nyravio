@@ -84,6 +84,27 @@ public class AgentTask {
     @Column(name = "total_output_tokens", nullable = false)
     private long totalOutputTokens;
 
+    @Column(name = "usage_calls", nullable = false)
+    private int usageCalls;
+
+    @Column(name = "input_reports", nullable = false)
+    private int inputReports;
+
+    @Column(name = "output_reports", nullable = false)
+    private int outputReports;
+
+    public enum UsageCoverage { UNAVAILABLE, PARTIAL, COMPLETE }
+
+    boolean hasInputReport() { return inputReports > 0; }
+    boolean hasOutputReport() { return outputReports > 0; }
+    UsageCoverage inputUsage() { return coverage(inputReports, totalInputTokens); }
+    UsageCoverage outputUsage() { return coverage(outputReports, totalOutputTokens); }
+
+    private UsageCoverage coverage(int reports, long known) {
+        if (reports == 0 && known == 0) return UsageCoverage.UNAVAILABLE;
+        return reports > 0 && reports == usageCalls ? UsageCoverage.COMPLETE : UsageCoverage.PARTIAL;
+    }
+
     @Column(name = "cancellation_reason", columnDefinition = "TEXT")
     private String cancellationReason;
 

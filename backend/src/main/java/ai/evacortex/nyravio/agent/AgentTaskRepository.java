@@ -146,12 +146,15 @@ public interface AgentTaskRepository extends JpaRepository<AgentTask, String> {
                             @Param("count") int count);
 
     @Modifying
-    @Query("UPDATE AgentTask t SET t.totalInputTokens = t.totalInputTokens + :input, "
-            + "t.totalOutputTokens = t.totalOutputTokens + :output "
+    @Query("UPDATE AgentTask t SET t.totalInputTokens = t.totalInputTokens + coalesce(:input, 0), "
+            + "t.totalOutputTokens = t.totalOutputTokens + coalesce(:output, 0), "
+            + "t.usageCalls = t.usageCalls + 1, "
+            + "t.inputReports = t.inputReports + case when cast(:input as integer) is null then 0 else 1 end, "
+            + "t.outputReports = t.outputReports + case when cast(:output as integer) is null then 0 else 1 end "
             + "WHERE t.id = :taskId")
     void addTokenUsage(@Param("taskId") String taskId,
-                       @Param("input") int input,
-                       @Param("output") int output);
+                       @Param("input") Integer input,
+                       @Param("output") Integer output);
 
     @Modifying
     @Query("UPDATE AgentTask t SET t.state = 'CANCELLED', t.completedAt = :now, "

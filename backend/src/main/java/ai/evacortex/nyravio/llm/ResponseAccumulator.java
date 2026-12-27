@@ -25,7 +25,10 @@ public final class ResponseAccumulator {
     private final StringBuilder content = new StringBuilder();
     private int artifactChars;
     private final List<AccumulatedArtifact> artifacts = new ArrayList<>();
+    enum Counter { INPUT, OUTPUT, REASONING, CACHE_READ, CACHE_WRITE }
+    private final java.util.EnumSet<Counter> missing = java.util.EnumSet.noneOf(Counter.class);
     private StreamEvent.UsageReport usageReport;
+    private StreamEvent.UsageReport lastCall;
     private StreamEvent.FinishEvent finishEvent;
     private String agentTaskId;
     private String resolvedModelId;
@@ -41,8 +44,17 @@ public final class ResponseAccumulator {
             }
             case StreamEvent.ArtifactEvent artifact ->
                     accumulateArtifact(artifact);
-            case StreamEvent.UsageReport report ->
-                    this.usageReport = mergeUsage(this.usageReport, report);
+            case StreamEvent.UsageReport report -> {
+                if (lastCall != null && lastCall.callIndex() != null && report.callIndex() != null
+                        && report.callIndex() <= lastCall.callIndex()) return;
+                lastCall = report;
+                if (report.inputTokens() == null) missing.add(Counter.INPUT);
+                if (report.outputTokens() == null) missing.add(Counter.OUTPUT);
+                if (report.reasoningTokens() == null) missing.add(Counter.REASONING);
+                if (report.cacheReadTokens() == null) missing.add(Counter.CACHE_READ);
+                if (report.cacheWriteTokens() == null) missing.add(Counter.CACHE_WRITE);
+                usageReport = mergeUsage(usageReport, report);
+            }
             case StreamEvent.FinishEvent finish -> {
                 this.finishEvent = finish;
                 if (finish.reason() == FinishReason.TOOL_CALL) {
@@ -148,8 +160,13 @@ public final class ResponseAccumulator {
         return finishEvent != null ? finishEvent.reason() : null;
     }
 
+    boolean complete(Counter counter) {
+        return lastCall != null && !missing.contains(counter);
+    }
+
+    // The persisted message count has no lower-bound flag.
     public Integer getOutputTokens() {
-        return usageReport != null ? usageReport.outputTokens() : null;
+        return complete(Counter.OUTPUT) ? usageReport.outputTokens() : null;
     }
 
     public String getAgentTaskId() {

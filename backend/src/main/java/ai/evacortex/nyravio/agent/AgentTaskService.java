@@ -403,8 +403,8 @@ public class AgentTaskService {
     }
 
     @Transactional
-    public void addTokenUsage(AgentTask task, int inputTokens,
-                              int outputTokens) {
+    public void addTokenUsage(AgentTask task, Integer inputTokens,
+                              Integer outputTokens) {
         taskRepository.addTokenUsage(task.getId(), inputTokens, outputTokens);
     }
 
@@ -766,10 +766,12 @@ public class AgentTaskService {
         if (task.getTotalToolCalls() > 0) {
             payload.put("totalToolCalls", task.getTotalToolCalls());
         }
-        if (task.getTotalInputTokens() > 0) {
+        payload.put("inputUsage", task.inputUsage());
+        payload.put("outputUsage", task.outputUsage());
+        if (task.getTotalInputTokens() > 0 || task.hasInputReport()) {
             payload.put("totalInputTokens", task.getTotalInputTokens());
         }
-        if (task.getTotalOutputTokens() > 0) {
+        if (task.getTotalOutputTokens() > 0 || task.hasOutputReport()) {
             payload.put("totalOutputTokens", task.getTotalOutputTokens());
         }
         return payload;

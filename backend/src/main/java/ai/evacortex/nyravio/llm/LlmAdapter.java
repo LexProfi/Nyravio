@@ -52,6 +52,16 @@ public interface LlmAdapter {
     /** Convert provider-specific counters once, after merging partial cumulative frames. */
     static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source,
             java.util.function.UnaryOperator<StreamEvent.UsageReport> totals) {
+        return normalizeTurn(source, totals, null);
+    }
+
+    /** Only the outer provider call has an index. Missing measurements still close that call. */
+    static Flux<StreamEvent> normalizeCall(Flux<StreamEvent> source, int index) {
+        return normalizeTurn(source, java.util.function.UnaryOperator.identity(), index);
+    }
+
+    private static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source,
+            java.util.function.UnaryOperator<StreamEvent.UsageReport> totals, Integer index) {
         return Flux.defer(() -> {
             class Turn {
                 StreamEvent.FinishEvent finish;
@@ -98,7 +108,11 @@ public interface LlmAdapter {
                 StreamEvent.FinishEvent terminal = turn.invalid || turn.finish == null
                         ? new StreamEvent.FinishEvent(FinishReason.ERROR, "Invalid or incomplete provider response")
                         : turn.finish;
-                return turn.usage == null ? Flux.just(terminal) : Flux.just(totals.apply(turn.usage), terminal);
+                var usage = turn.usage == null ? null : totals.apply(turn.usage);
+                if (index == null) return usage == null ? Flux.just(terminal) : Flux.just(usage, terminal);
+                return Flux.just(usage == null
+                        ? new StreamEvent.UsageReport(null, null, null, null, null, index)
+                        : usage.forCall(index), terminal);
             }));
         });
     }

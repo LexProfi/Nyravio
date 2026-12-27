@@ -15,13 +15,13 @@
 <script lang="ts">
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import { page } from '$app/state';
-	import ContextUsageIndicator from '#lib/components/ContextUsageIndicator.svelte';
+	import CurrentUsage from '#lib/components/CurrentUsage.svelte';
 	import ActiveTaskIndicator from '#lib/components/ActiveTaskIndicator.svelte';
 	import ConnectionIndicator from '#lib/notifications/ConnectionIndicator.svelte';
 	import NotificationBell from '#lib/notifications/NotificationBell.svelte';
 	import { goto } from '$app/navigation';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
-	import { modelStore } from '#lib/model/store.svelte.ts';
+
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 
 	interface Props {
@@ -30,16 +30,6 @@
 	}
 
 	let { ontogglesidebar, sidebaropen = false }: Props = $props();
-
-	const contextWindow = $derived.by(() => {
-		if (modelStore.selectedModel) return modelStore.selectedModel.contextWindow;
-		if (modelStore.isAutoMode && modelStore.autoResolvedModelId) {
-			const resolved = modelStore.models.find((m) => m.id === modelStore.autoResolvedModelId);
-			if (resolved) return resolved.contextWindow;
-		}
-		if (modelStore.personalDefaultModel) return modelStore.personalDefaultModel.contextWindow;
-		return modelStore.defaultModel?.contextWindow ?? null;
-	});
 
 	const projectContext = $derived(
 		projectStore.activeContext.type === 'project' ? projectStore.activeContext : null
@@ -141,7 +131,7 @@
 			<ModelPicker />
 		{/if}
 
-		<ContextUsageIndicator usage={chatStore.lastUsage} {contextWindow} />
+		<CurrentUsage />
 
 		{#if chatStore.activeTaskId && chatStore.activeTaskState}
 			<ActiveTaskIndicator

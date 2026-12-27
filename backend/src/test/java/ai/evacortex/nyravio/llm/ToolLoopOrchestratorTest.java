@@ -80,7 +80,7 @@ class ToolLoopOrchestratorTest {
                         minimalContext(), (request, route, adapter) -> Flux.interval(Duration.ofSeconds(50))
                                 .take(3).map(i -> (StreamEvent) delta).concatWithValues(finish)))
                 .thenAwait(Duration.ofSeconds(151))
-                .expectNext(delta, delta, delta, finish)
+                .expectNext(delta, delta, delta, new StreamEvent.UsageReport(null, null, null, null, null, 0), finish)
                 .verifyComplete();
     }
 
@@ -436,12 +436,12 @@ class ToolLoopOrchestratorTest {
                 .collectList()
                 .block(BLOCK_TIMEOUT);
 
-        assertThat(events).hasSize(2);
+        assertThat(events).hasSize(3);
         assertThat(events.get(0)).isInstanceOf(
                 StreamEvent.ContentDelta.class);
-        assertThat(events.get(1)).isInstanceOf(
-                StreamEvent.FinishEvent.class);
-        assertThat(((StreamEvent.FinishEvent) events.get(1)).reason())
+        assertThat(events.get(1)).isEqualTo(new StreamEvent.UsageReport(null, null, null, null, null, 0));
+        assertThat(events.get(2)).isInstanceOf(StreamEvent.FinishEvent.class);
+        assertThat(((StreamEvent.FinishEvent) events.get(2)).reason())
                 .isEqualTo(FinishReason.STOP);
     }
 
@@ -463,7 +463,9 @@ class ToolLoopOrchestratorTest {
                 .collectList()
                 .block(BLOCK_TIMEOUT);
 
-        assertThat(events).hasSize(4);
+        assertThat(events).hasSize(5);
+        assertThat(events.get(3)).isEqualTo(new StreamEvent.UsageReport(null, null, null, null, null, 0));
+        assertThat(events.get(4)).isInstanceOf(StreamEvent.FinishEvent.class);
         assertThat(events.get(0))
                 .isEqualTo(new StreamEvent.ContentDelta("A"));
         assertThat(events.get(1))
@@ -728,6 +730,8 @@ class ToolLoopOrchestratorTest {
         assertThat(events.get(1))
                 .isInstanceOf(StreamEvent.ToolCallDelta.class);
         assertThat(events.get(2))
+                .isEqualTo(new StreamEvent.UsageReport(null, null, null, null, null, 0));
+        assertThat(events.get(3))
                 .isInstanceOf(StreamEvent.FinishEvent.class);
 
         assertThat(events).anyMatch(e ->

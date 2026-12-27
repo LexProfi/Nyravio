@@ -54,7 +54,17 @@ public sealed interface StreamEvent {
 
     record UsageReport(Integer inputTokens, Integer outputTokens,
                        Integer reasoningTokens, Integer cacheReadTokens,
-                       Integer cacheWriteTokens) implements StreamEvent {}
+                       Integer cacheWriteTokens, Integer callIndex) implements StreamEvent {
+        public UsageReport(Integer inputTokens, Integer outputTokens, Integer reasoningTokens,
+                           Integer cacheReadTokens, Integer cacheWriteTokens) {
+            this(inputTokens, outputTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens, null);
+        }
+
+        UsageReport forCall(int index) {
+            return new UsageReport(inputTokens, outputTokens, reasoningTokens, cacheReadTokens,
+                    cacheWriteTokens, index);
+        }
+    }
 
     enum Failure {
         INVALID_INPUT, INVALID_HISTORY, HISTORY_CHANGED, INVALID_TOOL_SEQUENCE,

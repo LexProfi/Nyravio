@@ -208,6 +208,7 @@ class CompletionServiceTest {
                 defaultOrchestrator(), null, null, null);
 
         StepVerifier.create(service.complete(minimalRequest()))
+                .expectNext(new StreamEvent.UsageReport(null, null, null, null, null, 0))
                 .expectNextMatches(event ->
                         event instanceof StreamEvent.FinishEvent fe
                                 && fe.reason() == FinishReason.ERROR)
@@ -476,6 +477,7 @@ class CompletionServiceTest {
                 defaultOrchestrator(), null, null, null, mockHttp);
 
         StepVerifier.create(service.complete(minimalRequest()))
+                .expectNext(new StreamEvent.UsageReport(null, null, null, null, null, 0))
                 .expectNextMatches(event ->
                         event instanceof StreamEvent.FinishEvent fe
                                 && fe.reason() == FinishReason.ERROR)

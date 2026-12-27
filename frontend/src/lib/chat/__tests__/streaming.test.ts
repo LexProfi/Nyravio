@@ -22,7 +22,7 @@ function makeCallbacks(): StreamCallbacks & {
 	thinkingParts: string[];
 	finishReasons: string[];
 	errors: Error[];
-	usages: Array<{ promptTokens: number; completionTokens: number }>;
+	usages: Array<{ promptTokens?: number; completionTokens?: number }>;
 	toolCalls: Array<{
 		index: number;
 		id: string | undefined;
@@ -34,7 +34,7 @@ function makeCallbacks(): StreamCallbacks & {
 	const thinkingParts: string[] = [];
 	const finishReasons: string[] = [];
 	const errors: Error[] = [];
-	const usages: Array<{ promptTokens: number; completionTokens: number }> = [];
+	const usages: Array<{ promptTokens?: number; completionTokens?: number }> = [];
 	const toolCalls: Array<{
 		index: number;
 		id: string | undefined;
@@ -63,7 +63,7 @@ function makeCallbacks(): StreamCallbacks & {
 		) {
 			toolCalls.push({ index, id, name, args });
 		},
-		onUsage(usage: { promptTokens: number; completionTokens: number }) {
+		onUsage(usage: { promptTokens?: number; completionTokens?: number }) {
 			usages.push(usage);
 		},
 		onFinish(reason: string) {
@@ -166,10 +166,12 @@ describe('dispatchChunk', () => {
 		expect(cb.toolCalls[0].name).toBe('search');
 	});
 
-	it('leaves context occupancy unknown for partial usage frames', () => {
+	it('forwards partial and empty usage without filling missing counters', () => {
 		const cb = makeCallbacks();
 		dispatchChunk({ usage: { completion_tokens: 7 } }, cb);
-		expect(cb.usages).toHaveLength(0);
+		dispatchChunk({ usage: { prompt_tokens: 0 } }, cb);
+		dispatchChunk({ usage: {} }, cb);
+		expect(cb.usages).toEqual([{ completionTokens: 7 }, { promptTokens: 0 }, {}]);
 	});
 
 	it('dispatches usage report', () => {

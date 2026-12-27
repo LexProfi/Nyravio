@@ -265,11 +265,20 @@ A provider can return several calls in one message. Parallel tools enables
 concurrent execution only when every call in that batch is an independently
 executable built-in read. Other batches run sequentially, including external
 tools and operations that can change state. Approval and authorization
-checks still apply. The model's native tool selection defaults are preserved.
+checks still apply. A sequential call waits for the decision and the operation
+to finish. After a denial or failure, only independently safe reads in that
+batch may proceed. A timeout with an uncertain external outcome stops the
+loop. Verify external state before retrying. The model's native tool selection defaults are preserved.
 
-The context meter uses the last provider call with complete counts. The
+The context meter uses the latest provider call. Its percentage is unavailable
+if that call lacks either input or output tokens. The
 reported total across calls counts each prompt processed during the turn,
 including repeated history. Cache counts are components of input. Reasoning
 is part of output. Anthropic cache reads and creation and Google thought
 tokens are added once after stream snapshots are merged. Missing breakdowns
-remain unknown. Counts describe provider usage and do not calculate charges.
+remain unknown. A partial sum is a lower bound. Agent tasks expose input and
+output coverage separately. Older task totals lack coverage information.
+The streaming API emits one normalized `usage` object per provider call.
+A zero-based `usage_call` identifies the call within the stream. An empty
+object means usage was unavailable. A missing counter differs from zero.
+The live breakdown is session-only. Counts describe provider usage and do not calculate charges.

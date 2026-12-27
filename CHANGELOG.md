@@ -11,7 +11,6 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 ### Assistant behavior and tools
 
 - Wait for approval and completion before starting the next sequential tool. After a failure or denial, only independently safe reads in the batch can proceed.
-
 - Follow the current request language by default and preserve regional and script tags in fallback preferences. Output language and exact formats can be specified independently.
 - Keep unused specialties available after repeated skill calls. Expand guidance for seven types of creative and technical work.
 - Run independent reads concurrently only for parallel-capable registrations. Serialize batches containing writes or external operations.
@@ -30,6 +29,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Generation and visualization controls
 
+- Distinguish the latest context window from turn totals and label partial token counts as lower bounds.
 - Configure the default generation target independently of the context reserve. Model registration explains the input window and output ceiling.
 - Render multilingual Mermaid labels and common mathematical expressions in isolated SVG previews. Use hover, keyboard focus or touch to access visualization actions.
 - Keep complete CSV and JSON available when chart rendering fails or categories exceed the preview limit. Opening a promoted block follows its latest visible revision.

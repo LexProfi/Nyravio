@@ -20,6 +20,7 @@
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import ConversationList from '#lib/components/ConversationList.svelte';
+	import CurrentUsage from '#lib/components/CurrentUsage.svelte';
 	import ContextSwitcher from '#lib/components/ContextSwitcher.svelte';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import FolderTree from '#lib/components/FolderTree.svelte';
@@ -170,6 +171,7 @@
 		<div class="sidebar-header">
 			<ContextSwitcher initiallyOpen={projectsOpen} {onpersonal} {onnewproject} {onprojectselect} />
 			<div class="header-controls">
+				{#if isPersistent}<CurrentUsage compact />{/if}
 				<button class="header-icon-btn" onclick={onsearch} aria-label="Search conversations">
 					<svg
 						width="16"

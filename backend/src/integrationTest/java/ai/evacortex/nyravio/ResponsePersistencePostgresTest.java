@@ -298,6 +298,24 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
                         "nyravio.prepared_user_message_id", prepared.userMessageId()));
     }
 
+    @Test void agentUsageRetainsIndependentCoverageAcrossCalls() {
+        ChatThread thread = fixture();
+        AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), null,
+                "registered-model", TaskExecutionMode.INLINE, 10, 300, 50);
+        tasks.addTokenUsage(task, 0, null);
+        var initial = AgentTaskResponse.from(taskRepository.findById(task.getId()).orElseThrow());
+        assertThat(initial.inputUsage().name()).isEqualTo("COMPLETE");
+        assertThat(initial.outputUsage().name()).isEqualTo("UNAVAILABLE");
+        tasks.addTokenUsage(task, 5000, 300);
+        tasks.addTokenUsage(task, null, 800);
+        tasks.addTokenUsage(task, 8000, 1000);
+        var summary = AgentTaskResponse.from(taskRepository.findById(task.getId()).orElseThrow());
+        assertThat(summary.totalInputTokens()).isEqualTo(13000);
+        assertThat(summary.totalOutputTokens()).isEqualTo(2100);
+        assertThat(summary.inputUsage().name()).isEqualTo("PARTIAL");
+        assertThat(summary.outputUsage().name()).isEqualTo("PARTIAL");
+    }
+
     @Test void intermediateWritesRollbackTogetherAndCannotFollowCancellationOrReclaim() {
         ChatThread thread = fixture();
         AgentTask task = tasks.createTask(thread.getTenantId(), thread.getOwnerId(), thread.getId(), null,

@@ -23,6 +23,7 @@ import { uploadStore } from '#lib/upload/store.svelte.ts';
 import { eventStore } from '#lib/events/store.svelte.ts';
 import { errorStore } from '#lib/errors/store.svelte.ts';
 import { projectStore } from '#lib/projects/store.svelte.ts';
+import { accumulateUsage } from './usage.ts';
 import { streamCompletion, type StreamCallbacks } from './streaming.ts';
 import { draftKey, removeDraft } from './draftStore.svelte.ts';
 import { scrollPositionStore } from '#lib/stores/scrollPosition.svelte.ts';
@@ -1033,21 +1034,16 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			if (run.activeTaskId === event.taskId && !TERMINAL_TASK_STATES.has(run.activeTaskState ?? ''))
 				run.activeTaskState = event.state.toLowerCase();
 		},
-		onUsage(usage: UsageCounters) {
+		onUsage(usage: UsageCounters, callIndex?: number) {
 			if (revision !== run.streamRevision || !run.abortController) return;
-			// The server emits one normalized usage event per provider call.
-			const totalTokens = usage.promptTokens + usage.completionTokens;
-			run.lastUsage = {
-				...usage,
-				totalTokens,
-				reportedTokens: (run.lastUsage?.reportedTokens ?? 0) + totalTokens
-			};
+			run.lastUsage = accumulateUsage(run.lastUsage, usage, callIndex);
 		},
 		onFinish() {
 			// Finalize only after [DONE] confirms backend persistence.
 		},
 		onInterrupted(error) {
 			if (finalized || revision !== run.streamRevision || !guard.isValid()) return;
+			if (run.lastUsage) run.lastUsage = accumulateUsage(run.lastUsage, {});
 			run.pendingStop = run.activeManagedRequestId;
 			storedStop(capturedThreadId, run.pendingStop);
 			callbacks.onError(error);
@@ -1191,6 +1187,7 @@ function stopStreaming(): void {
 	if (run.abortController && !run.abortController.signal.aborted) {
 		const revision = ++run.streamRevision;
 		run.streamStoppedByUser = true;
+		if (run.lastUsage) run.lastUsage = accumulateUsage(run.lastUsage, {});
 		run.activeTaskId = null;
 		run.activeTaskState = null;
 		run.taskSteps = [];

@@ -42,17 +42,20 @@ export interface ToolCallInfo {
 }
 
 export interface UsageCounters {
-	promptTokens: number;
-	completionTokens: number;
+	promptTokens?: number;
+	completionTokens?: number;
 	reasoningTokens?: number;
 	cacheReadTokens?: number;
 	cacheWriteTokens?: number;
 }
 
 export interface UsageInfo extends UsageCounters {
-	/** Current context is the last reported provider call, even when earlier calls used the same history. */
+	/** Only a complete final provider call establishes context occupancy. */
+	totalTokens?: number;
 	reportedTokens?: number;
-	totalTokens: number;
+	callIndex?: number;
+	totals?: UsageCounters;
+	partial?: Partial<Record<keyof UsageCounters, boolean>>;
 }
 
 export type MessageRating = 'good' | 'bad' | null;
@@ -181,6 +184,7 @@ export interface StreamChunk {
 		index: number;
 		finish_reason?: string | null;
 	}>;
+	usage_call?: number;
 	usage?: {
 		prompt_tokens?: number;
 		completion_tokens?: number;

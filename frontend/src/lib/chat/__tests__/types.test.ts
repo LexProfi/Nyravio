@@ -99,11 +99,11 @@ describe('ToolCallInfo', () => {
 
 describe('UsageInfo', () => {
 	it('totalTokens equals prompt + completion', () => {
-		const usage: UsageInfo = {
+		const usage = {
 			promptTokens: 100,
 			completionTokens: 50,
 			totalTokens: 150
-		};
+		} satisfies UsageInfo;
 		expect(usage.totalTokens).toBe(usage.promptTokens + usage.completionTokens);
 	});
 });

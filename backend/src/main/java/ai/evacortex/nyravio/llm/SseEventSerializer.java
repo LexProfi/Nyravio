@@ -231,6 +231,7 @@ public class SseEventSerializer {
                                   long createdAt) {
         ObjectNode root = chunkEnvelope(completionId, model, createdAt);
         root.putArray("choices");
+        if (usage.callIndex() != null) root.put("usage_call", usage.callIndex());
         ObjectNode usageNode = root.putObject("usage");
         if (usage.inputTokens() != null) usageNode.put("prompt_tokens", usage.inputTokens());
         if (usage.outputTokens() != null) usageNode.put("completion_tokens", usage.outputTokens());

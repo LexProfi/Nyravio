@@ -28,7 +28,7 @@ export interface StreamCallbacks {
 		args: string | undefined
 	): void;
 	onToolStarted?(id: string): void;
-	onUsage(usage: UsageCounters): void;
+	onUsage(usage: UsageCounters, callIndex?: number): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
 	onInterrupted?(error: Error): void;
@@ -183,15 +183,17 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		return true;
 	}
 
-	// An incomplete report cannot establish context occupancy.
-	if (chunk.usage?.prompt_tokens != null && chunk.usage.completion_tokens != null) {
-		callbacks.onUsage({
-			promptTokens: chunk.usage.prompt_tokens,
-			completionTokens: chunk.usage.completion_tokens,
-			reasoningTokens: chunk.usage.reasoning_tokens,
-			cacheReadTokens: chunk.usage.cache_read_tokens,
-			cacheWriteTokens: chunk.usage.cache_write_tokens
-		});
+	if (chunk.usage) {
+		callbacks.onUsage(
+			{
+				promptTokens: chunk.usage.prompt_tokens,
+				completionTokens: chunk.usage.completion_tokens,
+				reasoningTokens: chunk.usage.reasoning_tokens,
+				cacheReadTokens: chunk.usage.cache_read_tokens,
+				cacheWriteTokens: chunk.usage.cache_write_tokens
+			},
+			chunk.usage_call
+		);
 	}
 
 	if (!chunk.choices || chunk.choices.length === 0) return true;
