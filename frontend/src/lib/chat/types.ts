@@ -96,7 +96,7 @@ export interface ChatMessage {
 	thinkingContent?: string;
 	toolCalls?: ToolCallInfo[];
 	toolCallId?: string;
-	finishReason?: string;
+	finishReason?: string | null;
 	usage?: UsageInfo;
 	attachments?: AttachmentInfo[];
 	parentMessageId?: string;
@@ -177,6 +177,7 @@ export interface StreamDelta {
 export interface StreamChunk {
 	/** Server-authorized registration. The envelope model can be the original request. */
 	resolved_model_id?: string;
+	effective_window?: number | null;
 	id?: string;
 	object?: string;
 	model?: string;

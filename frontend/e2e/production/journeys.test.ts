@@ -1430,3 +1430,28 @@ test('Capacity plan keeps a versioned document and an isolated interactive calcu
 	await expect(frame.locator('output')).toHaveText('600 requests / s');
 	await captureViewport(page, 'capacity-application');
 });
+
+test('keeping an interrupted answer persists a single incomplete message without replay', async ({
+	page,
+	email
+}) => {
+	const text = 'The supplier confirmed delivery on Friday.';
+	const reply = await plan({ hold: 'stream', first: text, text: 'Late fragment' });
+	await send(page, reply.id + ' delivery');
+	await expect(message(page, text)).toBeVisible();
+	await button(page, 'Stop generating').click();
+	const draft = page.getByLabel('Unsaved response');
+	await expect(draft.getByText(text)).toBeVisible();
+	const save = page.waitForResponse(/\/turns\/[^/]+\/partial/);
+	await draft.getByRole('button', { name: 'Keep partial' }).click();
+	expect((await save).status()).toBe(204);
+	await expect(message(page, text)).toHaveCount(1);
+	await page.reload();
+	await expect(message(page, text)).toContainText('Partial response · Saved');
+	expect(
+		sql(
+			`select m.finish_reason from chat_messages m join chat_threads t on t.id=m.thread_id join users u on u.id=t.owner_id where u.email='${email}' and m.role='ASSISTANT'`
+		)
+	).toBe('partial');
+	expect(await reply.calls()).toHaveLength(1);
+});
