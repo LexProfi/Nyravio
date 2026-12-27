@@ -43,7 +43,7 @@
 	let now = $state(Date.now());
 
 	const detailId = $derived(`tool-detail-${toolCall.id ?? toolCall.index}`);
-	const isRunning = $derived(toolCall.status === 'running' || toolCall.status === 'pending');
+	const isRunning = $derived(toolCall.status === 'running');
 	const isAwaitingApproval = $derived(toolCall.status === 'awaiting_approval');
 	const privateMemory = $derived(['remember', 'forget', 'search_memory'].includes(toolCall.name));
 	const outcome = $derived(memoryOutcome(toolCall));
@@ -150,7 +150,7 @@
 			{/if}
 		</span>
 
-		<span class="elapsed-time">{elapsed}s</span>
+		{#if toolCall.status !== 'pending'}<span class="elapsed-time">{elapsed}s</span>{/if}
 	</button>
 
 	{#if expanded}

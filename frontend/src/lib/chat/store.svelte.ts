@@ -847,6 +847,14 @@ function responseCallbacks(run: Conversation, revision: number) {
 			run.lastAttemptHadToolActivity = true;
 			run.streamingToolCalls = mergeToolCallDelta(run.streamingToolCalls, index, id, name, args);
 		},
+		onToolStarted(id: string) {
+			if (revision !== run.streamRevision || !run.abortController) return;
+			const call = run.streamingToolCalls.findLast((t) => t.id === id && t.status === 'pending');
+			if (call) {
+				call.status = 'running';
+				call.startedAt = Date.now();
+			}
+		},
 		onToolResult(toolCallId: string, content: string, failed = false) {
 			if (revision !== run.streamRevision || !run.abortController) return;
 			const tc = run.streamingToolCalls.findLast((t) => t.id === toolCallId);
@@ -979,7 +987,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			run.lastAttemptHadToolActivity = true;
 			if (run.pendingApprovals.some((a) => a.approvalId === request.approvalId)) return;
 			const candidates = run.streamingToolCalls.filter(
-				(t) => t.status === 'running' && t.name === request.toolName
+				(t) => (t.status === 'running' || t.status === 'pending') && t.name === request.toolName
 			);
 			const tc = request.toolCallId
 				? run.streamingToolCalls.findLast((t) => t.id === request.toolCallId)

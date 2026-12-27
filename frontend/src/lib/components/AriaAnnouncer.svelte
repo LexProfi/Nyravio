@@ -29,7 +29,7 @@
 	$effect(() => {
 		const streaming = chatStore.isStreaming;
 		const thinking = chatStore.streamingThinking;
-		const toolCalls = chatStore.streamingToolCalls;
+		const toolCalls = chatStore.streamingToolCalls.filter((call) => call.status !== 'pending');
 		const error = chatStore.streamingError;
 		const approvals = chatStore.pendingApprovals;
 		const messages = chatStore.messages;

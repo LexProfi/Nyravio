@@ -27,6 +27,7 @@ export interface StreamCallbacks {
 		name: string | undefined,
 		args: string | undefined
 	): void;
+	onToolStarted?(id: string): void;
 	onUsage(usage: UsageCounters): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
@@ -91,6 +92,10 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 
 	if (chunk.resolved_model_id && callbacks.onModelResolved) {
 		callbacks.onModelResolved(chunk.resolved_model_id);
+	}
+
+	if (chunk.status?.phase === 'started' && chunk.status.id) {
+		callbacks.onToolStarted?.(chunk.status.id);
 	}
 
 	if (chunk.approval_required && callbacks.onApprovalRequired) {

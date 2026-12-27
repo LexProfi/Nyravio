@@ -94,9 +94,15 @@ describe('StatusIndicator', () => {
 		expect(screen.getByText('Using custom_tool...')).toBeTruthy();
 	});
 
-	it('shows label for pending tool calls', () => {
+	it('does not claim pending calls have started', () => {
 		render(StatusIndicator, {
 			toolCalls: [tc('file_search', 'pending')],
+			isStreaming: true
+		});
+		expect(screen.queryByText('Searching files...')).toBeNull();
+		cleanup();
+		render(StatusIndicator, {
+			toolCalls: [tc('file_search', 'running'), tc('next', 'pending')],
 			isStreaming: true
 		});
 		expect(screen.getByText('Searching files...')).toBeTruthy();

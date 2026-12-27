@@ -843,6 +843,9 @@ it('routes decisions by call within the original stream and retains an unconfirm
 	const cb = stream.mock.calls[0][1];
 	for (const i of [0, 1]) {
 		cb.onToolCall?.(i, 'call' + i, 'same', '{}');
+		expect(chatStore.streamingToolCalls[i].status).toBe('pending');
+		cb.onToolStarted?.('call' + i);
+		expect(chatStore.streamingToolCalls[i].status).toBe('running');
 		cb.onApprovalRequired?.({
 			toolCallId: 'call' + i,
 			approvalId: 'a' + i,

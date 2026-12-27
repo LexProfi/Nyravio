@@ -41,7 +41,7 @@ export function mergeToolCallDelta(
 			id: id || `tc-${index}`,
 			name: name || 'unknown',
 			arguments: argumentsFragment ?? '',
-			status: 'running',
+			status: 'pending',
 			startedAt
 		});
 		return updated;
@@ -52,8 +52,7 @@ export function mergeToolCallDelta(
 		...original,
 		id: id || original.id,
 		name: name || original.name,
-		arguments: original.arguments + (argumentsFragment ?? ''),
-		status: original.status === 'pending' ? 'running' : original.status
+		arguments: original.arguments + (argumentsFragment ?? '')
 	};
 	return updated;
 }
