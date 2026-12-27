@@ -187,9 +187,38 @@ class SystemPromptProviderTest {
         assertThat(dispatch.messages().get(1).content()).contains(PROJECT_PROMPT);
         assertThat(dispatch.messages().get(2).role()).isEqualTo(LlmRole.USER);
         assertThat(dispatch.messages().get(2).content()).contains(THREAD_OVERRIDE);
-        verify(adminConfigService).read(SystemPromptProvider.ADMIN_CONFIG_KEY);
+        verify(adminConfigService, org.mockito.Mockito.times(3)).read(SystemPromptProvider.ADMIN_CONFIG_KEY);
         verify(projectRepository).findByIdAndTenantId(PROJECT_ID, TENANT_ID);
         org.mockito.Mockito.verifyNoInteractions(threadRepository);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void policyRefreshPrecedesFinalBudgetAndFailsClosed(boolean enabled) {
+        var config = mapper.createObjectNode().put("policy", "Old policy");
+        when(adminConfigService.read(any())).thenReturn(Optional.of(config));
+        var props = new ContextEngineProperties(enabled, 8192, 512, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var asm = new ContextAssembler(props, new BudgetPlanner(props),
+                new TelemetryRingBuffer(200, 3600), java.util.List.of(), null);
+        var pipeline = new PromptPipeline(java.util.List.of(provider, new ContextEnginePipelineStage(props, asm),
+                new FinalRequestValidationStage(asm, ai.evacortex.nyravio.skill.SkillFixture.disclosure())));
+        var route = new ProviderRoute(null, TENANT_ID, "request");
+        var prepared = pipeline.applyPreDispatch(new ChatCompletionRequest(MODEL_ID,
+                java.util.List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 512,
+                null, null, null, null, null, null), route);
+        config.put("policy", "Current policy");
+        var next = pipeline.validateFinalRequest(prepared, route);
+        assertThat(next.messages().getFirst().content()).containsOnlyOnce("Current policy").doesNotContain("Old policy");
+        config.put("policy", "mandatory ".repeat(20000));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(next, route))
+                .isInstanceOf(PromptPipeline.BudgetExceeded.class);
+        config.put("policy", 3);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(next, route))
+                .isInstanceOf(IllegalStateException.class);
+        when(adminConfigService.read(any())).thenThrow(new IllegalStateException("Unavailable"));
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> pipeline.validateFinalRequest(next, route))
+                .isInstanceOf(IllegalStateException.class);
     }
 
     @Test

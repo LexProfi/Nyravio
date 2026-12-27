@@ -94,6 +94,66 @@ class ProviderExchangeTest {
         exchange(protocol, true);
     }
 
+    @ParameterizedTest
+    @EnumSource(ProviderType.class)
+    void refreshesMandatoryPolicyAcrossNativeRoundsAndBackgroundCalls(ProviderType protocol) throws Exception {
+        var config = mock(ai.evacortex.nyravio.admin.AdminConfigService.class);
+        var revision = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.when(config.read("llm.system-prompt")).thenAnswer(call ->
+                java.util.Optional.of(json.createObjectNode().put("policy", "Rule-" + revision.get())));
+        var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(config, null, null, null);
+        var pipeline = new PromptPipeline(List.of(prompts));
+        var requests = new CopyOnWriteArrayList<String>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                byte[] body = stream(protocol, requests.size()).getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        TenantContext.set("tenant");
+        try {
+            LlmAdapter adapter = switch (protocol) {
+                case GOOGLE -> new GoogleAdapter(json);
+                case ANTHROPIC -> new AnthropicAdapter(json);
+                case OPENAI_COMPATIBLE -> new OpenAiAdapter(json);
+                case LOCAL -> new LocalAdapter(json);
+            };
+            var connection = new ProviderConnection(protocol, 0, "http://127.0.0.1:" + server.getAddress().getPort(),
+                    null, AuthStrategy.NONE, true, null, null, null, null);
+            var route = new ProviderRoute(connection, "tenant", "trace");
+            var loop = new ToolLoopOrchestrator((call, context) -> {
+                if (call.toolCallId().equals("a") || call.toolCallId().equals("c")) revision.incrementAndGet();
+                return CompletableFuture.completedFuture(new ToolCallResult.Success(call.toolCallId(), call.name(), "ok"));
+            }, new ToolExecutionProperties(4, 5, 10, 60));
+            var service = new CompletionService(null, null, List.of(adapter), mock(ProviderAuthenticator.class),
+                    pipeline, loop, null, null, null);
+            var input = List.of(new MessageEntry(LlmRole.USER, "Question", null, null));
+            var request = new ChatCompletionRequest("registered", input, true, null, 4096,
+                    List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")), null, null, null, null, null);
+            var prepared = pipeline.applyPreDispatch(request, route);
+            revision.incrementAndGet();
+            loop.execute(prepared, route, adapter, new ToolDispatchContext("tenant", "user", null, "trace", null),
+                    service::dispatch).blockLast(Duration.ofSeconds(15));
+            var task = pipeline.applyPreDispatch(new ChatCompletionRequest("registered", input, true, null, 4096,
+                    null, null, null, null, null, java.util.Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true")), route);
+            revision.incrementAndGet();
+            service.dispatch(task, route, adapter).blockLast(Duration.ofSeconds(15));
+            assertThat(requests).hasSize(4);
+            for (int i = 0; i < requests.size(); i++) {
+                assertThat(requests.get(i)).containsOnlyOnce("Rule-").contains("Rule-" + (i + 1))
+                        .containsOnlyOnce("You assist in Nyravio.");
+            }
+        } finally {
+            TenantContext.clear();
+            server.stop(0);
+        }
+    }
+
     private void exchange(ProviderType protocol, boolean structured) throws Exception {
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var calls = new CopyOnWriteArrayList<String>();

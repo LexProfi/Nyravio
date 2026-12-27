@@ -106,7 +106,7 @@ public class SystemPromptProvider implements PipelineStage {
         // Utility tasks supply their own operator-configured output contract.
         aux.remove(INHERIT_CUSTOM);
         var instructions = request.isBackgroundTask()
-                ? List.of(new MessageEntry(LlmRole.SYSTEM, PLATFORM_BASE_PROMPT, null, null, null, SYSTEM_INSTRUCTIONS))
+                ? List.of(instructions(LlmRole.SYSTEM, policy(configuration()), List.of()))
                 : resolve(context, model, thread, aux).messages();
         var messages = new ArrayList<>(instructions);
         if (request.responseFormat() != null) {
@@ -147,9 +147,9 @@ public class SystemPromptProvider implements PipelineStage {
                 : nonblank(modelSnapshot);
         String project = composition.allows(InstructionPlan.Source.PROJECT)
                 ? readProjectPrompt(context.projectId(), context.tenantId()) : null;
-        String trusted = assemble(extractText(config, CONFIG_FIELD_DEFAULT), model, composition, extractText(config, "policy"));
+        var defaults = defaults(extractText(config, CONFIG_FIELD_DEFAULT), model, composition);
         List<MessageEntry> messages = new ArrayList<>(2);
-        messages.add(new MessageEntry(LlmRole.SYSTEM, trusted, null, null, null, SYSTEM_INSTRUCTIONS));
+        messages.add(instructions(LlmRole.SYSTEM, policy(config), defaults));
         if (project != null) {
             messages.add(new MessageEntry(LlmRole.USER,
                     "Instructions for this project:\n--- BEGIN PROJECT INSTRUCTIONS ---\n"
@@ -168,17 +168,47 @@ public class SystemPromptProvider implements PipelineStage {
 
     String assemble(String tenantPrompt, String modelPrompt,
                     String threadOverride, boolean appendMode) {
-        return assemble(tenantPrompt, modelPrompt, new InstructionPlan(appendMode, threadOverride), null);
+        return instructions(LlmRole.SYSTEM, null, defaults(tenantPrompt, modelPrompt,
+                new InstructionPlan(appendMode, threadOverride))).content();
     }
 
-    private String assemble(String tenantPrompt, String modelPrompt, InstructionPlan plan, String policy) {
+    // Preserve the selected sources separately. Never locate a policy by matching prompt text.
+    private List<String> defaults(String tenantPrompt, String modelPrompt, InstructionPlan plan) {
         List<String> parts = new ArrayList<>();
-        parts.add(PLATFORM_BASE_PROMPT);
-        addIfPresent(parts, plan.select(InstructionPlan.Source.POLICY, policy));
         addIfPresent(parts, plan.select(InstructionPlan.Source.ORGANIZATION, tenantPrompt));
         parts.add(INTERACTIVE_GUIDANCE);
         addIfPresent(parts, plan.select(InstructionPlan.Source.MODEL, modelPrompt));
-        return String.join(SOURCE_SEPARATOR, parts);
+        return parts;
+    }
+
+    private String policy(JsonNode config) {
+        if (config != null && (!config.isObject() || config.has("policy") && !config.get("policy").isString())) {
+            throw new IllegalStateException("Invalid organization policy configuration");
+        }
+        return extractText(config, "policy");
+    }
+
+    private MessageEntry instructions(LlmRole role, String policy, List<String> defaults) {
+        List<String> parts = new ArrayList<>();
+        parts.add(PLATFORM_BASE_PROMPT);
+        addIfPresent(parts, policy);
+        defaults.forEach(part -> addIfPresent(parts, part));
+        return new MessageEntry(role, String.join(SOURCE_SEPARATOR, parts), null, null, null,
+                SYSTEM_INSTRUCTIONS, null, null, null, defaults);
+    }
+
+    @Override
+    public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+        var messages = request.messages();
+        var previous = messages.stream().filter(m -> m.instructionDefaults() != null).findFirst()
+                .orElseThrow(() -> new IllegalStateException("Missing platform instructions"));
+        var current = instructions(previous.role(), policy(configuration()), previous.instructionDefaults());
+        if (current.equals(previous)) return request;
+        var updated = new ArrayList<>(messages);
+        updated.set(messages.indexOf(previous), current);
+        return new ChatCompletionRequest(request.modelIdentifier(), List.copyOf(updated), request.streaming(),
+                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
     }
 
     String readModelPrompt(String tenantId, String modelIdentifier, String resolvedModelId) {

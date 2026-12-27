@@ -23,7 +23,8 @@ public record MessageEntry(
         String name,
         ai.evacortex.nyravio.corpus.DocumentEvidence evidence,
         @com.fasterxml.jackson.annotation.JsonIgnore InstructionOrigin origin,
-        @com.fasterxml.jackson.annotation.JsonIgnore java.util.List<CanvasRange> canvas
+        @com.fasterxml.jackson.annotation.JsonIgnore java.util.List<CanvasRange> canvas,
+        @com.fasterxml.jackson.annotation.JsonIgnore java.util.List<String> instructionDefaults
 ) {
     /** Server-authored ranges in Unicode code points, never inferred from message text. */
     public record CanvasRange(String identifier, int version, int start, int end, int length, boolean historical) {
@@ -33,7 +34,15 @@ public record MessageEntry(
         }
     }
 
+    public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
+                        RichToolOutput richToolContent, String name,
+                        ai.evacortex.nyravio.corpus.DocumentEvidence evidence, InstructionOrigin origin,
+                        java.util.List<CanvasRange> canvas) {
+        this(role, content, toolCallId, toolCalls, richToolContent, name, evidence, origin, canvas, null);
+    }
+
     public MessageEntry {
+        if (instructionDefaults != null) instructionDefaults = java.util.List.copyOf(instructionDefaults);
         canvas = canvas == null ? java.util.List.of() : java.util.List.copyOf(canvas);
     }
 
@@ -52,7 +61,7 @@ public record MessageEntry(
     }
 
     public MessageEntry withRole(LlmRole target) {
-        return new MessageEntry(target, content, toolCallId, toolCalls, richToolContent, name, evidence, origin, canvas);
+        return new MessageEntry(target, content, toolCallId, toolCalls, richToolContent, name, evidence, origin, canvas, instructionDefaults);
     }
 
     public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
