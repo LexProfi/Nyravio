@@ -175,6 +175,89 @@ class ProviderExchangeTest {
         }
     }
 
+    @ParameterizedTest
+    @EnumSource(value = ProviderType.class, names = {"OPENAI_COMPATIBLE", "ANTHROPIC", "GOOGLE"})
+    void authenticatesEveryNativeToolRoundAndStopsBeforeTransportOnRevocation(
+            ProviderType protocol, @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        var file = dir.resolve("credential");
+        java.nio.file.Files.writeString(file, java.util.UUID.randomUUID().toString());
+        String base = protocol == ProviderType.GOOGLE
+                ? "https://generativelanguage.googleapis.com" : "https://provider.invalid";
+        var strategy = protocol == ProviderType.GOOGLE ? AuthStrategy.CUSTOM_HEADER : AuthStrategy.BEARER_TOKEN;
+        var connection = new ProviderConnection(protocol, 0, base, null, strategy,
+                true, null, null, null, null, true);
+        var bindings = new java.util.ArrayList<ProviderSecrets.Binding>();
+        bindings.add(new ProviderSecrets.Binding("tenant", 0, protocol, base, strategy, "file:" + file));
+        var auth = new ProviderAuthenticator(new ProviderSecrets(bindings),
+                new ai.evacortex.nyravio.secret.SecretResolutionService(
+                        List.of(new ai.evacortex.nyravio.secret.FileSecretResolver()),
+                        new ai.evacortex.nyravio.secret.SecretProperties(false)));
+        var route = new ProviderRoute(connection, "tenant", "trace");
+        LlmAdapter adapter = switch (protocol) {
+            case GOOGLE -> new GoogleAdapter(json);
+            case ANTHROPIC -> new AnthropicAdapter(json);
+            case OPENAI_COMPATIBLE -> new OpenAiAdapter(json);
+            default -> throw new AssertionError();
+        };
+        String header = switch (protocol) {
+            case GOOGLE -> "x-goog-api-key";
+            case ANTHROPIC -> "x-api-key";
+            default -> "Authorization";
+        };
+        var verified = new CopyOnWriteArrayList<Boolean>();
+        // Intercept the final HTTPS request, including the native host, without opening a socket.
+        var client = mock(java.net.http.HttpClient.class);
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        org.mockito.Mockito.when(client.<java.io.InputStream>send(
+                org.mockito.Mockito.any(), org.mockito.Mockito.any())).thenAnswer(invocation -> {
+            attempts.incrementAndGet();
+            java.net.http.HttpRequest request = invocation.getArgument(0);
+            var expected = (protocol == ProviderType.OPENAI_COMPATIBLE ? "Bearer " : "")
+                    + java.nio.file.Files.readString(file);
+            verified.add(request.uri().getScheme().equals("https")
+                    && request.uri().getAuthority().equals(java.net.URI.create(base).getAuthority())
+                    && request.headers().allValues(header).equals(List.of(expected))
+                    && List.of("Authorization", "x-api-key", "x-goog-api-key").stream()
+                            .filter(name -> !name.equalsIgnoreCase(header))
+                            .allMatch(name -> request.headers().allValues(name).isEmpty()));
+            java.nio.file.Files.writeString(file, java.util.UUID.randomUUID().toString());
+            var response = mock(java.net.http.HttpResponse.class);
+            org.mockito.Mockito.when(response.statusCode()).thenReturn(200);
+            org.mockito.Mockito.when(response.body()).thenReturn(new java.io.ByteArrayInputStream(
+                    stream(protocol, verified.size()).getBytes(StandardCharsets.UTF_8)));
+            return response;
+        });
+        var loop = new ToolLoopOrchestrator((call, context) -> CompletableFuture.completedFuture(
+                new ToolCallResult.Success(call.toolCallId(), call.name(), "ok")),
+                new ToolExecutionProperties(4, 5, 10, 60));
+        var service = new CompletionService(null, null, List.of(adapter), auth,
+                new PromptPipeline(List.of()), loop, null, null, null, client);
+        var request = new ChatCompletionRequest("registered",
+                List.of(new MessageEntry(LlmRole.USER, "Question", null, null)), true, null, 4096,
+                List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")), null, null, null, null, null);
+        TenantContext.set("tenant");
+        try {
+            loop.execute(request, route, adapter, new ToolDispatchContext("tenant", "user", null, "trace", null),
+                    service::dispatch).blockLast(Duration.ofSeconds(15));
+            assertThat(verified).containsExactly(true, true, true);
+            java.nio.file.Files.delete(file);
+            assertDeniedBeforeTransport(service, request, route, adapter);
+            java.nio.file.Files.writeString(file, java.util.UUID.randomUUID().toString());
+            bindings.clear();
+            assertDeniedBeforeTransport(service, request, route, adapter);
+            assertThat(attempts.get()).isEqualTo(3);
+        } finally {
+            TenantContext.clear();
+        }
+    }
+
+    private static void assertDeniedBeforeTransport(CompletionService service, ChatCompletionRequest request,
+                                                    ProviderRoute route, LlmAdapter adapter) {
+        assertThat(service.dispatch(request, route, adapter).blockLast(Duration.ofSeconds(15)))
+                .isInstanceOfSatisfying(StreamEvent.FinishEvent.class,
+                        finish -> assertThat(finish.reason()).isEqualTo(FinishReason.ERROR));
+    }
+
     private void exchange(ProviderType protocol, boolean structured) throws Exception {
         var requests = new CopyOnWriteArrayList<JsonNode>();
         var calls = new CopyOnWriteArrayList<String>();
