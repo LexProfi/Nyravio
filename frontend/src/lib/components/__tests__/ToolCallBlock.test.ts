@@ -14,7 +14,7 @@
  */
 
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import ToolCallBlock from '../ToolCallBlock.svelte';
 import type { ToolCallInfo } from '#lib/chat/types.ts';
@@ -45,6 +45,23 @@ describe('ToolCallBlock', () => {
 	it('renders status badge', () => {
 		render(ToolCallBlock, { toolCall: makeTool({ status: 'completed' }) });
 		expect(screen.getByText('completed')).toBeTruthy();
+	});
+
+	it('starts the clock when a queued call enters approval', async () => {
+		vi.useFakeTimers();
+		try {
+			const queued = makeTool({ status: 'pending', completedAt: undefined });
+			const { container, rerender } = render(ToolCallBlock, { toolCall: queued });
+			expect(container.querySelector('.elapsed-time')).toBeNull();
+			vi.advanceTimersByTime(5000);
+			await rerender({
+				toolCall: { ...queued, status: 'awaiting_approval', startedAt: Date.now() }
+			});
+			expect(container.querySelector('.elapsed-time')?.textContent).toBe('0.0s');
+		} finally {
+			cleanup();
+			vi.useRealTimers();
+		}
 	});
 
 	it('renders elapsed time', () => {

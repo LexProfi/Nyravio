@@ -53,7 +53,7 @@
 	const elapsed = $derived.by(() => {
 		const start = toolCall.startedAt || now;
 		const end = toolCall.completedAt ?? now;
-		return ((end - start) / 1000).toFixed(1);
+		return (Math.max(0, end - start) / 1000).toFixed(1);
 	});
 
 	const parsedArgs = $derived.by(() => {
@@ -76,6 +76,7 @@
 
 	$effect(() => {
 		if (!isRunning && !isAwaitingApproval) return;
+		now = Date.now();
 		const id = setInterval(() => {
 			now = Date.now();
 		}, 100);
