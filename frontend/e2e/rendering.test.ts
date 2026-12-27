@@ -687,7 +687,9 @@ for (const [size, scale] of [
 }
 
 for (const theme of ['light', 'dark'] as const) {
-	test(`inline chart hover retains the series hue in ${theme} mode`, async ({ page }) => {
+	test(`inline chart hover preserves color and reports the selected value in ${theme} mode`, async ({
+		page
+	}) => {
 		await page.emulateMedia({ colorScheme: theme });
 		const kinds = ['bar', 'doughnut', 'line'];
 		await setupMathThread(
@@ -699,7 +701,7 @@ for (const theme of ['light', 'dark'] as const) {
 						JSON.stringify({
 							kind,
 							labels: ['A', 'B', 'C'],
-							series: [{ name: 'Visits', values: [8, 6, 4] }]
+							series: [{ name: 'Visits', values: kind === 'line' ? [0, 8, 12] : [8, 6, 4] }]
 						}),
 						'```'
 					].join('\n')
@@ -733,10 +735,17 @@ for (const theme of ['light', 'dark'] as const) {
 					[x, y]
 				);
 			const before = await sample();
+			// Tooltips are drawn on the canvas, outside the accessibility tree.
+			await canvas.evaluate((el: HTMLCanvasElement) => {
+				const ctx = el.getContext('2d')!;
+				const draw = ctx.fillText.bind(ctx);
+				ctx.fillText = (...args) => {
+					if (args[0].startsWith('Visits:')) el.dataset.tooltip = args[0];
+					draw(...args);
+				};
+			});
 			await canvas.hover({ position: { x: (x * rect.width) / w, y: (y * rect.height) / h } });
-			await page.evaluate(
-				() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
-			);
+			await expect(canvas).toHaveAttribute('data-tooltip', 'Visits: 8');
 			const after = await sample();
 			if (kind !== 'line') expect(after[3]).toBeGreaterThan(before[3]);
 			expect(after[2] - after[0], kind).toBeGreaterThan(100);

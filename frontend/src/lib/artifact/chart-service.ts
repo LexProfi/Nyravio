@@ -211,7 +211,8 @@ function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 				tooltip: {
 					enabled: true,
 					mode: 'nearest' as const,
-					intersect: false,
+					// The nearest center can belong to a different slice or a shorter neighboring bar.
+					intersect: arcs || payload.kind === 'bar',
 					// A linear scale would otherwise display the numeric position or epoch.
 					...(continuous && payload.labels
 						? {
