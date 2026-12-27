@@ -288,7 +288,7 @@ public class CompletionService {
                     return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INVALID_INPUT));
                 }
                 String endpoint = adapter.resolveEndpoint(route, validated);
-                String url = route.connection().baseUrl() + endpoint;
+                String url = route.connection().endpoint(endpoint);
 
                 // Defence in depth: re-validate the provider URL at request
                 // time. Admin-configured URLs are validated on save, but DNS
@@ -577,7 +577,7 @@ public class CompletionService {
             "content-type", "content-length", "accept",
             "connection", "transfer-encoding", "te", "upgrade");
 
-    private void applyCustomHeaders(HttpRequest.Builder builder,
+    static void applyCustomHeaders(HttpRequest.Builder builder,
                                     ProviderConnection connection) {
         Map<String, String> customHeaders = connection.customHeaders();
         if (customHeaders != null) {

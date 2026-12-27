@@ -37,6 +37,7 @@ public class AnthropicAdapter implements LlmAdapter {
 
     private static final Logger log =
             LoggerFactory.getLogger(AnthropicAdapter.class);
+    static final Map<String, String> HEADERS = Map.of("anthropic-version", "2023-06-01");
     private static final String ENDPOINT = "/v1/messages";
     private static final String DATA_PREFIX = "data:";
     private static final int DEFAULT_MAX_TOKENS = 4096;
@@ -54,7 +55,7 @@ public class AnthropicAdapter implements LlmAdapter {
 
     @Override
     public Map<String, String> defaultHeaders() {
-        return Map.of("anthropic-version", "2023-06-01");
+        return HEADERS;
     }
 
     @Override

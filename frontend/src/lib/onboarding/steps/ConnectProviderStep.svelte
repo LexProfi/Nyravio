@@ -13,8 +13,10 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConnectionEvidence from '#lib/components/admin/ConnectionEvidence.svelte';
 	import { toast } from 'svelte-sonner';
 	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { onMount } from 'svelte';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
 		LlmProviderType,
@@ -42,7 +44,7 @@
 			type: 'OPENAI_COMPATIBLE',
 			label: 'OpenAI',
 			description: 'GPT-4o, o1, and compatible APIs',
-			baseUrl: 'https://api.openai.com/v1',
+			baseUrl: 'https://api.openai.com',
 			needsKey: true,
 			authStrategy: 'BEARER_TOKEN'
 		},
@@ -60,7 +62,7 @@
 			description: 'Gemini models',
 			baseUrl: 'https://generativelanguage.googleapis.com',
 			needsKey: true,
-			authStrategy: 'BEARER_TOKEN'
+			authStrategy: 'CUSTOM_HEADER'
 		},
 		{
 			type: 'LOCAL',
@@ -72,6 +74,14 @@
 		}
 	];
 
+	let allowLiterals = $state(false);
+	let managed = $state(false);
+	onMount(() => {
+		void adminApi
+			.allowsNewLiterals()
+			.then((value) => (allowLiterals = value))
+			.catch(() => (error = 'Could not load the provider credential policy.'));
+	});
 	let selectedProvider: ProviderOption | null = $state(null);
 	let baseUrl = $state('');
 	let apiKey = $state('');
@@ -85,12 +95,13 @@
 		const sp = selectedProvider;
 		if (!sp) return false;
 		if (baseUrl.trim().length === 0) return false;
-		if (sp.needsKey && apiKey.trim().length === 0) return false;
+		if (sp.needsKey && !managed && (!allowLiterals || apiKey.trim().length === 0)) return false;
 		return !isSaving;
 	});
 
 	function selectProvider(provider: ProviderOption) {
 		selectedProvider = provider;
+		managed = false;
 		baseUrl = provider.baseUrl;
 		apiKey = '';
 		testResult = null;
@@ -110,12 +121,14 @@
 			authStrategy: selectedProvider.authStrategy,
 			enabled: true
 		};
-		if (selectedProvider.needsKey && apiKey.trim()) {
+		if (selectedProvider.needsKey && managed) req.managedCredential = true;
+		else if (selectedProvider.needsKey && allowLiterals && apiKey.trim()) {
 			req.credential = apiKey.trim();
 		}
 
 		try {
 			savedProvider = await adminApi.createLlmProvider(req);
+			apiKey = '';
 			await modelStore.refreshModels();
 		} catch (err) {
 			if (err instanceof HttpError) {
@@ -136,10 +149,12 @@
 		error = '';
 
 		try {
-			testResult = await adminApi.testLlmProvider(savedProvider.connectionIndex);
+			const connection = savedProvider;
+			const result = await adminApi.testLlmProvider(connection.connectionIndex);
+			if (connection === savedProvider) testResult = result;
 		} catch (err) {
 			if (err instanceof HttpError) {
-				error = err.body.message || 'Connection test failed.';
+				error = 'Connection check failed. Verify the saved configuration.';
 			} else {
 				error = 'Unable to reach the server.';
 			}
@@ -150,7 +165,7 @@
 
 	function handleContinue() {
 		if (savedProvider) {
-			toast.success('AI provider connected');
+			toast.success('Provider settings saved');
 		}
 		oncontinue();
 	}
@@ -174,6 +189,7 @@
 					class="provider-card"
 					class:selected={selectedProvider?.type === provider.type}
 					role="radio"
+					disabled={isSaving}
 					aria-checked={selectedProvider?.type === provider.type}
 					onclick={() => selectProvider(provider)}
 				>
@@ -197,20 +213,28 @@
 				</div>
 
 				{#if selectedProvider.needsKey}
-					<div class="form-field">
-						<label for="onb-api-key" class="field-label">API key</label>
-						<input
-							id="onb-api-key"
-							type="password"
-							class="field-input"
-							placeholder="sk-..."
-							autocomplete="off"
-							bind:value={apiKey}
-							disabled={isSaving}
-						/>
-					</div>
+					<label
+						><input type="checkbox" bind:checked={managed} /> Use operator-managed credential</label
+					>
+					{#if managed}<p>An operator binding must match this connection and endpoint.</p>
+					{:else if !allowLiterals}<p>
+							New keys are unavailable. Use an operator binding or configure this provider later.
+						</p>
+					{:else}
+						<div class="form-field">
+							<label for="onb-api-key" class="field-label">API key</label>
+							<input
+								id="onb-api-key"
+								type="password"
+								class="field-input"
+								placeholder="sk-..."
+								autocomplete="off"
+								bind:value={apiKey}
+								disabled={isSaving}
+							/>
+						</div>
+					{/if}
 				{/if}
-
 				{#if error}
 					<div class="form-error" role="alert">{error}</div>
 				{/if}
@@ -245,23 +269,12 @@
 				>
 					<path d="M20 6 9 17l-5-5" />
 				</svg>
-				<span>{selectedProvider?.label} connected</span>
+				<span>{selectedProvider?.label} settings saved</span>
 			</div>
 
 			{#if testResult}
-				<div
-					class="test-result"
-					class:test-success={testResult.success}
-					class:test-fail={!testResult.success}
-				>
-					{#if testResult.success}
-						Connection successful ({testResult.responseTimeMs}ms)
-					{:else}
-						Connection failed{testResult.error ? `: ${testResult.error}` : ''}
-					{/if}
-				</div>
+				<ConnectionEvidence result={testResult} />
 			{/if}
-
 			{#if error}
 				<div class="form-error" role="alert">{error}</div>
 			{/if}
@@ -422,27 +435,11 @@
 		gap: var(--space-2);
 		padding: var(--space-2) var(--space-4);
 		border-radius: var(--radius-full);
-		background: var(--color-feedback-success-bg);
-		border: 1px solid var(--color-feedback-success-border);
-		color: var(--color-feedback-success-fg);
+		background: transparent;
+		border: 1px solid var(--color-border-default);
+		color: var(--color-text-secondary);
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
-	}
-
-	.test-result {
-		font-size: var(--font-size-sm);
-		padding: var(--space-2) var(--space-3);
-		border-radius: var(--radius-md);
-	}
-
-	.test-success {
-		color: var(--color-feedback-success-fg);
-		background: var(--color-feedback-success-bg);
-	}
-
-	.test-fail {
-		color: var(--color-feedback-error-fg);
-		background: var(--color-feedback-error-bg);
 	}
 
 	.step-action {

@@ -862,14 +862,27 @@ test.describe('Related admin catalogs', () => {
 
 	test('editing the URL clears the previous connection result', async ({ page }) => {
 		await page.route('**/api/admin/llm-providers/0/test', (route) =>
-			route.fulfill({ json: { success: true, statusCode: 200, responseTimeMs: 13 } })
+			route.fulfill({
+				json: {
+					success: true,
+					statusCode: 200,
+					responseTimeMs: 13,
+					reason: 'OK',
+					reachability: 'VERIFIED',
+					protocol: 'VERIFIED',
+					authentication: 'VERIFIED',
+					permission: 'VERIFIED',
+					model: 'NOT_APPLICABLE',
+					generation: 'UNKNOWN'
+				}
+			})
 		);
 		await page.route('**/api/admin/llm-providers/0', (route) =>
 			route.fulfill({ json: { ...route.request().postDataJSON(), connectionIndex: 0 } })
 		);
 		await goToAdminAndExpand(page, 'LLM Providers');
 		await page.getByText('Test connection').click();
-		await expect(page.getByText('Connection successful')).toBeVisible();
+		await expect(page.getByText('Metadata verified. Generation was not tested.')).toBeVisible();
 		await page.locator('.provider-card').getByText('Edit').click();
 		await page.locator('#p-url').fill('https://example.org');
 		await page.getByRole('dialog').getByText('Save changes').click();

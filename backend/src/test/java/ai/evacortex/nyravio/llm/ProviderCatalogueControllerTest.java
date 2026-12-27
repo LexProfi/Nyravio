@@ -811,4 +811,42 @@ class ProviderCatalogueControllerTest {
                 loginResult.getResponse().getContentAsString());
         return body.get("accessToken").stringValue();
     }
+
+    @Test
+    void reachableErrorsAndUnrelatedPagesNeverPassValidation() throws Exception {
+        String token = loginAndGetAccessToken("admin-llm@example.com", "password123A");
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var code = new java.util.concurrent.atomic.AtomicInteger();
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                if (exchange.getRequestMethod().equals("GET")) calls.incrementAndGet();
+                byte[] body = "<html>private fixture</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(code.get(), body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        try {
+            mockMvc.perform(post("/api/admin/llm-providers")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("""
+                            {"providerType":"LOCAL","baseUrl":"http://127.0.0.1:%d","authStrategy":"NONE","enabled":true}
+                            """.formatted(server.getAddress().getPort()))).andExpect(status().isCreated());
+            var falsePositives = new java.util.ArrayList<Integer>();
+            for (int status : new int[]{401, 403, 404, 429, 503, 200}) {
+                code.set(status);
+                String output = mockMvc.perform(post("/api/admin/llm-providers/0/test")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+                org.junit.jupiter.api.Assertions.assertFalse(output.contains("private fixture"));
+                if (objectMapper.readTree(output).path("success").asBoolean()) falsePositives.add(status);
+            }
+            org.junit.jupiter.api.Assertions.assertEquals(6, calls.get());
+            org.junit.jupiter.api.Assertions.assertEquals(List.of(), falsePositives);
+        } finally {
+            server.stop(0);
+        }
+    }
 }

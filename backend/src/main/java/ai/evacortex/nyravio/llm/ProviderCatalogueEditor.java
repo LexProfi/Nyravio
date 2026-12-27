@@ -35,9 +35,29 @@ public class ProviderCatalogueEditor {
     private final AdminConfigService config;
     private final AdvisoryLockService locks;
     private final EntityManager em;
+    private final boolean allowNewLiterals;
+
+    public boolean allowsNewLiterals() {
+        return allowNewLiterals;
+    }
+
+    private void enforceSupply(ProviderConnection next, ProviderConnection old) {
+        if (allowNewLiterals) return;
+        boolean sameScope = old != null && old.baseUrl().equals(next.baseUrl())
+                && old.providerType() == next.providerType() && old.authStrategy() == next.authStrategy();
+        if ((next.credential() != null && !next.credential().isBlank()
+                && (!sameScope || !next.credential().equals(old.credential())))
+                || (next.customHeaders() != null && !next.customHeaders().isEmpty()
+                && (!sameScope || !next.customHeaders().equals(old.customHeaders())))) {
+            throw new IllegalArgumentException("New provider keys and header values are disabled by the operator");
+        }
+    }
 
     public ProviderCatalogueEditor(ProviderCatalogueService service, AdminConfigService config,
-                                   AdvisoryLockService locks, EntityManager em) {
+                                   AdvisoryLockService locks, EntityManager em,
+                                   @org.springframework.beans.factory.annotation.Value(
+                                           "${nyravio.provider-secrets.allow-new-literals:true}") boolean allowNewLiterals) {
+        this.allowNewLiterals = allowNewLiterals;
         this.service = service;
         this.config = config;
         this.locks = locks;
@@ -51,6 +71,7 @@ public class ProviderCatalogueEditor {
             throw new IllegalStateException("Provider identity space exhausted");
         }
         var connection = toConnection(body, previous + 1);
+        enforceSupply(connection, null);
         catalogue.add(connection);
         config.write(HIGH_WATER, IntNode.valueOf(connection.connectionIndex()), actor);
         service.saveCatalogue(catalogue, actor);
@@ -90,6 +111,7 @@ public class ProviderCatalogueEditor {
                 body.timeouts(), managed
         );
 
+        enforceSupply(updated, existing);
         catalogue.set(pos, updated);
         service.saveCatalogue(catalogue, actor);
         return Optional.of(updated);

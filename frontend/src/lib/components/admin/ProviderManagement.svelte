@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConnectionEvidence from './ConnectionEvidence.svelte';
 	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
@@ -48,7 +49,7 @@
 	};
 
 	const BASE_URL_HINTS: Record<LlmProviderType, string> = {
-		OPENAI_COMPATIBLE: 'https://api.openai.com/v1',
+		OPENAI_COMPATIBLE: 'https://api.openai.com',
 		ANTHROPIC: 'https://api.anthropic.com',
 		GOOGLE: 'https://generativelanguage.googleapis.com',
 		LOCAL: 'http://localhost:11434'
@@ -87,11 +88,27 @@
 		BASE_URL_HINTS[formProviderType] ?? 'https://api.example.com'
 	);
 
+	let allowLiterals = $state(false);
 	onMount(() => {
+		void adminApi
+			.allowsNewLiterals()
+			.then((allowed) => (allowLiterals = allowed))
+			.catch(() => toast.error('Could not load the provider credential policy'));
 		void catalogs.providers.ensure();
 	});
 
 	let probeRevision = 0;
+	let probed = $state.raw<ProviderConnectionResponse>();
+	$effect(() => {
+		if (probed && !providers.includes(probed)) resetProbe();
+	});
+	let targets = $state<Record<number, string>>({});
+	function resetProbe() {
+		probed = undefined;
+		probeRevision++;
+		testingIndex = null;
+		testResult = null;
+	}
 	function invalidateProbe(index: number) {
 		if (testResult?.index === index) testResult = null;
 		if (testingIndex === index) {
@@ -116,6 +133,7 @@
 	}
 
 	function openAdd() {
+		resetProbe();
 		resetForm();
 		editingIndex = null;
 		expandedGroups.clear();
@@ -123,6 +141,7 @@
 	}
 
 	function openEdit(provider: ProviderConnectionResponse) {
+		resetProbe();
 		editingIndex = provider.connectionIndex;
 		formProviderType = provider.providerType;
 		formBaseUrl = provider.baseUrl;
@@ -189,7 +208,11 @@
 		formCustomHeaders.trim() && !isValidJsonObject(formCustomHeaders) ? 'Invalid JSON object' : ''
 	);
 
-	const canSave = $derived(formBaseUrl.trim().length > 0 && !headersJsonError);
+	const canSave = $derived(
+		formBaseUrl.trim().length > 0 &&
+			!headersJsonError &&
+			(allowLiterals || formAuthStrategy === 'NONE' || managed || editingIndex != null)
+	);
 
 	function buildTimeouts(): ConnectionTimeouts | undefined {
 		const c = parseFloat(formConnectSeconds);
@@ -292,11 +315,15 @@
 	}
 
 	async function handleTest(provider: ProviderConnectionResponse) {
+		probed = provider;
 		const revision = ++probeRevision;
 		testingIndex = provider.connectionIndex;
 		testResult = null;
 		try {
-			const data = await adminApi.testLlmProvider(provider.connectionIndex);
+			const data = await adminApi.testLlmProvider(
+				provider.connectionIndex,
+				targets[provider.connectionIndex]?.trim()
+			);
 			if (!catalogs.valid() || revision !== probeRevision) return;
 			testResult = { index: provider.connectionIndex, data };
 		} catch (err) {
@@ -393,6 +420,19 @@
 								{/each}
 							</div>
 						{/if}
+						<details class="probe-target">
+							<summary>Check a specific model</summary>
+							<input
+								class="form-input"
+								aria-label="Model ID to check"
+								placeholder="Leave blank to check discovery"
+								value={targets[provider.connectionIndex] ?? ''}
+								oninput={(e) => {
+									invalidateProbe(provider.connectionIndex);
+									targets[provider.connectionIndex] = e.currentTarget.value;
+								}}
+							/>
+						</details>
 						<div class="provider-actions">
 							<button type="button" class="action-link" onclick={() => openEdit(provider)}
 								>Edit</button
@@ -419,30 +459,11 @@
 						{#if testResult?.index === provider.connectionIndex}
 							<div
 								class="inline-panel"
-								class:panel-success={testResult.data.success}
-								class:panel-error={!testResult.data.success}
+								class:panel-success={testResult.data.reason === 'OK'}
+								class:panel-error={testResult.data.authentication === 'FAILED' ||
+									testResult.data.protocol === 'FAILED'}
 							>
-								{#if testResult.data.success}
-									<div class="panel-header">
-										<span class="panel-title">Connection successful</span><span class="panel-detail"
-											>Reachability only. Model features were not tested.</span
-										>
-										<span class="panel-detail"
-											>HTTP {testResult.data.statusCode} &middot; {testResult.data
-												.responseTimeMs}ms</span
-										>
-									</div>
-								{:else}
-									<div class="panel-header">
-										<span class="panel-title">Connection failed</span>
-										{#if testResult.data.responseTimeMs > 0}
-											<span class="panel-detail">{testResult.data.responseTimeMs}ms</span>
-										{/if}
-									</div>
-									<div class="panel-body">
-										<span class="error-text">{testResult.data.error}</span>
-									</div>
-								{/if}
+								<ConnectionEvidence result={testResult.data} />
 								<button
 									type="button"
 									class="action-link dismiss-link"
@@ -521,11 +542,15 @@
 							{:else}
 								<div class="form-row">
 									<label class="form-label" for="p-credential">Credential</label>
+									{#if !allowLiterals}<p class="form-hint">
+											New keys are disabled. Existing keys are preserved on unrelated edits.
+										</p>{/if}
 									<input
 										id="p-credential"
 										type="password"
 										class="form-input"
 										bind:value={formCredential}
+										disabled={!allowLiterals}
 										placeholder={editingIndex != null ? '(unchanged if empty)' : 'sk-...'}
 									/>
 								</div>
@@ -592,6 +617,7 @@
 										<textarea
 											id="p-headers"
 											class="form-textarea form-textarea-mono"
+											disabled={!allowLiterals}
 											bind:value={formCustomHeaders}
 											rows={3}
 											placeholder={'{"X-Custom": "value"}'}></textarea>
@@ -678,6 +704,18 @@
 />
 
 <style>
+	.probe-target {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+	}
+	.probe-target summary {
+		cursor: pointer;
+	}
+	.probe-target input {
+		margin-top: var(--space-2);
+		max-width: 100%;
+	}
+
 	.providers-section {
 		display: flex;
 		flex-direction: column;
@@ -867,34 +905,6 @@
 
 	.panel-error {
 		border-color: var(--color-feedback-error-fg);
-	}
-
-	.panel-header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-
-	.panel-title {
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-medium);
-		color: var(--color-text-primary);
-	}
-
-	.panel-detail {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-	}
-
-	.panel-body {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-	}
-
-	.error-text {
-		font-size: var(--font-size-xs);
-		color: var(--color-feedback-error-fg);
 	}
 
 	.dismiss-link {

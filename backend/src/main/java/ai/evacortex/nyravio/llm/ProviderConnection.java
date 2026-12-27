@@ -46,6 +46,14 @@ public record ProviderConnection(
         return baseUrl != null && host.equalsIgnoreCase(java.net.URI.create(baseUrl).getHost());
     }
 
+    String endpoint(String path) {
+        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        for (String version : List.of("/v1", "/v1beta")) {
+            if (base.endsWith(version) && path.startsWith(version + "/")) return base + path.substring(version.length());
+        }
+        return base + path;
+    }
+
     public boolean allowsModel(String model) {
         if (allowedModels == null || allowedModels.isEmpty()) {
             return true;

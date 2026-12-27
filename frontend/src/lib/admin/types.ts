@@ -341,7 +341,16 @@ export interface ProviderConnectionResponse {
 	timeouts: ConnectionTimeouts | null;
 }
 
+type CheckState = 'VERIFIED' | 'FAILED' | 'UNKNOWN' | 'NOT_APPLICABLE';
 export interface ConnectionTestResult {
+	reason?: string;
+	operation?: 'GET_MODEL' | 'LIST_MODELS';
+	reachability?: CheckState;
+	protocol?: CheckState;
+	authentication?: CheckState;
+	permission?: CheckState;
+	model?: CheckState;
+	generation?: CheckState;
 	success: boolean;
 	statusCode: number;
 	responseTimeMs: number;

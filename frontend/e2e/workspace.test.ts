@@ -344,3 +344,44 @@ test('narrow wizard keeps the concepts action above navigation with reduced moti
 	await next.click();
 	await expect(dialog.getByRole('button', { name: 'Connect provider' })).toBeVisible();
 });
+
+test('setup distinguishes a saved connection from verified credentials', async ({ page }) => {
+	await wizard(page);
+	const panel = page.getByRole('dialog');
+	await page.route('**/api/admin/llm-providers', (r) =>
+		r.fulfill({ json: r.request().method() === 'POST' ? { connectionIndex: 4 } : [] })
+	);
+	await page.route('**/api/admin/llm-providers/4/test', (r) =>
+		r.fulfill({
+			json: {
+				success: false,
+				reason: 'FORBIDDEN',
+				statusCode: 403,
+				responseTimeMs: 37,
+				reachability: 'VERIFIED',
+				protocol: 'UNKNOWN',
+				permission: 'FAILED',
+				authentication: 'UNKNOWN',
+				generation: 'UNKNOWN',
+				model: 'NOT_APPLICABLE',
+				error: 'hidden diagnostic'
+			}
+		})
+	);
+	await panel.getByRole('button', { name: 'Get started', exact: true }).click();
+	await panel.getByRole('radio', { name: /Local/ }).click();
+	await panel.getByRole('button', { name: 'Save connection' }).click();
+	await expect(panel.getByText(/settings saved/)).toBeVisible();
+	await panel.getByRole('button', { name: 'Test connection' }).click();
+	await expect(panel.getByText(/Metadata access denied/)).toBeVisible();
+	await expect(panel.getByText(/hidden diagnostic|connected|invalid key/i)).toHaveCount(0);
+	await panel.getByText(/Check details/).click();
+	await expect(panel.locator('dd')).toHaveText([
+		'Verified',
+		'Unknown',
+		'Unknown',
+		'Failed',
+		'Not applicable',
+		'Unknown'
+	]);
+});

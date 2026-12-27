@@ -110,6 +110,7 @@
 			baseModelId: baseModelId.trim(),
 			providerConnectionId: String(selectedProviderIndex),
 			visibility: 'TENANT_WIDE',
+			promptProfile: 'GENERAL',
 			capabilities: 'TEXT_INPUT,TEXT_OUTPUT,STREAMING'
 		};
 

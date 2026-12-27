@@ -877,3 +877,9 @@ and connection test. Replace the mounted file atomically to rotate without
 restarting. Environment variables and binding changes generally require process
 replacement. Removing the file blocks subsequent calls. Managed keys are scoped
 to language model connections. Use separate connections for image and speech services.
+
+### Checking provider metadata
+
+Test connection issues a bounded, read-only model catalogue request. In administration, enter a model ID to check its metadata instead. A provider may restrict discovery separately from generation. A compatible gateway can expose public metadata, leaving authentication unverified. No check runs a completion. Retest after changing the provider or rotating a key.
+
+Set `NYRAVIO_PROVIDER_SECRETS_ALLOW_NEW_LITERALS=false` to prohibit supplying new literal provider keys and custom header values. Existing keys survive unrelated edits. Configure the matching operator binding before switching to managed credentials. A managed chat credential does not authorize other services.

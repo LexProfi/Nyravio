@@ -53,6 +53,12 @@ export type PromptDefaults = {
 	behavior: string;
 };
 export const adminApi = {
+	async allowsNewLiterals(): Promise<boolean> {
+		const config = await api.get<{ allowNewLiterals: boolean }>(
+			`${LLM_PROVIDERS_BASE}/credential-policy`
+		);
+		return config.allowNewLiterals === true;
+	},
 	promptDefaults(): Promise<PromptDefaults> {
 		return api.get<PromptDefaults>(`${CONFIG_BASE}/prompts/builtins`);
 	},
@@ -206,8 +212,10 @@ export const adminApi = {
 		return api.delete<void>(`${LLM_PROVIDERS_BASE}/${index}`);
 	},
 
-	testLlmProvider(index: number): Promise<ConnectionTestResult> {
-		return api.post<ConnectionTestResult>(`${LLM_PROVIDERS_BASE}/${index}/test`);
+	testLlmProvider(index: number, model?: string): Promise<ConnectionTestResult> {
+		return api.post<ConnectionTestResult>(
+			`${LLM_PROVIDERS_BASE}/${index}/test` + (model ? '?model=' + encodeURIComponent(model) : '')
+		);
 	},
 
 	getConfig<T = unknown>(key: string): Promise<AdminConfigEntry<T>> {
