@@ -20,6 +20,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/sv
 vi.mock('#lib/model/store.svelte.ts', () => ({ modelStore: { refreshModels: vi.fn() } }));
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
+		allowsNewLiterals: vi.fn().mockResolvedValue(true),
 		createLlmProvider: vi.fn(),
 		testLlmProvider: vi.fn()
 	}
@@ -95,7 +96,7 @@ describe('ConnectProviderStep', () => {
 		vi.mocked(adminApi.createLlmProvider).mockResolvedValue({
 			providerType: 'OPENAI_COMPATIBLE',
 			connectionIndex: 0,
-			baseUrl: 'https://api.openai.com/v1',
+			baseUrl: 'https://api.openai.com',
 			credentialHint: 'sk-...xyz',
 			authStrategy: 'BEARER_TOKEN',
 			enabled: true,
@@ -115,7 +116,7 @@ describe('ConnectProviderStep', () => {
 			expect(adminApi.createLlmProvider).toHaveBeenCalledWith(
 				expect.objectContaining({
 					providerType: 'OPENAI_COMPATIBLE',
-					baseUrl: 'https://api.openai.com/v1',
+					baseUrl: 'https://api.openai.com',
 					credential: 'sk-test123',
 					authStrategy: 'BEARER_TOKEN',
 					enabled: true
@@ -124,11 +125,20 @@ describe('ConnectProviderStep', () => {
 		});
 	});
 
+	it('does not allow entering a literal when the operator requires managed credentials', async () => {
+		vi.mocked(adminApi.allowsNewLiterals).mockResolvedValueOnce(false);
+		render(ConnectProviderStep, { props: { oncontinue: vi.fn() } });
+		await fireEvent.click(screen.getByText('OpenAI'));
+		expect(screen.queryByLabelText('API key')).toBeNull();
+		expect(screen.getByText('Save connection').closest('button')!.disabled).toBe(true);
+		await fireEvent.click(screen.getByLabelText('Use operator-managed credential'));
+		expect(screen.getByText('Save connection').closest('button')!.disabled).toBe(false);
+	});
 	it('shows test connection after save', async () => {
 		vi.mocked(adminApi.createLlmProvider).mockResolvedValue({
 			providerType: 'OPENAI_COMPATIBLE',
 			connectionIndex: 0,
-			baseUrl: 'https://api.openai.com/v1',
+			baseUrl: 'https://api.openai.com',
 			credentialHint: 'sk-...xyz',
 			authStrategy: 'BEARER_TOKEN',
 			enabled: true,
@@ -145,7 +155,9 @@ describe('ConnectProviderStep', () => {
 		await fireEvent.click(screen.getByText('Save connection').closest('button')!);
 
 		await waitFor(() => {
-			expect(screen.getByText('OpenAI connected')).toBeTruthy();
+			expect(adminApi.testLlmProvider).not.toHaveBeenCalled();
+			expect(screen.queryByText('OpenAI connected')).toBeNull();
+			expect(screen.getByText('OpenAI settings saved')).toBeTruthy();
 			expect(screen.getByText('Test connection')).toBeTruthy();
 		});
 	});
