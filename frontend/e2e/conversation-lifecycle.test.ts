@@ -895,3 +895,51 @@ test('a smaller selection cannot change the observed window or replay a turn', a
 	await expect(panel).toContainText('128,000 tokens');
 	expect(turns).toEqual(['alpha']);
 });
+
+test('Cancel and Keep partial preserve the next question and uploaded file without sending', async ({
+	page
+}) => {
+	const { send, emit, turns, saved } = await workspace(page);
+	const text = 'The first two measurements were stable.';
+	let keeps = 0;
+	await page.route('**/api/chat/turns/*/partial', (r) => {
+		expect(r.request().postDataJSON()).toEqual({ threadId: 'alpha', text, receipt: 'prefix' });
+		keeps++;
+		saved.set('alpha', text);
+		return r.fulfill({ status: 204 });
+	});
+	await page.route('**/api/files', (r) =>
+		r.fulfill({
+			status: 201,
+			json: { id: 'file-next', filename: 'data.txt', size: 4, contentType: 'text/plain' }
+		})
+	);
+	await send('alpha');
+	await emit('alpha', {
+		choices: [{ index: 0, delta: { content: text, partial_receipt: 'prefix' } }]
+	});
+	await expect(page.getByText(text)).toBeVisible();
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	await expect(page.getByRole('region', { name: 'Unsaved response' })).toBeVisible();
+	const input = page.getByLabel('Message input', { exact: true });
+	await input.fill('Compare these samples');
+	const uploaded = page.waitForResponse('**/api/files');
+	await page
+		.locator('input[type=file]')
+		.first()
+		.setInputFiles({ name: 'data.txt', mimeType: 'text/plain', buffer: Buffer.from('data') });
+	await uploaded;
+	for (const decision of ['Cancel', 'Keep partial']) {
+		await page.getByRole('button', { name: 'Send message', exact: true }).click();
+		const dialog = page.getByRole('alertdialog');
+		await dialog.getByRole('button', { name: decision, exact: true }).click();
+		await expect(dialog).toBeHidden();
+		if (decision === 'Keep partial')
+			await expect(page.getByRole('region', { name: 'Unsaved response' })).toHaveCount(0);
+		await expect(input).toHaveValue('Compare these samples');
+		await expect(page.getByText('data.txt', { exact: true })).toBeVisible();
+		expect(turns).toEqual(['alpha']);
+		expect(keeps).toBe(decision === 'Cancel' ? 0 : 1);
+	}
+	await expect(page.getByText(text)).toHaveCount(1);
+});
