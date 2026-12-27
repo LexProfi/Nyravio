@@ -123,6 +123,12 @@ for (const hold of ['before', 'stream'] as const) {
 			await expect.poll(async () => (await reply.calls())[0].state).toBe('disconnected');
 			await expect(message(page, 'Initial fragment')).toHaveCount(0);
 			await send(page, reply.id + ' continue');
+			if (hold === 'stream') {
+				const decision = page.getByRole('alertdialog');
+				await expect(decision.getByRole('button', { name: 'Keep partial' })).toBeVisible();
+				expect(await reply.calls()).toHaveLength(1);
+				await decision.getByRole('button', { name: 'Discard' }).click();
+			}
 			await answered(page, 'Second answer');
 			await page.reload();
 			await answered(page, 'Second answer');
@@ -248,6 +254,12 @@ for (const failure of [429, 503, 'disconnect'] as const) {
 			await expect(page.locator('.streaming-error .error-message')).toHaveText(/\S/);
 			await expect(button(page, 'Retry')).toBeVisible();
 			await button(page, 'Retry').click();
+			if (failure === 'disconnect') {
+				const decision = page.getByRole('alertdialog');
+				await expect(decision).toBeVisible();
+				expect(await reply.calls()).toHaveLength(1);
+				await decision.getByRole('button', { name: 'Discard' }).click();
+			}
 			await answered(page, 'Recovered answer');
 			await persisted(page, reply.id, 'Recovered answer');
 			const calls = await reply.calls();
@@ -1248,6 +1260,9 @@ test('Inline incomplete and malformed blocks use safe source fallback', async ({
 	await expect.poll(async () => (await reply.calls())[0].state).toBe('disconnected');
 	await expect(page.locator('.visual-pending')).toHaveCount(0);
 	await expect(input(page)).toBeEditable();
+	const draft = page.getByRole('region', { name: 'Unsaved response' });
+	await expect(draft).toContainText('graph LR; A-->B');
+	await draft.getByRole('button', { name: 'Discard' }).click();
 	await turn(page, reply.id + ' retry', 'Invalid examples');
 	await expect(page.locator('.inline-visual pre')).toHaveCount(2);
 	await expect(page.locator('.inline-visual pre').first()).toContainText(attack);
