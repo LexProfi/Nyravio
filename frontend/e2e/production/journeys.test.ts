@@ -186,7 +186,11 @@ test('streaming, reload and continuation preserve exactly one ordered history', 
 	);
 	const prompt = reply.id + ' first question';
 	const next = reply.id + ' second question';
-	await send(page, prompt);
+	await input(page).fill(prompt);
+	await expect(page.locator('.conv-title')).toHaveCount(0);
+	await expect(page).toHaveURL('/');
+	await button(page, 'Send message').click();
+	await expect(page.locator('.conv-title')).toHaveCount(1);
 	await expect(message(page, 'Early words')).toBeInViewport({ timeout: 15000 });
 	await expect(button(page, 'Stop generating')).toBeVisible();
 	await expect(message(page, 'final words')).toHaveCount(0);
