@@ -23,6 +23,7 @@
 	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
 	import BackgroundTasksConfig from './admin/BackgroundTasksConfig.svelte';
+	import ResponsePreferences from './admin/ResponsePreferences.svelte';
 	import SystemPromptConfig from './admin/SystemPromptConfig.svelte';
 	import PersonalMemoryConfig from './admin/PersonalMemoryConfig.svelte';
 	import PersonalToolServersConfig from './admin/PersonalToolServersConfig.svelte';
@@ -381,7 +382,7 @@
 		</button>
 		{#if expandedSections.has('system-prompt')}
 			<div class="section-body">
-				<SystemPromptConfig />
+				<SystemPromptConfig /><ResponsePreferences />
 			</div>
 		{/if}
 	</div>

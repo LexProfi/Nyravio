@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { modelStore } from '#lib/model/store.svelte.ts';
 import { getApiBaseUrl, getAuthHeaders, getSessionSignal } from '#lib/api/client.ts';
 
 const AUTOCOMPLETE_TIMEOUT_MS = 10_000;
@@ -35,7 +36,7 @@ export async function requestAutocomplete(
 	const res = await fetch(`${getApiBaseUrl()}/api/tasks/autocomplete`, {
 		method: 'POST',
 		headers: getAuthHeaders(),
-		body: JSON.stringify({ input }),
+		body: JSON.stringify({ input, modelId: modelStore.resolveEffectiveModelInfo()?.id }),
 		signal: AbortSignal.any([
 			getSessionSignal(),
 			signal ?? AbortSignal.timeout(AUTOCOMPLETE_TIMEOUT_MS)

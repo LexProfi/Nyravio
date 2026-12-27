@@ -200,8 +200,8 @@
 		try {
 			await projectStore.updateProject(project.id, {
 				name: editName.trim(),
-				description: editDescription.trim() || undefined,
-				systemPrompt: editSystemPrompt.trim() || null
+				description: editDescription.trim(),
+				systemPrompt: editSystemPrompt.trim()
 			});
 			toast.success('Project updated');
 		} catch (err) {

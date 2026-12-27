@@ -19,6 +19,7 @@ import {
 	RecorderError,
 	type RecorderHandle
 } from './recorder.ts';
+import { api } from '#lib/api/client.ts';
 import { transcribe } from './api.ts';
 import { registerSessionStore } from '#lib/session/registry.ts';
 
@@ -249,7 +250,26 @@ function scheduleErrorReset() {
 	}, 4000);
 }
 
+let limit = $state<number | null>(null);
+let revision = 0;
+async function refresh() {
+	const current = ++revision;
+	try {
+		const settings = await api.get<{ enabled: boolean; maxDurationSeconds: number }>(
+			'/api/stt/settings'
+		);
+		if (current === revision)
+			limit =
+				settings.enabled === true && settings.maxDurationSeconds > 0
+					? settings.maxDurationSeconds
+					: null;
+	} catch {
+		if (current === revision) limit = null;
+	}
+}
 function clearOnLogout(): void {
+	revision++;
+	limit = null;
 	cancel();
 	onTranscriptCallback = null;
 }
@@ -271,6 +291,10 @@ export const sttStore = {
 	},
 	get silenceProgress() {
 		return silenceProgress;
+	},
+	refresh,
+	get recordingLimit() {
+		return limit;
 	},
 	get isSupported() {
 		return _isSupported;

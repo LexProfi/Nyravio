@@ -50,9 +50,16 @@ import tools.jackson.databind.JsonNode;
 @PreAuthorize("hasRole('ADMIN') or hasRole('SYSTEM_ADMIN')")
 public class AdminConfigController {
 
+    @GetMapping("/personal-tool-servers/defaults")
+    public java.util.Map<String, Object> personalToolDefaults() {
+        return personalTools.defaults();
+    }
+
     @GetMapping("/prompts/builtins")
     public java.util.Map<String, Object> promptDefaults() throws java.io.IOException {
         return java.util.Map.of(
+                "preferences", ai.evacortex.nyravio.preferences.UserPreferencesService.templateDefaults(),
+                "memory", ai.evacortex.nyravio.memory.MemoryModuleConfigResolver.defaults(),
                 "core", ai.evacortex.nyravio.context.SystemPromptProvider.PLATFORM_BASE_PROMPT,
                 "behavior", new org.springframework.core.io.ClassPathResource("skills/platform.txt").getContentAsString(java.nio.charset.StandardCharsets.UTF_8),
                 "background", ai.evacortex.nyravio.task.BackgroundTaskConfig.defaults(),
@@ -64,9 +71,12 @@ public class AdminConfigController {
 
     private final AdminConfigService configService;
     private final AuditService auditService;
+    private final ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService personalTools;
 
     public AdminConfigController(AdminConfigService configService,
-                                 AuditService auditService) {
+                                 AuditService auditService,
+                                 ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService personalTools) {
+        this.personalTools = personalTools;
         this.configService = configService;
         this.auditService = auditService;
     }

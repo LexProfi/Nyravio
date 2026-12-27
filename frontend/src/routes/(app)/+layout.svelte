@@ -171,7 +171,12 @@
 		modelStore.loadModels();
 		preferencesStore.load().then(() => {
 			if (preferencesStore.loaded) {
-				modelStore.syncFromPreferences(preferencesStore.preferences);
+				const prefs = preferencesStore.preferences;
+				modelStore.syncFromPreferences({
+					...prefs,
+					autoRoutingEnabled: prefs.autoRoutingEnabled ?? true
+				});
+				shortcutStore.restoreBindings(prefs.customKeybindings);
 			}
 		});
 		projectStore.loadProjects();

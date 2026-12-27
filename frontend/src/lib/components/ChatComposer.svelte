@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import { onDestroy, untrack } from 'svelte';
 	import {
 		draftKey,
@@ -151,6 +152,7 @@
 
 	$effect(() => {
 		autocompleteStore.checkEnabled();
+		if (sttStore.isSupported) void sttStore.refresh();
 	});
 
 	// The sidebar can finish collapsing after the viewport resize event.
@@ -288,7 +290,15 @@
 			return;
 		}
 
-		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
+		if (
+			event.key === 'Enter' &&
+			!event.shiftKey &&
+			!composing &&
+			!event.isComposing &&
+			(preferencesStore.preferences.sendBehavior !== 'MODIFIER_SENDS' ||
+				event.ctrlKey ||
+				event.metaKey)
+		) {
 			event.preventDefault();
 			send();
 		}
@@ -621,8 +631,9 @@
 					/>
 				</svg>
 			</button>
-			{#if sttStore.isSupported}
+			{#if sttStore.isSupported && sttStore.recordingLimit}
 				<MicButton
+					maxDurationSeconds={sttStore.recordingLimit}
 					onTranscript={handleTranscript}
 					disabled={isStreaming || disabled || sendPending}
 				/>

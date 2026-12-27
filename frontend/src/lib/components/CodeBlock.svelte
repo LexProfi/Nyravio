@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { onDestroy } from 'svelte';
 	import { highlightCode as searchHighlightCode } from '#lib/chat/highlight.ts';
@@ -200,7 +201,11 @@
 			{/if}
 		</button>
 	</div>
-	<div class="code-body" class:word-wrap={wordWrap}>
+	<div
+		data-code-theme={preferencesStore.preferences.codeBlockTheme}
+		class="code-body"
+		class:word-wrap={wordWrap}
+	>
 		{#if showLineNumbers}
 			<div class="line-numbers" aria-hidden="true">
 				<!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -->

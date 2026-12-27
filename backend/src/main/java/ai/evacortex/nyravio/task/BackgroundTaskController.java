@@ -59,7 +59,7 @@ public class BackgroundTaskController {
         }
 
         String continuation = backgroundTaskService.generateAutocomplete(
-                body.input(), claims.tenantId(), claims.subject(), null);
+                body.input(), claims.tenantId(), claims.subject(), body.modelId());
 
         return ResponseEntity.ok(new AutocompleteResponse(continuation));
     }

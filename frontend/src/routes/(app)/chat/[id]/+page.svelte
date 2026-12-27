@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -407,7 +408,7 @@
 	$effect(() => {
 		if (!messageContainer || !contentColumn || typeof ResizeObserver === 'undefined') return;
 		const observer = new ResizeObserver(() => {
-			if (isAtBottom) scrollToBottom();
+			if (isAtBottom && preferencesStore.preferences.autoScrollEnabled !== false) scrollToBottom();
 		});
 		observer.observe(messageContainer);
 		observer.observe(contentColumn);

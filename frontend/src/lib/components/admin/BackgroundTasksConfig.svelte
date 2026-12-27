@@ -19,6 +19,7 @@
 	import { adminApi } from '#lib/admin/api.ts';
 	import { HttpError } from '#lib/api/types.ts';
 	import type { BackgroundTasksConfig } from '#lib/admin/types.ts';
+	import { autocompleteStore } from '#lib/chat/autocomplete.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
@@ -215,6 +216,7 @@
 
 			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, { value });
 			applyValues(entry.value);
+			autocompleteStore.refresh();
 			toast.success('Background tasks configuration saved');
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to save configuration');
@@ -276,7 +278,7 @@
 						{/each}
 					</select>
 					<p class="form-hint">
-						Model used for local background tasks. Leave empty to use the system default.
+						First choice for background tasks. Leave empty to use the external task model.
 					</p>
 				</div>
 
@@ -297,7 +299,8 @@
 						{/each}
 					</select>
 					<p class="form-hint">
-						Model used for external API background tasks. Leave empty to use the system default.
+						Used only when the local selection is empty. Leave both empty to use the originating
+						chat model when available.
 					</p>
 				</div>
 			</div>

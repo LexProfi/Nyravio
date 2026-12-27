@@ -126,7 +126,19 @@ public class MemoryModuleConfigResolver {
         return safeBooleanField(node, "perConversationMemoryExtractionDefault", DEFAULT_PER_CONVERSATION_DEFAULT);
     }
 
-    private MemoryModuleConfig parseConfig(JsonNode node) {
+    public static java.util.Map<String, Object> defaults() {
+        return java.util.Map.of("memoryModuleEnabled", DEFAULTS.enabled(),
+                "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED,
+                "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED,
+                "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER, "topKRetrieval", DEFAULT_TOP_K,
+                "minRelevanceScore", DEFAULT_MIN_RELEVANCE_SCORE,
+                "perConversationMemoryExtractionDefault", DEFAULT_PER_CONVERSATION_DEFAULT,
+                "memoryToolInstruction", DEFAULT_MEMORY_TOOL_INSTRUCTION,
+                "userProfileOpeningLine", DEFAULT_USER_PROFILE_OPENING_LINE,
+                "userProfileTrailingLine", DEFAULT_USER_PROFILE_TRAILING_LINE);
+    }
+
+    public static MemoryModuleConfig parseConfig(JsonNode node) {
         if (!node.isObject()) {
             log.warn("Personal memory config is not a JSON object — "
                     + "suspending memory module (fail-closed)");

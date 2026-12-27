@@ -20,6 +20,16 @@ test.describe('New chat page', () => {
 		await mockAuthenticatedApi(page);
 	});
 
+	test('modifier send keeps plain Enter available for new lines', async ({ page }) => {
+		await page.route('**/api/preferences', (r) =>
+			r.fulfill({ json: { sendBehavior: 'MODIFIER_SENDS', maxCustomInstructionsLength: 2000 } })
+		);
+		await navigateTo(page, '/');
+		const input = page.locator('textarea').first();
+		await input.fill('First line');
+		await input.press('Enter');
+		await expect(input).toHaveValue('First line\n');
+	});
 	test('renders the greeting heading', async ({ page }) => {
 		await page.goto('/');
 		await expect(page.getByText(/how can i help/i)).toBeVisible();

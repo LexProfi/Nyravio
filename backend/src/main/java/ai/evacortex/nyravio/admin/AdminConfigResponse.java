@@ -31,6 +31,12 @@ public record AdminConfigResponse(
         Instant updatedAt
 ) {
 
+    @com.fasterxml.jackson.annotation.JsonProperty("moduleState")
+    public String moduleState() {
+        return "personal-memory".equals(configKey) && value != null
+                ? ai.evacortex.nyravio.memory.MemoryModuleConfigResolver.parseConfig(value).configState().name() : null;
+    }
+
     public static AdminConfigResponse from(AdminConfigEntry entry, JsonNode parsedValue) {
         return new AdminConfigResponse(
                 entry.getConfigKey(),

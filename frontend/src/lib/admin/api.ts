@@ -47,12 +47,19 @@ const LLM_PROVIDERS_BASE = '/api/admin/llm-providers';
 const CONFIG_BASE = '/api/admin/config';
 
 export type PromptDefaults = {
+	preferences: Record<string, string>;
+	memory: import('./types.ts').PersonalMemoryConfig;
 	background: import('./types.ts').BackgroundTasksConfig;
 	profiles: { id: string; label: string; text: string }[];
 	core: string;
 	behavior: string;
 };
 export const adminApi = {
+	personalToolDefaults() {
+		return api.get<import('./types.ts').PersonalToolServersConfig>(
+			`${CONFIG_BASE}/personal-tool-servers/defaults`
+		);
+	},
 	async allowsNewLiterals(): Promise<boolean> {
 		const config = await api.get<{ allowNewLiterals: boolean }>(
 			`${LLM_PROVIDERS_BASE}/credential-policy`

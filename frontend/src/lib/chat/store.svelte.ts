@@ -1010,6 +1010,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 			completedAt: tc.completedAt ?? Date.now()
 		}));
 		if (run.streamingContent || receivedArtifact) {
+			if (preferencesStore.preferences.notificationSound) playCompletionSound();
 			const assistantMessage: ChatMessage = {
 				id: crypto.randomUUID(),
 				optimistic: true,
@@ -2079,3 +2080,24 @@ export const chatStore = {
 	},
 	clearOnLogout
 };
+
+function playCompletionSound() {
+	if (typeof AudioContext === 'undefined') return;
+	try {
+		const context = new AudioContext();
+		if (context.state !== 'running') {
+			void context.close();
+			return;
+		}
+		const tone = context.createOscillator();
+		const gain = context.createGain();
+		gain.gain.setValueAtTime(0.05, context.currentTime);
+		gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.12);
+		tone.connect(gain).connect(context.destination);
+		tone.onended = () => void context.close();
+		tone.start();
+		tone.stop(context.currentTime + 0.13);
+	} catch {
+		/* Audio may be disabled by browser policy. */
+	}
+}

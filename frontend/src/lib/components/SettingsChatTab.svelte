@@ -195,7 +195,32 @@
 
 	function confirmReset() {
 		showResetConfirm = false;
-		void preferencesStore.reset();
+		if (debounceTimer) clearTimeout(debounceTimer);
+		pendingUpdate = null;
+		void preferencesStore
+			.update({
+				customInstructions: null,
+				verbosity: null,
+				formality: null,
+				codeStyle: null,
+				preferredResponseLanguage: null,
+				autoRoutingEnabled: null,
+				personalDefaultModelId: null,
+				sendBehavior: null,
+				messageFontSize: null,
+				codeBlockTheme: null,
+				autoTitleEnabled: null,
+				autoScrollEnabled: null,
+				notificationSound: null,
+				thinkingBlockDefault: null
+			})
+			.then(() => {
+				const current = preferencesStore.preferences;
+				modelStore.syncFromPreferences({
+					...current,
+					autoRoutingEnabled: current.autoRoutingEnabled ?? true
+				});
+			});
 	}
 
 	function cancelReset() {
@@ -248,11 +273,14 @@
 		<section class="settings-section">
 			<h2 class="section-label">Custom instructions</h2>
 			<p class="section-description">
-				Personal instructions apply across chats unless conversation instructions replace them.
+				{#if prefs.customInstructionsEnabled === false}Your organization has disabled custom
+					instructions. Saved instructions are inactive.{:else}Personal instructions apply across
+					chats unless conversation instructions replace them.{/if}
 			</p>
 			<div class="textarea-wrapper">
 				<textarea
 					class="instructions-textarea"
+					disabled={prefs.customInstructionsEnabled === false}
 					placeholder="Tell the AI about your preferences..."
 					value={prefs.customInstructions ?? ''}
 					maxlength={maxChars}

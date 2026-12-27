@@ -150,11 +150,14 @@ public class ImageGenerationService {
                         "No provider connection available for image "
                                 + "generation"));
 
+        if (Boolean.TRUE.equals(connection.managedCredential())) {
+            throw new ImageGenerationException("Image generation needs a separate connection without managed chat credentials");
+        }
         String modelId = req.modelId() != null
                 ? req.modelId() : "dall-e-3";
 
         ImageGenerationRequest providerRequest = new ImageGenerationRequest(
-                effectivePrompt, size, quality, style, count, modelId);
+                effectivePrompt, size, quality, style, count, modelId, config.callTimeoutSeconds());
 
         ImageGenerationResult result =
                 adapter.generate(providerRequest, connection);

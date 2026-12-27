@@ -18,34 +18,30 @@
 	import { adminApi } from '#lib/admin/api.ts';
 	import { HttpError } from '#lib/api/types.ts';
 	import type { PersonalMemoryConfig } from '#lib/admin/types.ts';
+	import PromptField from './PromptField.svelte';
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 
 	const CONFIG_KEY = 'personal-memory';
 
-	const DEFAULTS: PersonalMemoryConfig = {
-		memoryModuleEnabled: true,
-		autoInjectionEnabled: true,
-		toolExposureEnabled: true,
-		maxFactsPerUser: 500,
-		topKRetrieval: 10,
-		minRelevanceScore: 0.0,
-		perConversationMemoryExtractionDefault: true
-	};
+	let DEFAULTS = $state<PersonalMemoryConfig>({});
+	let form = $state<HTMLDivElement>();
 
+	let suspended = $state(false);
+	let memoryToolInstruction = $state('');
+	let userProfileOpeningLine = $state('');
+	let userProfileTrailingLine = $state('');
 	let loading = $state(true);
 	let saving = $state(false);
 	let loadError = $state('');
 
-	let memoryModuleEnabled = $state(DEFAULTS.memoryModuleEnabled!);
-	let autoInjectionEnabled = $state(DEFAULTS.autoInjectionEnabled!);
-	let toolExposureEnabled = $state(DEFAULTS.toolExposureEnabled!);
-	let maxFactsPerUser = $state(String(DEFAULTS.maxFactsPerUser));
-	let topKRetrieval = $state(String(DEFAULTS.topKRetrieval));
-	let minRelevanceScore = $state(String(DEFAULTS.minRelevanceScore));
-	let perConversationMemoryExtractionDefault = $state(
-		DEFAULTS.perConversationMemoryExtractionDefault!
-	);
+	let memoryModuleEnabled = $state(false);
+	let autoInjectionEnabled = $state(false);
+	let toolExposureEnabled = $state(false);
+	let maxFactsPerUser = $state('');
+	let topKRetrieval = $state('');
+	let minRelevanceScore = $state('');
+	let perConversationMemoryExtractionDefault = $state(false);
 
 	let serverSnapshot = $state('');
 
@@ -57,7 +53,10 @@
 			maxFactsPerUser,
 			topKRetrieval,
 			minRelevanceScore,
-			perConversationMemoryExtractionDefault
+			perConversationMemoryExtractionDefault,
+			memoryToolInstruction,
+			userProfileOpeningLine,
+			userProfileTrailingLine
 		})
 	);
 
@@ -71,11 +70,21 @@
 		loading = true;
 		loadError = '';
 		try {
+			DEFAULTS = (await adminApi.promptDefaults()).memory;
+			if (!DEFAULTS || typeof DEFAULTS.memoryModuleEnabled !== 'boolean')
+				throw new Error('Configuration defaults unavailable');
+		} catch {
+			loading = false;
+			loadError = 'Unable to load the server defaults.';
+			return;
+		}
+		try {
 			const entry = await adminApi.getConfig<PersonalMemoryConfig>(CONFIG_KEY);
-			applyValues(entry.value);
+			suspended = entry.moduleState === 'SUSPENDED';
+			applyValues(entry.value ?? {});
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
-				applyValues(DEFAULTS);
+				applyValues({});
 			} else {
 				loadError = err instanceof Error ? err.message : 'Failed to load configuration';
 			}
@@ -85,6 +94,9 @@
 	}
 
 	function applyValues(cfg: PersonalMemoryConfig, updateSnapshot = true) {
+		memoryToolInstruction = cfg.memoryToolInstruction ?? '';
+		userProfileOpeningLine = cfg.userProfileOpeningLine ?? '';
+		userProfileTrailingLine = cfg.userProfileTrailingLine ?? '';
 		memoryModuleEnabled = cfg.memoryModuleEnabled ?? DEFAULTS.memoryModuleEnabled!;
 		autoInjectionEnabled = cfg.autoInjectionEnabled ?? DEFAULTS.autoInjectionEnabled!;
 		toolExposureEnabled = cfg.toolExposureEnabled ?? DEFAULTS.toolExposureEnabled!;
@@ -102,17 +114,24 @@
 				maxFactsPerUser,
 				topKRetrieval,
 				minRelevanceScore,
-				perConversationMemoryExtractionDefault
+				perConversationMemoryExtractionDefault,
+				memoryToolInstruction,
+				userProfileOpeningLine,
+				userProfileTrailingLine
 			});
 		}
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS, false);
+		applyValues({}, false);
 	}
 
 	async function handleSave() {
 		if (!isDirty || saving) return;
+		if (form?.querySelector(':invalid')) {
+			toast.error('Check the numeric limits.');
+			return;
+		}
 		saving = true;
 		try {
 			const value: PersonalMemoryConfig = {
@@ -121,12 +140,22 @@
 				toolExposureEnabled,
 				maxFactsPerUser: parsePositiveInt(maxFactsPerUser, DEFAULTS.maxFactsPerUser!),
 				topKRetrieval: parsePositiveInt(topKRetrieval, DEFAULTS.topKRetrieval!),
-				minRelevanceScore: parseFloat(minRelevanceScore) || DEFAULTS.minRelevanceScore!,
-				perConversationMemoryExtractionDefault
+				minRelevanceScore: Number(minRelevanceScore),
+				perConversationMemoryExtractionDefault,
+				memoryToolInstruction,
+				userProfileOpeningLine,
+				userProfileTrailingLine
 			};
 
-			const entry = await adminApi.writeConfig<PersonalMemoryConfig>(CONFIG_KEY, { value });
-			applyValues(entry.value);
+			const baseline = JSON.parse(serverSnapshot);
+			const changes = Object.fromEntries(
+				Object.entries(value).filter(([key, item]) => String(item) !== String(baseline[key]))
+			);
+			const entry = await adminApi.writeConfig<PersonalMemoryConfig>(CONFIG_KEY, {
+				value: changes
+			});
+			suspended = entry.moduleState === 'SUSPENDED';
+			applyValues(entry.value ?? {});
 			toast.success('Personal memory configuration saved');
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to save configuration');
@@ -149,8 +178,27 @@
 			<p class="error-text">{loadError}</p>
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
+	{:else if suspended}
+		<div role="alert">
+			Personal memory is suspended. Automatic operations are blocked. Review and confirm the
+			configuration before reactivating it.
+		</div>
+		<Button
+			variant="secondary"
+			size="sm"
+			onclick={() => {
+				const instructions = {
+					memoryToolInstruction,
+					userProfileOpeningLine,
+					userProfileTrailingLine
+				};
+				applyValues(instructions, false);
+				suspended = false;
+				serverSnapshot = '{}';
+			}}>Review recovery defaults</Button
+		>
 	{:else}
-		<div class="config-form">
+		<div class="config-form" bind:this={form}>
 			<div class="form-section">
 				<h4 class="form-section-title">Module</h4>
 
@@ -213,6 +261,7 @@
 							id="pm-max-facts"
 							class="form-input form-input-narrow"
 							type="number"
+							required
 							min="1"
 							max="10000"
 							bind:value={maxFactsPerUser}
@@ -226,6 +275,7 @@
 							id="pm-top-k"
 							class="form-input form-input-narrow"
 							type="number"
+							required
 							min="1"
 							max="100"
 							bind:value={topKRetrieval}
@@ -243,6 +293,7 @@
 						id="pm-min-score"
 						class="form-input form-input-narrow"
 						type="number"
+						required
 						min="0"
 						max="1"
 						step="0.05"
@@ -256,6 +307,27 @@
 				</div>
 			</div>
 
+			<details class="form-section">
+				<summary>Advanced instructions</summary>
+				<PromptField
+					id="memory-tool"
+					label="Memory tool guidance"
+					builtin={DEFAULTS.memoryToolInstruction}
+					bind:value={memoryToolInstruction}
+				/>
+				<PromptField
+					id="memory-opening"
+					label="Profile introduction"
+					builtin={DEFAULTS.userProfileOpeningLine}
+					bind:value={userProfileOpeningLine}
+				/>
+				<PromptField
+					id="memory-closing"
+					label="Profile closing line"
+					builtin={DEFAULTS.userProfileTrailingLine}
+					bind:value={userProfileTrailingLine}
+				/>
+			</details>
 			<div class="form-actions">
 				<Button variant="ghost" size="sm" onclick={resetToDefaults} disabled={saving}>
 					Reset to defaults

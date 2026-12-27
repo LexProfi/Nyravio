@@ -36,10 +36,11 @@ public record UserPreferencesResponse(
         Boolean notifyQuotaWarnings,
         String customKeybindings,
         int maxCustomInstructionsLength,
+        boolean customInstructionsEnabled,
         Instant updatedAt
 ) {
 
-    public static UserPreferencesResponse from(UserPreferences prefs, int maxLength) {
+    public static UserPreferencesResponse from(UserPreferences prefs, int maxLength, boolean enabled) {
         return new UserPreferencesResponse(
                 prefs.getCustomInstructions(),
                 prefs.getVerbosity() != null ? prefs.getVerbosity().name() : null,
@@ -59,15 +60,15 @@ public record UserPreferencesResponse(
                 prefs.getNotifySystemAnnouncements(),
                 prefs.getNotifyQuotaWarnings(),
                 prefs.getCustomKeybindings(),
-                maxLength,
+                maxLength, enabled,
                 prefs.getUpdatedAt());
     }
 
-    public static UserPreferencesResponse empty(int maxLength) {
+    public static UserPreferencesResponse empty(int maxLength, boolean enabled) {
         return new UserPreferencesResponse(
                 null, null, null, null, null, null, null,
                 null, null, null, null, null, null, null,
                 null, null, null, null,
-                maxLength, null);
+                maxLength, enabled, null);
     }
 }

@@ -70,6 +70,7 @@ public class ChatCompletionHandler {
     private static final Logger log =
             LoggerFactory.getLogger(ChatCompletionHandler.class);
 
+    private final ai.evacortex.nyravio.preferences.UserPreferencesService preferences;
     private final Executor tenantExecutor;
     private final Executor infraExecutor;
     private final MessageService messageService;
@@ -115,7 +116,9 @@ public class ChatCompletionHandler {
             ArtifactService artifactService,
             ArtifactDetectionOperator artifactDetector,
             EventPublisher eventPublisher,
+            ai.evacortex.nyravio.preferences.UserPreferencesService preferences,
             ToolExecutionProperties toolExecutionProperties) {
+        this.preferences = preferences;
         this.tenantExecutor = tenantExecutor;
         this.infraExecutor = infraExecutor;
         this.messageService = messageService;
@@ -449,7 +452,8 @@ public class ChatCompletionHandler {
             }
             ChatThread thread = threadService.getThread(
                     chatId, tenantId, ownerId);
-            if (!thread.canGenerateTitle()) {
+            if (!thread.canGenerateTitle() || !preferences.getPreferences(tenantId, ownerId)
+                    .map(p -> p.getAutoTitleEnabled()).orElse(true)) {
                 return;
             }
             postStreamEnrichment.generateTitleSync(

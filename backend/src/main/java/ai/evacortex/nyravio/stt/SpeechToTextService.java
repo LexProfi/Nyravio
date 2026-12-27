@@ -43,6 +43,10 @@ public class SpeechToTextService {
         this.adminConfigService = adminConfigService;
     }
 
+    SpeechToTextConfig settings() {
+        return SpeechToTextConfig.resolve(adminConfigService);
+    }
+
     public TranscriptionResponse transcribe(MultipartFile audio,
                                              String languageHint) {
         SpeechToTextConfig config = SpeechToTextConfig.resolve(
@@ -73,6 +77,10 @@ public class SpeechToTextService {
                         "No provider connection available for "
                                 + "speech-to-text"));
 
+        if (Boolean.TRUE.equals(connection.managedCredential())) {
+            throw new SpeechToTextException(SpeechToTextException.ErrorCode.PROVIDER_UNAVAILABLE,
+                    "Speech-to-text needs a separate connection without managed chat credentials");
+        }
         byte[] audioData;
         try {
             audioData = audio.getBytes();

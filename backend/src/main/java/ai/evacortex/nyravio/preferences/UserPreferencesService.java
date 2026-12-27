@@ -44,6 +44,14 @@ public class UserPreferencesService {
     static final String DEFAULT_CODE_STYLE_VERBOSE = "Document interfaces and non-obvious logic. Include useful types and error handling.";
     static final String DEFAULT_LANGUAGE_TEMPLATE = "{language}.";
 
+    public static java.util.Map<String, String> templateDefaults() {
+        return java.util.Map.of("verbosity.concise", DEFAULT_VERBOSITY_CONCISE,
+                "verbosity.detailed", DEFAULT_VERBOSITY_DETAILED,
+                "formality.casual", DEFAULT_FORMALITY_CASUAL, "formality.formal", DEFAULT_FORMALITY_FORMAL,
+                "codeStyle.minimal", DEFAULT_CODE_STYLE_MINIMAL, "codeStyle.verbose", DEFAULT_CODE_STYLE_VERBOSE,
+                "language", DEFAULT_LANGUAGE_TEMPLATE);
+    }
+
     private final UserPreferencesRepository repository;
     private final AdminConfigService adminConfigService;
     private final AuditService auditService;

@@ -240,10 +240,25 @@ export const shortcutStore = {
 		return SYSTEM_RESERVED.includes(comboKey(combo));
 	},
 
+	restoreBindings(raw: string | null) {
+		let bindings: Record<string, KeyCombo> = {};
+		try {
+			const parsed = JSON.parse(raw || '{}');
+			if (parsed && typeof parsed === 'object') bindings = parsed;
+		} catch {
+			/* Invalid legacy settings use built-in bindings. */
+		}
+		this.loadCustomBindings(bindings);
+	},
 	loadCustomBindings(bindings: Record<string, KeyCombo>): void {
 		customBindings.clear();
 		for (const [id, combo] of Object.entries(bindings)) {
-			if (DEFAULT_SHORTCUTS.some((s) => s.id === id)) {
+			if (
+				DEFAULT_SHORTCUTS.some((s) => s.id === id) &&
+				typeof combo?.key === 'string' &&
+				Array.isArray(combo.modifiers) &&
+				combo.modifiers.every((m: string) => ['primary', 'shift', 'alt'].includes(m))
+			) {
 				customBindings.set(id, combo);
 			}
 		}

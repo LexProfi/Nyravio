@@ -23,6 +23,38 @@ async function mockAdminEndpoints(page: import('@playwright/test').Page) {
 		route.fulfill({ status: 404, contentType: 'application/json', body: '{}' })
 	);
 
+	await page.route('**/api/admin/config/prompts/builtins', (r) =>
+		r.fulfill({
+			json: {
+				profiles: [],
+				core: '',
+				behavior: '',
+				background: {},
+				preferences: { 'verbosity.concise': 'Use few words.', language: '{language}.' },
+				memory: {
+					memoryModuleEnabled: true,
+					maxFactsPerUser: 500,
+					minRelevanceScore: 0,
+					topKRetrieval: 10,
+					toolExposureEnabled: true,
+					autoInjectionEnabled: true,
+					perConversationMemoryExtractionDefault: true
+				}
+			}
+		})
+	);
+	await page.route('**/api/admin/config/personal-tool-servers/defaults', (r) =>
+		r.fulfill({
+			json: {
+				enabled: false,
+				blanketApprovalRequired: true,
+				maxServersPerUser: 10,
+				trustLevelsEnabled: true,
+				adminAuditVisible: false,
+				complianceVisible: false
+			}
+		})
+	);
 	// Federation providers
 	await page.route(/\/api\/admin\/federation\/providers(\?|$)/, (route) =>
 		route.fulfill({
@@ -518,6 +550,43 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await expect(page.locator('.settings-page')).toBeVisible();
 	});
 
+	test('a personal server limit change preserves the installation approval policy', async ({
+		page
+	}) => {
+		let saved: unknown;
+		await page.route('**/api/admin/config/personal-tool-servers', (r) => {
+			if (r.request().method() === 'GET') return r.fulfill({ status: 404, json: {} });
+			saved = r.request().postDataJSON().value;
+			return r.fulfill({ json: { value: saved } });
+		});
+		await goToAdminAndExpand(page, 'Personal Tool Servers');
+		const limit = page.locator('#pts-max-servers');
+		await expect(limit).toHaveValue('10');
+		await limit.fill('11');
+		await page.locator('.config-panel').getByRole('button', { name: /save/i }).click();
+		await expect.poll(() => saved).toEqual({ maxServersPerUser: 11 });
+	});
+	test('personalization displays a default, saves a custom template and restores inheritance', async ({
+		page
+	}) => {
+		let saved: { templates?: { verbosity?: { concise?: string } } } = {};
+		await page.route('**/api/admin/config/user-preferences', (r) => {
+			if (r.request().method() === 'PUT') saved = r.request().postDataJSON().value;
+			return r.fulfill({ json: { value: saved } });
+		});
+		await goToAdminAndExpand(page, 'System Prompt');
+		await page.getByText('Personalization templates', { exact: true }).click();
+		const input = page.getByLabel('Concise answers');
+		await expect(input).toHaveValue('Use few words.');
+		await input.fill('Short answers.');
+		const save = page.getByRole('button', { name: 'Save personalization' });
+		await save.click();
+		await expect.poll(() => saved.templates?.verbosity?.concise).toBe('Short answers.');
+		await page.getByRole('button', { name: 'Restore default', exact: true }).click();
+		await expect(input).toHaveValue('Use few words.');
+		await save.click();
+		await expect.poll(() => saved.templates?.verbosity?.concise).toBe('');
+	});
 	test('Personal Memory checkboxes toggle without crash', async ({ page }) => {
 		await goToAdminAndExpand(page, 'Personal Memory');
 		await expect(page.locator('.config-panel .loading-state')).not.toBeVisible({ timeout: 8_000 });

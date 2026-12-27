@@ -67,6 +67,8 @@ class ChatCompletionHandlerTest {
     @Mock private ArtifactService artifactService;
     @Mock private EventPublisher eventPublisher;
 
+    private final ai.evacortex.nyravio.preferences.UserPreferencesService preferences =
+            org.mockito.Mockito.mock(ai.evacortex.nyravio.preferences.UserPreferencesService.class);
     private ChatCompletionHandler handler;
 
     @BeforeEach
@@ -79,6 +81,7 @@ class ChatCompletionHandlerTest {
                 backgroundTaskService, threadService,
                 artifactService, new ArtifactDetectionOperator(),
                 eventPublisher,
+                preferences,
                 new ToolExecutionProperties(64, 10, 30, 120));
     }
 
@@ -386,6 +389,32 @@ class ChatCompletionHandlerTest {
                 .verifyComplete();
 
         verify(backgroundTaskService, timeout(2000))
+                .generateTitleSync(CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
+    }
+
+    @Test
+    void explicitTitleOptOutSkipsBackgroundGeneration() {
+        var saved = org.mockito.Mockito.mock(ai.evacortex.nyravio.preferences.UserPreferences.class);
+        when(saved.getAutoTitleEnabled()).thenReturn(false);
+        when(preferences.getPreferences(TENANT_ID, OWNER_ID)).thenReturn(java.util.Optional.of(saved));
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID)).thenReturn(2L);
+        ChatThread thread = threadWithTitle(null);
+        when(threadService.getThread(CHAT_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(thread);
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, never())
                 .generateTitleSync(CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
     }
 

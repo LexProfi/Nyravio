@@ -124,6 +124,10 @@ export const autocompleteStore = {
 		return loading;
 	},
 	checkEnabled,
+	refresh() {
+		clearOnLogout();
+		void checkEnabled();
+	},
 	requestCompletion,
 	acceptCompletion,
 	dismissCompletion: clear,
