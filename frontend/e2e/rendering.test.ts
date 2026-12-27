@@ -685,3 +685,62 @@ for (const [size, scale] of [
 		}
 	});
 }
+
+for (const theme of ['light', 'dark'] as const) {
+	test(`inline chart hover retains the series hue in ${theme} mode`, async ({ page }) => {
+		await page.emulateMedia({ colorScheme: theme });
+		const kinds = ['bar', 'doughnut', 'line'];
+		await setupMathThread(
+			page,
+			kinds
+				.map((kind) =>
+					[
+						'```chart',
+						JSON.stringify({
+							kind,
+							labels: ['A', 'B', 'C'],
+							series: [{ name: 'Visits', values: [8, 6, 4] }]
+						}),
+						'```'
+					].join('\n')
+				)
+				.join('\n\n')
+		);
+		await navigateToThread(page, 't-render');
+		await expect(page.locator('html')).toHaveClass(new RegExp(theme));
+		for (const kind of kinds) {
+			const canvas = page.locator('.inline-visual canvas').nth(kinds.indexOf(kind));
+			await canvas.scrollIntoViewIfNeeded();
+			await expect(canvas.locator('..')).toHaveAttribute('aria-busy', 'false');
+			const point = await canvas.evaluate((el: HTMLCanvasElement) => {
+				const { width: w, height: h } = el;
+				const data = el.getContext('2d')!.getImageData(0, 0, w, h).data;
+				// Pick an interior pixel of the first series, excluding the legend.
+				const blue = (i: number) => data[i + 3] > 120 && data[i + 2] - data[i] > 100;
+				for (let y = Math.floor(h * 0.2); y < h - 3; y++)
+					for (let x = 3; x < w - 3; x++) {
+						const i = (y * w + x) * 4;
+						if ([0, -2, 2, -2 * w, 2 * w].every((d) => blue(i + d * 4))) return { x, y, w, h };
+					}
+				throw new Error('No blue data point');
+			});
+			const { x, y, w, h } = point;
+			const rect = (await canvas.boundingBox())!;
+			const sample = () =>
+				canvas.evaluate(
+					(el: HTMLCanvasElement, [x, y]) =>
+						Array.from(el.getContext('2d')!.getImageData(x, y, 1, 1).data),
+					[x, y]
+				);
+			const before = await sample();
+			await canvas.hover({ position: { x: (x * rect.width) / w, y: (y * rect.height) / h } });
+			await page.evaluate(
+				() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+			);
+			const after = await sample();
+			if (kind !== 'line') expect(after[3]).toBeGreaterThan(before[3]);
+			expect(after[2] - after[0], kind).toBeGreaterThan(100);
+			await page.mouse.move(1, 1);
+		}
+	});
+}

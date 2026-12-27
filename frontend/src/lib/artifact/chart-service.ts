@@ -77,19 +77,7 @@ function getColor(index: number, custom?: string): string {
 }
 
 function withAlpha(color: string, alpha: number): string {
-	if (color.startsWith('oklch(')) {
-		return color.replace(')', ` / ${alpha})`);
-	}
-	if (color.startsWith('#')) {
-		const hex = Math.round(alpha * 255)
-			.toString(16)
-			.padStart(2, '0');
-		return color.length === 7 ? color + hex : color.slice(0, 7) + hex;
-	}
-	if (color.startsWith('rgb(')) {
-		return color.replace('rgb(', 'rgba(').replace(')', `, ${alpha})`);
-	}
-	return color;
+	return `color-mix(in srgb, ${color} ${alpha * 100}%, transparent)`;
 }
 
 function mapChartJsType(kind: ChartKind): string {
@@ -115,8 +103,13 @@ function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 				timeZone: 'UTC'
 			})
 		: null;
+	const arcs =
+		payload.kind === 'pie' || payload.kind === 'doughnut' || payload.kind === 'polarArea';
 	const datasets = payload.series.map((s, i) => {
 		const color = getColor(i, s.color);
+		const sectors =
+			arcs && payload.series.length === 1 ? s.values.map((_, j) => getColor(j)) : null;
+		const alpha = payload.kind === 'area' ? 0.3 : arcs || payload.kind === 'bar' ? 0.7 : 1;
 		const base: Record<string, unknown> = {
 			label: s.name,
 			data: continuous
@@ -125,17 +118,15 @@ function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 						y: value == null ? null : Number(value)
 					}))
 				: s.values,
-			borderColor: color,
-			backgroundColor:
-				payload.kind === 'pie' || payload.kind === 'doughnut' || payload.kind === 'polarArea'
-					? payload.series.length === 1
-						? s.values.map((_, vi) => withAlpha(getColor(vi), 0.7))
-						: withAlpha(color, 0.7)
-					: payload.kind === 'area'
-						? withAlpha(color, 0.3)
-						: payload.kind === 'bar'
-							? withAlpha(color, 0.7)
-							: color,
+			borderColor: sectors ?? color,
+			backgroundColor: sectors
+				? sectors.map((fill) => withAlpha(fill, alpha))
+				: alpha === 1
+					? color
+					: withAlpha(color, alpha),
+			// Chart.js cannot derive hover colors from CSS Color 4 values such as OKLCH.
+			hoverBackgroundColor: sectors ?? color,
+			hoverBorderColor: dark ? '#fff' : '#182236',
 			pointRadius:
 				payload.kind === 'scatter' || payload.kind === 'bubble' ? 4 : width > 150 ? 0 : 3,
 			pointHoverRadius: 6,
@@ -148,11 +139,7 @@ function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 		return base;
 	});
 
-	const isRadial =
-		payload.kind === 'pie' ||
-		payload.kind === 'doughnut' ||
-		payload.kind === 'radar' ||
-		payload.kind === 'polarArea';
+	const isRadial = arcs || payload.kind === 'radar';
 
 	const scales: Record<string, unknown> = {};
 	if (!isRadial) {
@@ -187,7 +174,7 @@ function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 			grid: { color: gridColor },
 			ticks: { color: textColor }
 		};
-	} else if (payload.kind === 'radar') {
+	} else if (payload.kind === 'radar' || payload.kind === 'polarArea') {
 		scales.r = {
 			grid: { color: gridColor },
 			ticks: { color: textColor, backdropColor: 'transparent' },
