@@ -118,6 +118,28 @@ class ProviderProbeTest {
     }
 
     @Test
+    void missingCredentialsAndUnreachableEndpointsCannotPass() throws Exception {
+        var probe = fixture(new ProviderAuthenticator());
+        var missing = new ProviderConnection(ProviderType.OPENAI_COMPATIBLE, 0, "https://api.openai.com",
+                null, AuthStrategy.BEARER_TOKEN, true, null, null, null, null);
+        assertEquals("CREDENTIAL_UNAVAILABLE", probe.check(missing, "tenant", null, () -> true).reason());
+        assertTrue(sent.isEmpty());
+
+        var gateway = new ProviderConnection(ProviderType.OPENAI_COMPATIBLE, 1, "https://gateway.example",
+                UUID.randomUUID().toString(), AuthStrategy.BEARER_TOKEN, true, null, null, null, null);
+        var publicMetadata = probe.check(gateway, "tenant", null, () -> true);
+        assertEquals(VERIFIED, publicMetadata.protocol());
+        assertEquals(UNKNOWN, publicMetadata.authentication());
+        assertFalse(publicMetadata.success());
+        doThrow(new java.net.ConnectException()).when(transport)
+                .sendBoundedUntil(any(), anyLong(), anyInt(), anyBoolean(), any(), any());
+        var unavailable = probe.check(gateway, "tenant", null, () -> true);
+        assertEquals(FAILED, unavailable.reachability());
+        assertEquals(UNKNOWN, unavailable.authentication());
+        assertFalse(unavailable.success());
+    }
+
+    @Test
     void distinguishesModelEvidenceAndPermissionFromGeneration() throws Exception {
         var probe = fixture(new ProviderAuthenticator());
         var conn = new ProviderConnection(ProviderType.LOCAL, 0, "http://localhost:11434", null, AuthStrategy.NONE,
