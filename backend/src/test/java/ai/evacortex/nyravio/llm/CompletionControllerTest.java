@@ -159,7 +159,7 @@ class CompletionControllerTest {
         assertThat(controllerWith(service).complete(request, requestWithClaims()).collectList().block())
                 .extracting(ServerSentEvent::data).contains("[DONE]");
         org.mockito.Mockito.verify(service).complete(any());
-        org.mockito.Mockito.verify(config).read("llm.system-prompt");
+        org.mockito.Mockito.verify(config, org.mockito.Mockito.times(2)).read("llm.system-prompt");
     }
 
     @Test
