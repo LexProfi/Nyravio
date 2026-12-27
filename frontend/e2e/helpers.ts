@@ -97,6 +97,17 @@ export async function mockAuthenticatedApi(
 
 	// ── Specific routes (registered after catch-all → higher priority) ──
 
+	await page.route('**/api/stt/settings', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ json: { enabled: false, maxDurationSeconds: 300 } })
+			: route.fallback()
+	);
+	await page.route('**/api/admin/llm-providers/credential-policy', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ json: { allowNewLiterals: true } })
+			: route.fallback()
+	);
+
 	await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
 		route.fulfill({
 			status: 200,

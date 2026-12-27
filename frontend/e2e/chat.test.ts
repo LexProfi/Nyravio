@@ -20,6 +20,21 @@ test.describe('New chat page', () => {
 		await mockAuthenticatedApi(page);
 	});
 
+	for (const enabled of [false, true]) {
+		test('dictation follows server enablement ' + enabled, async ({ page }) => {
+			if (enabled)
+				await page.route('**/api/stt/settings', (route) =>
+					route.fulfill({ json: { enabled: true, maxDurationSeconds: 45 } })
+				);
+			const settings = page.waitForResponse((r) => r.url().endsWith('/api/stt/settings'));
+			await navigateTo(page, '/');
+			expect((await settings).status()).toBe(200);
+			await expect(page.getByRole('region', { name: 'Message composer' })).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Start dictation' })).toHaveCount(
+				enabled ? 1 : 0
+			);
+		});
+	}
 	test('modifier send keeps plain Enter available for new lines', async ({ page }) => {
 		await page.route('**/api/preferences', (r) =>
 			r.fulfill({ json: { sendBehavior: 'MODIFIER_SENDS', maxCustomInstructionsLength: 2000 } })
