@@ -96,7 +96,7 @@ class ProviderExchangeTest {
 
     @ParameterizedTest
     @EnumSource(ProviderType.class)
-    void refreshesMandatoryPolicyAcrossNativeRoundsAndBackgroundCalls(ProviderType protocol) throws Exception {
+    void refreshesMandatoryPolicyAcrossNativeRoundsAndBackgroundCalls(ProviderType protocol, @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
         var config = mock(ai.evacortex.nyravio.admin.AdminConfigService.class);
         var revision = new java.util.concurrent.atomic.AtomicInteger();
         org.mockito.Mockito.when(config.read("llm.system-prompt")).thenAnswer(call ->
@@ -104,9 +104,16 @@ class ProviderExchangeTest {
         var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(config, null, null, null);
         var pipeline = new PromptPipeline(List.of(prompts));
         var requests = new CopyOnWriteArrayList<String>();
+        var file = dir.resolve("credential");
+        var verified = new CopyOnWriteArrayList<Boolean>();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
+                if (protocol == ProviderType.LOCAL) {
+                    verified.add(("Bearer " + java.nio.file.Files.readString(file))
+                            .equals(exchange.getRequestHeaders().getFirst("Authorization")));
+                    java.nio.file.Files.writeString(file, java.util.UUID.randomUUID().toString());
+                }
                 requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
                 byte[] body = stream(protocol, requests.size()).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/event-stream");
@@ -124,13 +131,20 @@ class ProviderExchangeTest {
                 case LOCAL -> new LocalAdapter(json);
             };
             var connection = new ProviderConnection(protocol, 0, "http://127.0.0.1:" + server.getAddress().getPort(),
-                    null, AuthStrategy.NONE, true, null, null, null, null);
+                    null, protocol == ProviderType.LOCAL ? AuthStrategy.BEARER_TOKEN : AuthStrategy.NONE,
+                    true, null, null, null, null, protocol == ProviderType.LOCAL);
+            java.nio.file.Files.writeString(file, java.util.UUID.randomUUID().toString());
+            var auth = new ProviderAuthenticator(new ProviderSecrets(List.of(new ProviderSecrets.Binding(
+                    "tenant", 0, protocol, connection.baseUrl(), connection.authStrategy(), "file:" + file))),
+                    new ai.evacortex.nyravio.secret.SecretResolutionService(
+                            List.of(new ai.evacortex.nyravio.secret.FileSecretResolver()),
+                            new ai.evacortex.nyravio.secret.SecretProperties(false)));
             var route = new ProviderRoute(connection, "tenant", "trace");
             var loop = new ToolLoopOrchestrator((call, context) -> {
                 if (call.toolCallId().equals("a") || call.toolCallId().equals("c")) revision.incrementAndGet();
                 return CompletableFuture.completedFuture(new ToolCallResult.Success(call.toolCallId(), call.name(), "ok"));
             }, new ToolExecutionProperties(4, 5, 10, 60));
-            var service = new CompletionService(null, null, List.of(adapter), mock(ProviderAuthenticator.class),
+            var service = new CompletionService(null, null, List.of(adapter), auth,
                     pipeline, loop, null, null, null);
             var input = List.of(new MessageEntry(LlmRole.USER, "Question", null, null));
             var request = new ChatCompletionRequest("registered", input, true, null, 4096,
@@ -144,6 +158,13 @@ class ProviderExchangeTest {
             revision.incrementAndGet();
             service.dispatch(task, route, adapter).blockLast(Duration.ofSeconds(15));
             assertThat(requests).hasSize(4);
+            if (protocol == ProviderType.LOCAL) {
+                assertThat(verified).containsExactly(true, true, true, true);
+                java.nio.file.Files.delete(file);
+                org.assertj.core.api.Assertions.assertThatThrownBy(() -> auth.apply(
+                        java.net.http.HttpRequest.newBuilder(java.net.URI.create(connection.baseUrl())),
+                        connection, "tenant", "trace")).hasMessage("Managed provider credential unavailable").hasNoCause();
+            }
             for (int i = 0; i < requests.size(); i++) {
                 assertThat(requests.get(i)).containsOnlyOnce("Rule-").contains("Rule-" + (i + 1))
                         .containsOnlyOnce("You assist in Nyravio.");

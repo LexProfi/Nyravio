@@ -193,7 +193,7 @@ public class ProviderCatalogueController {
         } catch (Exception e) {
             long elapsed = System.currentTimeMillis() - start;
             log.warn("Connection test failed for provider index {}",
-                    conn.connectionIndex(), e);
+                    conn.connectionIndex());
             return ConnectionTestResponse.failure("Connection test failed", elapsed);
         }
     }

@@ -40,8 +40,15 @@ public record ProviderConnectionRequest(
         List<String> allowedModels,
         List<String> tags,
         Map<String, String> customHeaders,
-        ConnectionTimeouts timeouts
+        ConnectionTimeouts timeouts,
+        Boolean managedCredential
 ) {
+    public ProviderConnectionRequest(ProviderType providerType, String baseUrl,
+            String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
+            List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts) {
+        this(providerType, baseUrl, credential, authStrategy, enabled, allowedModels,
+                tags, customHeaders, timeouts, null);
+    }
     @AssertTrue(message = "MCP OAuth is only supported for personal MCP tool connections")
     public boolean isSupportedProviderAuthStrategy() {
         return authStrategy != AuthStrategy.MCP_OAUTH;

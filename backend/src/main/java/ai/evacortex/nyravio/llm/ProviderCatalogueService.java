@@ -44,6 +44,8 @@ public class ProviderCatalogueService implements ModelConnections {
 
     private static final String CONFIG_KEY = "llm.provider.catalogue";
 
+    private final ProviderSecrets providerSecrets;
+
     private final AdminConfigService adminConfigService;
     private final ObjectMapper objectMapper;
     private final OutboundEndpointValidator endpointValidator;
@@ -63,7 +65,9 @@ public class ProviderCatalogueService implements ModelConnections {
                                     ObjectMapper objectMapper,
                                     OutboundEndpointValidator endpointValidator,
                                     AdminConfigEncryption encryption,
-                                    ProviderCatalogueProperties catalogueProperties) {
+                                    ProviderCatalogueProperties catalogueProperties,
+                                    ProviderSecrets providerSecrets) {
+        this.providerSecrets = providerSecrets;
         this.adminConfigService = adminConfigService;
         this.objectMapper = objectMapper;
         this.endpointValidator = endpointValidator;
@@ -169,6 +173,7 @@ public class ProviderCatalogueService implements ModelConnections {
     public void saveCatalogue(List<ProviderConnection> connections,
                               String updatedBy) {
         for (ProviderConnection conn : connections) {
+            if (conn.managedCredential()) providerSecrets.require(TenantContext.require(), conn);
             if (conn.baseUrl() != null && !conn.baseUrl().isBlank()) {
                 boolean allowPrivate =
                         conn.providerType() == ProviderType.LOCAL;

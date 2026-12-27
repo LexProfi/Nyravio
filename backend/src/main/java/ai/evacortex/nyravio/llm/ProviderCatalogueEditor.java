@@ -66,7 +66,12 @@ public class ProviderCatalogueEditor {
         // null = keep existing, "" = clear, non-empty = new value.
         // A masked hint (e.g. "****abcd") echoed back by the UI must be
         // treated as "keep existing" — never store a mask as a real credential.
-        String credential = resolveCredentialUpdate(body.credential(), existing.credential());
+        boolean managed = body.managedCredential() == null ? existing.managedCredential() : body.managedCredential();
+        String credential = managed ? body.credential() : resolveCredentialUpdate(body.credential(), existing.credential());
+        if (existing.managedCredential() && !managed && body.authStrategy() != AuthStrategy.NONE
+                && (credential == null || credential.isBlank())) {
+            throw new IllegalArgumentException("Supply a replacement credential");
+        }
         // null = keep existing, non-null (including empty map) = full replacement.
         // Same mask rule applies to header values.
         Map<String, String> customHeaders = resolveHeadersUpdate(
@@ -82,7 +87,7 @@ public class ProviderCatalogueEditor {
                 body.allowedModels(),
                 body.tags(),
                 customHeaders,
-                body.timeouts()
+                body.timeouts(), managed
         );
 
         catalogue.set(pos, updated);
@@ -154,7 +159,7 @@ public class ProviderCatalogueEditor {
                 body.allowedModels(),
                 body.tags(),
                 body.customHeaders(),
-                body.timeouts()
+                body.timeouts(), Boolean.TRUE.equals(body.managedCredential())
         );
     }
 

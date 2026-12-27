@@ -309,6 +309,7 @@ export interface ProviderConnectionRequest {
 	providerType: LlmProviderType;
 	baseUrl: string;
 	credential?: string;
+	managedCredential?: boolean;
 	authStrategy: AuthStrategy;
 	enabled: boolean;
 	allowedModels?: string[];
@@ -331,6 +332,7 @@ export interface ProviderConnectionResponse {
 	connectionIndex: number;
 	baseUrl: string;
 	credentialHint: string | null;
+	managedCredential?: boolean;
 	authStrategy: AuthStrategy;
 	enabled: boolean;
 	allowedModels: string[] | null;

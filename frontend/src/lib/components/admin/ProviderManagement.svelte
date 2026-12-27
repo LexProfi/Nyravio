@@ -63,6 +63,7 @@
 
 	let formProviderType = $state<LlmProviderType>('OPENAI_COMPATIBLE');
 	let formBaseUrl = $state('');
+	let managed = $state(false);
 	let formCredential = $state('');
 	let formAuthStrategy = $state<AuthStrategy>('BEARER_TOKEN');
 	let formEnabled = $state(true);
@@ -102,6 +103,7 @@
 		formProviderType = 'OPENAI_COMPATIBLE';
 		formBaseUrl = '';
 		formCredential = '';
+		managed = false;
 		formAuthStrategy = 'BEARER_TOKEN';
 		formEnabled = true;
 		formAllowedModels = '';
@@ -125,6 +127,7 @@
 		formProviderType = provider.providerType;
 		formBaseUrl = provider.baseUrl;
 		formCredential = '';
+		managed = !!provider.managedCredential;
 		formAuthStrategy = provider.authStrategy;
 		formEnabled = provider.enabled;
 		formAllowedModels = provider.allowedModels?.join(', ') ?? '';
@@ -205,12 +208,13 @@
 			providerType: formProviderType,
 			baseUrl: formBaseUrl.trim(),
 			authStrategy: formAuthStrategy,
+			managedCredential: managed && formAuthStrategy !== 'NONE',
 			enabled: formEnabled
 		};
-		if (formCredential) req.credential = formCredential;
+		if (!req.managedCredential && formCredential) req.credential = formCredential;
 		req.allowedModels = parseCommaList(formAllowedModels);
 		req.tags = parseCommaList(formTags);
-		req.customHeaders = parseHeaders(formCustomHeaders);
+		req.customHeaders = req.managedCredential ? {} : parseHeaders(formCustomHeaders);
 		req.timeouts = buildTimeouts();
 		return req;
 	}
@@ -363,7 +367,9 @@
 						</div>
 						<div class="provider-meta">
 							<span class="meta-item">Auth: {AUTH_LABELS[provider.authStrategy]}</span>
-							{#if provider.credentialHint}
+							{#if provider.managedCredential}
+								<span class="meta-item">Operator-managed</span>
+							{:else if provider.credentialHint}
 								<span class="meta-item credential-hint">{provider.credentialHint}</span>
 							{/if}
 							{#if provider.timeouts}
@@ -504,16 +510,26 @@
 							</select>
 						</div>
 						{#if formAuthStrategy !== 'NONE'}
-							<div class="form-row">
-								<label class="form-label" for="p-credential">Credential</label>
-								<input
-									id="p-credential"
-									type="password"
-									class="form-input"
-									bind:value={formCredential}
-									placeholder={editingIndex != null ? '(unchanged if empty)' : 'sk-...'}
-								/>
-							</div>
+							<label class="form-label"
+								><input type="checkbox" bind:checked={managed} /> Use operator-managed credential</label
+							>
+							{#if managed}
+								<p>
+									Requires an operator binding for this connection and endpoint. Saving replaces any
+									stored key. Custom headers will be removed.
+								</p>
+							{:else}
+								<div class="form-row">
+									<label class="form-label" for="p-credential">Credential</label>
+									<input
+										id="p-credential"
+										type="password"
+										class="form-input"
+										bind:value={formCredential}
+										placeholder={editingIndex != null ? '(unchanged if empty)' : 'sk-...'}
+									/>
+								</div>
+							{/if}
 						{/if}
 						<div class="form-row form-row-check">
 							<label class="form-label">

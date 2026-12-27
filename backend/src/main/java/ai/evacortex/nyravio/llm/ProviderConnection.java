@@ -27,8 +27,15 @@ public record ProviderConnection(
         List<String> allowedModels,
         List<String> tags,
         Map<String, String> customHeaders,
-        ConnectionTimeouts timeouts
+        ConnectionTimeouts timeouts,
+        boolean managedCredential
 ) {
+    public ProviderConnection(ProviderType providerType, int connectionIndex, String baseUrl,
+            String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
+            List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts) {
+        this(providerType, connectionIndex, baseUrl, credential, authStrategy, enabled, allowedModels,
+                tags, customHeaders, timeouts, false);
+    }
 
     boolean hasHost(String host) {
         return baseUrl != null && host.equalsIgnoreCase(java.net.URI.create(baseUrl).getHost());
@@ -51,7 +58,7 @@ public record ProviderConnection(
         return new ProviderConnection(
                 providerType, connectionIndex, baseUrl, newCredential,
                 authStrategy, enabled, allowedModels, tags,
-                customHeaders, timeouts);
+                customHeaders, timeouts, managedCredential);
     }
 
     /**
@@ -61,7 +68,7 @@ public record ProviderConnection(
         return new ProviderConnection(
                 providerType, connectionIndex, baseUrl, credential,
                 authStrategy, enabled, allowedModels, tags,
-                newCustomHeaders, timeouts);
+                newCustomHeaders, timeouts, managedCredential);
     }
 
     @Override
