@@ -48,13 +48,18 @@
 		NONE: 'None'
 	};
 
-	const BASE_URL_HINTS: Record<LlmProviderType, string> = {
-		OPENAI_COMPATIBLE: 'https://api.openai.com',
-		ANTHROPIC: 'https://api.anthropic.com',
-		GOOGLE: 'https://generativelanguage.googleapis.com',
-		LOCAL: 'http://localhost:11434'
-	};
-
+	import { PROVIDERS } from '#lib/admin/provider-defaults.ts';
+	function selectProtocol(type: LlmProviderType) {
+		const defaults = PROVIDERS.find((p) => p.type === type);
+		if (!defaults || formProviderType === type) return;
+		formProviderType = type;
+		if (editingIndex === null) {
+			formAuthStrategy = defaults.authStrategy;
+			formCredential = '';
+			managed = false;
+			formCustomHeaders = '';
+		}
+	}
 	const providers = $derived(catalogs.providers.items);
 	const loading = $derived(catalogs.providers.loading);
 	const error = $derived(catalogs.providers.error);
@@ -85,7 +90,7 @@
 	let testResult = $state<{ index: number; data: ConnectionTestResult } | null>(null);
 
 	const baseUrlPlaceholder = $derived(
-		BASE_URL_HINTS[formProviderType] ?? 'https://api.example.com'
+		PROVIDERS.find((p) => p.type === formProviderType)?.baseUrl ?? 'https://api.example.com'
 	);
 
 	let allowLiterals = $state(false);
@@ -234,7 +239,8 @@
 			managedCredential: managed && formAuthStrategy !== 'NONE',
 			enabled: formEnabled
 		};
-		if (!req.managedCredential && formCredential) req.credential = formCredential;
+		if (formAuthStrategy !== 'NONE' && !req.managedCredential && formCredential)
+			req.credential = formCredential;
 		req.allowedModels = parseCommaList(formAllowedModels);
 		req.tags = parseCommaList(formTags);
 		req.customHeaders = req.managedCredential ? {} : parseHeaders(formCustomHeaders);
@@ -326,7 +332,7 @@
 			);
 			if (!catalogs.valid() || revision !== probeRevision) return;
 			testResult = { index: provider.connectionIndex, data };
-		} catch (err) {
+		} catch {
 			if (!catalogs.valid()) return;
 			if (revision !== probeRevision) return;
 			testResult = {
@@ -335,7 +341,7 @@
 					success: false,
 					statusCode: 0,
 					responseTimeMs: 0,
-					error: err instanceof Error ? err.message : 'Connection test failed'
+					error: 'Connection test failed'
 				}
 			};
 		} finally {
@@ -499,7 +505,12 @@
 					>
 						<div class="form-row">
 							<label class="form-label" for="p-type">Provider type *</label>
-							<select id="p-type" class="form-input" bind:value={formProviderType}>
+							<select
+								id="p-type"
+								class="form-input"
+								value={formProviderType}
+								onchange={(e) => selectProtocol(e.currentTarget.value as LlmProviderType)}
+							>
 								<option value="OPENAI_COMPATIBLE">OpenAI Compatible</option>
 								<option value="ANTHROPIC">Anthropic</option>
 								<option value="GOOGLE">Google</option>

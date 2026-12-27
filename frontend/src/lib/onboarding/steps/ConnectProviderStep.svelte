@@ -19,8 +19,6 @@
 	import { onMount } from 'svelte';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
-		LlmProviderType,
-		AuthStrategy,
 		ProviderConnectionRequest,
 		ProviderConnectionResponse,
 		ConnectionTestResult
@@ -30,50 +28,7 @@
 
 	let { oncontinue }: { oncontinue: () => void } = $props();
 
-	type ProviderOption = {
-		type: LlmProviderType;
-		label: string;
-		description: string;
-		baseUrl: string;
-		needsKey: boolean;
-		authStrategy: AuthStrategy;
-	};
-
-	const PROVIDERS: ProviderOption[] = [
-		{
-			type: 'OPENAI_COMPATIBLE',
-			label: 'OpenAI',
-			description: 'GPT-4o, o1, and compatible APIs',
-			baseUrl: 'https://api.openai.com',
-			needsKey: true,
-			authStrategy: 'BEARER_TOKEN'
-		},
-		{
-			type: 'ANTHROPIC',
-			label: 'Anthropic',
-			description: 'Claude models',
-			baseUrl: 'https://api.anthropic.com',
-			needsKey: true,
-			authStrategy: 'CUSTOM_HEADER'
-		},
-		{
-			type: 'GOOGLE',
-			label: 'Google AI',
-			description: 'Gemini models',
-			baseUrl: 'https://generativelanguage.googleapis.com',
-			needsKey: true,
-			authStrategy: 'CUSTOM_HEADER'
-		},
-		{
-			type: 'LOCAL',
-			label: 'Local (Ollama)',
-			description: 'Self-hosted models',
-			baseUrl: 'http://localhost:11434',
-			needsKey: false,
-			authStrategy: 'NONE'
-		}
-	];
-
+	import { PROVIDERS, type ProviderOption } from '#lib/admin/provider-defaults.ts';
 	let allowLiterals = $state(false);
 	let managed = $state(false);
 	onMount(() => {

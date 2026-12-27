@@ -803,7 +803,10 @@ test.describe('Related admin catalogs', () => {
 		);
 		await goToAdminAndExpand(page, 'LLM Providers');
 		await page.getByRole('button', { name: 'Add provider' }).click();
+		await page.locator('#p-type').selectOption('GOOGLE');
+		await expect(page.locator('#p-auth')).toHaveValue('CUSTOM_HEADER');
 		await page.locator('#p-type').selectOption('LOCAL');
+		await expect(page.locator('#p-auth')).toHaveValue('NONE');
 		await page.locator('#p-url').fill(provider.baseUrl);
 		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
 		await expect(page.locator('.provider-card')).toContainText(provider.baseUrl);
