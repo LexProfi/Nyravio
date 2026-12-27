@@ -65,7 +65,7 @@
 				· HTTP {result.statusCode}{/if} · {result.responseTimeMs} ms</summary
 		>
 		<dl>
-			{#each checks as [label, state]}<dt>{label}</dt>
+			{#each checks as [label, state] (label)}<dt>{label}</dt>
 				<dd>{states[state ?? 'UNKNOWN']}</dd>{/each}
 		</dl>
 	</details>
