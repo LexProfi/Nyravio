@@ -343,8 +343,10 @@ public class AnthropicAdapter implements LlmAdapter {
         }
         JsonNode stopReason = delta.get("stop_reason");
         if (stopReason != null && !stopReason.isNull()) {
-            sink.next(new StreamEvent.FinishEvent(
-                    mapStopReason(stopReason.asString()), null));
+            String reason = stopReason.asString();
+            sink.next("model_context_window_exceeded".equals(reason)
+                    ? StreamEvent.FinishEvent.failed(StreamEvent.Failure.CONTEXT_LIMIT)
+                    : new StreamEvent.FinishEvent(mapStopReason(reason), null));
         }
     }
 
@@ -564,7 +566,6 @@ public class AnthropicAdapter implements LlmAdapter {
             case "max_tokens" -> FinishReason.LENGTH;
             case "tool_use" -> FinishReason.TOOL_CALL;
             case "refusal" -> FinishReason.CONTENT_FILTER;
-            case "model_context_window_exceeded" -> FinishReason.LENGTH;
             default -> FinishReason.ERROR;
         };
     }
