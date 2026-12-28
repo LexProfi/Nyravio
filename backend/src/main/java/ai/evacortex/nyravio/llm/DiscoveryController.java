@@ -54,6 +54,7 @@ public class DiscoveryController {
         int effective = capacity.effectiveWindow(window);
         int reserve = capacity.automaticReserve(effective, output);
         return Map.of("global", capacity.effectiveWindow(0), "effective", effective, "reserve", reserve,
-                "input", Math.max(0, effective - reserve));
+                "automaticMaximum", capacity.automaticMaximum(window, output),
+                "generationTarget", capacity.generationTarget(), "input", Math.max(0, effective - reserve));
     }
 }

@@ -106,6 +106,12 @@ final class DispatchAuthorizationStage implements PipelineStage {
                     throw new IllegalStateException("Model output limit changed during execution");
                 }
             }
+            // Do not expand beyond either the original or the current registration.
+            String previous = aux.get(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
+            if (previous != null && ceiling != null && ceiling > 0) {
+                validatedAux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT,
+                        Integer.toString(Math.min(ceiling, Integer.parseInt(previous))));
+            }
             supportsTools = request.supportsTools() && ModelCapability.allowsTools(current);
             if (route.connection() == null || !providers.getCatalogue().contains(route.connection())) {
                 throw new IllegalStateException("Provider configuration changed during execution");

@@ -27,6 +27,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Changed
 
+- Automatic chat output can use spare context for longer answers on models with known limits. Registration previews distinguish reserved space from the maximum response. Spreadsheet guidance clarifies assumptions and rounding.
+
 - Model capabilities determine request roles, token fields, sampling restrictions and tool support. Native continuations preserve Gemini signed parts and function IDs and Anthropic thinking blocks within a turn.
 - Mandatory organization policy is refreshed for model dispatches. New installations append conversation instructions by default. Upgrades preserve existing inheritance and custom prompts.
 - The assistant follows the current request language by default and distinguishes the language of a deliverable from the conversation. Personal preferences remain subordinate to current instructions.

@@ -52,7 +52,7 @@ final class FinalRequestValidationStage implements PipelineStage {
     @Override
     public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
         var reconciled = ai.evacortex.nyravio.memory.MemoryToolInstructionStage.removeStaleInstructions(request);
-        var sanitized = sanitize(reconciled, false);
+        var sanitized = assembler.resetHeadroom(sanitize(reconciled, false));
         int budget = assembler.inputBudget(sanitized, route);
         var expanded = disclosure.render(sanitized, route, budget);
         return sanitize(assembler.fitInput(expanded, budget), true);

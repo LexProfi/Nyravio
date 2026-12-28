@@ -101,8 +101,26 @@ class ProviderExchangeTest {
         var revision = new java.util.concurrent.atomic.AtomicInteger();
         org.mockito.Mockito.when(config.read("llm.system-prompt")).thenAnswer(call ->
                 java.util.Optional.of(json.createObjectNode().put("policy", "Rule-" + revision.get())));
-        var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(config, null, null, null);
-        var pipeline = new PromptPipeline(List.of(prompts));
+        var models = org.mockito.Mockito.mock(ai.evacortex.nyravio.model.ModelRepository.class);
+        org.mockito.Mockito.when(models.findByIdAndTenantId("registered", "tenant"))
+                .thenReturn(java.util.Optional.of(org.mockito.Mockito.mock(ai.evacortex.nyravio.model.RegisteredModel.class)));
+        var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(config,
+                models,
+                org.mockito.Mockito.mock(ai.evacortex.nyravio.chat.ThreadRepository.class), null);
+        var settings = new ai.evacortex.nyravio.context.ContextEngineProperties(
+                true, 128000, 0, 20, 5, 0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ai.evacortex.nyravio.context.ContextAssembler(settings,
+                new ai.evacortex.nyravio.context.BudgetPlanner(settings),
+                new ai.evacortex.nyravio.context.TelemetryRingBuffer(200, 3600000), List.of(), null);
+        var pipeline = new PromptPipeline(List.of(prompts, new PipelineStage() {
+            public int priority() { return Integer.MAX_VALUE; }
+            public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute route) {
+                return assembler.assemble(request, route);
+            }
+            public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+                return assembler.ensureWithinBudget(request, route);
+            }
+        }));
         var requests = new CopyOnWriteArrayList<String>();
         var file = dir.resolve("credential");
         var verified = new CopyOnWriteArrayList<Boolean>();
@@ -147,8 +165,12 @@ class ProviderExchangeTest {
             var service = new CompletionService(null, null, List.of(adapter), auth,
                     pipeline, loop, null, null, null);
             var input = List.of(new MessageEntry(LlmRole.USER, "Question", null, null));
-            var request = new ChatCompletionRequest("registered", input, true, null, 4096,
-                    List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")), null, null, null, null, null);
+            var request = new ChatCompletionRequest("registered", input, true, null, null,
+                    List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")), null, null, null, null, java.util.Map.of(
+                            "chat_id", "thread", PipelineRequestKeys.RESOLVED_MODEL_ID, "registered",
+                            PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, "1000000",
+                            PipelineRequestKeys.MODEL_OUTPUT_LIMIT, "128000",
+                            PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
             var prepared = pipeline.applyPreDispatch(request, route);
             revision.incrementAndGet();
             loop.execute(prepared, route, adapter, new ToolDispatchContext("tenant", "user", null, "trace", null),
@@ -169,6 +191,10 @@ class ProviderExchangeTest {
                 assertThat(requests.get(1)).contains("tool_result", "tool_use").doesNotContain("opaque", "sealed");
             }
             for (int i = 0; i < requests.size(); i++) {
+                var wire = json.readTree(requests.get(i));
+                String limit = wire.has("generationConfig") ? "/generationConfig/maxOutputTokens"
+                        : wire.has("max_completion_tokens") ? "/max_completion_tokens" : "/max_tokens";
+                assertThat(wire.at(limit).asInt()).isEqualTo(i < 3 ? 8192 : 4096);
                 assertThat(requests.get(i)).containsOnlyOnce("Rule-").contains("Rule-" + (i + 1))
                         .containsOnlyOnce("You assist in Nyravio.");
             }

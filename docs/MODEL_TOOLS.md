@@ -154,9 +154,11 @@ The web chat normally omits `max_tokens`. Set `NYRAVIO_DEFAULT_GENERATION_BUDGET
 
 | Setting | Applied limit before the registration ceiling |
 | --- | --- |
-| Omitted or zero | At most 4096 and one quarter of the effective window. For compatibility, a smaller configured reserve also bounds this mode. |
+| Omitted or zero | Reserve the smaller of 4096 tokens and a quarter of the effective window. With both model limits known, interactive chat can use spare space up to 8192 tokens in total, still within a quarter of the window and the registered ceiling. An explicit reserve keeps the existing fixed sizing. |
 | Positive target | The smaller of the target and half the effective window, keeping at least half for input before other reservations. |
 | Explicit positive `max_tokens` | The requested limit, subject to input and output fitting together. |
+
+The registration preview shows the reserve and the maximum separately. For example, with a 128000-token effective window and 128000-token output ceiling, automatic chat protects 4096 tokens for output. With 1000 unused input tokens after instructions, history, retrieval and tools, the request can send 5096. Each tool round recalculates available space. No extra model call is made to extend a response. Background tasks retain their own budgets.
 
 A registered **Max output tokens** value caps every mode, including background requests. Leave it blank when unknown. A reduced ceiling that invalidates a tool continuation stops dispatch. With a 128000-token effective window, a target of 32768 and a ceiling of 64000, ordinary chat sends 32768. Explicit background limits still take precedence.
 

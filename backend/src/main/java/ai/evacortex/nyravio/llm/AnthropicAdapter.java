@@ -95,6 +95,7 @@ public class AnthropicAdapter implements LlmAdapter {
         if (state != null && (state.round() > 0 || request.tools() != null && !request.tools().isEmpty())) {
             state.reconcilePrefix(root);
         }
+        log.debug("Anthropic request max_tokens={}", maxTokens);
         return root.toString();
     }
 

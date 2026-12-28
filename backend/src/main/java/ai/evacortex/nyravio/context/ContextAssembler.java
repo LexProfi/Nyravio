@@ -518,6 +518,8 @@ public class ContextAssembler {
                 List.of(), 0, 0, 0.0, null, false);
     }
 
+    private static final String AUTOMATIC_BASE = "nyravio.automatic_output_base";
+
     private ChatCompletionRequest limitOutput(ChatCompletionRequest request, int window) {
         String declared = request.auxiliaryFields() == null ? null
                 : request.auxiliaryFields().get(PipelineRequestKeys.MODEL_OUTPUT_LIMIT);
@@ -531,10 +533,44 @@ public class ContextAssembler {
             // A registration is a ceiling, not a request to generate that much.
             limit = Math.min(ceiling, properties.automaticOutput(window));
         }
-        if (asked != null && asked == limit) return request;
+        var aux = request.auxiliaryFields();
+        boolean elastic = asked == null && declared != null && request.responseFormat() == null
+                && !request.isBackgroundTask() && aux.get("chat_id") != null
+                && aux.get(PipelineRequestKeys.RESOLVED_MODEL_ID) != null
+                && properties.automaticMaximum(window, ceiling) > limit;
+        // Only assembly can mark an omitted limit. Never trust a caller-supplied marker.
+        if (elastic || aux != null && aux.containsKey(AUTOMATIC_BASE)) {
+            var updated = new java.util.HashMap<>(aux);
+            if (elastic) updated.put(AUTOMATIC_BASE, Integer.toString(limit));
+            else updated.remove(AUTOMATIC_BASE);
+            aux = Map.copyOf(updated);
+        }
+        return withLimit(request, limit, aux);
+    }
+
+    private static ChatCompletionRequest withLimit(ChatCompletionRequest request, int limit, Map<String, String> aux) {
+        if (aux == request.auxiliaryFields() && Integer.valueOf(limit).equals(request.maxOutputTokens())) return request;
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
                 request.samplingParameters(), limit, request.tools(), request.responseFormat(),
-                request.thinkingBudget(), request.routingHints(), request.metadata(), request.auxiliaryFields());
+                request.thinkingBudget(), request.routingHints(), request.metadata(), aux);
+    }
+
+    // A continuation carries the previous wire limit. Only the original reserve is protected.
+    ChatCompletionRequest resetHeadroom(ChatCompletionRequest request) {
+        var aux = request.auxiliaryFields();
+        if (aux == null || !aux.containsKey(AUTOMATIC_BASE)) return request;
+        return withLimit(request, Integer.parseInt(aux.get(AUTOMATIC_BASE)), aux);
+    }
+
+    private ChatCompletionRequest useHeadroom(ChatCompletionRequest request, int spare) {
+        var aux = request.auxiliaryFields();
+        if (aux == null || !aux.containsKey(AUTOMATIC_BASE) || spare <= 0) return request;
+        String checked = aux.get(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW);
+        if (checked == null || checked.isEmpty()) return request;
+        int maximum = properties.automaticMaximum(Integer.parseInt(checked),
+                Integer.valueOf(aux.get(PipelineRequestKeys.MODEL_OUTPUT_LIMIT)));
+        int base = request.maxOutputTokens();
+        return withLimit(request, base + Math.min(spare, Math.max(0, maximum - base)), aux);
     }
 
     private int reserve(ChatCompletionRequest request, int window, ProviderRoute route) {
@@ -626,6 +662,7 @@ public class ContextAssembler {
         if (request.messages() == null || request.messages().isEmpty()) {
             return request;
         }
+        request = resetHeadroom(request);
         int budget = inputBudget(request, route);
         return fitInput(request, budget);
     }
@@ -698,7 +735,7 @@ public class ContextAssembler {
         List<MessageEntry> messages = new ArrayList<>(request.messages());
         int used = TokenEstimator.estimate(messages) + toolTokens;
         if (used <= budget) {
-            return request;
+            return useHeadroom(request, budget - used);
         }
         Map<ContentClass, List<MessageEntry>> classified = classifyMessages(messages);
         Set<MessageEntry> removed = Collections.newSetFromMap(new java.util.IdentityHashMap<>());

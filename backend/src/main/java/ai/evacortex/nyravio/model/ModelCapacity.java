@@ -17,5 +17,7 @@ package ai.evacortex.nyravio.model;
 /** Working limits for a normal interactive request without an explicit output override. */
 public interface ModelCapacity {
     int effectiveWindow(int registeredWindow);
+    int automaticMaximum(int registeredWindow, Integer outputCeiling);
+    int generationTarget();
     int automaticReserve(int window, Integer outputCeiling);
 }
