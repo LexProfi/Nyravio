@@ -119,9 +119,12 @@ public class SystemPromptProvider implements PipelineStage {
         if (!request.isBackgroundTask() && request.responseFormat() == null
                 && "true".equals(aux.get("inline_visualizations"))) {
             messages.add(1, new MessageEntry(LlmRole.DEVELOPER,
-                    "For supporting visuals in chat, use closed mermaid fences with plain, single-line labels (no HTML, links or directives) or chart fences for known data "
+                    "When useful, place a visual beside its conclusion without waiting to be asked. Respect text-only requests. "
+                    + "Show interactions, dependencies and processes in closed mermaid fences (sequenceDiagram or flowchart LR). "
+                    + "Use short IDs and plain single-line labels, quote flowchart labels. No HTML, links, directives or ASCII art. "
+                    + "For known trends, comparisons or shares use chart fences "
                     + "with JSON such as {\"kind\":\"line\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"Units\",\"values\":[2,3]}]}. "
-                    + "Include known units and scale in series names. Use text or json fences for source-only requests.", null, null));
+                    + "Use line, bar or pie. Include known units and scale in series names. Never invent values. Use text or json fences for source-only requests.", null, null));
         }
         if (request.messages() != null) {
             messages.addAll(request.messages());

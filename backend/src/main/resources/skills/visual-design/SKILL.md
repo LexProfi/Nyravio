@@ -1,8 +1,8 @@
 ---
 name: visual-design
 title: Graphics
-description: SVG (vector_graphic) or raster (image).
-version: 8
+description: Illustrations (vector_graphic) or verified images (image).
+version: 9
 ---
 For type="vector_graphic" language="svg" provide complete SVG with viewBox, title and local shapes. No scripts or external references. For type="image" language="text" use only a verified image source. Never invent URLs or encoded data.
 

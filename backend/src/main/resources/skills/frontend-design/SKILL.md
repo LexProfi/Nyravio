@@ -1,8 +1,8 @@
 ---
 name: frontend-design
 title: Interfaces
-description: Pages (document) and apps (interactive_component).
-version: 8
+description: Working dashboards and prototypes (interactive_component), static pages (document).
+version: 9
 ---
 Use type="document" for static pages or type="interactive_component" for apps, language="html". Supply raw <!doctype html> through </html> with inline CSS and app JS. No imports, network, storage or parent access. Fit narrow widths and wire every control.
 

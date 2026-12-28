@@ -45,7 +45,7 @@ final class ReadSkillTool implements BuiltInToolHandler {
 
     @Override
     public ToolDefinition toolDefinition() {
-        return new ToolDefinition(NAME, "Load one listed specialty."
+        return new ToolDefinition(NAME, "Load one listed specialty for its format and quality checks. Reuse guidance already supplied."
                 + " If unavailable, use the embedded contract. Do not retry.",
                 """
                 {"type":"object","properties":{"name":{"type":"string","description":"Exact catalog name","minLength":1,"maxLength":64}},

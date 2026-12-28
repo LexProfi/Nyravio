@@ -39,6 +39,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Chat guidance helps models choose inline explanations and reusable deliverables. Strict JSON requests no longer include general Canvas suggestions.
+- Anthropic context exhaustion is reported separately from output truncation.
+
 - Anthropic tool continuations can load Skills without invalidating signed thinking blocks. Provider errors use safe categories and distinguish rejected requests from temporary failures.
 - Chat keeps dollar amounts readable alongside formulas. Charts show named series even for a single series, and unsupported diagram markup falls back to source with guidance.
 - Memory cards distinguish AI-generated summaries from confirmation by the user.

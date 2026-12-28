@@ -19,6 +19,11 @@ definitions and routing hints cannot opt a model in. If the capability is
 removed during a turn, subsequent dispatches drop the schemas. Enable it on
 the registration before starting a new turn.
 
+Ask for the outcome in everyday language. Chat can place a chart next to a
+trend or a diagram next to an explanation. A handoff document, editable grid
+or working dashboard can open separately in Canvas. Specify text only to
+avoid visuals. The model chooses the presentation and may need correction.
+
 For managed chats, a model with the skill tool receives a short catalog.
 It can load more than one entry. The server fits compact guidance before
 adding detail and prioritizes the verified open Canvas format when space is tight. With

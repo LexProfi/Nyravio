@@ -1,1 +1,1 @@
-Use read_skill for missing guidance on deliverables or supported inline visuals. Request each specialty once.
+Choose specialties yourself. Use read_skill once per missing contract before complex work. Skip it for simple answers and known formats. Keep setup internal.
