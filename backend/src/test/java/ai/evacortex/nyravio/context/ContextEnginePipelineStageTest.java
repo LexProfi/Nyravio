@@ -26,6 +26,16 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class ContextEnginePipelineStageTest {
+    @org.junit.jupiter.api.BeforeEach
+    void bindRequestTenant() {
+        ai.evacortex.nyravio.tenant.TenantContext.set("test-tenant");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearRequestTenant() {
+        ai.evacortex.nyravio.tenant.TenantContext.clear();
+    }
+
 
     private static final ProviderRoute ROUTE =
             new ProviderRoute(null, "test-tenant", "test-corr");

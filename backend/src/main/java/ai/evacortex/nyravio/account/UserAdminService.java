@@ -43,6 +43,15 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 @Service
 public class UserAdminService {
 
+    public java.util.Map<String, String> displayNames(String tenant, java.util.List<String> ids) {
+        var names = new java.util.HashMap<String, String>();
+        if (!ids.isEmpty()) {
+            userRepository.findAllByTenantIdAndIdIn(tenant, ids)
+                    .forEach(user -> names.put(user.getId(), user.getDisplayName()));
+        }
+        return names;
+    }
+
     private final UserRepository userRepository;
     private final SessionService sessionService;
     private final AccountLockoutService lockoutService;

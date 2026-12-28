@@ -244,8 +244,17 @@
 		formCustomHeaders.trim() && !isValidJsonObject(formCustomHeaders) ? 'Invalid JSON object' : ''
 	);
 
+	const invalidTimeout = $derived.by(() => {
+		try {
+			buildTimeouts();
+			return false;
+		} catch {
+			return true;
+		}
+	});
 	const canSave = $derived(
-		formBaseUrl.trim().length > 0 &&
+		!invalidTimeout &&
+			formBaseUrl.trim().length > 0 &&
 			!headersJsonError &&
 			(allowLiterals || formAuthStrategy === 'NONE' || managed || editingIndex != null)
 	);
@@ -448,8 +457,9 @@
 							{/if}
 							{#if provider.timeouts}
 								<span class="meta-item"
-									>Timeouts: {provider.timeouts.connectSeconds ?? '—'}s / {provider.timeouts
-										.readSeconds ?? '—'}s / {provider.timeouts.streamSeconds ?? '—'}s</span
+									>Connect {provider.timeouts.connectSeconds ?? limits?.connect ?? 'Inherited'} · Read
+									{provider.timeouts.readSeconds ?? limits?.read ?? 'Inherited'} · Stream {provider
+										.timeouts.streamSeconds ?? 'inherits read'} (seconds)</span
 								>
 							{/if}
 						</div>
@@ -707,7 +717,9 @@
 									</div>
 									<div class="form-row-triple">
 										<div class="form-row">
-											<label class="form-label" for="p-timeout-c">Connect (s)</label>
+											{#if invalidTimeout}<span role="alert"
+													>Enter whole seconds from 1 to 2147483647 or leave blank to inherit.</span
+												>{/if}<label class="form-label" for="p-timeout-c">Connect (s)</label>
 											<input
 												id="p-timeout-c"
 												type="text"
@@ -808,7 +820,7 @@
 		inset: 0;
 		display: grid;
 		place-items: center;
-		background: var(--overlay-bg, rgba(0, 0, 0, 0.45));
+		background: var(--color-overlay);
 		z-index: var(--z-modal, 1000);
 	}
 	.dependency .form-card {

@@ -86,6 +86,7 @@ export interface TelemetryRecord {
 	correlationId: string;
 	conversationId: string;
 	normalizedModelId: string;
+	registrationId?: string | null;
 	totalPromptTokens: number;
 	reservedOutputTokens: number;
 	totalAvailableBudget: number;

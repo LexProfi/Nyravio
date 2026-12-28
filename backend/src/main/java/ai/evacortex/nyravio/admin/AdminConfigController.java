@@ -68,13 +68,13 @@ public class AdminConfigController {
 
     private static final Pattern VALID_KEY = Pattern.compile("^[a-zA-Z0-9._-]{1,255}$");
 
-    private final ai.evacortex.nyravio.identity.UserRepository users;
+    private final ai.evacortex.nyravio.account.UserAdminService users;
     private final ConfigMutations mutations;
     private final AdminConfigService configService;
     private final AuditService auditService;
     private final ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService personalTools;
 
-    public AdminConfigController(ai.evacortex.nyravio.identity.UserRepository users, AdminConfigService configService, ConfigMutations mutations,
+    public AdminConfigController(ai.evacortex.nyravio.account.UserAdminService users, AdminConfigService configService, ConfigMutations mutations,
                                  AuditService auditService,
                                  ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService personalTools) {
         this.users = users;
@@ -190,10 +190,8 @@ public class AdminConfigController {
         List<AuditEntry> entries = auditService.recentHistory(
                 claims.tenantId(), AuditResourceType.SETTING, key);
 
-        var names = new java.util.HashMap<String, String>();
-        users.findAllById(entries.stream().map(AuditEntry::getActorId).filter(java.util.Objects::nonNull)
-                        .distinct().toList()).stream().filter(u -> claims.tenantId().equals(u.getTenantId()))
-                .forEach(u -> names.put(u.getId(), u.getDisplayName()));
+        var names = users.displayNames(claims.tenantId(), entries.stream()
+                .map(AuditEntry::getActorId).filter(java.util.Objects::nonNull).distinct().toList());
         List<ConfigHistoryEntry> history = entries.stream()
                 .map(e -> new ConfigHistoryEntry(
                         e.getAction().name(),

@@ -294,8 +294,8 @@
 		max-width: min(94vw, 32rem);
 		padding: var(--space-5);
 		color: inherit;
-		background: var(--bg-primary, Canvas);
-		border: 1px solid var(--border-color, currentColor);
+		background: var(--color-surface);
+		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
 	}
 	.decisions {

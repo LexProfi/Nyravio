@@ -26,7 +26,6 @@
 
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { authService } from '#lib/auth/service.svelte.ts';
-	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
@@ -55,21 +54,8 @@
 
 	let searchQuery = $state('');
 
-	const filteredUsers = $derived(
-		page
-			? page.content.filter((u) => {
-					if (!searchQuery.trim()) return true;
-					const q = searchQuery.toLowerCase();
-					return (
-						u.email.toLowerCase().includes(q) ||
-						u.displayName.toLowerCase().includes(q) ||
-						u.role.toLowerCase().includes(q) ||
-						u.id.toLowerCase().includes(q)
-					);
-				})
-			: []
-	);
-
+	const filteredUsers = $derived(page?.content ?? []);
+	let sequence = 0;
 	let showForm = $state(false);
 	let email = $state(''),
 		password = $state('');
@@ -88,20 +74,29 @@
 
 	const canSave = $derived(formDisplayName.trim().length > 0);
 
-	onMount(() => {
-		loadUsers(0);
+	$effect(() => {
+		const query = searchQuery.trim();
+		const revision = ++sequence;
+		const timer = setTimeout(() => void loadUsers(0, query, revision), query ? 250 : 0);
+		return () => {
+			clearTimeout(timer);
+			sequence++;
+		};
 	});
 
-	async function loadUsers(pageNum: number) {
+	async function loadUsers(pageNum: number, query = searchQuery.trim(), revision = ++sequence) {
 		loading = true;
 		error = '';
 		try {
-			page = await adminApi.listUsers({ page: pageNum, size: PAGE_SIZE });
+			const result = await adminApi.listUsers({ page: pageNum, size: PAGE_SIZE, query });
+			if (sequence !== revision) return;
+			page = result;
 			currentPage = pageNum;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load users';
+			if (sequence === revision)
+				error = err instanceof Error ? err.message : 'Failed to load users';
 		} finally {
-			loading = false;
+			if (sequence === revision) loading = false;
 		}
 	}
 
@@ -283,7 +278,7 @@
 					type="search"
 					class="search-input"
 					bind:value={searchQuery}
-					placeholder="Search by name, email, role\u2026"
+					placeholder="Search by name or email\u2026"
 					aria-label="Search users"
 				/>
 			</div>

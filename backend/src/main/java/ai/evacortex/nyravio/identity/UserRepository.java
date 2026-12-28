@@ -27,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface UserRepository extends JpaRepository<User, String> {
 
+    java.util.List<User> findAllByTenantIdAndIdIn(String tenantId, java.util.Collection<String> ids);
+
     Optional<User> findByTenantIdAndEmail(String tenantId, String email);
 
     // Issuance and confirmation serialize on the account, even before the first token exists.

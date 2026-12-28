@@ -59,7 +59,9 @@ public class TelemetryRingBuffer {
     public List<AssemblyTelemetryRecord> recent(int limit) {
         int effectiveLimit = limit > 0 ? limit : DEFAULT_MAX_RECORDS;
         List<AssemblyTelemetryRecord> result = new ArrayList<>();
+        String tenant = ai.evacortex.nyravio.tenant.TenantContext.get();
         for (AssemblyTelemetryRecord record : buffer) {
+            if (!java.util.Objects.equals(tenant, record.tenantId())) continue;
             if (result.size() >= effectiveLimit) {
                 break;
             }

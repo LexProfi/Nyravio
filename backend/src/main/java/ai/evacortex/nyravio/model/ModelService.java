@@ -335,6 +335,8 @@ public class ModelService {
 
     @Transactional
     public RegisteredModel restoreModel(String id, String tenantId, String actorId) {
+        advisoryLockService.acquireLock("model_quota", tenantId);
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
@@ -342,8 +344,6 @@ public class ModelService {
             throw new ModelNotFoundException();
         }
 
-        advisoryLockService.acquireLock("model_quota", tenantId);
-        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         requireBinding(model.getProviderConnectionId(), model.getBaseModelId());
         connections.validateCapabilities(model.getProviderConnectionId(), ModelCapability.parse(model.getCapabilities()));
         long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);

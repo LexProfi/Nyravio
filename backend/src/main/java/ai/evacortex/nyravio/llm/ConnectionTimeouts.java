@@ -15,7 +15,10 @@
 package ai.evacortex.nyravio.llm;
 
 public record ConnectionTimeouts(
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.LongValue.class)
         @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Max(2147483647) Long connectSeconds,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.LongValue.class)
         @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Max(2147483647) Long readSeconds,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.LongValue.class)
         @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Max(2147483647) Long streamSeconds
 ) {}

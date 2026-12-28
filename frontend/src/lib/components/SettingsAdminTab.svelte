@@ -662,7 +662,7 @@
 					class="section-body"
 					hidden={!expandedSections.has('telemetry')}
 				>
-					<ContextEngineTelemetry />
+					<ContextEngineTelemetry {catalogs} />
 				</div>
 			{/if}
 		</div>{/if}

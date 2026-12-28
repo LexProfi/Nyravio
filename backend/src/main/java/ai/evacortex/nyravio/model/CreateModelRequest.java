@@ -28,7 +28,9 @@ public record CreateModelRequest(
         PromptProfile promptProfile,
         String parameterOverrides,
         String capabilities,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
         @jakarta.validation.constraints.Positive Integer contextWindow,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
         @jakarta.validation.constraints.Positive Integer maxOutputTokens,
         ModelVisibility visibility,
         String accessGroupIds,

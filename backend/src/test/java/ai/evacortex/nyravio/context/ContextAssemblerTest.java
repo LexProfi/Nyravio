@@ -45,6 +45,16 @@ import java.util.concurrent.CompletionException;
 import org.junit.jupiter.api.Test;
 
 class ContextAssemblerTest {
+    @org.junit.jupiter.api.BeforeEach
+    void bindRequestTenant() {
+        ai.evacortex.nyravio.tenant.TenantContext.set("test-tenant");
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearRequestTenant() {
+        ai.evacortex.nyravio.tenant.TenantContext.clear();
+    }
+
 
     // ── Helpers ──────────────────────────────────────
 

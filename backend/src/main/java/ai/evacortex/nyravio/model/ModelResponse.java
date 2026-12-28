@@ -56,7 +56,7 @@ public record ModelResponse(
         return from(model, true, null);
     }
 
-    static ModelResponse from(RegisteredModel model, boolean disclosePrompt, ModelCapacity policy) {
+    static ModelResponse from(RegisteredModel model, boolean admin, ModelCapacity policy) {
         Integer window = policy == null || model.getContextWindow() == null || model.getContextWindow() <= 0
                 ? null : policy.effectiveWindow(model.getContextWindow());
         return new ModelResponse(
@@ -66,15 +66,15 @@ public record ModelResponse(
                 model.getShortDescription(),
                 model.getLongDescription(),
                 model.getBaseModelId(),
-                model.getProviderConnectionId(),
-                disclosePrompt ? model.getCustomSystemPrompt() : null,
+                admin ? model.getProviderConnectionId() : null,
+                admin ? model.getCustomSystemPrompt() : null,
                 model.getPromptProfile(),
-                model.getParameterOverrides(),
+                admin ? model.getParameterOverrides() : null,
                 model.getCapabilities(),
                 model.getContextWindow(),
                 model.getMaxOutputTokens(),
                 model.getVisibility(),
-                model.getAccessGroupIds(),
+                admin ? model.getAccessGroupIds() : null,
                 model.isDefaultModel(),
                 model.isPinned(),
                 model.getDisplayOrder(),
@@ -87,7 +87,7 @@ public record ModelResponse(
                 model.isDeleted(),
                 model.getDeletedAt(),
                 model.getOrigin(),
-                model.getMetadata(),
+                admin ? model.getMetadata() : null,
                 model.getCreatedAt(),
                 model.getUpdatedAt(),
                 model.getUpdatedBy(), window,

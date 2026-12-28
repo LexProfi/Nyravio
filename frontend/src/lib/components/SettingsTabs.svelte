@@ -29,8 +29,10 @@
 		onchange: (tabId: string) => void;
 	} = $props();
 
+	let viewport = $state(0);
 	$effect(() => {
 		const id = activeTab;
+		if (!viewport) return;
 		const frame = requestAnimationFrame(() =>
 			document
 				.getElementById('tab-' + id)
@@ -69,6 +71,7 @@
 
 <div
 	class="settings-tabs"
+	bind:clientWidth={viewport}
 	role="tablist"
 	aria-label="Settings"
 	tabindex="-1"

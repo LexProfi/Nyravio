@@ -27,11 +27,14 @@ public record UpdateModelRequest(
         PromptProfile promptProfile,
         String parameterOverrides,
         String capabilities,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
         @jakarta.validation.constraints.Positive Integer contextWindow,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
         @jakarta.validation.constraints.Positive Integer maxOutputTokens,
         ModelVisibility visibility,
         String accessGroupIds,
         Boolean pinned,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
         Integer displayOrder,
         String tags,
         @jakarta.validation.constraints.PositiveOrZero BigDecimal pricingInputPerM,
