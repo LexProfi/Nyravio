@@ -15,7 +15,7 @@
 package ai.evacortex.nyravio.llm;
 
 public record ConnectionTimeouts(
-        Long connectSeconds,
-        Long readSeconds,
-        Long streamSeconds
+        @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Max(2147483647) Long connectSeconds,
+        @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Max(2147483647) Long readSeconds,
+        @jakarta.validation.constraints.Positive @jakarta.validation.constraints.Max(2147483647) Long streamSeconds
 ) {}

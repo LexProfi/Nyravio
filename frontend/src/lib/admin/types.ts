@@ -369,6 +369,7 @@ export interface AdminConfigEntry<T = unknown> {
 }
 
 export interface AdminConfigWriteRequest<T = unknown> {
+	expectedVersion?: string;
 	value: T;
 	description?: string;
 }

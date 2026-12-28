@@ -13,6 +13,20 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let changed = $state(false);
+	const protect = registerDraft(
+		() => showForm && changed,
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
+	import { integer } from '#lib/admin/numbers.ts';
+	let limits = $state<{ connect: number; read: number }>();
+
 	import ConnectionEvidence from './ConnectionEvidence.svelte';
 	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
@@ -100,6 +114,10 @@
 			.then((allowed) => (allowLiterals = allowed))
 			.catch(() => toast.error('Could not load the provider credential policy'));
 		void catalogs.providers.ensure();
+		void adminApi
+			.providerLimits?.()
+			.then((v) => (limits = v))
+			.catch(() => {});
 	});
 
 	let probeRevision = 0;
@@ -174,6 +192,7 @@
 	function closeForm() {
 		formCredential = '';
 		formCustomHeaders = '';
+		changed = false;
 		showForm = false;
 		editingIndex = null;
 	}
@@ -220,15 +239,12 @@
 	);
 
 	function buildTimeouts(): ConnectionTimeouts | undefined {
-		const c = parseFloat(formConnectSeconds);
-		const r = parseFloat(formReadSeconds);
-		const s = parseFloat(formStreamSeconds);
-		if (isNaN(c) && isNaN(r) && isNaN(s)) return undefined;
-		return {
-			connectSeconds: isNaN(c) ? null : c,
-			readSeconds: isNaN(r) ? null : r,
-			streamSeconds: isNaN(s) ? null : s
-		};
+		const parse = (v: string) => (v.trim() ? integer(v) : null);
+		const connectSeconds = parse(formConnectSeconds),
+			readSeconds = parse(formReadSeconds),
+			streamSeconds = parse(formStreamSeconds);
+		if (connectSeconds === null && readSeconds === null && streamSeconds === null) return undefined;
+		return { connectSeconds, readSeconds, streamSeconds };
 	}
 
 	function buildRequest(): ProviderConnectionRequest {
@@ -489,7 +505,7 @@
 				aria-modal="true"
 				aria-label={editingIndex != null ? 'Edit provider' : 'Add provider'}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
 					<h3 class="form-title">
@@ -500,6 +516,9 @@
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
+						oninput={() => (changed = true)}
+						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>
@@ -654,7 +673,7 @@
 												inputmode="numeric"
 												class="form-input"
 												bind:value={formConnectSeconds}
-												placeholder="10"
+												placeholder={limits ? 'Inherited · ' + limits.connect : 'Inherited'}
 											/>
 										</div>
 										<div class="form-row">
@@ -665,7 +684,7 @@
 												inputmode="numeric"
 												class="form-input"
 												bind:value={formReadSeconds}
-												placeholder="30"
+												placeholder={limits ? 'Inherited · ' + limits.read : 'Inherited'}
 											/>
 										</div>
 										<div class="form-row">
@@ -676,7 +695,7 @@
 												inputmode="numeric"
 												class="form-input"
 												bind:value={formStreamSeconds}
-												placeholder="120"
+												placeholder="Inherit read timeout"
 											/>
 										</div>
 									</div>
@@ -685,8 +704,7 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"

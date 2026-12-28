@@ -14,7 +14,6 @@
  */
 package ai.evacortex.nyravio.admin;
 
-import ai.evacortex.nyravio.audit.AuditAction;
 import ai.evacortex.nyravio.audit.AuditEntry;
 import ai.evacortex.nyravio.audit.AuditResourceType;
 import ai.evacortex.nyravio.audit.AuditService;
@@ -69,13 +68,17 @@ public class AdminConfigController {
 
     private static final Pattern VALID_KEY = Pattern.compile("^[a-zA-Z0-9._-]{1,255}$");
 
+    private final ai.evacortex.nyravio.identity.UserRepository users;
+    private final ConfigMutations mutations;
     private final AdminConfigService configService;
     private final AuditService auditService;
     private final ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService personalTools;
 
-    public AdminConfigController(AdminConfigService configService,
+    public AdminConfigController(ai.evacortex.nyravio.identity.UserRepository users, AdminConfigService configService, ConfigMutations mutations,
                                  AuditService auditService,
                                  ai.evacortex.nyravio.toolserver.PersonalToolServerConfigService personalTools) {
+        this.users = users;
+        this.mutations = mutations;
         this.personalTools = personalTools;
         this.configService = configService;
         this.auditService = auditService;
@@ -154,21 +157,7 @@ public class AdminConfigController {
             HttpServletRequest request) {
         validateKey(key);
         TokenClaims claims = requireClaims(request);
-        AdminConfigEntry entry = configService.write(
-                key, body.value(), body.description(), claims.subject());
-
-        JsonNode parsedValue = configService.maskSecretFields(
-                key, configService.parseJson(entry.getConfigValue()));
-
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.UPDATED,
-                        AuditResourceType.SETTING)
-                .actorId(claims.subject())
-                .resourceId(key)
-                .sourceAddress(request.getRemoteAddr())
-                .details("{\"key\":\"" + key + "\"}")
-                .build());
-
-        return ResponseEntity.ok(AdminConfigResponse.from(entry, parsedValue));
+        return ResponseEntity.ok(mutations.update(key, body, claims.subject()));
     }
 
     /**
@@ -178,27 +167,12 @@ public class AdminConfigController {
      */
     @PostMapping("/{key}/reset")
     public ResponseEntity<AdminConfigResponse> resetKey(
+            @RequestParam(required = false) String expectedVersion,
             @PathVariable String key,
             HttpServletRequest request) {
         validateKey(key);
         TokenClaims claims = requireClaims(request);
-        configService.delete(key);
-
-        Optional<JsonNode> defaults = configService.getDefaultsRegistry().getDefault(key);
-        if (defaults.isEmpty()) {
-            return ResponseEntity.notFound().build();
-        }
-
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DELETED,
-                        AuditResourceType.SETTING)
-                .actorId(claims.subject())
-                .resourceId(key)
-                .sourceAddress(request.getRemoteAddr())
-                .details("{\"key\":\"" + key + "\",\"action\":\"reset_to_defaults\"}")
-                .build());
-
-        AdminConfigEntry placeholder = new AdminConfigEntry(claims.tenantId(), key);
-        return ResponseEntity.ok(AdminConfigResponse.from(placeholder, defaults.get()));
+        return ResponseEntity.of(mutations.reset(key, claims.subject(), expectedVersion));
     }
 
     /**
@@ -216,12 +190,17 @@ public class AdminConfigController {
         List<AuditEntry> entries = auditService.recentHistory(
                 claims.tenantId(), AuditResourceType.SETTING, key);
 
+        var names = new java.util.HashMap<String, String>();
+        users.findAllById(entries.stream().map(AuditEntry::getActorId).filter(java.util.Objects::nonNull)
+                        .distinct().toList()).stream().filter(u -> claims.tenantId().equals(u.getTenantId()))
+                .forEach(u -> names.put(u.getId(), u.getDisplayName()));
         List<ConfigHistoryEntry> history = entries.stream()
                 .map(e -> new ConfigHistoryEntry(
                         e.getAction().name(),
                         e.getActorId(),
                         e.getCreatedAt(),
-                        e.getDetails()))
+                        "{\"key\":\"" + key + "\"}",
+                        names.get(e.getActorId())))
                 .toList();
 
         return ResponseEntity.ok(history);
@@ -237,16 +216,7 @@ public class AdminConfigController {
             HttpServletRequest request) {
         validateKey(key);
         TokenClaims claims = requireClaims(request);
-        configService.delete(key);
-
-        auditService.record(AuditEntry.builder(claims.tenantId(), AuditAction.DELETED,
-                        AuditResourceType.SETTING)
-                .actorId(claims.subject())
-                .resourceId(key)
-                .sourceAddress(request.getRemoteAddr())
-                .details("{\"key\":\"" + key + "\"}")
-                .build());
-
+        mutations.delete(key, claims.subject());
         return ResponseEntity.noContent().build();
     }
 

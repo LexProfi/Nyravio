@@ -212,6 +212,15 @@ public class GroupService {
                 groupId, userId, tenantId);
     }
 
+    public List<GroupMemberResponse> directory(String groupId, String tenantId) {
+        var members = listMembers(groupId, tenantId);
+        var names = new java.util.HashMap<String, String>();
+        userRepository.findAllById(members.stream().map(GroupMember::getUserId).toList()).stream()
+                .filter(user -> tenantId.equals(user.getTenantId()))
+                .forEach(user -> names.put(user.getId(), user.getDisplayName()));
+        return members.stream().map(member -> GroupMemberResponse.from(member, names.get(member.getUserId()))).toList();
+    }
+
     public List<GroupMember> listMembers(String groupId, String tenantId) {
         groupRepository.findByIdAndTenantId(groupId, tenantId)
                 .orElseThrow(GroupNotFoundException::new);

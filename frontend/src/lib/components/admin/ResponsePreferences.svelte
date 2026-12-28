@@ -1,4 +1,12 @@
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let baseline = $state('');
+	registerDraft(
+		() => !!saved && baseline !== JSON.stringify([enabled, values]),
+		save,
+		() => pending
+	);
+
 	import { adminApi } from '#lib/admin/api.ts';
 	import { HttpError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
@@ -33,6 +41,7 @@
 			values[path] = typeof item === 'string' ? item : (item?.[field] ?? '');
 		}
 		saved = settings;
+		baseline = JSON.stringify([enabled, values]);
 	}
 	async function load() {
 		if (saved || pending) return;

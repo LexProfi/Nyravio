@@ -13,6 +13,16 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -67,6 +77,7 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
@@ -80,6 +91,7 @@
 		}
 		try {
 			const entry = await adminApi.getConfig<PersonalMemoryConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			suspended = entry.moduleState === 'SUSPENDED';
 			applyValues(entry.value ?? {});
 		} catch (err: unknown) {
@@ -138,8 +150,8 @@
 				memoryModuleEnabled,
 				autoInjectionEnabled,
 				toolExposureEnabled,
-				maxFactsPerUser: parsePositiveInt(maxFactsPerUser, DEFAULTS.maxFactsPerUser!),
-				topKRetrieval: parsePositiveInt(topKRetrieval, DEFAULTS.topKRetrieval!),
+				maxFactsPerUser: integer(maxFactsPerUser, 1, 10000),
+				topKRetrieval: integer(topKRetrieval, 1, 100),
 				minRelevanceScore: Number(minRelevanceScore),
 				perConversationMemoryExtractionDefault,
 				memoryToolInstruction,
@@ -152,8 +164,10 @@
 				Object.entries(value).filter(([key, item]) => String(item) !== String(baseline[key]))
 			);
 			const entry = await adminApi.writeConfig<PersonalMemoryConfig>(CONFIG_KEY, {
+				expectedVersion: version,
 				value: changes
 			});
+			version = entry.updatedAt ?? 'absent';
 			suspended = entry.moduleState === 'SUSPENDED';
 			applyValues(entry.value ?? {});
 			toast.success('Personal memory configuration saved');
@@ -162,11 +176,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
 </script>
 
@@ -198,7 +207,8 @@
 			}}>Review recovery defaults</Button
 		>
 	{:else}
-		<div class="config-form" bind:this={form}>
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form" bind:this={form}>
 			<div class="form-section">
 				<h4 class="form-section-title">Module</h4>
 

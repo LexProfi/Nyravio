@@ -13,6 +13,22 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let changed = $state(false);
+	const protect = registerDraft(
+		() => showForm && changed,
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
+	$effect(() => {
+		void catalogs.groups.ensure();
+	});
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -49,7 +65,7 @@
 	let formEnabled = $state(true);
 	let formDescription = $state('');
 	let formWriteActionDefault = $state<WriteActionDefault>('REQUIRE_CONFIRMATION');
-	let formAccessGroups = $state('');
+	let formAccessGroups = $state<string[]>([]);
 
 	let deleteTargetId = $state<string | null>(null);
 	let deleteTargetName = $state('');
@@ -91,7 +107,7 @@
 		formEnabled = true;
 		formDescription = '';
 		formWriteActionDefault = 'REQUIRE_CONFIRMATION';
-		formAccessGroups = '';
+		formAccessGroups = [];
 	}
 
 	function openAdd() {
@@ -111,11 +127,12 @@
 		formEnabled = server.enabled;
 		formDescription = server.description ?? '';
 		formWriteActionDefault = server.writeActionDefault;
-		formAccessGroups = server.accessGroups.join(', ');
+		formAccessGroups = [...server.accessGroups];
 		showForm = true;
 	}
 
 	function closeForm() {
+		changed = false;
 		showForm = false;
 		editingId = null;
 	}
@@ -138,13 +155,7 @@
 		if (formDescription.trim()) {
 			req.description = formDescription.trim();
 		}
-		const groups = formAccessGroups
-			.split(',')
-			.map((g) => g.trim())
-			.filter(Boolean);
-		if (groups.length > 0) {
-			req.accessGroups = groups;
-		}
+		req.accessGroups = formAccessGroups;
 		return req;
 	}
 
@@ -354,7 +365,14 @@
 									: ''} · Write: {server.writeActionDefault.replace(/_/g, ' ').toLowerCase()}</span
 							>
 							{#if server.accessGroups.length > 0}
-								<span class="meta-item">Groups: {server.accessGroups.join(', ')}</span>
+								<span class="meta-item"
+									>Groups: {server.accessGroups
+										.map(
+											(id) =>
+												catalogs.groups.items.find((g) => g.id === id)?.name ?? 'Unavailable group'
+										)
+										.join(', ')}</span
+								>
 							{/if}
 							{#if server.lastHealthCheck}
 								<span class="meta-item"
@@ -501,7 +519,7 @@
 				aria-modal="true"
 				aria-label={editingId ? 'Edit tool server' : 'Add tool server'}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit tool server' : 'Add tool server'}</h3>
@@ -510,6 +528,9 @@
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
+						oninput={() => (changed = true)}
+						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>
@@ -595,19 +616,23 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="ts-access-groups">Access groups</label>
-							<input
+							<select
 								id="ts-access-groups"
-								type="text"
 								class="form-input"
+								multiple
 								bind:value={formAccessGroups}
-								placeholder="group1, group2"
-							/>
-							<span class="form-hint">Comma-separated group IDs that can access this server</span>
+							>
+								{#each catalogs.groups.items as group (group.id)}<option value={group.id}
+										>{group.name}</option
+									>{/each}
+								{#each formAccessGroups.filter((id) => !catalogs.groups.items.some((g) => g.id === id)) as id}<option
+										value={id}>Unavailable group</option
+									>{/each}
+							</select>
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"
@@ -968,12 +993,6 @@
 	.form-textarea {
 		resize: vertical;
 		min-height: 4rem;
-	}
-
-	.form-hint {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-		line-height: 1.4;
 	}
 
 	.form-actions {

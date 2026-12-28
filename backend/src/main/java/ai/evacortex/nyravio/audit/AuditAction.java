@@ -16,6 +16,7 @@ package ai.evacortex.nyravio.audit;
 
 public enum AuditAction {
     CREATED,
+    RESET,
     UPDATED,
     DELETED,
     ENABLED,

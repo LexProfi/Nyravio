@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -45,6 +46,7 @@
 	});
 	const catalogs = new AdminCatalogs();
 	onDestroy(catalogs.dispose);
+	const visited = new SvelteSet<string>();
 	let expandedSections = new SvelteSet([
 		'models',
 		...(untrack(() => target) === 'providers' ? ['providers'] : [])
@@ -52,6 +54,7 @@
 
 	function toggleSection(id: string) {
 		if (expandedSections.has(id)) {
+			visited.add(id);
 			expandedSections.delete(id);
 		} else {
 			expandedSections.add(id);
@@ -105,8 +108,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('models')}
-			<div class="section-body">
+		{#if expandedSections.has('models') || visited.has('models')}<div
+				class="section-body"
+				hidden={!expandedSections.has('models')}
+			>
 				<ModelManagement {catalogs} />
 			</div>
 		{/if}
@@ -140,8 +145,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('providers')}
-			<div class="section-body">
+		{#if expandedSections.has('providers') || visited.has('providers')}<div
+				class="section-body"
+				hidden={!expandedSections.has('providers')}
+			>
 				<ProviderManagement {catalogs} />
 			</div>
 		{/if}
@@ -174,8 +181,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('federation')}
-			<div class="section-body">
+		{#if expandedSections.has('federation') || visited.has('federation')}<div
+				class="section-body"
+				hidden={!expandedSections.has('federation')}
+			>
 				<FederationProviders />
 			</div>
 		{/if}
@@ -208,8 +217,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('users')}
-			<div class="section-body">
+		{#if expandedSections.has('users') || visited.has('users')}<div
+				class="section-body"
+				hidden={!expandedSections.has('users')}
+			>
 				<UserManagement />
 			</div>
 		{/if}
@@ -242,8 +253,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('groups')}
-			<div class="section-body">
+		{#if expandedSections.has('groups') || visited.has('groups')}<div
+				class="section-body"
+				hidden={!expandedSections.has('groups')}
+			>
 				<GroupManagement {catalogs} />
 			</div>
 		{/if}
@@ -276,8 +289,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('permissions')}
-			<div class="section-body">
+		{#if expandedSections.has('permissions') || visited.has('permissions')}<div
+				class="section-body"
+				hidden={!expandedSections.has('permissions')}
+			>
 				<PermissionManagement {catalogs} />
 			</div>
 		{/if}
@@ -310,9 +325,11 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('toolservers')}
-			<div class="section-body">
-				<ToolServers />
+		{#if expandedSections.has('toolservers') || visited.has('toolservers')}<div
+				class="section-body"
+				hidden={!expandedSections.has('toolservers')}
+			>
+				<ToolServers {catalogs} />
 			</div>
 		{/if}
 	</div>
@@ -344,8 +361,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('background-tasks')}
-			<div class="section-body">
+		{#if expandedSections.has('background-tasks') || visited.has('background-tasks')}<div
+				class="section-body"
+				hidden={!expandedSections.has('background-tasks')}
+			>
 				<BackgroundTasksConfig />
 			</div>
 		{/if}
@@ -380,8 +399,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('system-prompt')}
-			<div class="section-body">
+		{#if expandedSections.has('system-prompt') || visited.has('system-prompt')}<div
+				class="section-body"
+				hidden={!expandedSections.has('system-prompt')}
+			>
 				<SystemPromptConfig /><ResponsePreferences />
 			</div>
 		{/if}
@@ -414,8 +435,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('personal-memory')}
-			<div class="section-body">
+		{#if expandedSections.has('personal-memory') || visited.has('personal-memory')}<div
+				class="section-body"
+				hidden={!expandedSections.has('personal-memory')}
+			>
 				<PersonalMemoryConfig />
 			</div>
 		{/if}
@@ -450,8 +473,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('personal-tool-servers')}
-			<div class="section-body">
+		{#if expandedSections.has('personal-tool-servers') || visited.has('personal-tool-servers')}<div
+				class="section-body"
+				hidden={!expandedSections.has('personal-tool-servers')}
+			>
 				<PersonalToolServersConfig />
 			</div>
 		{/if}
@@ -486,8 +511,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('web-search')}
-			<div class="section-body">
+		{#if expandedSections.has('web-search') || visited.has('web-search')}<div
+				class="section-body"
+				hidden={!expandedSections.has('web-search')}
+			>
 				<WebSearchConfig />
 			</div>
 		{/if}
@@ -520,8 +547,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('image-generation')}
-			<div class="section-body">
+		{#if expandedSections.has('image-generation') || visited.has('image-generation')}<div
+				class="section-body"
+				hidden={!expandedSections.has('image-generation')}
+			>
 				<ImageGenerationConfig />
 			</div>
 		{/if}
@@ -554,8 +583,10 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('speech-to-text')}
-			<div class="section-body">
+		{#if expandedSections.has('speech-to-text') || visited.has('speech-to-text')}<div
+				class="section-body"
+				hidden={!expandedSections.has('speech-to-text')}
+			>
 				<SpeechToTextConfig />
 			</div>
 		{/if}
@@ -588,49 +619,53 @@
 				<polyline points="6 9 12 15 18 9" />
 			</svg>
 		</button>
-		{#if expandedSections.has('knowledge-base')}
-			<div class="section-body">
+		{#if expandedSections.has('knowledge-base') || visited.has('knowledge-base')}<div
+				class="section-body"
+				hidden={!expandedSections.has('knowledge-base')}
+			>
 				<KnowledgeBase />
 			</div>
 		{/if}
 	</div>
 
-	<div class="admin-section">
-		<button
-			type="button"
-			class="section-header"
-			onclick={() => toggleSection('telemetry')}
-			aria-expanded={expandedSections.has('telemetry')}
-		>
-			<div class="section-header-text">
-				<h3 class="section-title">Context Engine</h3>
-				<p class="section-desc">
-					Context assembly telemetry and performance metrics. The engine is enabled by default and
-					manages token budgets, compression thresholds, and content prioritization.
-				</p>
-			</div>
-			<svg
-				width="16"
-				height="16"
-				viewBox="0 0 24 24"
-				fill="none"
-				stroke="currentColor"
-				stroke-width="2"
-				stroke-linecap="round"
-				stroke-linejoin="round"
-				class="chevron"
-				class:expanded={expandedSections.has('telemetry')}
-				aria-hidden="true"
+	{#if authService.user?.role === 'SYSTEM_ADMIN'}<div class="admin-section">
+			<button
+				type="button"
+				class="section-header"
+				onclick={() => toggleSection('telemetry')}
+				aria-expanded={expandedSections.has('telemetry')}
 			>
-				<polyline points="6 9 12 15 18 9" />
-			</svg>
-		</button>
-		{#if expandedSections.has('telemetry')}
-			<div class="section-body">
-				<ContextEngineTelemetry />
-			</div>
-		{/if}
-	</div>
+				<div class="section-header-text">
+					<h3 class="section-title">Context Engine</h3>
+					<p class="section-desc">
+						Context assembly telemetry and performance metrics. The engine is enabled by default and
+						manages token budgets, compression thresholds, and content prioritization.
+					</p>
+				</div>
+				<svg
+					width="16"
+					height="16"
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					class="chevron"
+					class:expanded={expandedSections.has('telemetry')}
+					aria-hidden="true"
+				>
+					<polyline points="6 9 12 15 18 9" />
+				</svg>
+			</button>
+			{#if expandedSections.has('telemetry') || visited.has('telemetry')}<div
+					class="section-body"
+					hidden={!expandedSections.has('telemetry')}
+				>
+					<ContextEngineTelemetry />
+				</div>
+			{/if}
+		</div>{/if}
 </div>
 
 <style>

@@ -92,7 +92,7 @@ public record SpeechToTextConfig(
         }
     }
 
-    static SpeechToTextConfig defaults() {
+    public static SpeechToTextConfig defaults() {
         return new SpeechToTextConfig(
                 DEFAULT_ENABLED,
                 DEFAULT_PROVIDER,

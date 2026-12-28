@@ -40,7 +40,7 @@ public record ProviderConnectionRequest(
         List<String> allowedModels,
         List<String> tags,
         Map<String, String> customHeaders,
-        ConnectionTimeouts timeouts,
+        @jakarta.validation.Valid ConnectionTimeouts timeouts,
         Boolean managedCredential
 ) {
     public ProviderConnectionRequest(ProviderType providerType, String baseUrl,

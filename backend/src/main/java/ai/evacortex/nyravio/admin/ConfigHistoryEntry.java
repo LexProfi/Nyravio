@@ -24,5 +24,5 @@ public record ConfigHistoryEntry(
         String action,
         String actorId,
         Instant timestamp,
-        String details
+        String details, String actorName
 ) {}

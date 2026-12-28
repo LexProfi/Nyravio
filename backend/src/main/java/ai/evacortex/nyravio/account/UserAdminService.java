@@ -22,6 +22,8 @@ import ai.evacortex.nyravio.error.ConflictException;
 import ai.evacortex.nyravio.error.EntityNotFoundException;
 import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.identity.AccountLockoutService;
+import ai.evacortex.nyravio.identity.PasswordService;
+import ai.evacortex.nyravio.identity.TenantPolicyProvider;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.SecurityEpochCacheService;
 import ai.evacortex.nyravio.identity.SessionService;
@@ -48,12 +50,19 @@ public class UserAdminService {
     private final PermissionService permissionService;
     private final SecurityEpochCacheService epochCache;
 
-    public UserAdminService(UserRepository userRepository,
+    private final PasswordService passwords;
+    private final TenantPolicyProvider policies;
+
+
+    public UserAdminService(PasswordService passwords, TenantPolicyProvider policies,
+                            UserRepository userRepository,
                             SessionService sessionService,
                             AccountLockoutService lockoutService,
                             AuditService auditService,
                             PermissionService permissionService,
                             SecurityEpochCacheService epochCache) {
+        this.passwords = passwords;
+        this.policies = policies;
         this.userRepository = userRepository;
         this.sessionService = sessionService;
         this.lockoutService = lockoutService;
@@ -62,7 +71,33 @@ public class UserAdminService {
         this.epochCache = epochCache;
     }
 
-    public Page<UserAdminResponse> listUsers(String tenantId, int page, int size) {
+    @Transactional
+    public UserAdminResponse create(String tenant, String actor, CreateLocalUser request) {
+        Role role = request.role() == null ? Role.USER : request.role();
+        User admin = findTenantUser(tenant, actor);
+        if (!admin.isEnabled() || admin.getRole() == Role.USER || role == Role.SYSTEM_ADMIN
+                || role == Role.ADMIN && admin.getRole() != Role.SYSTEM_ADMIN) {
+            throw new ForbiddenOperationException("You cannot assign this role");
+        }
+        if (policies.isSsoOnly(tenant)) {
+            throw new ForbiddenOperationException("Local accounts are disabled by the SSO policy");
+        }
+        String email = request.email().strip().toLowerCase(java.util.Locale.ROOT);
+        String hash = passwords.hash(request.password());
+        User created = new User(tenant, email, request.displayName().strip(), hash, role);
+        if (userRepository.insertProvisionedUser(created) != 1) {
+            throw new ConflictException("An account already uses this email");
+        }
+        auditService.recordRequired(AuditEntry.builder(tenant, AuditAction.CREATED, AuditResourceType.USER)
+                .actorId(actor).resourceId(created.getId()).build());
+        return UserAdminResponse.from(created);
+    }
+
+    public Page<UserAdminResponse> listUsers(String tenantId, int page, int size, String query) {
+        if (!query.isBlank()) {
+            return userRepository.searchDirectory(tenantId, query.strip().toLowerCase(java.util.Locale.ROOT),
+                    PageRequest.of(page, size, Sort.by("displayName", "id"))).map(UserAdminResponse::from);
+        }
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
         return userRepository.findAllByTenantId(tenantId, pageable)
                 .map(UserAdminResponse::from);
@@ -87,6 +122,10 @@ public class UserAdminService {
         }
 
         if (request.role() != null && request.role() != oldRole) {
+            if (actorId.equals(userId) || (oldRole == Role.SYSTEM_ADMIN || request.role() == Role.SYSTEM_ADMIN)
+                    && findTenantUser(tenantId, actorId).getRole() != Role.SYSTEM_ADMIN) {
+                throw new ForbiddenOperationException("This role change is not permitted");
+            }
             guardLastAdmin(tenantId, user, request.role());
             user.setRole(request.role());
             roleChanged = true;

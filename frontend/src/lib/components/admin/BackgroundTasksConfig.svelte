@@ -13,6 +13,16 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import PromptField from './PromptField.svelte';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -110,10 +120,12 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<BackgroundTasksConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -186,24 +198,12 @@
 				autoTitlingEnabled,
 				followUpSuggestionsEnabled,
 				autocompleteEnabled,
-				syncTimeoutSeconds: parsePositiveInt(syncTimeoutSeconds, DEFAULTS.syncTimeoutSeconds!),
-				titleMaxOutputTokens: parsePositiveInt(
-					titleMaxOutputTokens,
-					DEFAULTS.titleMaxOutputTokens!
-				),
-				followUpSuggestionMaxOutputTokens: parsePositiveInt(
-					followUpSuggestionMaxOutputTokens,
-					DEFAULTS.followUpSuggestionMaxOutputTokens!
-				),
-				autocompleteMaxInputLength: parseInt(autocompleteMaxInputLength, 10) || -1,
-				autocompleteMaxOutputTokens: parsePositiveInt(
-					autocompleteMaxOutputTokens,
-					DEFAULTS.autocompleteMaxOutputTokens!
-				),
-				defaultMaxOutputTokens: parsePositiveInt(
-					defaultMaxOutputTokens,
-					DEFAULTS.defaultMaxOutputTokens!
-				)
+				syncTimeoutSeconds: integer(syncTimeoutSeconds, 1, 120),
+				titleMaxOutputTokens: integer(titleMaxOutputTokens, 1, 4096),
+				followUpSuggestionMaxOutputTokens: integer(followUpSuggestionMaxOutputTokens, 1, 4096),
+				autocompleteMaxInputLength: integer(autocompleteMaxInputLength, -1),
+				autocompleteMaxOutputTokens: integer(autocompleteMaxOutputTokens, 1, 4096),
+				defaultMaxOutputTokens: integer(defaultMaxOutputTokens, 1, 4096)
 			};
 			value.localTaskModel = localTaskModel.trim();
 			value.externalTaskModel = externalTaskModel.trim();
@@ -214,7 +214,11 @@
 			value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
 			value.voiceModePromptOverride = voiceModePromptOverride.trim();
 
-			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, { value });
+			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, {
+				expectedVersion: version,
+				value
+			});
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 			autocompleteStore.refresh();
 			toast.success('Background tasks configuration saved');
@@ -223,11 +227,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
 </script>
 
@@ -240,7 +239,8 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">Model selection</h4>
 
@@ -399,14 +399,24 @@
 				<div class="form-row-pair">
 					<div class="form-row">
 						<label class="form-label" for="bt-autocomplete-max-input">Max input length</label>
+						<label
+							><input
+								type="checkbox"
+								checked={String(autocompleteMaxInputLength) === '-1' ||
+									String(autocompleteMaxInputLength) === '0'}
+								onchange={(e) => (autocompleteMaxInputLength = e.currentTarget.checked ? '-1' : '')}
+							/> Unlimited</label
+						>
 						<input
+							disabled={String(autocompleteMaxInputLength) === '-1' ||
+								String(autocompleteMaxInputLength) === '0'}
 							id="bt-autocomplete-max-input"
 							class="form-input form-input-narrow"
 							type="number"
-							min="-1"
+							min="1"
 							bind:value={autocompleteMaxInputLength}
 						/>
-						<p class="form-hint">Max characters sent to the model. -1 for unlimited.</p>
+						<p class="form-hint">Maximum characters sent to the model.</p>
 					</div>
 
 					<div class="form-row">

@@ -24,5 +24,6 @@ import tools.jackson.databind.JsonNode;
  */
 public record AdminConfigRequest(
         @NotNull JsonNode value,
-        String description
+        String description,
+        String expectedVersion
 ) {}

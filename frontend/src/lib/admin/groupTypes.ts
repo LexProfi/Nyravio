@@ -34,6 +34,7 @@ export interface UpdateGroupRequest {
 }
 
 export interface GroupMemberResponse {
+	displayName?: string;
 	id: string;
 	userId: string;
 	roleLabel: string | null;

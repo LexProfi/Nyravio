@@ -96,6 +96,14 @@ public class AuditService {
         }
     }
 
+    /** Persist mandatory administrative history in the caller's transaction. */
+    @org.springframework.transaction.annotation.Transactional(
+            propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void recordRequired(AuditEntry entry) {
+        entry.setContentHash(computeHash(entry));
+        repository.save(entry);
+    }
+
     public long getDroppedCount() {
         return droppedCount.get();
     }

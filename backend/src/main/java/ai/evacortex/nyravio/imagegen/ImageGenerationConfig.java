@@ -111,7 +111,7 @@ public record ImageGenerationConfig(
         }
     }
 
-    static ImageGenerationConfig defaults() {
+    public static ImageGenerationConfig defaults() {
         return new ImageGenerationConfig(
                 DEFAULT_ENABLED,
                 DEFAULT_PROVIDER,

@@ -13,6 +13,17 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let changed = $state(false);
+	const protect = registerDraft(
+		() => showForm && changed,
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -119,6 +130,7 @@
 	}
 
 	function closeForm() {
+		changed = false;
 		showForm = false;
 		editingId = null;
 	}
@@ -277,7 +289,7 @@
 				aria-modal="true"
 				aria-label={editingId ? 'Edit provider' : 'Add provider'}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit provider' : 'Add provider'}</h3>
@@ -286,6 +298,9 @@
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
+						oninput={() => (changed = true)}
+						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>
@@ -423,8 +438,7 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"

@@ -29,6 +29,15 @@
 		onchange: (tabId: string) => void;
 	} = $props();
 
+	$effect(() => {
+		const id = activeTab;
+		const frame = requestAnimationFrame(() =>
+			document
+				.getElementById('tab-' + id)
+				?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+		);
+		return () => cancelAnimationFrame(frame);
+	});
 	function handleKeydown(e: KeyboardEvent) {
 		const enabledTabs = tabs.filter((t) => !t.disabled);
 		const currentIndex = enabledTabs.findIndex((t) => t.id === activeTab);

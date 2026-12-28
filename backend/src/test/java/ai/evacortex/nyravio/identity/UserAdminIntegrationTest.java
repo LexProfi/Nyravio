@@ -94,6 +94,28 @@ class UserAdminIntegrationTest {
         return body.get("accessToken").stringValue();
     }
 
+    @Test
+    void localAccountsRequireAdminAndCannotEscalate() throws Exception {
+        String userToken = loginAndGetToken("regular@example.com", "regularPass123");
+        String body = """
+                {"email":"NewColleague@Example.com","displayName":"New colleague","password":"newColleague571A"}
+                """;
+        mockMvc.perform(post("/api/admin/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + userToken)
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/admin/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("}", ",\"role\":\"SYSTEM_ADMIN\"}")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/admin/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.role").value("USER"))
+                .andExpect(jsonPath("$.password").doesNotExist());
+        mockMvc.perform(post("/api/admin/users").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content(body.replace("NewColleague@Example", "newcolleague@example"))).andExpect(status().isConflict());
+        loginAndGetToken("newcolleague@example.com", "newColleague571A");
+        mockMvc.perform(get("/api/admin/users?query=COLLEAGUE").header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+    }
+
     @Nested
     class ListUsers {
 

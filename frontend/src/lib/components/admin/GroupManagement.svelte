@@ -13,6 +13,17 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let changed = $state(false);
+	const protect = registerDraft(
+		() => showForm && changed,
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
 	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
@@ -89,6 +100,7 @@
 	}
 
 	function closeForm() {
+		changed = false;
 		showForm = false;
 		editingGroup = null;
 	}
@@ -197,14 +209,15 @@
 		const gen = memberRequestGen;
 		addMemberLoading = true;
 		try {
-			const member = await groupApi.addMember(targetGroupId, { userId });
+			await groupApi.addMember(targetGroupId, { userId });
+			const refreshed = await groupApi.listMembers(targetGroupId);
 			if (!guard.isValid()) return;
 			const selectionValid = expandedGroupId === targetGroupId && memberRequestGen === gen;
 			catalogs.groups.update((groups) =>
 				groups.map((g) => (g.id === targetGroupId ? { ...g, memberCount: g.memberCount + 1 } : g))
 			);
 			if (selectionValid) {
-				members = [...members, member];
+				members = refreshed;
 				addMemberOpen = false;
 				toast.success('Member added');
 			}
@@ -258,7 +271,7 @@
 	function truncate(text: string | null, maxLen: number): string {
 		if (!text) return '\u2014';
 		if (text.length <= maxLen) return text;
-		return text.slice(0, maxLen) + '\u2026';
+		return text.slice(0, maxLen) + '…';
 	}
 </script>
 
@@ -278,7 +291,7 @@
 					type="search"
 					class="search-input"
 					bind:value={searchQuery}
-					placeholder="Search groups\u2026"
+					placeholder="Search groups…"
 					aria-label="Search groups"
 				/>
 			</div>
@@ -363,7 +376,7 @@
 												<table class="member-table">
 													<thead>
 														<tr>
-															<th>User ID</th>
+															<th>User</th>
 															<th class="date-col">Added</th>
 															<th class="actions-col">Actions</th>
 														</tr>
@@ -371,7 +384,9 @@
 													<tbody>
 														{#each members as member (member.id)}
 															<tr>
-																<td class="userid-cell">{member.userId}</td>
+																<td class="userid-cell"
+																	>{member.displayName ?? 'Unavailable user'}</td
+																>
 																<td class="date-cell">{formatDate(member.createdAt)}</td>
 																<td class="actions-cell">
 																	<button
@@ -402,7 +417,7 @@
 				aria-modal="true"
 				aria-label={formTitle}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{formTitle}</h3>
@@ -411,6 +426,9 @@
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
+						oninput={() => (changed = true)}
+						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>
@@ -435,8 +453,7 @@
 								rows="3"></textarea>
 						</div>
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"
@@ -465,6 +482,7 @@
 />
 
 <AddMemberDialog
+	directory
 	open={addMemberOpen}
 	isLoading={addMemberLoading}
 	onclose={() => (addMemberOpen = false)}
