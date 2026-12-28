@@ -17,6 +17,21 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/svelte';
 
+vi.mock('#lib/api/client.ts', () => ({
+	api: {
+		get: vi.fn(async (url: string) =>
+			url.includes('capacity')
+				? { global: 128000, effective: 4096, reserve: 512, input: 3584 }
+				: {
+						status: 'OK',
+						items: [
+							{ id: 'gpt-4o', name: 'GPT-4o' },
+							{ id: 'gpt-4o-mini', name: 'GPT-4o Mini' }
+						]
+					}
+		)
+	}
+}));
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
 		listLlmProviders: vi.fn(),
@@ -86,25 +101,29 @@ describe('RegisterModelStep', () => {
 		expect(toast.info).toHaveBeenCalled();
 	});
 
-	it('shows suggestion chips after loading provider', async () => {
+	it('loads the actual catalogue only on request', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
 		render(RegisterModelStep, { props: { oncontinue: vi.fn() } });
 
-		await waitFor(() => {
-			expect(screen.getByText('GPT-4o')).toBeTruthy();
-		});
-		expect(screen.getByText('GPT-4o Mini')).toBeTruthy();
+		expect(screen.queryByText(/GPT-4o/)).toBeNull();
+		const browse = await screen.findByRole('button', { name: 'Browse models' });
+		expect(browse.getAttribute('type')).toBe('button');
+		await fireEvent.click(browse);
+		await screen.findByText('gpt-4o · GPT-4o');
+		expect(screen.getByText('gpt-4o-mini · GPT-4o Mini')).toBeTruthy();
 	});
 
 	it('selecting suggestion fills display name and model ID', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
 		render(RegisterModelStep, { props: { oncontinue: vi.fn() } });
 
-		await waitFor(() => {
-			expect(screen.getByText('GPT-4o')).toBeTruthy();
-		});
+		expect(screen.queryByText(/GPT-4o/)).toBeNull();
+		const browse = await screen.findByRole('button', { name: 'Browse models' });
+		expect(browse.getAttribute('type')).toBe('button');
+		await fireEvent.click(browse);
+		await screen.findByText('gpt-4o · GPT-4o');
 
-		await fireEvent.click(screen.getByText('GPT-4o'));
+		await fireEvent.click(screen.getByText('gpt-4o · GPT-4o'));
 
 		const nameInput = screen.getByLabelText('Display name') as HTMLInputElement;
 		const idInput = screen.getByLabelText('Model ID') as HTMLInputElement;
@@ -123,11 +142,13 @@ describe('RegisterModelStep', () => {
 		const oncontinue = vi.fn();
 		render(RegisterModelStep, { props: { oncontinue } });
 
-		await waitFor(() => {
-			expect(screen.getByText('GPT-4o')).toBeTruthy();
-		});
+		expect(screen.queryByText(/GPT-4o/)).toBeNull();
+		const browse = await screen.findByRole('button', { name: 'Browse models' });
+		expect(browse.getAttribute('type')).toBe('button');
+		await fireEvent.click(browse);
+		await screen.findByText('gpt-4o · GPT-4o');
 
-		await fireEvent.click(screen.getByText('GPT-4o'));
+		await fireEvent.click(screen.getByText('gpt-4o · GPT-4o'));
 		await fireEvent.click(screen.getByText('Register model').closest('button')!);
 
 		await waitFor(() => {

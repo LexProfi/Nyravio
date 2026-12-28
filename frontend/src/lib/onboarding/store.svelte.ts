@@ -87,7 +87,7 @@ function isComplete(): boolean {
 }
 
 function progress(): { current: number; total: number } {
-	const steps = applicableSteps();
+	const steps = ONBOARDING_STEPS.filter((step) => isAdmin() || !ADMIN_ONLY_STEPS.has(step));
 	const current = steps.indexOf(currentStep());
 	return { current: Math.max(current, 0) + 1, total: steps.length };
 }

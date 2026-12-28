@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
+	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
 	import { bindingLabel, connectionLabel } from '#lib/admin/connection-name.ts';
 	import Reassign from './Reassign.svelte';
 
@@ -329,6 +331,7 @@
 	}
 
 	function toggleCapability(cap: string) {
+		changed = true;
 		if (formCapabilities.has(cap)) {
 			formCapabilities.delete(cap);
 		} else {
@@ -628,14 +631,18 @@
 											<button
 												type="button"
 												class="cap-action"
-												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c))}
-												>Select all</button
+												onclick={() => {
+													changed = true;
+													ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c));
+												}}>Select all</button
 											>
 											<button
 												type="button"
 												class="cap-action"
-												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.delete(c))}
-												>Clear</button
+												onclick={() => {
+													changed = true;
+													formCapabilities.clear();
+												}}>Clear</button
 											>
 										</div>
 										<div class="capability-grid">
@@ -662,7 +669,7 @@
 												class="form-input"
 												aria-invalid={!validTokenLimit(draft.contextWindow)}
 												bind:value={draft.contextWindow}
-												placeholder="128000"
+												placeholder="Inherited"
 											/>
 											{#if !validTokenLimit(draft.contextWindow)}<span class="form-error"
 													>Enter a positive whole number or leave blank.</span
@@ -755,6 +762,24 @@
 												</option>
 											{/each}
 										</select>
+										{#if selectedProvider?.enabled}{#key selectedProvider.connectionIndex}
+												<ModelBrowser
+													index={selectedProvider.connectionIndex}
+													local={selectedProvider.providerType === 'LOCAL'}
+													selected={draft.baseModelId}
+													onpick={(id, name) => {
+														changed = true;
+														if (!draft.displayName || draft.displayName === draft.baseModelId)
+															draft.displayName = name;
+														draft.baseModelId = id;
+													}}
+													onlimit={(v) => {
+														changed = true;
+														draft.contextWindow = v;
+													}}
+												/>
+											{/key}{/if}
+										<CapacityPreview context={draft.contextWindow} output={draft.maxOutputTokens} />
 										{#if !legacy}
 											{#if editingId}
 												<span class="form-hint"

@@ -631,8 +631,8 @@ export async function fetchImageUrl(imageId: string): Promise<string> {
 }
 
 export const api = {
-	get<T>(path: string, skipAuth = false): Promise<T> {
-		return executeWithRetry<T>(path, { method: 'GET' }, skipAuth);
+	get<T>(path: string, skipAuth = false, signal?: AbortSignal): Promise<T> {
+		return executeWithRetry<T>(path, { method: 'GET', signal }, skipAuth);
 	},
 	getWithHeaders<T>(path: string, skipAuth = false): Promise<ResponseWithHeaders<T>> {
 		return executeWithRetryHeaders<T>(path, { method: 'GET' }, skipAuth);
