@@ -1486,3 +1486,47 @@ test('keeping an interrupted answer persists a single incomplete message without
 	).toBe('partial');
 	expect(await reply.calls()).toHaveLength(1);
 });
+
+base('local provisioning protects private history across suspension and reactivation', async () => {
+	const origin = applicationOrigin();
+	const admin = await administration();
+	const email = marker() + '@example.test';
+	const password = process.env.TEST_PASSWORD!;
+	const account = await (
+		await admin('admin/users', 'POST', { email, displayName: 'Member', password })
+	).json();
+	expect(account.role).toBe('USER');
+	expect(JSON.stringify(account).includes(password)).toBe(false);
+	const privateThread = await (await admin('threads', 'POST', { title: marker() })).json();
+	const signIn = async (status: number) => {
+		const r = await fetch(origin + '/api/auth/login', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'Nyravio' },
+			body: JSON.stringify({ email, password })
+		});
+		expect(r.status).toBe(status);
+		if (!r.ok) return;
+		const session = await r.json();
+		return {
+			Authorization: 'Bearer ' + session.accessToken,
+			'X-CSRF-Token': session.csrfToken,
+			'Content-Type': 'application/json',
+			'X-Requested-With': 'Nyravio'
+		};
+	};
+	const headers = await signIn(200);
+	const threads = origin + '/api/threads';
+	expect((await fetch(threads + '/' + privateThread.id, { headers })).status).toBe(404);
+	const title = marker();
+	const mine = await fetch(threads, { method: 'POST', headers, body: JSON.stringify({ title }) });
+	expect(mine.status).toBe(201);
+	const path = threads + '/' + (await mine.json()).id;
+	await admin('admin/users/' + account.id + '/disable', 'POST');
+	expect((await fetch(path, { headers })).status).toBe(401);
+	await signIn(401);
+	await admin('admin/users/' + account.id + '/enable', 'POST');
+	expect((await fetch(path, { headers })).status).toBe(401);
+	const restored = await fetch(path, { headers: await signIn(200) });
+	expect(restored.status).toBe(200);
+	expect((await restored.json()).title).toBe(title);
+});
