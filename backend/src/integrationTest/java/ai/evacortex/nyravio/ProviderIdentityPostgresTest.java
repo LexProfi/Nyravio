@@ -66,6 +66,26 @@ class ProviderIdentityPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ai.evacortex.nyravio.model.ModelService modelService;
 
     @Test
+    void delegatedWritersCannotUnlockOrRemoveAnAdministratorLockedModel() {
+        String tenant = tenant();
+        String owner = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
+        String writer = users.save(new User(tenant, "writer-" + tenant + "@example.test", "Writer", "hash", Role.USER)).getId();
+        var model = new RegisteredModel(tenant, owner, "Writer", "base");
+        model.setLocked(true);
+        models.save(model);
+        var unlock = new tools.jackson.databind.ObjectMapper().readValue(
+                "{\"locked\":false}", ai.evacortex.nyravio.model.UpdateModelRequest.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.updateModel(model.getId(), tenant, writer, Role.USER, unlock))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.softDeleteModel(model.getId(), tenant, writer, Role.USER))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThat(models.findByIdAndTenantId(model.getId(), tenant).orElseThrow().isLocked()).isTrue();
+        assertThat(modelService.updateModel(model.getId(), tenant, owner, Role.ADMIN, unlock).isLocked()).isFalse();
+    }
+
+    @Test
     void aliasAndRestorableDependenciesSurviveCatalogueChanges() {
         String tenant = tenant();
         String owner = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
@@ -86,7 +106,7 @@ class ProviderIdentityPostgresTest extends PostgresIntegrationTestBase {
                 .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
         modelService.reassign(tenant, owner, model.getId(), "0", 1);
         assertThat(editor.delete(0, owner)).isTrue();
-        assertThat(modelService.restoreModel(model.getId(), tenant, owner).getProviderConnectionId()).isEqualTo("1");
+        assertThat(modelService.restoreModel(model.getId(), tenant, owner, Role.ADMIN).getProviderConnectionId()).isEqualTo("1");
     }
 
     @Test

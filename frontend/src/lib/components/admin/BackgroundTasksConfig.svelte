@@ -474,7 +474,7 @@
 
 				<PromptField
 					id="bt-voice-prompt"
-					label="Voice mode system prompt"
+					label="Voice mode system prompt (stored only, currently inactive)"
 					builtin={builtins?.background.voiceModePromptOverride}
 					bind:value={voiceModePromptOverride}
 				/>

@@ -39,6 +39,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Delegated model writers cannot edit, unlock, delete or restore administrator-locked registrations.
+- New model registrations require an explicit context choice. Switching models refreshes suggested names and clears previously detected limits while retaining manual edits.
+- Model browsing preserves valid catalogue entries and reports incomplete running context information. Settings retain unsaved edits when another form saves successfully.
+
 - Hide unavailable SAML settings, keep existing federation protocols read-only and explain when shared tool credentials require operator setup.
 
 - Protect unsaved administrative edits, reject invalid numeric settings and preserve saved overrides when a reset is unsupported.

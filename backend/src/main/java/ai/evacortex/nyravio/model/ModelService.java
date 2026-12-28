@@ -189,7 +189,7 @@ public class ModelService {
     }
 
     @Transactional
-    public RegisteredModel updateModel(String id, String tenantId, String actorId,
+    public RegisteredModel updateModel(String id, String tenantId, String actorId, Role role,
                                        UpdateModelRequest request) {
         advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
@@ -198,6 +198,7 @@ public class ModelService {
         if (model.isDeleted()) {
             throw new ModelNotFoundException();
         }
+        checkLock(model, role, request.locked());
 
         if (request.displayName() != null) {
             if (request.displayName().isBlank()) {
@@ -306,13 +307,15 @@ public class ModelService {
     }
 
     @Transactional
-    public void softDeleteModel(String id, String tenantId, String actorId) {
+    public void softDeleteModel(String id, String tenantId, String actorId, Role role) {
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
         if (model.isDeleted()) {
             throw new ModelNotFoundException();
         }
+        checkLock(model, role, null);
 
         model.setDeleted(true);
         model.setDeletedAt(Instant.now());
@@ -334,7 +337,7 @@ public class ModelService {
     }
 
     @Transactional
-    public RegisteredModel restoreModel(String id, String tenantId, String actorId) {
+    public RegisteredModel restoreModel(String id, String tenantId, String actorId, Role role) {
         advisoryLockService.acquireLock("model_quota", tenantId);
         advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
@@ -343,6 +346,7 @@ public class ModelService {
         if (!model.isDeleted()) {
             throw new ModelNotFoundException();
         }
+        checkLock(model, role, null);
 
         requireBinding(model.getProviderConnectionId(), model.getBaseModelId());
         connections.validateCapabilities(model.getProviderConnectionId(), ModelCapability.parse(model.getCapabilities()));
@@ -435,6 +439,13 @@ public class ModelService {
             }
             case OPERATOR_ONLY -> false;
         };
+    }
+
+    private static void checkLock(RegisteredModel model, Role role, Boolean requestedLock) {
+        if ((model.isLocked() || Boolean.TRUE.equals(requestedLock))
+                && role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
+            throw new AccessDeniedException("Only administrators can manage locked models");
+        }
     }
 
     private void requireBinding(String binding, String model) {

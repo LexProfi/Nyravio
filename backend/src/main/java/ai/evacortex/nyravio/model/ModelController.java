@@ -139,7 +139,7 @@ public class ModelController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         RegisteredModel model = modelService.updateModel(
-                id, claims.tenantId(), claims.subject(), body);
+                id, claims.tenantId(), claims.subject(), claims.role(), body);
         return ResponseEntity.ok(visible(model, claims));
     }
 
@@ -151,7 +151,7 @@ public class ModelController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        modelService.softDeleteModel(id, claims.tenantId(), claims.subject());
+        modelService.softDeleteModel(id, claims.tenantId(), claims.subject(), claims.role());
         return ResponseEntity.noContent().build();
     }
 
@@ -177,7 +177,7 @@ public class ModelController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         RegisteredModel model = modelService.restoreModel(
-                id, claims.tenantId(), claims.subject());
+                id, claims.tenantId(), claims.subject(), claims.role());
         return ResponseEntity.ok(visible(model, claims));
     }
 
