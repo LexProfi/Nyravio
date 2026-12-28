@@ -65,14 +65,14 @@ test('first administrator configures a streaming model in one document', async (
 	await page.locator('#p-url').fill('http://provider:11434');
 	await page.locator('#p-auth').selectOption('NONE');
 	await button('Create').click();
-	await expect(page.locator('.provider-card')).toContainText('http://provider:11434');
+	await expect(page.locator('.provider-card')).toContainText('Local · provider:11434');
 	await button('Add model').click();
 	await page.locator('#m-name').fill('Browser model');
 	await page.locator('#m-base').fill('test-model');
 	for (const name of ['Text input', 'Text output', 'Streaming']) await button(name).click();
 	await expect(page.locator('#m-provider')).toBeVisible();
 	const select = page.locator('#m-provider');
-	await expect(select.locator('option[value="0"]')).toHaveText('LOCAL #0');
+	await expect(select.locator('option[value="0"]')).toHaveText('Local · provider:11434');
 	await select.selectOption('0');
 	await button('Create').click();
 	await button('Set default').click();

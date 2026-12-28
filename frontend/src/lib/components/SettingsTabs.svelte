@@ -69,9 +69,10 @@
 	}
 </script>
 
+<svelte:window bind:innerWidth={viewport} />
+
 <div
 	class="settings-tabs"
-	bind:clientWidth={viewport}
 	role="tablist"
 	aria-label="Settings"
 	tabindex="-1"

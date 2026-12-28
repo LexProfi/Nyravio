@@ -210,8 +210,9 @@ test.describe('Admin settings — LLM Providers', () => {
 
 		const section = page.locator('button[aria-expanded]').filter({ hasText: /^LLM Providers/i });
 		await ensureExpanded(section);
-		// Component renders PROVIDER_LABELS[providerType] and baseUrl
-		await expect(page.getByText('https://api.openai.com')).toBeVisible({ timeout: 10_000 });
+		const card = page.locator('.provider-card');
+		await expect(card).toContainText('OpenAI compatible · api.openai.com', { timeout: 10_000 });
+		await expect(card).not.toContainText('https://');
 	});
 
 	test('add provider opens dialog', async ({ page }) => {
@@ -437,12 +438,7 @@ test.describe('Admin config sections — expand without blank screen', () => {
 		});
 	}
 
-	const otherSections = [
-		'Federation Providers',
-		'Tool Servers',
-		'Knowledge Base',
-		'Context Engine'
-	];
+	const otherSections = ['Federation Providers', 'Tool Servers', 'Knowledge Base'];
 
 	for (const title of otherSections) {
 		test(`"${title}" section expands without crash`, async ({ page }) => {
@@ -719,13 +715,27 @@ test.describe('Admin — tab switching stability', () => {
 		}
 	});
 
+	test('tenant administrators cannot access context telemetry', async ({ page }) => {
+		await navigateTo(page, '/settings');
+		await page.getByRole('tab', { name: /admin/i }).click();
+		await expect(page.locator('.admin-settings button[aria-expanded]')).toHaveCount(15);
+		await expect(page.getByText('Context Engine', { exact: true })).toHaveCount(0);
+	});
+});
+test.describe('System administration', () => {
 	test('all 16 admin section headers have aria-expanded attribute', async ({ page }) => {
+		await mockAuthenticatedApi(page, false, 'SYSTEM_ADMIN');
+		await mockAdminEndpoints(page);
 		await navigateTo(page, '/settings');
 		await page.getByRole('tab', { name: /admin/i }).click();
 		await expect(page.locator('.admin-notice')).toBeVisible({ timeout: 5_000 });
 
 		const headers = page.locator('.admin-settings button[aria-expanded]');
 		await expect(headers).toHaveCount(16);
+		const telemetry = headers.filter({ hasText: 'Context Engine' });
+		await ensureExpanded(telemetry);
+		await expect(telemetry).toHaveAttribute('aria-expanded', 'true');
+		await expect(page.locator('.settings-page')).toBeVisible();
 	});
 });
 
@@ -762,6 +772,9 @@ test('model forms stay keyboard accessible without sideways scrolling', async ({
 		});
 		await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeInViewport({ ratio: 1 });
 		await page.keyboard.press('Escape');
+		const decision = page.getByRole('dialog', { name: 'Unsaved changes' });
+		await expect(decision).toBeVisible();
+		await decision.getByRole('button', { name: 'Discard changes' }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(launch).toBeFocused();
 	}
@@ -809,7 +822,7 @@ test.describe('Related admin catalogs', () => {
 		await expect(page.locator('#p-auth')).toHaveValue('NONE');
 		await page.locator('#p-url').fill(provider.baseUrl);
 		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
-		await expect(page.locator('.provider-card')).toContainText(provider.baseUrl);
+		await expect(page.locator('.provider-card')).toContainText('Local · localhost:11434');
 		for (const enabled of [true, false, true]) {
 			await page.getByRole('button', { name: 'Add model' }).click();
 			await expect(page.locator('#m-provider')).toBeVisible();
@@ -908,7 +921,7 @@ test.describe('Related admin catalogs', () => {
 		await page.getByRole('dialog').getByRole('button', { name: 'Create' }).click();
 		await expect(page.locator('#perm-group-select')).toContainText('Field');
 		await page.locator('#perm-group-select').selectOption('field');
-		const target = page.getByPlaceholder(/Enter group ID/);
+		const target = page.locator('#perm-group-select');
 		await expect(target).toHaveValue('field');
 		let release!: () => void;
 		const held = new Promise<void>((resolve) => {
@@ -923,7 +936,8 @@ test.describe('Related admin catalogs', () => {
 		await started;
 		await page.getByRole('row').filter({ hasText: 'Field' }).getByText('Delete').click();
 		await page.getByRole('alertdialog').getByRole('button', { name: 'Delete' }).click();
-		await expect(target).toHaveValue('');
+		await expect(target).toHaveCount(0);
+		await expect(page.getByText('No groups available.')).toBeVisible();
 		const done = page.waitForResponse('**/api/permissions/grants?*');
 		release();
 		await (await done).finished();
@@ -958,7 +972,7 @@ test.describe('Related admin catalogs', () => {
 		await page.locator('.provider-card').getByText('Edit').click();
 		await page.locator('#p-url').fill('https://example.org');
 		await page.getByRole('dialog').getByText('Save changes').click();
-		await expect(page.locator('.provider-url')).toHaveText('https://example.org');
+		await expect(page.locator('.provider-url')).toHaveText('OpenAI compatible · example.org');
 		await expect(page.locator('.inline-panel')).toHaveCount(0);
 	});
 	test('failed saves preserve the draft and cancel discards only the draft', async ({ page }) => {
@@ -973,6 +987,7 @@ test.describe('Related admin catalogs', () => {
 		await expect(page.getByText('Name already in use', { exact: false }).first()).toBeVisible();
 		await expect(page.locator('#m-name')).toHaveValue('Conflicting name');
 		await page.getByRole('dialog').getByText('Cancel').click();
+		await page.getByRole('button', { name: 'Discard changes' }).click();
 		await expect(card).toContainText('GPT-4o');
 		await expect(page.locator('#bt-local-model')).not.toContainText('Conflicting name');
 		await card.getByText('Edit').click();
@@ -998,7 +1013,9 @@ test.describe('Related admin catalogs', () => {
 		await page.locator('.provider-card').getByText('Edit').click();
 		await page.locator('#p-url').fill('https://changed.example.org');
 		await page.getByRole('dialog').getByText('Save changes').click();
-		await expect(page.locator('.provider-url')).toHaveText('https://changed.example.org');
+		await expect(page.locator('.provider-url')).toHaveText(
+			'OpenAI compatible · changed.example.org'
+		);
 		const done = page.waitForResponse('**/api/admin/llm-providers/0/test');
 		release();
 		await (await done).finished();
