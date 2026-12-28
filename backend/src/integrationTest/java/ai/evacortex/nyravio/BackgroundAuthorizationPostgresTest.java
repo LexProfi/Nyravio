@@ -197,7 +197,10 @@ class BackgroundAuthorizationPostgresTest extends PostgresIntegrationTestBase {
         assertThat(suggestions()).isEmpty();
         task.setDeleted(false);
         models.save(task);
-        editor.delete(0, other.getId());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> editor.delete(0, other.getId()))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        // Simulate a pre-existing missing connection independently of the guarded editor.
+        catalogue.saveCatalogue(List.of(), other.getId());
         assertThat(suggestions()).isEmpty();
         assertThat(calls).containsExactly("chat", "task", "task");
     }
