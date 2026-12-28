@@ -61,16 +61,19 @@ class MemoryVectorServiceTest {
         when(txManager.getTransaction(any()))
                 .thenReturn(new org.springframework.transaction.support.SimpleTransactionStatus());
         adapter = mock(EmbeddingAdapter.class);
+        when(adapter.encode(anyString(), org.mockito.ArgumentMatchers.anyLong(), any())).thenCallRealMethod();
         when(adapter.modelId()).thenReturn(MODEL_ID);
         when(adapter.dimensions()).thenReturn(3);
         service = new MemoryVectorService(vectorRepository, embeddingResolver,
-                factRepository, advisoryLockService, txManager);
+                factRepository, advisoryLockService, txManager, Runnable::run, java.time.Duration.ofSeconds(5));
     }
 
     private List<UserFact> recall() {
         var a = new UserFact(TENANT, "u", "tea one", "general", null, null, null);
         var b = new UserFact(TENANT, "u", "tea two", "general", null, null, null);
         when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(factRepository.findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(any(), any(), any()))
+                .thenReturn(List.of(a));
         return new MemoryRecallRanker(service).rank(TENANT, List.of(a, b), null, "tea", 2, 0.5);
     }
 
@@ -491,5 +494,61 @@ class MemoryVectorServiceTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    void repairIsDeferredDeduplicatedAndRechecksEncoderBeforeFetchingText() {
+        var tasks = new java.util.ArrayList<Runnable>();
+        var index = new MemoryVectorService(vectorRepository, embeddingResolver,
+                factRepository, advisoryLockService, txManager, tasks::add, java.time.Duration.ofSeconds(5));
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        var facts = List.of(new UserFact(TENANT, "u", "private", "general", null, null, null));
+        index.schedule(facts);
+        index.schedule(facts);
+        assertThat(tasks).hasSize(1);
+        verify(adapter, never()).encode(anyString());
+        when(adapter.modelId()).thenReturn("different");
+        tasks.removeFirst().run();
+        verify(factRepository, never()).findAllByIdInAndTenantIdAndUserIdAndForgottenFalse(any(), any(), any());
+        index.schedule(facts);
+        assertThat(tasks).hasSize(1);
+        tasks.removeFirst().run();
+        verify(adapter, never()).encode(anyString());
+    }
+
+    @Test
+    void missingVectorRepairIsBoundedAndDoesNotRereadTheIndex() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("query")).thenReturn(new float[]{1, 0, 0});
+        var ids = List.of("1", "2", "3", "4", "5", "6");
+        assertThat(service.search(TENANT, ids, null, "query", 2).missing()).containsExactlyElementsOf(ids.subList(0, 5));
+        verify(vectorRepository).findAllByFactIdIn(ids);
+    }
+
+    @Test
+    void queryNeverAddsExamplesOrDependsOnIndexBatchSize() {
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("topic")).thenReturn(new float[]{1, 0, 0});
+        long start = System.nanoTime();
+        service.encodeQuery(TENANT, "topic");
+        verify(adapter).encode("topic");
+        var deadline = org.mockito.ArgumentCaptor.forClass(Long.class);
+        verify(adapter).encode(org.mockito.ArgumentMatchers.eq("topic"), deadline.capture(), any());
+        assertThat(deadline.getValue() - start).isBetween(1L,
+                System.nanoTime() - start + java.time.Duration.ofSeconds(5).toNanos());
+        verify(adapter, never()).encodeBatch(any());
+    }
+
+    @Test
+    void queryEncodingPreservesFailureReasons() {
+        assertThat(service.encodeQuery(TENANT, "text").outcome())
+                .isEqualTo(MemoryVectorService.Encoding.NOT_CONFIGURED);
+        when(embeddingResolver.resolve(TENANT)).thenReturn(Optional.of(adapter));
+        when(adapter.encode("text")).thenReturn(new float[0])
+                .thenThrow(new EmbeddingException("timeout", new java.net.SocketTimeoutException()))
+                .thenThrow(new EmbeddingException("offline"));
+        assertThat(service.encodeQuery(TENANT, "text").outcome()).isEqualTo(MemoryVectorService.Encoding.INVALID);
+        assertThat(service.encodeQuery(TENANT, "text").outcome()).isEqualTo(MemoryVectorService.Encoding.TIMEOUT);
+        assertThat(service.encodeQuery(TENANT, "text").outcome()).isEqualTo(MemoryVectorService.Encoding.UNAVAILABLE);
     }
 }

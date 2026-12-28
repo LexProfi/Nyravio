@@ -46,7 +46,9 @@ public class ArtifactController {
         // Verify thread ownership (anti-enumeration)
         threadService.getThread(threadId, claims.tenantId(), claims.subject());
         List<Artifact> artifacts = artifactService.listByThread(threadId, claims.tenantId());
-        return ResponseEntity.ok(artifacts.stream().map(ArtifactSummaryResponse::from).toList());
+        var references = artifactService.messageVersions(threadId, claims.tenantId(), artifacts);
+        return ResponseEntity.ok(artifacts.stream().map(a -> ArtifactSummaryResponse.from(a,
+                references.getOrDefault(a.getArtifactId(), List.of()))).toList());
     }
 
     @GetMapping("/artifacts/{artifactId}")
@@ -61,6 +63,26 @@ public class ArtifactController {
         return ResponseEntity.ok(ArtifactResponse.from(artifact));
     }
 
+    public record VisualizationRequest(int line, String source) {}
+    public record CanvasHandle(String artifactId) {}
+
+    @PostMapping("/threads/{threadId}/messages/{messageId}/visualizations")
+    public ResponseEntity<CanvasHandle> openVisualization(@PathVariable String threadId,
+            @PathVariable String messageId, @RequestBody VisualizationRequest body, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(401).build();
+        threadService.getThread(threadId, claims.tenantId(), claims.subject());
+        try {
+            Artifact artifact = artifactService.promote(threadId, claims.tenantId(), claims.subject(),
+                    messageId, body.line(), body.source());
+            return ResponseEntity.ok(new CanvasHandle(artifact.getArtifactId()));
+        } catch (ArtifactService.RevisionConflict conflict) {
+            return ResponseEntity.status(409).build();
+        } catch (IllegalArgumentException invalid) {
+            return ResponseEntity.badRequest().build();
+        }
+    }
+
     public record VersionRequest(String content, int baseVersion) {}
 
     @PostMapping("/artifacts/{artifactId}/versions")
@@ -68,7 +90,7 @@ public class ArtifactController {
             @PathVariable String artifactId, @RequestBody VersionRequest edit, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
         if (claims == null) return ResponseEntity.status(401).build();
-        if (edit.content() == null || edit.baseVersion() < 1) return ResponseEntity.badRequest().build();
+        if (edit.content() == null || edit.content().isBlank() || edit.baseVersion() < 1) return ResponseEntity.badRequest().build();
         if (edit.content().length() > 2_000_000) return ResponseEntity.status(413).build();
         Artifact latest = artifactService.getLatestArtifact(artifactId, claims.tenantId());
         if (latest == null) return ResponseEntity.notFound().build();

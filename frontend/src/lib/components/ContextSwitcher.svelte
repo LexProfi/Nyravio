@@ -13,22 +13,27 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { fly, fade } from 'svelte/transition';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 
 	let {
+		initiallyOpen = false,
 		onnewproject,
+		onpersonal,
 		onprojectselect
 	}: {
+		initiallyOpen?: boolean;
 		onnewproject: () => void;
+		onpersonal?: () => void;
 		onprojectselect?: (projectId: string) => void;
 	} = $props();
 
-	let isOpen = $state(false);
+	let isOpen = $state(untrack(() => initiallyOpen));
 	let dropdownRef: HTMLDivElement | undefined = $state(undefined);
 	let triggerRef: HTMLButtonElement | undefined = $state(undefined);
-	let focusedIndex = $state(-1);
+	let focusedIndex = $state(untrack(() => (initiallyOpen ? 0 : -1)));
 
 	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 150);
 	const currentLabel = $derived(
@@ -55,16 +60,11 @@
 	}
 
 	function selectPersonal() {
-		projectStore.setContext({ type: 'personal' });
+		onpersonal?.();
 		close();
 	}
 
 	function selectProject(project: { id: string; name: string }) {
-		projectStore.setContext({
-			type: 'project',
-			projectId: project.id,
-			projectName: project.name
-		});
 		onprojectselect?.(project.id);
 		close();
 	}
@@ -92,6 +92,10 @@
 	});
 
 	function handleTriggerKeydown(e: KeyboardEvent) {
+		if (isOpen && e.key === 'Escape') {
+			handleDropdownKeydown(e);
+			return;
+		}
 		if (e.key === 'ArrowDown' || e.key === 'Enter' || e.key === ' ') {
 			e.preventDefault();
 			if (!isOpen) {
@@ -104,6 +108,7 @@
 	function handleDropdownKeydown(e: KeyboardEvent) {
 		switch (e.key) {
 			case 'Escape':
+				e.stopPropagation();
 				e.preventDefault();
 				close();
 				break;
@@ -117,7 +122,7 @@
 				break;
 			case 'Enter':
 				e.preventDefault();
-				activateItem(focusedIndex);
+				if (focusedIndex >= 0) activateItem(focusedIndex);
 				break;
 		}
 	}
@@ -134,11 +139,13 @@
 	}
 
 	$effect(() => {
-		if (!isOpen || focusedIndex < 0) return;
-		requestAnimationFrame(() => {
-			const items = dropdownRef?.querySelectorAll<HTMLElement>('[role="option"], .dropdown-action');
-			items?.[focusedIndex]?.focus();
-		});
+		if (!isOpen || !dropdownRef) return;
+		if (focusedIndex < 0) {
+			dropdownRef.focus();
+			return;
+		}
+		const items = dropdownRef.querySelectorAll<HTMLElement>('[role="option"], .dropdown-action');
+		items[focusedIndex]?.focus();
 	});
 </script>
 
@@ -185,7 +192,7 @@
 	{#if isOpen}
 		<div
 			class="dropdown-backdrop"
-			transition:fade={{ duration: transitionDuration }}
+			in:fade={{ duration: transitionDuration }}
 			aria-hidden="true"
 		></div>
 		<div
@@ -195,7 +202,7 @@
 			aria-label="Workspace context"
 			tabindex="-1"
 			onkeydown={handleDropdownKeydown}
-			transition:fly={{ y: -4, duration: transitionDuration }}
+			in:fly={{ y: -4, duration: transitionDuration }}
 		>
 			<button
 				class="dropdown-item"

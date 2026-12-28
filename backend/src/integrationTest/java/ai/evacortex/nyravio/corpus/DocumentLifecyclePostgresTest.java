@@ -343,6 +343,21 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void collectionProgressIncludesOffPageUploadsAndStopsAfterDeletion() {
+        Corpus corpus = privateCorpus();
+        var waiting = file(corpus, FileIngestionStatus.UPLOADED);
+        file(corpus, FileIngestionStatus.FAILED);
+        file(corpus, FileIngestionStatus.PARTIALLY_INDEXED);
+        var initial = corpusService.getCorpusWithStats(tenant, user, Role.USER, corpus.getId());
+        assertThat(initial.hasPendingFiles()).isTrue();
+        assertThat(initial.fileCount()).isEqualTo(3);
+        corpusService.deleteFileFromCorpus(tenant, user, Role.USER, corpus.getId(), waiting.getId());
+        var complete = corpusService.getCorpusWithStats(tenant, user, Role.USER, corpus.getId());
+        assertThat(complete.hasPendingFiles()).isFalse();
+        assertThat(complete.fileCount()).isEqualTo(2);
+    }
+
+    @Test
     void deletingAnUploadCancelsPendingJobsAndRetainsEndpointRetrySemantics() {
         Corpus corpus = privateCorpus();
         var file = file(corpus, FileIngestionStatus.UPLOADED);

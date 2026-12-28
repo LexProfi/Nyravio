@@ -21,6 +21,8 @@ docker compose up -d --build
 
 The application will be available at `http://localhost:8080`.
 
+After setup, register a text model and review [model capabilities and workspace tools](MODEL_TOOLS.md). Conversation search starts disabled for each account.
+
 ## Prebuilt Application Image
 
 > **Note**: The 0.0.1-alpha application image is published in GHCR.
@@ -100,6 +102,8 @@ Nyravio uses PostgreSQL 16 with the pgvector extension. The default Docker Compo
 2. Create the database and user
 3. Update `.env` with your connection details
 4. Run migrations automatically on first start
+
+In single-tenant mode, `nyravio.tenant.default-id` sets the ID only when the database has no tenants. On restart or upgrade, Nyravio uses the sole installed tenant and logs a warning if the configured ID differs. Changing this setting never renames a tenant or moves data. If the database contains multiple tenants, single-tenant startup fails. Check the database connection and deployment mode before restarting.
 
 ### Migrating an existing Debian database volume to Alpine
 
@@ -186,6 +190,76 @@ No operator action is required. Users who have not logged in since the migration
 No data loss occurs during migration. After all deployed clients have initialized at least once, the legacy cleanup code can be removed in a future release.
 
 ## Upgrade
+
+### Review existing model connections
+
+In Admin → Model Management, edit each registration that previously relied
+on model name detection. Select the intended provider connection, then
+open **Advanced request options**. Check the required instruction role,
+token limit field and sampling controls with the endpoint operator.
+Use **Restore recommended options** to clear protocol overrides without
+changing functional capabilities. Review the [metadata check](#checking-provider-metadata)
+and test generation separately before enabling tools.
+
+These model options require no manual data conversion. Existing aliases, custom
+prompts and capability strings remain in place. When changing protocols,
+remove incompatible overrides explicitly. Legacy structured configuration
+is preserved and is not edited as a list of flags.
+
+### Operator-managed model credentials
+
+Existing provider keys remain literal, including values that resemble references.
+For managed credentials, register a disabled connection first and note its index.
+Configure one deployment binding under `nyravio.provider-secrets.bindings` per
+tenant and index. Each entry requires `tenant-id`, `connection-index`,
+`provider-type`, the exact `base-url`, `auth-strategy` and `reference`
+(`file:/absolute/path` or `env:VARIABLE_NAME`). Use a dedicated trusted HTTPS
+endpoint. Only LOCAL permits HTTP. Restrict filesystem permissions and ensure
+tenants cannot modify the file or its parent directories.
+
+After loading the operator configuration, edit the provider, remove custom
+headers, select **Use operator-managed credential**, save, enable the connection and test it.
+The API uses `managedCredential: true` with no credential value. Switching removes
+the stored key. The application reads the binding's source for each model request,
+including each continuation after a tool call, and for each connection test. Replace the mounted file atomically to rotate without
+restarting. Environment variables and binding changes generally require process
+replacement. Removing the file blocks subsequent calls. Managed keys are scoped
+to language model connections. Use separate connections for image and speech services.
+
+Set `NYRAVIO_PROVIDER_SECRETS_ALLOW_NEW_LITERALS=false` to prohibit supplying new literal provider keys and custom header values. Existing keys survive unrelated edits. Configure the matching operator binding before switching to managed credentials. A managed chat credential does not authorize other services.
+
+### Checking provider metadata
+
+**Test connection** in setup and administration requests the model catalogue.
+In administration, enter a model ID to check that model's metadata instead.
+The read-only check has a ten-second deadline and inspects up to 8 KiB of
+response data. Enable the connection first. Retest after editing the
+connection or rotating a credential.
+
+| Result | What to do |
+| --- | --- |
+| Valid metadata | Check the authentication result separately. A gateway may expose public metadata. Authentication can be inapplicable for an anonymous local endpoint. |
+| HTTP 401 | Check the credential and authentication method. |
+| HTTP 403 | Check permission for the metadata operation. Generation may use different permissions. |
+| HTTP 404 | Verify the requested model ID or check whether the gateway supports discovery. |
+| HTTP 429 or service error | Check rate limits or service availability before testing again. |
+| Incompatible response, including HTML with HTTP 200 | Check the API base URL and selected protocol. |
+| Timeout or connection failure | Check the server, network policy and TLS configuration. |
+
+A catalogue check does not verify an individual model. Neither check runs
+generation. To confirm generation, explicitly send a short request to the
+registered model. Provider charges may apply.
+
+### Database changes
+
+Back up the database, configuration and uploads together before upgrading.
+Allow Flyway to apply pending migrations on startup. Depending on the
+starting version, these include artifact identifiers, conversation search
+consent, title and read state, memory indexing and scoped preferences,
+instruction inheritance, turn cancellation, agent usage coverage and
+partial answer receipts. Preserve the migration history. Deploy the backend
+before using new client actions. For a downgrade across schema changes,
+follow the [rollback procedure](#rollback) with the matching backup.
 
 ### Upgrade from source
 

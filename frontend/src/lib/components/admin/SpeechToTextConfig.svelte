@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -139,6 +140,7 @@
 			};
 
 			const entry = await adminApi.writeConfig<SpeechToTextConfig>(CONFIG_KEY, { value });
+			void sttStore.refresh();
 			applyValues(entry.value);
 			toast.success('Speech-to-text configuration saved');
 		} catch (err) {
@@ -365,7 +367,6 @@
 
 	.form-row-pair {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
 		gap: var(--space-3);
 	}
 

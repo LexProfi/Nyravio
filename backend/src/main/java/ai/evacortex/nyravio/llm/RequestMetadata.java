@@ -15,13 +15,28 @@
 package ai.evacortex.nyravio.llm;
 
 import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.model.ModelCapability;
+import java.util.Set;
 
 public record RequestMetadata(
         String userId,
         String projectId,
         String correlationId,
-        Role role
+        Role role,
+        @com.fasterxml.jackson.annotation.JsonIgnore Set<ModelCapability> capabilities
 ) {
+    public RequestMetadata {
+        capabilities = Set.copyOf(capabilities);
+    }
+
+    public RequestMetadata(String userId, String projectId, String correlationId, Role role) {
+        this(userId, projectId, correlationId, role, Set.of());
+    }
+
+    public RequestMetadata withCapabilities(Set<ModelCapability> registered) {
+        return new RequestMetadata(userId, projectId, correlationId, role, registered);
+    }
+
     public RequestMetadata(String userId, String projectId, String correlationId) {
         this(userId, projectId, correlationId, Role.USER);
     }

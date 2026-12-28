@@ -455,8 +455,10 @@
 							class="diagram-svg-wrapper"
 							style="transform: translate({panX}px, {panY}px) scale({zoom})"
 						>
-							<!-- eslint-disable-next-line svelte/no-at-html-tags -- XSS-safe: mermaid securityLevel:'strict' sanitizes output -->
-							{@html svgHtml}
+							<img
+								alt="Mermaid diagram"
+								src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgHtml)}
+							/>
 						</div>
 					</div>
 				{:else}
@@ -515,8 +517,10 @@
 				class="diagram-svg-wrapper"
 				style="transform: translate({panX}px, {panY}px) scale({zoom})"
 			>
-				<!-- eslint-disable-next-line svelte/no-at-html-tags -- XSS-safe: mermaid securityLevel:'strict' sanitizes output -->
-				{@html svgHtml}
+				<img
+					alt="Mermaid diagram"
+					src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgHtml)}
+				/>
 			</div>
 		</div>
 	{:else}
@@ -689,7 +693,7 @@
 		transition: none;
 	}
 
-	.diagram-svg-wrapper :global(svg) {
+	.diagram-svg-wrapper img {
 		max-width: 100%;
 		height: auto;
 	}

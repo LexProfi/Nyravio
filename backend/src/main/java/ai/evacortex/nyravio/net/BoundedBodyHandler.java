@@ -27,6 +27,12 @@ import java.nio.charset.StandardCharsets;
  * from malicious or misconfigured endpoints.
  */
 public final class BoundedBodyHandler {
+    public static final class ResponseTooLargeException extends IOException {
+        ResponseTooLargeException(long limit) {
+            super("Response exceeds size limit of " + limit + " bytes");
+        }
+    }
+
 
     private BoundedBodyHandler() {}
 
@@ -52,8 +58,7 @@ public final class BoundedBodyHandler {
             public int read() throws IOException {
                 int result = super.read();
                 if (result >= 0 && ++received > maxBytes) {
-                    throw new IOException(
-                            "Response exceeds size limit of " + maxBytes + " bytes");
+                    throw new ResponseTooLargeException(maxBytes);
                 }
                 return result;
             }
@@ -62,8 +67,7 @@ public final class BoundedBodyHandler {
             public int read(byte[] data, int offset, int length) throws IOException {
                 int result = in.read(data, offset, length);
                 if (result > 0 && (received += result) > maxBytes) {
-                    throw new IOException(
-                            "Response exceeds size limit of " + maxBytes + " bytes");
+                    throw new ResponseTooLargeException(maxBytes);
                 }
                 return result;
             }

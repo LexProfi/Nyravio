@@ -106,7 +106,8 @@ class LocalAdapterTest {
                 List.of(new MessageEntry(
                         LlmRole.USER, "Hi", null, null)),
                 true, params, 1000, null, null, null,
-                null, null, null);
+                null, new RequestMetadata("owner", null, "test").withCapabilities(
+                        java.util.Set.of(ai.evacortex.nyravio.model.ModelCapability.LOCAL_TOP_K)), null);
 
         String json = adapter.translateRequest(request, testRoute());
         JsonNode node = objectMapper.readTree(json);
@@ -143,6 +144,17 @@ class LocalAdapterTest {
         assertThat(tool.get("type").asString()).isEqualTo("function");
         assertThat(tool.get("function").get("name").asString())
                 .isEqualTo("calculator");
+    }
+
+    @Test
+    void socketTimeoutRetainsItsTypeForTheDispatchWatchdog() {
+        var stream = new java.io.InputStream() {
+            @Override public int read() throws java.io.IOException {
+                throw new java.net.SocketTimeoutException();
+            }
+        };
+        StepVerifier.create(adapter.translateStream(testRoute(), stream))
+                .expectError(java.net.SocketTimeoutException.class).verify();
     }
 
     @Test
@@ -254,7 +266,7 @@ class LocalAdapterTest {
     }
 
     @Test
-    void translateStreamReasoningContentEmitsThinkingDelta() {
+    void translateStreamKeepsReasoningPrivate() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":"
                         + "{\"reasoning_content\":\"Let me think\"},"
@@ -269,8 +281,7 @@ class LocalAdapterTest {
 
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ThinkingDelta(
-                        "Let me think"))
+                .expectNext(StreamEvent.ProviderProgress.INSTANCE)
                 .expectNext(new StreamEvent.ContentDelta("Answer"))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))

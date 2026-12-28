@@ -155,3 +155,20 @@ describe('ImageArtifactRenderer', () => {
 		expect(screen.getByText('Unrecognized image content')).toBeTruthy();
 	});
 });
+
+it('focuses close, traps Tab and restores the opener across repeated lightbox sessions', async () => {
+	render(ImageArtifactRenderer, { content: 'https://example.com/photo.png', isStreaming: false });
+	const trigger = screen.getByLabelText('Open in lightbox');
+	trigger.focus();
+	for (const key of ['Escape', 'click']) {
+		await fireEvent.click(trigger);
+		const close = screen.getByLabelText('Close lightbox');
+		expect(document.activeElement).toBe(close);
+		await fireEvent.keyDown(close, { key: 'Tab' });
+		expect(document.activeElement).toBe(screen.getByLabelText('Zoom out'));
+		if (key === 'Escape') await fireEvent.keyDown(document.activeElement!, { key });
+		else await fireEvent.click(close);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(document.activeElement).toBe(trigger);
+	}
+});

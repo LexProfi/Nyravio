@@ -210,12 +210,12 @@ class MessageEmbeddingQueryCompatibilityTest {
         // Use Collections.singletonList to avoid Object[] type inference issues
         // with List.of() under Java generics.
         Object[] row = new Object[]{"t1", "Thread A", null,
-                java.sql.Timestamp.from(now), 0.8};
+                java.sql.Timestamp.from(now), 0.8, "m-t1", "t1"};
         List<Object[]> rows = java.util.Collections.singletonList(row);
         when(messageRepository.findSimilarMessageThreads(
                 anyString(), anyString(), anyString(), isNull(), anyInt()))
                 .thenReturn(rows);
-        when(snippetGenerator.generate(eq("t1"), any(), anyInt(), anyInt()))
+        when(snippetGenerator.generate(eq("t1"), any(), anyInt()))
                 .thenReturn("snippet");
 
         List<ConversationSearchResult> results =
@@ -223,5 +223,6 @@ class MessageEmbeddingQueryCompatibilityTest {
 
         assertThat(results).isNotEmpty();
         assertThat(results.getFirst().threadId()).isEqualTo("t1");
+        assertThat(results.getFirst().messageId()).isEqualTo("m-t1");
     }
 }

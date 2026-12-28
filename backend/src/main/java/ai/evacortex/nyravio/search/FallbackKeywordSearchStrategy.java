@@ -47,42 +47,22 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
             terms = Arrays.copyOf(terms, MAX_KEYWORD_TERMS);
         }
 
-        StringBuilder sql = new StringBuilder();
-        sql.append("SELECT ct.id, ct.title, ct.project_id, ct.updated_at, ");
-        sql.append("(");
+        var matches = new java.util.StringJoiner(" OR ");
+        var conditions = new java.util.StringJoiner(" OR ");
+        var scores = new java.util.StringJoiner(" + ");
         for (int i = 0; i < terms.length; i++) {
-            if (i > 0) {
-                sql.append(" + ");
-            }
-            sql.append("CASE WHEN LOWER(cm.content) LIKE :term").append(i).append(" ESCAPE '\\'");
-            sql.append(" OR LOWER(ct.title) LIKE :term").append(i).append(" ESCAPE '\\'");
-            sql.append(" THEN 1 ELSE 0 END");
+            String like = " LIKE :term" + i + " ESCAPE '\\'";
+            String content = "LOWER(cm.content)" + like;
+            String either = content + " OR LOWER(ct.title)" + like;
+            matches.add(content);
+            conditions.add(either);
+            scores.add("CASE WHEN " + either + " THEN 1 ELSE 0 END");
         }
-        sql.append(") AS relevance ");
-        sql.append("FROM chat_threads ct ");
-        sql.append("JOIN chat_messages cm ON cm.thread_id = ct.id ");
-        sql.append("WHERE ct.tenant_id = :tenantId ");
-        sql.append("AND ct.owner_id = :userId ");
-        sql.append("AND ct.archived = false ");
-        sql.append("AND (");
-        for (int i = 0; i < terms.length; i++) {
-            if (i > 0) {
-                sql.append(" OR ");
-            }
-            sql.append("LOWER(cm.content) LIKE :term").append(i).append(" ESCAPE '\\'");
-            sql.append(" OR LOWER(ct.title) LIKE :term").append(i).append(" ESCAPE '\\'");
-        }
-        sql.append(") ");
-
-        if (projectId != null) {
-            sql.append("AND ct.project_id = :projectId ");
-        }
-
-        sql.append("GROUP BY ct.id, ct.title, ct.project_id, ct.updated_at ");
-        sql.append("ORDER BY MAX(relevance) DESC ");
-        sql.append("LIMIT :lim");
-
-        Query nativeQuery = entityManager.createNativeQuery(sql.toString());
+        String match = matches.toString();
+        String condition = conditions.toString();
+        String score = scores.toString();
+        String querySql = ConversationRanking.sql(score, match, condition, projectId);
+        Query nativeQuery = entityManager.createNativeQuery(querySql);
         nativeQuery.setParameter("tenantId", tenantId);
         nativeQuery.setParameter("userId", userId);
         nativeQuery.setParameter("lim", limit);
@@ -106,7 +86,7 @@ class FallbackKeywordSearchStrategy implements KeywordSearchStrategy {
                     (String) row[1],
                     (String) row[2],
                     toInstant(row[3]),
-                    ((Number) row[4]).doubleValue()));
+                    ((Number) row[4]).doubleValue(), (String) row[5], (String) row[6]));
         }
         return results;
     }

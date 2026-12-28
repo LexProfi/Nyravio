@@ -22,6 +22,8 @@ export interface ModelInfo {
 	providerConnectionId: string | null;
 	capabilities: string;
 	contextWindow: number | null;
+	effectiveWindow?: number | null;
+	automaticReserve?: number | null;
 	maxOutputTokens: number | null;
 	costTier: string | null;
 	iconBadge: string | null;

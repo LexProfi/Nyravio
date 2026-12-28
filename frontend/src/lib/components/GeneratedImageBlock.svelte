@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { modalFocus } from '#lib/components/modal-focus.ts';
 	import { onDestroy } from 'svelte';
 	import { fetchImageUrl } from '#lib/api/client.ts';
 	import type { GeneratedImageInfo } from '#lib/imagegen/types.ts';
@@ -30,7 +31,6 @@
 	let blobUrls = $state<Record<string, string>>({});
 	let loadErrors = $state<Set<string>>(new Set());
 	let lightboxIndex = $state<number | null>(null);
-	let lightboxEl: HTMLDivElement | undefined = $state(undefined);
 	let zoom = $state(1);
 	let panX = $state(0);
 	let panY = $state(0);
@@ -85,12 +85,6 @@
 		}
 	});
 
-	$effect(() => {
-		if (lightboxIndex !== null && lightboxEl) {
-			lightboxEl.focus();
-		}
-	});
-
 	function openLightbox(index: number) {
 		lightboxIndex = index;
 		zoom = 1;
@@ -103,7 +97,6 @@
 	}
 
 	function handleLightboxKeydown(e: KeyboardEvent) {
-		if (e.key === 'Escape') closeLightbox();
 		if (e.key === 'ArrowRight' && lightboxIndex !== null && lightboxIndex < images.length - 1) {
 			lightboxIndex++;
 		}
@@ -307,8 +300,8 @@
 
 {#if lightboxIndex !== null && lightboxSrc}
 	<div
-		bind:this={lightboxEl}
 		class="lightbox-overlay"
+		use:modalFocus={closeLightbox}
 		role="dialog"
 		aria-modal="true"
 		aria-label="Image lightbox"
@@ -445,6 +438,7 @@
 				type="button"
 				class="lightbox-btn"
 				onclick={closeLightbox}
+				data-initial-focus
 				aria-label="Close lightbox"
 			>
 				<svg

@@ -21,6 +21,8 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface TenantRepository extends JpaRepository<Tenant, String> {
 
+    List<Tenant> findFirst2ByOrderByIdAsc();
+
     @Query("SELECT t.id FROM Tenant t WHERE t.status = :status ORDER BY t.id")
     List<String> findIdsByStatus(TenantStatus status);
 

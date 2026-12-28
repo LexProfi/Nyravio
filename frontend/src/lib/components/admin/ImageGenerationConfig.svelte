@@ -363,13 +363,16 @@
 						<label class="form-label" for="ig-download-timeout">Download timeout (seconds)</label>
 						<input
 							id="ig-download-timeout"
+							disabled
 							class="form-input form-input-narrow"
 							type="number"
 							min="1"
 							max="120"
 							bind:value={downloadTimeoutSeconds}
 						/>
-						<p class="form-hint">Timeout for downloading generated images from provider.</p>
+						<p class="form-hint">
+							The current provider returns image data directly. No separate download is needed.
+						</p>
 					</div>
 				</div>
 			</div>
@@ -450,13 +453,11 @@
 
 	.form-row-pair {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
 		gap: var(--space-3);
 	}
 
 	.form-row-triple {
 		display: grid;
-		grid-template-columns: 1fr 1fr 1fr;
 		gap: var(--space-3);
 	}
 

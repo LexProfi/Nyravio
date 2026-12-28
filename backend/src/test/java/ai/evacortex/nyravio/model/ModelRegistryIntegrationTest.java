@@ -135,6 +135,20 @@ class ModelRegistryIntegrationTest {
     // --- CRUD tests ---
 
     @Test
+    void patchDistinguishesOmittedLimitsFromExplicitRemoval() throws Exception {
+        String url = "/api/models/" + createTestModel("Clear limits", "text");
+        for (String body : java.util.List.of("{\"contextWindow\":8192}", "{\"shortDescription\":\"Updated\"}")) {
+            mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.contextWindow").value(8192));
+        }
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"clearFields\":[\"contextWindow\"]}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.contextWindow").doesNotExist())
+                .andExpect(jsonPath("$.shortDescription").value("Updated"));
+    }
+
+    @Test
     void createModelReturns201() throws Exception {
         mockMvc.perform(post("/api/models")
                         .header("Authorization", "Bearer " + adminToken)
@@ -251,6 +265,27 @@ class ModelRegistryIntegrationTest {
         mockMvc.perform(get("/api/models/nonexistent-id")
                         .header("Authorization", "Bearer " + adminToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void modelPromptIsPrivateAndSelectingProfileClearsCustomText() throws Exception {
+        String url = "/api/models/" + createTestModel("Visible", "text");
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"customSystemPrompt\":\"Internal instructions\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customSystemPrompt").value("Internal instructions"));
+        mockMvc.perform(get(url).header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customSystemPrompt").doesNotExist());
+        mockMvc.perform(get("/api/admin/config/prompts/builtins").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(patch(url).header("Authorization", "Bearer " + adminToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"promptProfile\":\"WRITING\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customSystemPrompt").doesNotExist())
+                .andExpect(jsonPath("$.promptProfile").value("WRITING"));
     }
 
     @Test

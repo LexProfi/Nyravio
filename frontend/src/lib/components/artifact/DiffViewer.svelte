@@ -138,7 +138,8 @@
 			<button
 				type="button"
 				class="mode-btn"
-				class:active={viewStyle === 'side-by-side'}
+				aria-pressed={!isInline}
+				class:active={!isInline}
 				onclick={() => onchangestyle('side-by-side')}
 				aria-label="Side-by-side view"
 				title="Side-by-side"
@@ -161,7 +162,8 @@
 			<button
 				type="button"
 				class="mode-btn"
-				class:active={viewStyle === 'inline'}
+				aria-pressed={isInline}
+				class:active={isInline}
 				onclick={() => onchangestyle('inline')}
 				aria-label="Inline view"
 				title="Inline"
@@ -514,6 +516,9 @@
 	}
 
 	.inline-diff .line-content {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		min-width: 0;
 		flex: 1;
 		padding-right: var(--space-2);
 	}

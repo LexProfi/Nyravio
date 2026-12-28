@@ -13,6 +13,8 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfirmDialog from './ConfirmDialog.svelte';
+	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { onDestroy } from 'svelte';
 	import { fade, fly } from 'svelte/transition';
 	import { modelStore } from '#lib/model/store.svelte.ts';
@@ -88,6 +90,7 @@
 	const reducedMotion = $derived(reducedMotionStore.active);
 
 	function toggle() {
+		if (modelStore.canGenerate === false) return;
 		if (open) {
 			close();
 		} else {
@@ -111,7 +114,17 @@
 		triggerRef?.focus();
 	}
 
+	let pending = $state<{ id: string; thread: string; warning: string } | null>(null);
 	function selectModel(id: string) {
+		const target = modelStore.models.find((m) => m.id === id);
+		if (target && chatStore.activeThreadId && modelStore.selectedModelId !== id) {
+			const warning = chatStore.warningForModel(target);
+			if (warning) {
+				pending = { id, thread: chatStore.activeThreadId, warning };
+				close();
+				return;
+			}
+		}
 		modelStore.selectModel(id);
 		close();
 	}
@@ -302,7 +315,7 @@
 		if (isAutoMode) return null;
 		return (
 			modelStore.selectedModelId ??
-			modelStore.personalDefaultModelId ??
+			modelStore.personalDefaultModel?.id ??
 			modelStore.defaultModel?.id ??
 			null
 		);
@@ -318,6 +331,18 @@
 
 <svelte:window onkeydown={handleKeydown} />
 
+<ConfirmDialog
+	open={!!pending && pending.thread === chatStore.activeThreadId}
+	title="Switch model?"
+	message={pending?.warning ?? ''}
+	confirmLabel="Switch model"
+	variant="primary"
+	oncancel={() => (pending = null)}
+	onconfirm={() => {
+		if (pending?.thread === chatStore.activeThreadId && pending) modelStore.selectModel(pending.id);
+		pending = null;
+	}}
+/>
 <div class="model-picker">
 	<button
 		type="button"
@@ -327,8 +352,17 @@
 		aria-haspopup="dialog"
 		aria-expanded={open}
 		aria-label="Select model"
+		disabled={modelStore.canGenerate === false}
 	>
-		<span class="trigger-label">{modelStore.displayLabel}</span>
+		<span class="trigger-label"
+			>{modelStore.canGenerate === false
+				? modelStore.readiness === 'loading'
+					? 'Loading models…'
+					: modelStore.readiness === 'error'
+						? 'Models unavailable'
+						: 'No available model'
+				: modelStore.displayLabel}</span
+		>
 		{#if isAutoMode && modelStore.autoResolvedModelId}
 			<span class="auto-badge">Auto</span>
 		{/if}
@@ -473,7 +507,12 @@
 						aria-label="Available models"
 						aria-activedescendant={focusedOptionId}
 					>
-						{#if modelStore.isLoading}
+						{#if modelStore.loadError}
+							<button type="button" class="picker-item" onclick={() => modelStore.loadModels()}
+								>Unable to update models. Retry</button
+							>
+						{/if}
+						{#if modelStore.isLoading && !modelStore.models.length}
 							<div class="picker-loading">
 								<Spinner size="md" />
 							</div>
@@ -674,7 +713,12 @@
 						aria-label="Available models"
 						aria-activedescendant={focusedOptionId}
 					>
-						{#if modelStore.isLoading}
+						{#if modelStore.loadError}
+							<button type="button" class="picker-item" onclick={() => modelStore.loadModels()}
+								>Unable to update models. Retry</button
+							>
+						{/if}
+						{#if modelStore.isLoading && !modelStore.models.length}
 							<div class="picker-loading">
 								<Spinner size="md" />
 							</div>
@@ -781,6 +825,8 @@
 
 <style>
 	.model-picker {
+		min-width: 0;
+		max-width: 100%;
 		position: relative;
 	}
 
@@ -798,7 +844,7 @@
 		font-weight: var(--font-weight-medium);
 		cursor: pointer;
 		min-height: var(--space-10);
-		max-width: 220px;
+		max-width: min(220px, 100%);
 		transition: background-color var(--duration-fast) var(--ease-out);
 	}
 

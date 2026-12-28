@@ -13,13 +13,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
+import { api, getAuthHeaders, attemptRefresh } from '#lib/api/client.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
 import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
-import type { CompletionRequest, StreamChunk, MemoryEventInfo } from './types.ts';
+import type { CompletionRequest, StreamChunk, UsageCounters, MemoryEventInfo } from './types.ts';
 
 export interface StreamCallbacks {
-	onContent(text: string): void;
+	onContent(text: string, receipt?: string): void;
 	onThinking(text: string): void;
 	onToolCall(
 		index: number,
@@ -27,15 +27,14 @@ export interface StreamCallbacks {
 		name: string | undefined,
 		args: string | undefined
 	): void;
-	onUsage(usage: {
-		promptTokens: number;
-		completionTokens: number;
-		reasoningTokens?: number;
-	}): void;
+	onToolStarted?(id: string): void;
+	onUsage(usage: UsageCounters, callIndex?: number): void;
 	onFinish(reason: string): void;
 	onError(error: Error): void;
+	onInterrupted?(error: Error): void;
 	onApprovalRequired?(request: {
 		approvalId: string;
+		toolCallId?: string;
 		toolName: string;
 		toolDescription: string | null;
 		arguments: string;
@@ -48,9 +47,9 @@ export interface StreamCallbacks {
 		title: string | undefined;
 		language: string | undefined;
 		contentDelta: string | undefined;
-		version: number | undefined;
+		version: number | 'complete' | undefined;
 	}): void;
-	onModelResolved?(modelId: string): void;
+	onModelResolved?(modelId: string, window?: number | null): void;
 	onTaskStarted?(event: { taskId: string; state: string; mode?: string }): void;
 	onTaskStep?(event: {
 		taskId: string;
@@ -67,7 +66,7 @@ export interface StreamCallbacks {
 		totalSteps?: number;
 		totalDurationMs?: number;
 	}): void;
-	onToolResult?(toolCallId: string, content: string): void;
+	onToolResult?(toolCallId: string, content: string, failed?: boolean): void;
 	onMemoryEvent?(event: MemoryEventInfo): void;
 }
 
@@ -91,14 +90,19 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		return false;
 	}
 
-	if (chunk.model && callbacks.onModelResolved) {
-		callbacks.onModelResolved(chunk.model);
+	if (chunk.resolved_model_id && callbacks.onModelResolved) {
+		callbacks.onModelResolved(chunk.resolved_model_id, chunk.effective_window);
+	}
+
+	if (chunk.status?.phase === 'started' && chunk.status.id) {
+		callbacks.onToolStarted?.(chunk.status.id);
 	}
 
 	if (chunk.approval_required && callbacks.onApprovalRequired) {
 		const ar = chunk.approval_required;
 		callbacks.onApprovalRequired({
 			approvalId: ar.approval_id,
+			toolCallId: ar.tool_call_id,
 			toolName: ar.tool_name,
 			toolDescription: ar.tool_description,
 			arguments: ar.arguments,
@@ -162,7 +166,11 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	}
 
 	if (chunk.tool_result && callbacks.onToolResult) {
-		callbacks.onToolResult(chunk.tool_result.tool_call_id, chunk.tool_result.content);
+		callbacks.onToolResult(
+			chunk.tool_result.tool_call_id,
+			chunk.tool_result.content,
+			chunk.tool_result.failed
+		);
 		return true;
 	}
 
@@ -176,11 +184,16 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	}
 
 	if (chunk.usage) {
-		callbacks.onUsage({
-			promptTokens: chunk.usage.prompt_tokens,
-			completionTokens: chunk.usage.completion_tokens,
-			reasoningTokens: chunk.usage.reasoning_tokens
-		});
+		callbacks.onUsage(
+			{
+				promptTokens: chunk.usage.prompt_tokens,
+				completionTokens: chunk.usage.completion_tokens,
+				reasoningTokens: chunk.usage.reasoning_tokens,
+				cacheReadTokens: chunk.usage.cache_read_tokens,
+				cacheWriteTokens: chunk.usage.cache_write_tokens
+			},
+			chunk.usage_call
+		);
 	}
 
 	if (!chunk.choices || chunk.choices.length === 0) return true;
@@ -189,7 +202,7 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	const delta = choice.delta;
 
 	if (delta.content) {
-		callbacks.onContent(delta.content);
+		callbacks.onContent(delta.content, delta.partial_receipt);
 	}
 
 	if (delta.reasoning_content) {
@@ -206,6 +219,14 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		// The server deliberately does not persist managed responses on these
 		// terminal outcomes. Treating them as success would finalize a ghost
 		// assistant message in the browser that disappears after DB reload.
+		if (choice.finish_reason === 'length') {
+			callbacks.onError(
+				new Error(
+					'The model reached its output token limit. Request a shorter result or increase the output limit.'
+				)
+			);
+			return false;
+		}
 		if (choice.finish_reason === 'limit_reached') {
 			callbacks.onError(
 				new Error(chunk.limit_detail || 'The tool execution or response limit was reached')
@@ -220,6 +241,20 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 	}
 
 	return true;
+}
+
+// A browser may stop delivering the response while its TCP connection
+// remains open. Notify the server once connectivity returns, but never
+// replay the prompt or cancel a different session's request.
+function cancelInterruptedTurn(request: CompletionRequest, signal: AbortSignal) {
+	const id = request.auxiliary_fields?.request_id;
+	if (!id || request.auxiliary_fields?.managed_history !== 'true' || signal.aborted) return;
+	const cancel = () => {
+		// A committed response wins the race. History reconciliation remains authoritative.
+		void api.post<void>(`/api/chat/turns/${encodeURIComponent(id)}/cancel`, {}).catch(() => {});
+	};
+	if (navigator.onLine) cancel();
+	else window.addEventListener('online', cancel, { once: true, signal });
 }
 
 export async function streamCompletion(
@@ -242,10 +277,13 @@ export async function streamCompletion(
 		});
 	} catch (err) {
 		if (signal.aborted) return;
-		callbacks.onError(err instanceof Error ? err : new Error('Network request failed'));
+		(callbacks.onInterrupted ?? callbacks.onError)(
+			err instanceof Error ? err : new Error('Network request failed')
+		);
 		return;
 	}
 
+	if (combinedSignal.aborted) return;
 	if (!response.ok) {
 		if (response.status === 401 && !_isRetry) {
 			if (!combinedSignal.aborted) {
@@ -286,7 +324,7 @@ export async function streamCompletion(
 	}
 
 	if (!response.body) {
-		callbacks.onError(new Error('Response body is not readable'));
+		(callbacks.onInterrupted ?? callbacks.onError)(new Error('Response body is not readable'));
 		return;
 	}
 
@@ -297,6 +335,7 @@ export async function streamCompletion(
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
+			if (combinedSignal.aborted) return;
 			if (done) break;
 
 			buffer += value;
@@ -344,12 +383,18 @@ export async function streamCompletion(
 				}
 			}
 		}
-		if (!signal.aborted && !terminalEventSeen) {
-			callbacks.onError(new Error('Response interrupted before completion'));
+		if (!combinedSignal.aborted && !terminalEventSeen) {
+			if (!callbacks.onInterrupted) cancelInterruptedTurn(request, combinedSignal);
+			(callbacks.onInterrupted ?? callbacks.onError)(
+				new Error('Response interrupted before completion')
+			);
 		}
 	} catch (err) {
-		if (signal.aborted) return;
-		callbacks.onError(err instanceof Error ? err : new Error('Stream reading failed'));
+		if (combinedSignal.aborted) return;
+		if (!callbacks.onInterrupted) cancelInterruptedTurn(request, combinedSignal);
+		(callbacks.onInterrupted ?? callbacks.onError)(
+			err instanceof Error ? err : new Error('Stream reading failed')
+		);
 	} finally {
 		try {
 			await reader.cancel();

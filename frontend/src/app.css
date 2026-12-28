@@ -156,3 +156,15 @@ select {
 	font: inherit;
 	color: inherit;
 }
+
+/* Shared by Markdown messages and Canvas previews. Keep wide tables local. */
+.markdown-table {
+	max-width: 100%;
+	overflow-x: auto;
+}
+.markdown-table :is(th, td) {
+	min-width: 12ch;
+	max-width: 36ch;
+	overflow-wrap: break-word;
+	word-break: normal;
+}

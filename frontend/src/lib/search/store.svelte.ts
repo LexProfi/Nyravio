@@ -34,6 +34,15 @@ let searchHistory = $state<SearchHistoryEntry[]>([]);
 
 let requestId = 0;
 
+function invalidateResults(pending = false) {
+	requestId++;
+	results = [];
+	total = 0;
+	selectedIndex = 0;
+	error = null;
+	isLoading = pending;
+}
+
 function loadHistory(): SearchHistoryEntry[] {
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
@@ -92,33 +101,23 @@ export const searchStore = {
 	},
 
 	open() {
-		requestId++; // invalidate in-flight requests from previous modal session
 		isOpen = true;
 		query = '';
-		results = [];
-		total = 0;
-		isLoading = false;
-		error = null;
 		projectFilter = null;
-		selectedIndex = 0;
+		invalidateResults();
 		searchHistory = loadHistory();
 	},
 
 	close() {
-		requestId++; // never allow closed modal's requests to revive results
 		isOpen = false;
 		query = '';
-		results = [];
-		total = 0;
-		isLoading = false;
-		error = null;
-		selectedIndex = 0;
+		projectFilter = null;
+		invalidateResults();
 	},
 
 	setQuery(q: string) {
-		requestId++; // invalidate response for old query even during debounce
 		query = q;
-		selectedIndex = 0;
+		invalidateResults(q.trim().length >= MIN_QUERY_LENGTH);
 	},
 
 	async executeSearch() {
@@ -160,8 +159,8 @@ export const searchStore = {
 	},
 
 	setProjectFilter(id: string | null) {
-		requestId++;
 		projectFilter = id;
+		invalidateResults();
 		if (query.trim().length >= MIN_QUERY_LENGTH) {
 			this.executeSearch();
 		}
@@ -207,15 +206,7 @@ export const searchStore = {
 	},
 
 	clearOnLogout() {
-		requestId++; // privacy: prevent a prior account's response reappearing
-		isOpen = false;
-		query = '';
-		results = [];
-		total = 0;
-		isLoading = false;
-		error = null;
-		projectFilter = null;
-		selectedIndex = 0;
+		this.close();
 		searchHistory = [];
 		try {
 			localStorage.removeItem(STORAGE_KEY);

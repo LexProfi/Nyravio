@@ -237,7 +237,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(match, noMatch));
 
-        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Python");
+        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Likes Python programming");
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -310,7 +310,7 @@ class PersonalMemoryServiceTest {
                 eq(TENANT), eq(USER), any(Pageable.class)))
                 .thenReturn(List.of(fact));
 
-        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "python");
+        MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "likes python");
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -500,7 +500,7 @@ class PersonalMemoryServiceTest {
                 .thenReturn(List.of(partial, full));
 
         MemoryOperationResult result = service.forgetByDescription(
-                TENANT, USER, null, "Python programming");
+                TENANT, USER, null, "Likes Python programming language");
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         assertThat(((MemoryOperationResult.Forgotten) result).count()).isEqualTo(1);
@@ -712,7 +712,7 @@ class PersonalMemoryServiceTest {
                     eq(TENANT), eq(USER), any(Pageable.class)))
                     .thenReturn(List.of(globalFact));
 
-            MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Python");
+            MemoryOperationResult result = service.forgetByDescription(TENANT, USER, null, "Likes Python");
 
             assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
             assertThat(globalFact.isForgotten()).isTrue();
@@ -854,7 +854,7 @@ class PersonalMemoryServiceTest {
                 .thenAnswer(inv -> inv.getArgument(0));
 
         MemoryOperationResult result = service.forgetByDescription(
-                TENANT, USER, null, "email", "op-42", "conv-1");
+                TENANT, USER, null, "my email is test@test.com", "op-42", "conv-1", null, java.util.Map.of(fact.getId(), fact.getVersion()));
 
         assertThat(result).isInstanceOf(MemoryOperationResult.Forgotten.class);
         verify(operationLedger).recordOutcome(
@@ -906,5 +906,16 @@ class PersonalMemoryServiceTest {
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
+    }
+
+    @Test
+    void aSingleTopicHitDoesNotIdentifyAnAssertionForDeletion() {
+        var fact = new UserFact(TENANT, USER, "I no longer use Python", "general", null, null, null);
+        when(repository.findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
+                eq(TENANT), eq(USER), any(Pageable.class))).thenReturn(List.of(fact));
+        assertThat(service.forgetByDescription(TENANT, USER, null, "Python", "operation", "chat"))
+                .isInstanceOf(MemoryOperationResult.NeedsClarification.class);
+        assertThat(fact.isForgotten()).isFalse();
+        verify(repository, never()).save(any());
     }
 }

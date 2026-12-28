@@ -14,8 +14,10 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.model.ModelCapability;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 public record ChatCompletionRequest(
         String modelIdentifier,
@@ -29,4 +31,33 @@ public record ChatCompletionRequest(
         RoutingHints routingHints,
         RequestMetadata metadata,
         Map<String, String> auxiliaryFields
-) {}
+) {
+    Set<ModelCapability> capabilities() {
+        return metadata == null ? Set.of() : metadata.capabilities();
+    }
+
+    public boolean includesThinkingInOutput(ProviderRoute route) {
+        if (route == null || route.connection() == null) return false;
+        return switch (route.connection().providerType()) {
+            case GOOGLE, ANTHROPIC -> true;
+            case OPENAI_COMPATIBLE -> usesCompletionTokenLimit(route);
+            case LOCAL -> false;
+        };
+    }
+
+    boolean usesCompletionTokenLimit(ProviderRoute route) {
+        return capabilities().contains(ModelCapability.COMPLETION_TOKEN_LIMIT)
+                || route != null && route.connection() != null && route.connection().hasHost("api.openai.com");
+    }
+
+    /** Only the resolved registration can opt in. Raw routes and unknown capabilities use text. */
+    public boolean supportsTools() {
+        return !isBackgroundTask() && auxiliaryFields != null
+                && "true".equals(auxiliaryFields.get(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS));
+    }
+
+    /** Background text generation never authorizes an interactive action. */
+    public boolean isBackgroundTask() {
+        return auxiliaryFields != null && "true".equals(auxiliaryFields.get(PipelineRequestKeys.BACKGROUND_TASK));
+    }
+}

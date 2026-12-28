@@ -48,9 +48,9 @@ public class UserPreferencesController {
         Optional<UserPreferences> prefs = preferencesService.getPreferences(
                 claims.tenantId(), claims.subject());
         if (prefs.isEmpty()) {
-            return ResponseEntity.ok(UserPreferencesResponse.empty(maxLength));
+            return ResponseEntity.ok(UserPreferencesResponse.empty(maxLength, preferencesService.isCustomInstructionsEnabled(claims.tenantId())));
         }
-        return ResponseEntity.ok(UserPreferencesResponse.from(prefs.get(), maxLength));
+        return ResponseEntity.ok(UserPreferencesResponse.from(prefs.get(), maxLength, preferencesService.isCustomInstructionsEnabled(claims.tenantId())));
     }
 
     @PutMapping
@@ -119,7 +119,7 @@ public class UserPreferencesController {
                 customKeybindingsProvided);
 
         int maxLength = preferencesService.resolveMaxCustomInstructionsLength(claims.tenantId());
-        return ResponseEntity.ok(UserPreferencesResponse.from(saved, maxLength));
+        return ResponseEntity.ok(UserPreferencesResponse.from(saved, maxLength, preferencesService.isCustomInstructionsEnabled(claims.tenantId())));
     }
 
     @DeleteMapping

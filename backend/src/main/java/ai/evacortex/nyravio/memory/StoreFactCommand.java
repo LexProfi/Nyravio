@@ -50,6 +50,11 @@ public sealed interface StoreFactCommand {
             String relationTarget,
             String operationId
     ) implements StoreFactCommand {
+        ToolRemember asInference() {
+            return new ToolRemember(tenantId, userId, content, category, conversationId, projectId, confidence,
+                    OriginAuthor.ASSISTANT, sourceMessageId, sourceMessageRevision, relation, relationTarget, operationId);
+        }
+
         @Override
         public ExtractionMethod extractionMethod() {
             return ExtractionMethod.TOOL_EXTRACTION;
@@ -66,8 +71,20 @@ public sealed interface StoreFactCommand {
             String content,
             String category,
             String projectId,
-            Double confidence
+            Double confidence,
+            String singleValueKey,
+            boolean persistentPreference
     ) implements StoreFactCommand {
+        public UserDirect(String tenantId, String userId, String content, String category,
+                          String projectId, Double confidence, String singleValueKey) {
+            this(tenantId, userId, content, category, projectId, confidence, singleValueKey, false);
+        }
+
+        public UserDirect(String tenantId, String userId, String content, String category,
+                          String projectId, Double confidence) {
+            this(tenantId, userId, content, category, projectId, confidence, null);
+        }
+
         @Override
         public ExtractionMethod extractionMethod() {
             return ExtractionMethod.USER_DIRECT;

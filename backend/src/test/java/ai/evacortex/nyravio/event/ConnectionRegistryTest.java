@@ -43,6 +43,25 @@ class ConnectionRegistryTest {
         registry = new ConnectionRegistry(props);
     }
 
+    @Test
+    void tabCloseIsBoundToTenantUserSessionAndExactConnection() {
+        registry.register(TENANT, USER, "first", SESSION, newSink());
+        registry.register(TENANT, USER, "second", SESSION, newSink());
+        registry.register(TENANT, USER, "third", "other", newSink());
+        registry.closeOwned("foreign", USER, SESSION, "first");
+        registry.closeOwned(TENANT, "foreign", SESSION, "first");
+        registry.closeOwned(TENANT, USER, "other", "first");
+        assertThat(registry.countByUser(TENANT, USER)).isEqualTo(3);
+        registry.closeOwned(TENANT, USER, SESSION, "first");
+        registry.closeOwned(TENANT, USER, SESSION, "first");
+        registry.unregister(TENANT, "first");
+        assertThat(registry.getByUser(TENANT, USER)).extracting(ConnectionEntry::connectionId)
+                .containsExactlyInAnyOrder("second", "third");
+        registry.disconnectBySession(TENANT, SESSION);
+        assertThat(registry.getByUser(TENANT, USER)).extracting(ConnectionEntry::connectionId)
+                .containsExactly("third");
+    }
+
     @Nested
     class Register {
 

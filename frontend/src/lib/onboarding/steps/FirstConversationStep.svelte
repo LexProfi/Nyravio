@@ -13,9 +13,17 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { modelStore } from '#lib/model/store.svelte.ts';
+	import { onboardingStore } from '../store.svelte.ts';
+	import SetupNotice from './SetupNotice.svelte';
 	import Button from '#lib/components/Button.svelte';
 
-	let { onsend }: { onsend: (content: string) => void } = $props();
+	const action = $derived(modelStore.guidance);
+	let {
+		onsend,
+		onsetup
+	}: { onsetup?: (section: 'providers' | 'models') => void; onsend: (content: string) => void } =
+		$props();
 
 	let message = $state('Hello! Tell me about yourself and what you can help me with.');
 
@@ -28,20 +36,37 @@
 </script>
 
 <div class="first-conversation-step">
-	<h2 id="onboarding-title" class="step-title">Start your first conversation</h2>
-	<p class="step-description">
-		Send a message to begin. You can edit the prompt below or write your own.
-	</p>
-
-	<div class="message-area">
-		<textarea class="message-input" bind:value={message} rows={3} aria-label="Your first message"
-		></textarea>
-	</div>
-
+	<h2 id="onboarding-title" class="step-title">{action.title}</h2>
+	{#if !modelStore.canGenerate}
+		<p class="step-description">You can skip this step and continue to your workspace.</p>
+		<SetupNotice />
+	{:else}
+		<p class="step-description">{action.message}</p>
+		<div class="message-area">
+			<textarea class="message-input" bind:value={message} rows={3} aria-label="Your first message"
+			></textarea>
+		</div>
+	{/if}
 	<div class="step-action">
-		<Button variant="primary" size="md" onclick={handleSend} disabled={!message.trim()}>
-			Send message
-		</Button>
+		{#if modelStore.canGenerate}
+			<Button variant="primary" size="md" onclick={handleSend} disabled={!message.trim()}
+				>{action.action}</Button
+			>
+		{:else if modelStore.readiness === 'error'}
+			<Button variant="primary" size="md" onclick={() => modelStore.loadModels()}
+				>{action.action}</Button
+			>
+		{:else if action.action}
+			<Button
+				variant="primary"
+				size="md"
+				onclick={() => {
+					const section = action.section;
+					onboardingStore.completeOnboarding();
+					if (section) onsetup?.(section);
+				}}>{action.action}</Button
+			>
+		{/if}
 	</div>
 </div>
 
@@ -90,6 +115,7 @@
 	}
 
 	.step-action {
+		margin-top: auto;
 		display: flex;
 		justify-content: center;
 	}

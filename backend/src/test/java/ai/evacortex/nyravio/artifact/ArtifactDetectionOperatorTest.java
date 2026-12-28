@@ -24,6 +24,31 @@ import reactor.core.publisher.Flux;
 import reactor.test.StepVerifier;
 
 class ArtifactDetectionOperatorTest {
+    @Test
+    void fencedArtifactsNeverEmitTechnicalMarkdownEvenAcrossSingleCharacterChunks() {
+        String tag = "<antArtifact identifier=\"a\" type=\"code\">x</antArtifact>";
+        for (String fence : List.of("```", "~~~~")) {
+            String input = "Before\n" + fence + "xml\r\n  " + tag + "\n" + tag + "\n" + fence + "\nAfter";
+            var events = operator.apply(Flux.range(0, input.length())
+                    .map(i -> delta(input.substring(i, i + 1)))).collectList().block();
+            assertThat(events.stream().filter(StreamEvent.ContentDelta.class::isInstance)
+                    .map(StreamEvent.ContentDelta.class::cast).map(StreamEvent.ContentDelta::text)
+                    .collect(java.util.stream.Collectors.joining())).isEqualTo("Before\nAfter");
+            assertThat(events.stream().filter(StreamEvent.ArtifactEvent.class::isInstance)).hasSize(6);
+        }
+    }
+
+    @Test
+    void ordinaryFencesAndIncompleteTagsRoundTrip() {
+        for (String input : List.of("```xml\n<book/>\n```", "```java\nvar a = 3;\n```\n",
+                "```xml\n<antArt", "```\n```", "a `b`\n~~~text\nabc\n~~~")) {
+            var output = operator.apply(Flux.range(0, input.length()).map(i -> delta(input.substring(i, i + 1))))
+                    .cast(StreamEvent.ContentDelta.class).map(StreamEvent.ContentDelta::text)
+                    .collect(java.util.stream.Collectors.joining()).block();
+            assertThat(output).isEqualTo(input);
+        }
+    }
+
 
     private final ArtifactDetectionOperator operator =
             new ArtifactDetectionOperator();
@@ -668,5 +693,40 @@ class ArtifactDetectionOperatorTest {
         List<StreamEvent> result = new ArrayList<>();
         operator.apply(rawInput).toIterable().forEach(result::add);
         return result;
+    }
+
+    @Test
+    void introductionCannotTurnAnUnclosedDocumentIntoASuccess() {
+        var input = Flux.<StreamEvent>just(
+                delta("Here. <antArtifact identifier=\"draft\" type=\"document\" title=\"Draft\"># Partial"),
+                new StreamEvent.FinishEvent(ai.evacortex.nyravio.llm.FinishReason.STOP, null));
+        var terminal = operator.apply(input).ofType(StreamEvent.FinishEvent.class).single().block();
+        assertThat(terminal).isEqualTo(StreamEvent.FinishEvent.failed(StreamEvent.Failure.INCOMPLETE_ARTIFACT));
+    }
+
+    @Test void literalMarkupSurvivesEverySplitInsideAndOutsideCode() {
+        String escaped = "<\\antArtifact type=\"code\">example<\\/antArtifact>";
+        String literal = "<antArtifact type=\"code\">example</antArtifact>";
+        String input = escaped + "<antArtifact type=\"code\">" + escaped + "</antArtifact>";
+        for (int i = 0; i < input.length(); i++) {
+            var events = collectAll(Flux.just(delta(input.substring(0, i)), delta(input.substring(i))));
+            var body = new StringBuilder();
+            var prose = new StringBuilder();
+            for (var event : events) {
+                if (event instanceof StreamEvent.ContentDelta d) prose.append(d.text());
+                if (event instanceof StreamEvent.ArtifactEvent a && a.content() != null) body.append(a.content());
+            }
+            assertThat(body.toString()).isEqualTo(literal);
+            assertThat(prose.toString()).isEqualTo(literal);
+        }
+    }
+
+    @Test void rejectsMalformedMetadataAndBoundsAnUnterminatedOpening() {
+        for (String fields : List.of("type=code>", "type=\"unsupported\">", "type=\"code\" type=\"code\">",
+                "title=\"" + "a".repeat(501) + "\">", "language=\"" + "a".repeat(65) + "\">",
+                "identifier=\"" + "a".repeat(256) + "\">", "title=\"" + "x".repeat(1000000))) {
+            StepVerifier.create(operator.apply(Flux.just(delta("<antArtifact " + fields))))
+                    .expectError(ArtifactDetectionOperator.InvalidMarkup.class).verify();
+        }
     }
 }

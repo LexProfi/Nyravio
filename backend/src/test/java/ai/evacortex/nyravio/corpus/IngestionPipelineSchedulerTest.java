@@ -15,7 +15,7 @@
 package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.tenant.TenantContext;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import ai.evacortex.nyravio.tenant.TenantRepository;
 import ai.evacortex.nyravio.tenant.TenantStatus;
 import java.util.ArrayList;
@@ -72,14 +72,14 @@ class IngestionPipelineSchedulerTest {
                 extractStage, bridgeStage, ingestStage,
                 parseJobRepository, ingestJobRepository,
                 fileUploadRepository, config,
-                new TenantProperties(true, TENANT_ID, null), tenantRepository, tx);
+                new TenantBinding(true, TENANT_ID), tenantRepository, tx);
     }
 
     @Test
     void schedulesEveryStageAndRecoveryInActiveTenantContextAndRestoresCaller() {
         scheduler = new IngestionPipelineScheduler(extractStage, bridgeStage, ingestStage,
                 parseJobRepository, ingestJobRepository, fileUploadRepository, config,
-                new TenantProperties(false, null, null), tenantRepository, tx);
+                new TenantBinding(false, null), tenantRepository, tx);
         when(tenantRepository.findIdsByStatus(TenantStatus.ACTIVE)).thenReturn(List.of("a", "b"));
         List<String> stages = new ArrayList<>();
         when(extractStage.processBatch()).thenAnswer(invocation -> {

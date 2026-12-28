@@ -41,17 +41,14 @@ public final class TitleOutputParser {
 
     private TitleOutputParser() {}
 
-    static String parse(String rawOutput, ObjectMapper objectMapper) {
-        if (rawOutput == null || rawOutput.isBlank()) {
-            return null;
-        }
-
-        String fromJson = tryExtractFromJson(rawOutput.strip(), objectMapper);
-        if (fromJson != null) {
-            return cleanAndValidate(fromJson);
-        }
-
-        return cleanAndValidate(rawOutput.strip());
+    static String parse(String raw, ObjectMapper mapper) {
+        if (raw == null || raw.isBlank()) return null;
+        String text = raw.strip();
+        if (text.startsWith("{")) text = tryExtractFromJson(text, mapper);
+        if (text == null || text.startsWith("[") || text.contains("```")
+                || text.contains("<") || text.contains(">") || text.lines().count() != 1
+                || text.codePoints().anyMatch(Character::isISOControl)) return null;
+        return cleanAndValidate(text);
     }
 
     private static String tryExtractFromJson(String text, ObjectMapper objectMapper) {
@@ -80,8 +77,8 @@ public final class TitleOutputParser {
 
         cleaned = capitalizeFirst(cleaned);
 
-        if (cleaned.length() > TITLE_MAX_LENGTH) {
-            cleaned = cleaned.substring(0, TITLE_MAX_LENGTH);
+        if (cleaned.codePointCount(0, cleaned.length()) > TITLE_MAX_LENGTH) {
+            cleaned = cleaned.substring(0, cleaned.offsetByCodePoints(0, TITLE_MAX_LENGTH));
         }
 
         return cleaned;

@@ -61,10 +61,9 @@
 
 <style>
 	.scroll-pill {
-		position: absolute;
-		bottom: var(--space-4);
-		left: 50%;
-		transform: translateX(-50%);
+		align-self: center;
+		flex-shrink: 0;
+		margin-block: var(--space-1);
 		display: flex;
 		align-items: center;
 		justify-content: center;

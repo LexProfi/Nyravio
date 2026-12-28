@@ -216,7 +216,7 @@ final class AgentTaskMessageProducer {
                 var toolResultMsg = messageService.createMessage(threadId,
                         tenantId, ownerId, MessageRole.TOOL,
                         result.content(), null, null, result.toolCallId(),
-                        lastParentId, null, null, null, buildMetadataJson());
+                        lastParentId, null, null, result.finishReason(), buildMetadataJson());
                 lastParentId = toolResultMsg.getId();
             } catch (Exception e) {
                 log.warn("Failed to persist tool-result message "

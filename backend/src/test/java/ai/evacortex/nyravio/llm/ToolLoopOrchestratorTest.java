@@ -56,6 +56,67 @@ class ToolLoopOrchestratorTest {
     }
 
     @Test
+    void refusalAfterToolDeltaIsTerminalAndDoesNotExecute() {
+        var turns = new AtomicInteger();
+        var loop = new ToolLoopOrchestrator((call, context) -> {
+            throw new AssertionError("Refused call executed");
+        }, new ToolExecutionProperties(5, 5, 10, 120));
+        var filtered = new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null);
+        var result = loop.execute(minimalRequest(), null, null, minimalContext(), (request, route, adapter) -> {
+            turns.incrementAndGet();
+            return Flux.just(new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                    new StreamEvent.ToolCallDelta(0, "id", "fn", "{}"), filtered);
+        }).ofType(StreamEvent.FinishEvent.class).collectList().block(BLOCK_TIMEOUT);
+        assertThat(result).containsExactly(filtered);
+        assertThat(turns.get()).isOne();
+    }
+
+    @Test
+    void activeAnswerOutlivesToolWindow() {
+        var loop = defaultOrchestrator();
+        var delta = new StreamEvent.ContentDelta("<p>html</p>");
+        var finish = new StreamEvent.FinishEvent(FinishReason.STOP, null);
+        reactor.test.StepVerifier.withVirtualTime(() -> loop.execute(minimalRequest(), null, null,
+                        minimalContext(), (request, route, adapter) -> Flux.interval(Duration.ofSeconds(50))
+                                .take(3).map(i -> (StreamEvent) delta).concatWithValues(finish)))
+                .thenAwait(Duration.ofSeconds(151))
+                .expectNext(delta, delta, delta, new StreamEvent.UsageReport(null, null, null, null, null, 0), finish)
+                .verifyComplete();
+    }
+
+    @Test
+    void sequentialToolsDoNotResetGenerationBudgetOrTruncateFinalText() {
+        var calls = new AtomicInteger();
+        var turns = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, context) -> {
+            calls.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "ok"));
+        };
+        var loop = new ToolLoopOrchestrator(dispatcher, new ToolExecutionProperties(5, 5, 10, 120),
+                new CompletionProperties(0, 0, 0, 0, 0, 180));
+        var delta = new StreamEvent.ContentDelta("more");
+        reactor.test.StepVerifier.withVirtualTime(() -> loop.execute(minimalRequest(), null, null,
+                minimalContext(), (request, route, adapter) -> {
+                    int turn = turns.incrementAndGet();
+                    if (turn <= 2) {
+                        return Flux.<StreamEvent>just(new StreamEvent.ValidatedToolsEvent(Set.of("fn")),
+                                new StreamEvent.ToolCallDelta(0, "call-" + turn, "fn", "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
+                                .delaySubscription(Duration.ofSeconds(10));
+                    }
+                    return Flux.interval(Duration.ofSeconds(45)).map(i -> delta);
+                }).filter(event -> event instanceof StreamEvent.ContentDelta
+                        || event instanceof StreamEvent.FinishEvent f && f.reason() != FinishReason.TOOL_CALL))
+                .thenAwait(Duration.ofSeconds(181))
+                .expectNext(delta, delta, delta,
+                        new StreamEvent.FinishEvent(FinishReason.LIMIT_REACHED, "Execution deadline exceeded"))
+                .expectComplete().verify(Duration.ofSeconds(5));
+        assertThat(calls).hasValue(2);
+        assertThat(turns).hasValue(3);
+    }
+
+    @Test
     void continuousProviderOutputCannotExtendExecutionDeadline() throws Exception {
         var cancelled = new java.util.concurrent.CountDownLatch(1);
         var loop = defaultOrchestrator();
@@ -375,12 +436,12 @@ class ToolLoopOrchestratorTest {
                 .collectList()
                 .block(BLOCK_TIMEOUT);
 
-        assertThat(events).hasSize(2);
+        assertThat(events).hasSize(3);
         assertThat(events.get(0)).isInstanceOf(
                 StreamEvent.ContentDelta.class);
-        assertThat(events.get(1)).isInstanceOf(
-                StreamEvent.FinishEvent.class);
-        assertThat(((StreamEvent.FinishEvent) events.get(1)).reason())
+        assertThat(events.get(1)).isEqualTo(new StreamEvent.UsageReport(null, null, null, null, null, 0));
+        assertThat(events.get(2)).isInstanceOf(StreamEvent.FinishEvent.class);
+        assertThat(((StreamEvent.FinishEvent) events.get(2)).reason())
                 .isEqualTo(FinishReason.STOP);
     }
 
@@ -402,13 +463,43 @@ class ToolLoopOrchestratorTest {
                 .collectList()
                 .block(BLOCK_TIMEOUT);
 
-        assertThat(events).hasSize(4);
+        assertThat(events).hasSize(5);
+        assertThat(events.get(3)).isEqualTo(new StreamEvent.UsageReport(null, null, null, null, null, 0));
+        assertThat(events.get(4)).isInstanceOf(StreamEvent.FinishEvent.class);
         assertThat(events.get(0))
                 .isEqualTo(new StreamEvent.ContentDelta("A"));
         assertThat(events.get(1))
                 .isEqualTo(new StreamEvent.ContentDelta("B"));
         assertThat(events.get(2))
                 .isEqualTo(new StreamEvent.ContentDelta("C"));
+    }
+
+    @Test
+    void unsolicitedBackgroundToolCallsCannotExecuteSideEffects() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolDispatcher dispatcher = (call, ctx) -> {
+            executions.incrementAndGet();
+            return CompletableFuture.completedFuture(new ToolCallResult.Success(
+                    call.toolCallId(), call.name(), "executed"));
+        };
+        ToolLoopOrchestrator orchestrator =
+                new ToolLoopOrchestrator(dispatcher, defaultProperties());
+
+        var request = new ChatCompletionRequest("model", minimalRequest().messages(), true,
+                null, null, null, null, null, null, null,
+                java.util.Map.of(PipelineRequestKeys.BACKGROUND_TASK, "true"));
+        List<StreamEvent> events = orchestrator.execute(request,
+                null, null, minimalContext(),
+                (req, rt, adapter) -> Flux.just(
+                        new StreamEvent.ValidatedToolsEvent(Set.of()),
+                        new StreamEvent.ToolCallDelta(0, "single", "effect_a", "{}"),
+                        new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null)))
+                .collectList().block(BLOCK_TIMEOUT);
+
+        assertThat(executions.get()).isZero();
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.FinishEvent finish
+                && finish.reason() == FinishReason.ERROR);
+        assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
     }
 
     @Test
@@ -639,6 +730,8 @@ class ToolLoopOrchestratorTest {
         assertThat(events.get(1))
                 .isInstanceOf(StreamEvent.ToolCallDelta.class);
         assertThat(events.get(2))
+                .isEqualTo(new StreamEvent.UsageReport(null, null, null, null, null, 0));
+        assertThat(events.get(3))
                 .isInstanceOf(StreamEvent.FinishEvent.class);
 
         assertThat(events).anyMatch(e ->
@@ -880,7 +973,7 @@ class ToolLoopOrchestratorTest {
 
         assertThat(events).anyMatch(e ->
                 e instanceof StreamEvent.ToolResultEvent tre
-                && tre.content().contains("Error: tool not found"));
+                && tre.failed() && tre.content().contains("Error: tool not found"));
     }
 
     @Test
@@ -1545,6 +1638,225 @@ class ToolLoopOrchestratorTest {
                 && finish.errorDetail() != null
                 && finish.errorDetail().contains("tool authorization"));
         assertThat(events).noneMatch(event -> event instanceof StreamEvent.ToolResultEvent);
+    }
+
+    @Test
+    void onlyIndependentReadsFromTheValidatedParallelRegistrationCanOverlap() {
+        var dispatcher = mock(ToolDispatcher.class);
+        when(dispatcher.canRunConcurrently("lookup")).thenReturn(true);
+        var loop = new ToolLoopOrchestrator(dispatcher, defaultProperties());
+        var reads = List.of(new AccumulatedToolCall(0, "a", "lookup", "{}"),
+                new AccumulatedToolCall(1, "b", "lookup", "{}"));
+        var parallel = new ChatCompletionRequest("registered", List.of(), true, null, null, null,
+                null, null, null, new RequestMetadata("user", null, "request").withCapabilities(
+                        Set.of(ai.evacortex.nyravio.model.ModelCapability.PARALLEL_FUNCTION_CALLING)), null);
+        assertThat(loop.dispatchConcurrency(reads, parallel)).isGreaterThan(1);
+        assertThat(loop.dispatchConcurrency(reads, minimalRequest())).isEqualTo(1);
+        assertThat(loop.dispatchConcurrency(reads, null)).isEqualTo(1);
+        assertThat(loop.dispatchConcurrency(List.of(reads.getFirst(),
+                new AccumulatedToolCall(1, "b", "external", "{}")), parallel)).isEqualTo(1);
+    }
+
+    private Flux<StreamEvent> batch(ToolDispatcher dispatcher, boolean parallel) {
+        var turn = new AtomicInteger();
+        var request = new ChatCompletionRequest("registered", List.of(), true, null, null, null,
+                null, null, null, new RequestMetadata("user", null, "request").withCapabilities(
+                        parallel ? Set.of(ai.evacortex.nyravio.model.ModelCapability.PARALLEL_FUNCTION_CALLING)
+                                : Set.of()), null);
+        return new ToolLoopOrchestrator(dispatcher, defaultProperties()).execute(
+                request, null, null, minimalContext(), (req, route, adapter) ->
+                        turn.getAndIncrement() == 0 ? Flux.just(
+                                new StreamEvent.ValidatedAuxEvent(request),
+                                new StreamEvent.ValidatedToolsEvent(Set.of("first", "second")),
+                                new StreamEvent.ToolCallDelta(0, "a", "first", "{}"),
+                                new StreamEvent.ToolCallDelta(1, "b", "second", "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
+                                : Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null)));
+    }
+
+    @Test
+    void approvalCompletesBeforeNextDispatch() throws Exception {
+        var order = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var resolution = new CompletableFuture<ToolCallResult>();
+        var notified = new CompletableFuture<Void>();
+        var done = batch((call, context) -> {
+            order.add(call.name());
+            return CompletableFuture.completedFuture(call.index() == 0
+                    ? new ToolCallResult.ApprovalPending("a", "first", "id",
+                            new ToolApprovalInfo("id", "chat", "tenant", "user", "first",
+                                    "description", "{}", "server", false), resolution)
+                    : new ToolCallResult.Success("b", "second", "ok"));
+        }, false).doOnNext(event -> {
+            if (event instanceof StreamEvent.ApprovalRequired) {
+                order.add("approval");
+                notified.complete(null);
+            }
+        }).collectList().toFuture();
+        notified.get(5, TimeUnit.SECONDS);
+        order.add("resolved");
+        resolution.complete(new ToolCallResult.Success("a", "first", "ok"));
+        done.get(5, TimeUnit.SECONDS);
+        assertThat(order).containsExactly("first", "approval", "resolved", "second");
+    }
+    @Test
+    void onlyIndependentReadsOverlapAndResultsStayInProviderOrder() throws Exception {
+        var a = new CompletableFuture<ToolCallResult>();
+        var b = new CompletableFuture<ToolCallResult>();
+        var bothStarted = new java.util.concurrent.CountDownLatch(2);
+        var done = batch(new ToolDispatcher() {
+            public boolean canRunConcurrently(String name) { return true; }
+
+            public CompletableFuture<ToolCallResult> dispatch(AccumulatedToolCall call, ToolDispatchContext context) {
+                bothStarted.countDown();
+                return call.index() == 0 ? a : b;
+            }
+        }, true).ofType(StreamEvent.ToolResultEvent.class).collectList().toFuture();
+        assertThat(bothStarted.await(5, TimeUnit.SECONDS)).isTrue();
+        b.complete(new ToolCallResult.Success("b", "second", "B"));
+        assertThat(done).isNotDone();
+        a.complete(new ToolCallResult.Success("a", "first", "A"));
+        assertThat(done.get(5, TimeUnit.SECONDS)).extracting(StreamEvent.ToolResultEvent::toolCallId)
+                .containsExactly("a", "b");
+    }
+
+    @Test
+    void serialFailureFencesUnknownOperationsButAllowsIndependentReads() {
+        for (boolean read : List.of(true, false)) {
+            for (ToolCallResult failure : List.of(new ToolCallResult.Denied("a", "first", "rejected"),
+                    new ToolCallResult.Failure("a", "first", "failed"))) {
+                var starts = new AtomicInteger();
+                var results = batch(new ToolDispatcher() {
+                    public boolean canRunConcurrently(String name) { return read && "second".equals(name); }
+
+                    public CompletableFuture<ToolCallResult> dispatch(AccumulatedToolCall call, ToolDispatchContext ctx) {
+                        starts.incrementAndGet();
+                        return CompletableFuture.completedFuture(call.index() == 0 ? failure
+                                : new ToolCallResult.Success("b", "second", "B"));
+                    }
+                }, true).ofType(StreamEvent.ToolResultEvent.class).collectList().block(BLOCK_TIMEOUT);
+                assertThat(starts.get()).isEqualTo(read ? 2 : 1);
+                assertThat(results).extracting(StreamEvent.ToolResultEvent::failed).containsExactly(true, !read);
+            }
+        }
+    }
+
+    @Test
+    void disconnectCancelsApprovalAndPreventsLaterStarts() throws Exception {
+        var stopped = new CompletableFuture<Void>();
+        var approval = new CompletableFuture<ToolCallResult>();
+        var starts = new AtomicInteger();
+        batch((call, ctx) -> {
+            starts.incrementAndGet();
+            ctx.executionControl().onCancel(() -> {
+                approval.complete(new ToolCallResult.Denied("a", "first", "cancelled"));
+                stopped.complete(null);
+            });
+            return CompletableFuture.completedFuture(new ToolCallResult.ApprovalPending("a", "first", "id",
+                    new ToolApprovalInfo("id", "chat", "tenant", "user", "first",
+                            "description", "{}", "server", false), approval));
+        }, false).ofType(StreamEvent.ApprovalRequired.class).next().block(BLOCK_TIMEOUT);
+        stopped.get(5, TimeUnit.SECONDS);
+        assertThat(approval).isDone();
+        assertThat(starts.get()).isOne();
+    }
+
+    @Test
+    void sharedThenPersonalApprovalWaitsForRemoteCompletionAndRechecksTrust() throws Exception {
+        var port = mock(ExternalToolDispatchPort.class);
+        var ledger = mock(ToolExecutionLedger.class);
+        var mapper = new tools.jackson.databind.ObjectMapper();
+        var serializer = new SseEventSerializer(mapper);
+        var client = mock(ExternalToolDispatchPort.ToolClient.class);
+        var shared = new CompletableFuture<ExternalToolDispatchPort.ApprovalOutcome>();
+        var personal = new CompletableFuture<ExternalToolDispatchPort.ApprovalOutcome>();
+        var remote = new CompletableFuture<RichToolOutput>();
+        var notices = new java.util.concurrent.LinkedBlockingQueue<String>();
+        var order = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        when(ledger.reserve(any(), any())).thenAnswer(invocation ->
+                new ToolExecutionLedger.Reservation(invocation.<AccumulatedToolCall>getArgument(1).toolCallId(),
+                        true, ToolExecutionLedger.State.RESERVED));
+        when(ledger.markStarted(any(), any(), any())).thenReturn(true);
+        when(ledger.markSucceeded(any(), any(), any())).thenReturn(true);
+        when(port.evaluateSharedPolicy(any(), any(), any()))
+                .thenReturn(ExternalToolDispatchPort.PolicyDecision.REQUIRE_APPROVAL);
+        when(port.sharedFingerprint(any(), any(), any())).thenReturn(java.util.Optional.of("shared"));
+        when(port.resolveSharedClient(any(), any(), any())).thenReturn(java.util.Optional.of(client));
+        when(client.callTool(any(), any(), any())).thenAnswer(invocation -> {
+            order.add("remote");
+            return remote;
+        });
+        String second = "personal::test::write";
+        when(port.isPersonalTool(second)).thenReturn(true);
+        when(port.extractPersonalServerName("personal::test")).thenReturn("test");
+        when(port.personalFingerprint(any(), any(), any())).thenReturn(java.util.Optional.of("original"));
+        when(port.isBlanketApprovalRequired()).thenReturn(true);
+        when(port.requestApproval(any())).thenAnswer(invocation -> {
+            var info = invocation.<ToolApprovalInfo>getArgument(0);
+            order.add(info.qualifiedToolName());
+            return new ExternalToolDispatchPort.PendingApproval(info.personal() ? "two" : "one",
+                    info.personal() ? personal : shared);
+        });
+        var dispatcher = new DefaultToolDispatcher(new BuiltInToolRegistry(List.of()), port,
+                mock(AuditService.class), mapper, ledger);
+        var turns = new AtomicInteger();
+        var done = new ToolLoopOrchestrator(dispatcher, defaultProperties()).execute(
+                minimalRequest(), null, null, minimalContext(), (req, route, adapter) ->
+                        turns.getAndIncrement() == 0 ? Flux.just(
+                                new StreamEvent.ValidatedToolsEvent(Set.of("shared::write", second)),
+                                new StreamEvent.ToolCallDelta(0, "a", "shared::write", "{}"),
+                                new StreamEvent.ToolCallDelta(1, "b", second, "{}"),
+                                new StreamEvent.FinishEvent(FinishReason.TOOL_CALL, null))
+                                : Flux.just(new StreamEvent.FinishEvent(FinishReason.STOP, null)))
+                .doOnNext(event -> {
+                    if (event instanceof StreamEvent.ApprovalRequired) {
+                        notices.add(serializer.serialize(event, "id", "model", 1));
+                    }
+                    if (event instanceof StreamEvent.ToolResultEvent result) order.add(result.toolCallId());
+                }).collectList().toFuture();
+        assertThat(notices.poll(5, TimeUnit.SECONDS)).contains("\"approval_id\":\"one\"", "\"tool_call_id\":\"a\"");
+        assertThat(order).containsExactly("shared::write");
+        shared.complete(ExternalToolDispatchPort.ApprovalOutcome.APPROVED);
+        assertThat(order).containsExactly("shared::write", "remote");
+        remote.complete(new RichToolOutput(List.of(new RichToolContent("text", "saved")), false));
+        assertThat(notices.poll(5, TimeUnit.SECONDS)).contains("\"approval_id\":\"two\"", "\"tool_call_id\":\"b\"");
+        when(port.personalFingerprint(any(), any(), any())).thenReturn(java.util.Optional.empty());
+        personal.complete(ExternalToolDispatchPort.ApprovalOutcome.APPROVED);
+        var events = done.get(5, TimeUnit.SECONDS);
+        assertThat(order).containsExactly("shared::write", "remote", "a", second, "b");
+        assertThat(turns.get()).isEqualTo(2);
+        assertThat(events).anyMatch(e -> e instanceof StreamEvent.ToolResultEvent r
+                && r.toolCallId().equals("b") && r.failed());
+        org.mockito.Mockito.verify(ledger).markDeniedBeforeDispatch(any(), any(), any());
+        org.mockito.Mockito.verify(port, org.mockito.Mockito.never()).resolvePersonalClient(any(), any(), any());
+    }
+
+    @Test
+    void automaticOperationsWaitForTerminalResultAndNeverFollowAnAmbiguousTimeout() throws Exception {
+        for (boolean timeout : List.of(false, true)) {
+            var operation = new CompletableFuture<ToolCallResult>();
+            var started = new CompletableFuture<Void>();
+            var order = new java.util.concurrent.CopyOnWriteArrayList<String>();
+            var done = batch((call, ctx) -> {
+                order.add(call.name());
+                if (call.index() == 0) {
+                    started.complete(null);
+                    return operation;
+                }
+                return CompletableFuture.completedFuture(new ToolCallResult.Success("b", "second", "done"));
+            }, false).collectList().toFuture();
+            started.get(5, TimeUnit.SECONDS);
+            order.add("terminal");
+            if (timeout) operation.completeExceptionally(new java.util.concurrent.TimeoutException());
+            else operation.complete(new ToolCallResult.Success("a", "first", "done"));
+            var events = done.get(5, TimeUnit.SECONDS);
+            if (timeout) {
+                assertThat(order).containsExactly("first", "terminal");
+                assertThat(events.getLast()).isInstanceOfSatisfying(StreamEvent.FinishEvent.class,
+                        finish -> assertThat(finish.reason()).isEqualTo(FinishReason.LIMIT_REACHED));
+            } else {
+                assertThat(order).containsExactly("first", "terminal", "second");
+            }
+        }
     }
 
     private static ToolLoopOrchestrator defaultOrchestrator() {

@@ -31,7 +31,7 @@
 	};
 
 	const activeLabel = $derived.by(() => {
-		const running = toolCalls.filter((tc) => tc.status === 'running' || tc.status === 'pending');
+		const running = toolCalls.filter((tc) => tc.status === 'running');
 		if (running.length === 0) return null;
 		const last = running[running.length - 1];
 		const baseName = last.name?.replace(/^personal::/, '') ?? '';

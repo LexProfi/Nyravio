@@ -23,7 +23,7 @@ import ai.evacortex.nyravio.identity.SessionService;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
-import ai.evacortex.nyravio.tenant.TenantProperties;
+import ai.evacortex.nyravio.tenant.TenantBinding;
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.RSASSASigner;
@@ -75,7 +75,7 @@ class OidcPostgresTest extends FederationPostgresSupport {
     private static RSAKey key;
 
     @Autowired AuthCookieService cookies;
-    @Autowired TenantProperties tenantProperties;
+    @Autowired TenantBinding binding;
     @Autowired JitProvisioningService jit;
     @Autowired SessionService sessionService;
     @Autowired AuditService audit;
@@ -196,7 +196,7 @@ class OidcPostgresTest extends FederationPostgresSupport {
         assertThat(state.getNonce()).isNotEqualTo(first.getNonce());
         assertThat(state.getCodeVerifier()).isNotEqualTo(first.getCodeVerifier());
         exchange(state, claims(state));
-        var controller = new OidcController(oidc, cookies, new ActiveTenantResolver(tenantProperties, tenants));
+        var controller = new OidcController(oidc, cookies, new ActiveTenantResolver(binding, tenants));
         var response = new MockHttpServletResponse();
         var login = controller.callback(new OidcCallbackRequest("local-code", state.getId()),
                 new MockHttpServletRequest(), response).getBody();

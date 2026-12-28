@@ -16,6 +16,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { uploadStore } from '#lib/upload/store.svelte.ts';
 import ChatComposer from '../ChatComposer.svelte';
 
 describe('ChatComposer', () => {
@@ -33,6 +34,26 @@ describe('ChatComposer', () => {
 		render(ChatComposer, { onsend: vi.fn() });
 		const sendBtn = screen.getByLabelText('Send message');
 		expect(sendBtn).toHaveProperty('disabled', true);
+	});
+
+	it('sends a ready file without text and rejects whitespace alone', async () => {
+		const onsend = vi.fn();
+		const ready = vi.spyOn(uploadStore, 'getReadyFileIds').mockReturnValue([]);
+		try {
+			render(ChatComposer, { onsend });
+			const textarea = screen.getByLabelText('Message input');
+			await fireEvent.input(textarea, { target: { value: ' ' } });
+			await fireEvent.keyDown(textarea, { key: 'Enter' });
+			expect(onsend).not.toHaveBeenCalled();
+			ready.mockReturnValue(['file-id']);
+			await fireEvent.input(textarea, { target: { value: '  ' } });
+			const button = screen.getByLabelText('Send message');
+			expect(button).toHaveProperty('disabled', false);
+			await fireEvent.click(button);
+			expect(onsend).toHaveBeenCalledWith('', ['file-id'], undefined, undefined);
+		} finally {
+			ready.mockRestore();
+		}
 	});
 
 	it('send button enables when text is entered', async () => {

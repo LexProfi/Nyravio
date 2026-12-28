@@ -27,13 +27,24 @@ import java.util.List;
 /** Durable idempotency and lifecycle record for one managed LLM operation. */
 @Entity
 @Table(name = "chat_turn_requests")
-public class ChatTurnRequest {
+public class ChatTurnRequest implements org.springframework.data.domain.Persistable<String> {
+    // Assigned IDs must use INSERT on admission. A merge could overwrite
+    // a cancellation committed between the duplicate check and the flush.
+    @jakarta.persistence.Transient
+    private boolean fresh = true;
+
+    @Override
+    public boolean isNew() { return fresh; }
+
+    @jakarta.persistence.PostLoad
+    @jakarta.persistence.PostPersist
+    void loaded() { fresh = false; }
+
     @Id
     @Column(length = 36, nullable = false)
     private String id;
 
-    @NotNull
-    @Column(name = "thread_id", length = 255, nullable = false)
+    @Column(name = "thread_id", length = 255)
     private String threadId;
 
     @NotNull
@@ -65,9 +76,24 @@ public class ChatTurnRequest {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
+
+    @Column(name = "partial_key")
+    private byte[] partialKey;
+
+    @Column(name = "kept_message_id")
+    private String keptMessageId;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public byte[] partialKey() { return partialKey == null ? null : partialKey.clone(); }
+    public String keptMessageId() { return keptMessageId; }
+    public void markKept(String id) { keptMessageId = id; partialKey = null; }
+
     protected ChatTurnRequest() {}
 
     public ChatTurnRequest(String id, String threadId, String tenantId, String ownerId) {
+        this.partialKey = new byte[32];
+        RANDOM.nextBytes(partialKey);
         this.id = id;
         this.threadId = threadId;
         this.tenantId = tenantId;
@@ -108,6 +134,7 @@ public class ChatTurnRequest {
     }
 
     public void finish(boolean succeeded) {
+        if (succeeded) partialKey = null;
         this.status = succeeded ? "COMPLETED" : "FAILED";
         this.activeThreadKey = null;
         this.updatedAt = Instant.now();

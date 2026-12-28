@@ -23,16 +23,20 @@
 		open,
 		title,
 		message,
+		busy = false,
 		confirmLabel = 'Confirm',
 		variant = 'destructive',
+		alternative,
 		onconfirm,
 		oncancel
 	}: {
 		open: boolean;
 		title: string;
 		message: string;
+		busy?: boolean;
 		confirmLabel?: string;
 		variant?: 'destructive' | 'primary';
+		alternative?: { label: string; action: () => void };
 		onconfirm: () => void;
 		oncancel: () => void;
 	} = $props();
@@ -103,8 +107,13 @@
 		<h2 id="confirm-dialog-title" class="confirm-title">{title}</h2>
 		<p class="confirm-message">{message}</p>
 		<div class="confirm-actions">
-			<Button variant="secondary" size="sm" onclick={oncancel}>Cancel</Button>
-			<Button {variant} size="sm" onclick={onconfirm}>{confirmLabel}</Button>
+			<Button variant="secondary" size="sm" disabled={busy} onclick={oncancel}>Cancel</Button>
+			{#if alternative}
+				<Button variant="primary" size="sm" disabled={busy} onclick={alternative.action}
+					>{alternative.label}</Button
+				>
+			{/if}
+			<Button {variant} size="sm" disabled={busy} onclick={onconfirm}>{confirmLabel}</Button>
 		</div>
 	</div>
 {/if}
@@ -143,6 +152,10 @@
 	}
 
 	.confirm-message {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+		max-height: 45vh;
+		overflow-y: auto;
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);
 		line-height: var(--leading-relaxed);
@@ -151,6 +164,7 @@
 
 	.confirm-actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-2);
 		margin-top: var(--space-1);

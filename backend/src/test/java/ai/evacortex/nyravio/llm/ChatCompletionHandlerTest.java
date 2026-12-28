@@ -67,6 +67,8 @@ class ChatCompletionHandlerTest {
     @Mock private ArtifactService artifactService;
     @Mock private EventPublisher eventPublisher;
 
+    private final ai.evacortex.nyravio.preferences.UserPreferencesService preferences =
+            org.mockito.Mockito.mock(ai.evacortex.nyravio.preferences.UserPreferencesService.class);
     private ChatCompletionHandler handler;
 
     @BeforeEach
@@ -79,6 +81,7 @@ class ChatCompletionHandlerTest {
                 backgroundTaskService, threadService,
                 artifactService, new ArtifactDetectionOperator(),
                 eventPublisher,
+                preferences,
                 new ToolExecutionProperties(64, 10, 30, 120));
     }
 
@@ -218,8 +221,9 @@ class ChatCompletionHandlerTest {
                 any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
-    @Test
-    void erroredProviderFinishDoesNotPersistPartialManagedAssistant() {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = FinishReason.class, names = {"ERROR", "LIMIT_REACHED", "LENGTH"})
+    void erroredProviderFinishDoesNotPersistPartialManagedAssistant(FinishReason reason) {
         String operationId = java.util.UUID.randomUUID().toString();
         ManagedConversationHistoryService history =
                 org.mockito.Mockito.mock(ManagedConversationHistoryService.class);
@@ -234,7 +238,7 @@ class ChatCompletionHandlerTest {
 
         StepVerifier.create(handler.wrapWithPersistence(Flux.just(
                 new StreamEvent.ContentDelta("Partial"),
-                new StreamEvent.FinishEvent(FinishReason.ERROR, "provider failure")),
+                new StreamEvent.FinishEvent(reason, "provider failure")),
                 request, TENANT_ID, OWNER_ID))
                 .expectNextCount(2)
                 .verifyComplete();
@@ -389,6 +393,32 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void explicitTitleOptOutSkipsBackgroundGeneration() {
+        var saved = org.mockito.Mockito.mock(ai.evacortex.nyravio.preferences.UserPreferences.class);
+        when(saved.getAutoTitleEnabled()).thenReturn(false);
+        when(preferences.getPreferences(TENANT_ID, OWNER_ID)).thenReturn(java.util.Optional.of(saved));
+        ChatCompletionRequest request = requestWithChatId("Hello");
+        stubUserMessageCreation();
+        stubAssistantMessageCreation();
+        when(messageRepository.countByThreadIdAndTenantId(CHAT_ID, TENANT_ID)).thenReturn(2L);
+        ChatThread thread = threadWithTitle(null);
+        when(threadService.getThread(CHAT_ID, TENANT_ID, OWNER_ID))
+                .thenReturn(thread);
+
+        Flux<StreamEvent> source = Flux.just(
+                new StreamEvent.ContentDelta("Hi!"),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+
+        StepVerifier.create(handler.wrapWithPersistence(
+                        source, request, TENANT_ID, OWNER_ID))
+                .expectNextCount(2)
+                .verifyComplete();
+
+        verify(backgroundTaskService, never())
+                .generateTitleSync(CHAT_ID, TENANT_ID, OWNER_ID, MODEL_ID);
+    }
+
+    @Test
     void autoTitleNotTriggeredWhenTitleExists() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();
@@ -432,6 +462,22 @@ class ChatCompletionHandlerTest {
     }
 
     @Test
+    void filteredStructuredTurnDoesNotPersistAnAnswerOrRaiseEmptyResponse() {
+        var base = requestWithChatId("Hello");
+        var request = new ChatCompletionRequest(base.modelIdentifier(), base.messages(), true, null, 512, List.of(),
+                new ResponseFormatConstraint(ResponseFormatType.JSON_OBJECT, null), null, null,
+                base.metadata(), base.auxiliaryFields());
+        stubUserMessageCreation();
+        var filtered = new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null);
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(filtered), request, TENANT_ID, OWNER_ID))
+                .expectNext(filtered).verifyComplete();
+        var roles = ArgumentCaptor.forClass(MessageRole.class);
+        verify(messageService).createMessage(any(), any(), any(), roles.capture(), any(),
+                any(), any(), any(), any(), any(), any(), any(), any());
+        assertThat(roles.getValue()).isEqualTo(MessageRole.USER);
+    }
+
+    @Test
     void emptyContentNotPersistedForAssistant() {
         ChatCompletionRequest request = requestWithChatId("Hello");
         stubUserMessageCreation();
@@ -472,6 +518,8 @@ class ChatCompletionHandlerTest {
         verify(messageService).createMessage(eq(CHAT_ID), eq(TENANT_ID), eq(OWNER_ID),
                 eq(MessageRole.ASSISTANT), eq("Response"), isNull(), isNull(), isNull(),
                 isNull(), any(), eq("registered-id"), eq("stop"), isNull());
+        verify(backgroundTaskService, timeout(2000))
+                .generateFollowUpSuggestions(CHAT_ID, TENANT_ID, OWNER_ID, "registered-id");
     }
 
     @Test

@@ -29,6 +29,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -42,12 +43,20 @@ public class ModelService {
     private final AuditService auditService;
     private final AdvisoryLockService advisoryLockService;
     private final int maxModelsPerTenant;
+    private final ModelConnections connections;
+    private final ai.evacortex.nyravio.group.GroupRepository groups;
+    private final tools.jackson.databind.ObjectMapper mapper;
 
     public ModelService(ModelRepository modelRepository,
                         GroupMemberRepository groupMemberRepository,
                         AuditService auditService,
                         AdvisoryLockService advisoryLockService,
-                        ModelProperties modelProperties) {
+                        ModelProperties modelProperties, ModelConnections connections,
+                        ai.evacortex.nyravio.group.GroupRepository groups,
+                        tools.jackson.databind.ObjectMapper mapper) {
+        this.mapper = mapper;
+        this.groups = groups;
+        this.connections = connections;
         this.modelRepository = modelRepository;
         this.groupMemberRepository = groupMemberRepository;
         this.auditService = auditService;
@@ -74,16 +83,18 @@ public class ModelService {
                 request.displayName(), request.baseModelId());
         model.setShortDescription(request.shortDescription());
         model.setLongDescription(request.longDescription());
-        model.setProviderConnectionId(request.providerConnectionId());
-        model.setCustomSystemPrompt(request.customSystemPrompt());
+        String binding = request.providerConnectionId();
+        model.setProviderConnectionId(binding == null || binding.isBlank() ? null : binding);
+        model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         model.setParameterOverrides(request.parameterOverrides());
+        connections.validateCapabilities(binding, ModelCapability.parse(request.capabilities()));
         model.setCapabilities(request.capabilities());
         model.setContextWindow(request.contextWindow());
         model.setMaxOutputTokens(request.maxOutputTokens());
         if (request.visibility() != null) {
             model.setVisibility(request.visibility());
         }
-        model.setAccessGroupIds(request.accessGroupIds());
+        model.setAccessGroupIds(validateGroups(tenantId, request.accessGroupIds()));
         model.setTags(request.tags());
         model.setPricingInputPerM(request.pricingInputPerM());
         model.setPricingOutputPerM(request.pricingOutputPerM());
@@ -110,15 +121,19 @@ public class ModelService {
 
     @Transactional(readOnly = true)
     public List<RegisteredModel> listModels(String tenantId, String userId, Role role) {
-        return listModelsPaginated(tenantId, userId, role, null, MAX_LIST_PAGE_SIZE)
+        return listModelsPaginated(tenantId, userId, role, null, MAX_LIST_PAGE_SIZE, false)
                 .content();
     }
 
     @Transactional(readOnly = true)
     public ModelPage listModelsPaginated(String tenantId, String userId, Role role,
-                                          String afterCursor, int pageSize) {
+                                          String afterCursor, int pageSize, boolean includeDeleted) {
         int querySize = pageSize + 1;
         boolean isAdmin = role == Role.ADMIN || role == Role.SYSTEM_ADMIN;
+
+        if (includeDeleted && !isAdmin) {
+            throw new AccessDeniedException("Only administrators can list deleted models");
+        }
 
         List<RegisteredModel> raw;
         if (afterCursor != null) {
@@ -126,7 +141,7 @@ public class ModelService {
                     .orElseThrow(ModelNotFoundException::new);
             if (isAdmin) {
                 raw = modelRepository.findPageAfterCursor(
-                        tenantId, cursor.getCreatedAt(), cursor.getId(),
+                        tenantId, includeDeleted, cursor.getCreatedAt(), cursor.getId(),
                         PageRequest.of(0, querySize));
             } else {
                 raw = modelRepository.findVisiblePageAfterCursor(
@@ -135,9 +150,8 @@ public class ModelService {
             }
         } else {
             if (isAdmin) {
-                raw = modelRepository.findAllByTenantIdAndDeletedFalse(
-                        tenantId, PageRequest.of(0, querySize,
-                                Sort.by("createdAt", "id")));
+                raw = modelRepository.findAdminPage(tenantId, includeDeleted,
+                        PageRequest.of(0, querySize, Sort.by("createdAt", "id")));
             } else {
                 raw = modelRepository.findVisiblePage(
                         tenantId, userId, PageRequest.of(0, querySize));
@@ -198,35 +212,47 @@ public class ModelService {
             }
             model.setBaseModelId(request.baseModelId());
         }
-        if (request.shortDescription() != null) {
+        if (request.shortDescription() != null || request.clears("shortDescription")) {
             model.setShortDescription(request.shortDescription());
         }
-        if (request.longDescription() != null) {
+        if (request.longDescription() != null || request.clears("longDescription")) {
             model.setLongDescription(request.longDescription());
         }
+        String previousBinding = model.getProviderConnectionId();
         if (request.providerConnectionId() != null) {
-            model.setProviderConnectionId(request.providerConnectionId());
+            model.setProviderConnectionId(request.providerConnectionId().isBlank()
+                    ? null : request.providerConnectionId());
         }
-        if (request.customSystemPrompt() != null) {
-            model.setCustomSystemPrompt(request.customSystemPrompt());
+        if (request.promptProfile() != null || request.customSystemPrompt() != null) {
+            model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         }
-        if (request.parameterOverrides() != null) {
+        if (request.parameterOverrides() != null || request.clears("parameterOverrides")) {
             model.setParameterOverrides(request.parameterOverrides());
+        }
+        if (request.capabilities() != null || !java.util.Objects.equals(previousBinding, model.getProviderConnectionId())) {
+            var flags = java.util.EnumSet.noneOf(ModelCapability.class);
+            flags.addAll(ModelCapability.parse(request.capabilities() == null
+                    ? model.getCapabilities() : request.capabilities()));
+            // Allow unrelated edits to legacy registrations without silently rewriting their flags.
+            if (java.util.Objects.equals(previousBinding, model.getProviderConnectionId())) {
+                flags.removeAll(ModelCapability.parse(model.getCapabilities()));
+            }
+            connections.validateCapabilities(model.getProviderConnectionId(), flags);
         }
         if (request.capabilities() != null) {
             model.setCapabilities(request.capabilities());
         }
-        if (request.contextWindow() != null) {
+        if (request.contextWindow() != null || request.clears("contextWindow")) {
             model.setContextWindow(request.contextWindow());
         }
-        if (request.maxOutputTokens() != null) {
+        if (request.maxOutputTokens() != null || request.clears("maxOutputTokens")) {
             model.setMaxOutputTokens(request.maxOutputTokens());
         }
         if (request.visibility() != null) {
             model.setVisibility(request.visibility());
         }
         if (request.accessGroupIds() != null) {
-            model.setAccessGroupIds(request.accessGroupIds());
+            model.setAccessGroupIds(validateGroups(tenantId, request.accessGroupIds()));
         }
         if (request.pinned() != null) {
             model.setPinned(request.pinned());
@@ -234,25 +260,25 @@ public class ModelService {
         if (request.displayOrder() != null) {
             model.setDisplayOrder(request.displayOrder());
         }
-        if (request.tags() != null) {
+        if (request.tags() != null || request.clears("tags")) {
             model.setTags(request.tags());
         }
-        if (request.pricingInputPerM() != null) {
+        if (request.pricingInputPerM() != null || request.clears("pricingInputPerM")) {
             model.setPricingInputPerM(request.pricingInputPerM());
         }
-        if (request.pricingOutputPerM() != null) {
+        if (request.pricingOutputPerM() != null || request.clears("pricingOutputPerM")) {
             model.setPricingOutputPerM(request.pricingOutputPerM());
         }
-        if (request.costTier() != null) {
+        if (request.costTier() != null || request.clears("costTier")) {
             model.setCostTier(request.costTier());
         }
-        if (request.iconBadge() != null) {
+        if (request.iconBadge() != null || request.clears("iconBadge")) {
             model.setIconBadge(request.iconBadge());
         }
         if (request.locked() != null) {
             model.setLocked(request.locked());
         }
-        if (request.metadata() != null) {
+        if (request.metadata() != null || request.clears("metadata")) {
             model.setMetadata(request.metadata());
         }
         model.setUpdatedBy(actorId);
@@ -396,6 +422,27 @@ public class ModelService {
             }
             case OPERATOR_ONLY -> false;
         };
+    }
+
+    private String validateGroups(String tenantId, String value) {
+        if (value == null || value.isBlank()) return "[]";
+        try {
+            var array = mapper.readTree(value);
+            if (!array.isArray()) throw new IllegalArgumentException();
+            var ids = new java.util.LinkedHashSet<String>();
+            for (var id : array) {
+                if (!id.isString() || !java.util.UUID.fromString(id.asString()).toString().equals(id.asString())) {
+                    throw new IllegalArgumentException();
+                }
+                ids.add(id.asString());
+            }
+            if (!ids.isEmpty() && groups.countByTenantIdAndIdIn(tenantId, ids) != ids.size()) {
+                throw new IllegalArgumentException();
+            }
+            return mapper.writeValueAsString(ids);
+        } catch (tools.jackson.core.JacksonException | IllegalArgumentException invalid) {
+            throw new IllegalArgumentException("Select available access groups");
+        }
     }
 
     private static List<String> parseJsonArray(String json) {

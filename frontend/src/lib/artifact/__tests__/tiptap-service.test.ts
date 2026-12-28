@@ -155,6 +155,19 @@ describe('tiptap-service', () => {
 			editor.destroy();
 		});
 
+		it('registers each link and underline extension once', () => {
+			const editor = makeEditor('Example');
+			for (const name of ['link', 'underline']) {
+				expect(
+					editor.extensionManager.extensions.filter((extension) => extension.name === name)
+				).toHaveLength(1);
+			}
+			editor.commands.selectAll();
+			editor.commands.toggleUnderline();
+			expect(editor.getHTML()).toContain('<u>');
+			editor.destroy();
+		});
+
 		it('supports link markup', () => {
 			const editor = makeEditor('[click here](https://example.com)');
 			const html = editor.getHTML();

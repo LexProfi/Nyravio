@@ -19,13 +19,43 @@ import type {
 	AdminUpdateModelRequest
 } from '#lib/admin/types.ts';
 
+const clearable = [
+	'shortDescription',
+	'longDescription',
+	'parameterOverrides',
+	'contextWindow',
+	'maxOutputTokens',
+	'tags',
+	'pricingInputPerM',
+	'pricingOutputPerM',
+	'costTier',
+	'iconBadge',
+	'metadata'
+] as const;
+export function groupIds(value: string): string[] {
+	if (!value.trim()) return [];
+	if (!value.trimStart().startsWith('['))
+		return value
+			.split(',')
+			.map((v) => v.trim())
+			.filter(Boolean);
+	try {
+		const parsed = JSON.parse(value);
+		return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+	} catch {
+		return [];
+	}
+}
 export function modelDraft(model?: AdminModelResponse) {
 	return {
+		populated: clearable.filter((k) => model?.[k] != null),
+		originalCapabilities: model?.capabilities,
 		displayName: model?.displayName ?? '',
 		baseModelId: model?.baseModelId ?? '',
 		shortDescription: model?.shortDescription ?? '',
 		iconBadge: model?.iconBadge ?? '',
 		providerConnectionId: model?.providerConnectionId ?? '',
+		promptProfile: model?.promptProfile ?? (model ? '' : 'GENERAL'),
 		customSystemPrompt: model?.customSystemPrompt ?? '',
 		parameterOverrides: model?.parameterOverrides ?? '',
 		contextWindow: model?.contextWindow?.toString() ?? '',
@@ -47,10 +77,11 @@ export function modelDraft(model?: AdminModelResponse) {
 type ModelDraft = ReturnType<typeof modelDraft>;
 
 export function parseCapabilities(raw: string | null): string[] {
+	if (raw?.trimStart().startsWith('{')) return [];
 	return raw
 		? raw
 				.split(',')
-				.map((value) => value.trim())
+				.map((value) => value.trim().toUpperCase())
 				.filter(Boolean)
 		: [];
 }
@@ -86,13 +117,15 @@ export function buildCreateRequest(
 	req.shortDescription = optStr(draft.shortDescription);
 	req.iconBadge = optStr(draft.iconBadge);
 	req.providerConnectionId = optStr(draft.providerConnectionId);
-	req.customSystemPrompt = optStr(draft.customSystemPrompt);
+	if (draft.promptProfile) req.promptProfile = draft.promptProfile;
+	else req.customSystemPrompt = optStr(draft.customSystemPrompt);
 	req.parameterOverrides = optStr(draft.parameterOverrides);
 	if (capabilities.size > 0) req.capabilities = [...capabilities].join(',');
 	req.contextWindow = optNum(draft.contextWindow);
 	req.maxOutputTokens = optNum(draft.maxOutputTokens);
 	req.visibility = draft.visibility;
-	if (draft.visibility === 'GROUP_RESTRICTED') req.accessGroupIds = optStr(draft.accessGroupIds);
+	if (draft.visibility === 'GROUP_RESTRICTED')
+		req.accessGroupIds = JSON.stringify(groupIds(draft.accessGroupIds));
 	req.pricingInputPerM = optNum(draft.pricingInputPerM);
 	req.pricingOutputPerM = optNum(draft.pricingOutputPerM);
 	req.costTier = optStr(draft.costTier);
@@ -107,6 +140,19 @@ export function buildUpdateRequest(
 	capabilities: ReadonlySet<string>
 ): AdminUpdateModelRequest {
 	const req: AdminUpdateModelRequest = buildCreateRequest(draft, capabilities);
+	const previous = new Set(parseCapabilities(draft.originalCapabilities ?? null));
+	if (draft.originalCapabilities?.trimStart().startsWith('{')) delete req.capabilities;
+	else if (
+		draft.originalCapabilities &&
+		previous.size === capabilities.size &&
+		[...previous].every((k) => capabilities.has(k))
+	)
+		req.capabilities = draft.originalCapabilities;
+	else if (!capabilities.size && previous.size) req.capabilities = '';
+	req.providerConnectionId = draft.providerConnectionId.trim();
+	if (!draft.promptProfile) req.customSystemPrompt = draft.customSystemPrompt.trim();
+	const clear = draft.populated.filter((key) => !draft[key].trim());
+	if (clear.length) req.clearFields = clear;
 	req.pinned = draft.pinned;
 	req.displayOrder = parseInt(draft.displayOrder, 10) || 0;
 	req.locked = draft.locked;

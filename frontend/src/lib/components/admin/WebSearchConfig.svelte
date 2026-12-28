@@ -137,7 +137,7 @@
 				provider: provider.trim() || DEFAULTS.provider,
 				resultCount: parsePositiveInt(resultCount, DEFAULTS.resultCount!),
 				credential: credTrimmed.length > 0 ? credTrimmed : undefined,
-				selfHostedUrl: urlTrimmed.length > 0 ? urlTrimmed : undefined,
+				selfHostedUrl: urlTrimmed,
 				timeoutSeconds: parsePositiveInt(timeoutSeconds, DEFAULTS.timeoutSeconds!),
 				maxQueryLength: parsePositiveInt(maxQueryLength, DEFAULTS.maxQueryLength!),
 				maxContentLength: parsePositiveInt(maxContentLength, DEFAULTS.maxContentLength!),
@@ -414,7 +414,6 @@
 
 	.form-row-pair {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
 		gap: var(--space-3);
 	}
 

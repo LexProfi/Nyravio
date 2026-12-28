@@ -148,13 +148,13 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         var authenticated = new MockHttpServletRequest();
         authenticated.setAttribute("tokenClaims", new TokenClaims(owner, tenant, Role.USER, TokenType.ACCESS,
                 UUID.randomUUID().toString(), Instant.now().plusSeconds(300)));
-        var privatePage = privateMessages.list(thread, PageRequest.of(0, 2), authenticated).getBody();
+        var privatePage = privateMessages.list(thread, PageRequest.of(0, 2), null, authenticated).getBody();
         var privateMessage = privatePage.getContent().getFirst();
         assertThat(privateMessage.reactions()).extracting(ReactionResponse::userId).containsExactly(owner);
         assertThat(privatePage.getContent().getLast().attachments()).isEmpty();
         authenticated.setAttribute("tokenClaims", new TokenClaims("other", tenant, Role.USER, TokenType.ACCESS,
                 UUID.randomUUID().toString(), Instant.now().plusSeconds(300)));
-        assertThatThrownBy(() -> privateMessages.list(thread, PageRequest.of(0, 2), authenticated))
+        assertThatThrownBy(() -> privateMessages.list(thread, PageRequest.of(0, 2), null, authenticated))
                 .isInstanceOf(ThreadNotFoundException.class);
 
         var key = service.generateShareId(tenant, owner, thread);

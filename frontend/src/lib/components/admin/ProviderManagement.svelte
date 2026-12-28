@@ -13,6 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConnectionEvidence from './ConnectionEvidence.svelte';
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -29,6 +32,8 @@
 	import Button from '../Button.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
+
 	const PROVIDER_LABELS: Record<LlmProviderType, string> = {
 		OPENAI_COMPATIBLE: 'OpenAI Compatible',
 		ANTHROPIC: 'Anthropic',
@@ -43,23 +48,28 @@
 		NONE: 'None'
 	};
 
-	const BASE_URL_HINTS: Record<LlmProviderType, string> = {
-		OPENAI_COMPATIBLE: 'https://api.openai.com/v1',
-		ANTHROPIC: 'https://api.anthropic.com',
-		GOOGLE: 'https://generativelanguage.googleapis.com',
-		LOCAL: 'http://localhost:11434'
-	};
-
-	let providers = $state<ProviderConnectionResponse[]>([]);
-	let loading = $state(true);
-	let error = $state('');
-
+	import { PROVIDERS } from '#lib/admin/provider-defaults.ts';
+	function selectProtocol(type: LlmProviderType) {
+		const defaults = PROVIDERS.find((p) => p.type === type);
+		if (!defaults || formProviderType === type) return;
+		formProviderType = type;
+		if (editingIndex === null) {
+			formAuthStrategy = defaults.authStrategy;
+			formCredential = '';
+			managed = false;
+			formCustomHeaders = '';
+		}
+	}
+	const providers = $derived(catalogs.providers.items);
+	const loading = $derived(catalogs.providers.loading);
+	const error = $derived(catalogs.providers.error);
 	let showForm = $state(false);
 	let editingIndex = $state<number | null>(null);
 	let saving = $state(false);
 
 	let formProviderType = $state<LlmProviderType>('OPENAI_COMPATIBLE');
 	let formBaseUrl = $state('');
+	let managed = $state(false);
 	let formCredential = $state('');
 	let formAuthStrategy = $state<AuthStrategy>('BEARER_TOKEN');
 	let formEnabled = $state(true);
@@ -80,29 +90,42 @@
 	let testResult = $state<{ index: number; data: ConnectionTestResult } | null>(null);
 
 	const baseUrlPlaceholder = $derived(
-		BASE_URL_HINTS[formProviderType] ?? 'https://api.example.com'
+		PROVIDERS.find((p) => p.type === formProviderType)?.baseUrl ?? 'https://api.example.com'
 	);
 
+	let allowLiterals = $state(false);
 	onMount(() => {
-		loadProviders();
+		void adminApi
+			.allowsNewLiterals()
+			.then((allowed) => (allowLiterals = allowed))
+			.catch(() => toast.error('Could not load the provider credential policy'));
+		void catalogs.providers.ensure();
 	});
 
-	async function loadProviders() {
-		loading = true;
-		error = '';
-		try {
-			providers = await adminApi.listLlmProviders();
-		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load providers';
-		} finally {
-			loading = false;
+	let probeRevision = 0;
+	let probed = $state.raw<ProviderConnectionResponse>();
+	$effect(() => {
+		if (probed && !providers.includes(probed)) resetProbe();
+	});
+	let targets = $state<Record<number, string>>({});
+	function resetProbe() {
+		probed = undefined;
+		probeRevision++;
+		testingIndex = null;
+		testResult = null;
+	}
+	function invalidateProbe(index: number) {
+		if (testResult?.index === index) testResult = null;
+		if (testingIndex === index) {
+			probeRevision++;
+			testingIndex = null;
 		}
 	}
-
 	function resetForm() {
 		formProviderType = 'OPENAI_COMPATIBLE';
 		formBaseUrl = '';
 		formCredential = '';
+		managed = false;
 		formAuthStrategy = 'BEARER_TOKEN';
 		formEnabled = true;
 		formAllowedModels = '';
@@ -115,6 +138,7 @@
 	}
 
 	function openAdd() {
+		resetProbe();
 		resetForm();
 		editingIndex = null;
 		expandedGroups.clear();
@@ -122,10 +146,12 @@
 	}
 
 	function openEdit(provider: ProviderConnectionResponse) {
+		resetProbe();
 		editingIndex = provider.connectionIndex;
 		formProviderType = provider.providerType;
 		formBaseUrl = provider.baseUrl;
 		formCredential = '';
+		managed = !!provider.managedCredential;
 		formAuthStrategy = provider.authStrategy;
 		formEnabled = provider.enabled;
 		formAllowedModels = provider.allowedModels?.join(', ') ?? '';
@@ -146,6 +172,8 @@
 	}
 
 	function closeForm() {
+		formCredential = '';
+		formCustomHeaders = '';
 		showForm = false;
 		editingIndex = null;
 	}
@@ -185,7 +213,11 @@
 		formCustomHeaders.trim() && !isValidJsonObject(formCustomHeaders) ? 'Invalid JSON object' : ''
 	);
 
-	const canSave = $derived(formBaseUrl.trim().length > 0 && !headersJsonError);
+	const canSave = $derived(
+		formBaseUrl.trim().length > 0 &&
+			!headersJsonError &&
+			(allowLiterals || formAuthStrategy === 'NONE' || managed || editingIndex != null)
+	);
 
 	function buildTimeouts(): ConnectionTimeouts | undefined {
 		const c = parseFloat(formConnectSeconds);
@@ -204,12 +236,14 @@
 			providerType: formProviderType,
 			baseUrl: formBaseUrl.trim(),
 			authStrategy: formAuthStrategy,
+			managedCredential: managed && formAuthStrategy !== 'NONE',
 			enabled: formEnabled
 		};
-		if (formCredential) req.credential = formCredential;
+		if (formAuthStrategy !== 'NONE' && !req.managedCredential && formCredential)
+			req.credential = formCredential;
 		req.allowedModels = parseCommaList(formAllowedModels);
 		req.tags = parseCommaList(formTags);
-		req.customHeaders = parseHeaders(formCustomHeaders);
+		req.customHeaders = req.managedCredential ? {} : parseHeaders(formCustomHeaders);
 		req.timeouts = buildTimeouts();
 		return req;
 	}
@@ -221,15 +255,19 @@
 			const req = buildRequest();
 			if (editingIndex != null) {
 				const updated = await adminApi.updateLlmProvider(editingIndex, req);
-				providers = providers.map((p) => (p.connectionIndex === editingIndex ? updated : p));
+				if (!catalogs.valid()) return;
+				invalidateProbe(updated.connectionIndex);
+				catalogs.saveProvider(updated);
 				toast.success('Provider updated');
 			} else {
 				const created = await adminApi.createLlmProvider(req);
-				providers = [...providers, created];
+				if (!catalogs.valid()) return;
+				catalogs.saveProvider(created);
 				toast.success('Provider created');
 			}
 			closeForm();
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to save provider');
 		} finally {
 			saving = false;
@@ -247,14 +285,19 @@
 		deleteTargetIndex = null;
 		try {
 			await adminApi.deleteLlmProvider(index);
-			providers = providers.filter((p) => p.connectionIndex !== index);
+			if (!catalogs.valid()) return;
+			invalidateProbe(index);
+			catalogs.deleteProvider(index);
 			toast.success('Provider deleted');
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to delete provider');
 		}
 	}
 
+	const toggling = new SvelteSet<number>();
 	async function toggleEnabled(provider: ProviderConnectionResponse) {
+		toggling.add(provider.connectionIndex);
 		try {
 			const req: ProviderConnectionRequest = {
 				providerType: provider.providerType,
@@ -266,32 +309,43 @@
 			if (provider.tags) req.tags = provider.tags;
 			if (provider.timeouts) req.timeouts = provider.timeouts;
 			const updated = await adminApi.updateLlmProvider(provider.connectionIndex, req);
-			providers = providers.map((p) =>
-				p.connectionIndex === provider.connectionIndex ? updated : p
-			);
+			if (!catalogs.valid()) return;
+			invalidateProbe(updated.connectionIndex);
+			catalogs.saveProvider(updated);
 		} catch (err) {
+			if (!catalogs.valid()) return;
 			toast.error(err instanceof Error ? err.message : 'Failed to update provider');
+		} finally {
+			toggling.delete(provider.connectionIndex);
 		}
 	}
 
 	async function handleTest(provider: ProviderConnectionResponse) {
+		probed = provider;
+		const revision = ++probeRevision;
 		testingIndex = provider.connectionIndex;
 		testResult = null;
 		try {
-			const data = await adminApi.testLlmProvider(provider.connectionIndex);
+			const data = await adminApi.testLlmProvider(
+				provider.connectionIndex,
+				targets[provider.connectionIndex]?.trim()
+			);
+			if (!catalogs.valid() || revision !== probeRevision) return;
 			testResult = { index: provider.connectionIndex, data };
-		} catch (err) {
+		} catch {
+			if (!catalogs.valid()) return;
+			if (revision !== probeRevision) return;
 			testResult = {
 				index: provider.connectionIndex,
 				data: {
 					success: false,
 					statusCode: 0,
 					responseTimeMs: 0,
-					error: err instanceof Error ? err.message : 'Connection test failed'
+					error: 'Connection test failed'
 				}
 			};
 		} finally {
-			testingIndex = null;
+			if (revision === probeRevision) testingIndex = null;
 		}
 	}
 
@@ -310,7 +364,7 @@
 	{:else if error}
 		<div class="error-state">
 			<p>{error}</p>
-			<Button variant="secondary" size="sm" onclick={loadProviders}>Retry</Button>
+			<Button variant="secondary" size="sm" onclick={() => catalogs.providers.load()}>Retry</Button>
 		</div>
 	{:else}
 		<div class="section-toolbar">
@@ -335,14 +389,20 @@
 								<input
 									type="checkbox"
 									checked={provider.enabled}
-									onchange={() => toggleEnabled(provider)}
+									disabled={toggling.has(provider.connectionIndex)}
+									onchange={(event) => {
+										event.currentTarget.checked = provider.enabled;
+										void toggleEnabled(provider);
+									}}
 								/>
 								<span class="toggle-text">{provider.enabled ? 'Enabled' : 'Disabled'}</span>
 							</label>
 						</div>
 						<div class="provider-meta">
 							<span class="meta-item">Auth: {AUTH_LABELS[provider.authStrategy]}</span>
-							{#if provider.credentialHint}
+							{#if provider.managedCredential}
+								<span class="meta-item">Operator-managed</span>
+							{:else if provider.credentialHint}
 								<span class="meta-item credential-hint">{provider.credentialHint}</span>
 							{/if}
 							{#if provider.timeouts}
@@ -366,6 +426,19 @@
 								{/each}
 							</div>
 						{/if}
+						<details class="probe-target">
+							<summary>Check a specific model</summary>
+							<input
+								class="form-input"
+								aria-label="Model ID to check"
+								placeholder="Leave blank to check discovery"
+								value={targets[provider.connectionIndex] ?? ''}
+								oninput={(e) => {
+									invalidateProbe(provider.connectionIndex);
+									targets[provider.connectionIndex] = e.currentTarget.value;
+								}}
+							/>
+						</details>
 						<div class="provider-actions">
 							<button type="button" class="action-link" onclick={() => openEdit(provider)}
 								>Edit</button
@@ -392,28 +465,11 @@
 						{#if testResult?.index === provider.connectionIndex}
 							<div
 								class="inline-panel"
-								class:panel-success={testResult.data.success}
-								class:panel-error={!testResult.data.success}
+								class:panel-success={testResult.data.reason === 'OK'}
+								class:panel-error={testResult.data.authentication === 'FAILED' ||
+									testResult.data.protocol === 'FAILED'}
 							>
-								{#if testResult.data.success}
-									<div class="panel-header">
-										<span class="panel-title">Connection successful</span>
-										<span class="panel-detail"
-											>HTTP {testResult.data.statusCode} &middot; {testResult.data
-												.responseTimeMs}ms</span
-										>
-									</div>
-								{:else}
-									<div class="panel-header">
-										<span class="panel-title">Connection failed</span>
-										{#if testResult.data.responseTimeMs > 0}
-											<span class="panel-detail">{testResult.data.responseTimeMs}ms</span>
-										{/if}
-									</div>
-									<div class="panel-body">
-										<span class="error-text">{testResult.data.error}</span>
-									</div>
-								{/if}
+								<ConnectionEvidence result={testResult.data} />
 								<button
 									type="button"
 									class="action-link dismiss-link"
@@ -433,12 +489,7 @@
 				aria-modal="true"
 				aria-label={editingIndex != null ? 'Edit provider' : 'Add provider'}
 				tabindex="-1"
-				onclick={(e) => {
-					if (e.target === e.currentTarget) closeForm();
-				}}
-				onkeydown={(e) => {
-					if (e.key === 'Escape') closeForm();
-				}}
+				use:modalOverlay={closeForm}
 			>
 				<div class="form-card">
 					<h3 class="form-title">
@@ -454,7 +505,12 @@
 					>
 						<div class="form-row">
 							<label class="form-label" for="p-type">Provider type *</label>
-							<select id="p-type" class="form-input" bind:value={formProviderType}>
+							<select
+								id="p-type"
+								class="form-input"
+								value={formProviderType}
+								onchange={(e) => selectProtocol(e.currentTarget.value as LlmProviderType)}
+							>
 								<option value="OPENAI_COMPATIBLE">OpenAI Compatible</option>
 								<option value="ANTHROPIC">Anthropic</option>
 								<option value="GOOGLE">Google</option>
@@ -476,22 +532,40 @@
 							<label class="form-label" for="p-auth">Auth strategy</label>
 							<select id="p-auth" class="form-input" bind:value={formAuthStrategy}>
 								<option value="BEARER_TOKEN">Bearer token</option>
-								<option value="CUSTOM_HEADER">Custom header (X-Api-Key)</option>
+								<option value="CUSTOM_HEADER"
+									>Custom header ({formProviderType === 'GOOGLE'
+										? 'Google API key or gateway key'
+										: 'X-Api-Key'})</option
+								>
 								<option value="CLOUD_KEY_VERSIONED">Cloud key (versioned)</option>
 								<option value="NONE">None</option>
 							</select>
 						</div>
 						{#if formAuthStrategy !== 'NONE'}
-							<div class="form-row">
-								<label class="form-label" for="p-credential">Credential</label>
-								<input
-									id="p-credential"
-									type="password"
-									class="form-input"
-									bind:value={formCredential}
-									placeholder={editingIndex != null ? '(unchanged if empty)' : 'sk-...'}
-								/>
-							</div>
+							<label class="form-label"
+								><input type="checkbox" bind:checked={managed} /> Use operator-managed credential</label
+							>
+							{#if managed}
+								<p>
+									Requires an operator binding for this connection and endpoint. Saving replaces any
+									stored key. Custom headers will be removed.
+								</p>
+							{:else}
+								<div class="form-row">
+									<label class="form-label" for="p-credential">Credential</label>
+									{#if !allowLiterals}<p class="form-hint">
+											New keys are disabled. Existing keys are preserved on unrelated edits.
+										</p>{/if}
+									<input
+										id="p-credential"
+										type="password"
+										class="form-input"
+										bind:value={formCredential}
+										disabled={!allowLiterals}
+										placeholder={editingIndex != null ? '(unchanged if empty)' : 'sk-...'}
+									/>
+								</div>
+							{/if}
 						{/if}
 						<div class="form-row form-row-check">
 							<label class="form-label">
@@ -554,6 +628,7 @@
 										<textarea
 											id="p-headers"
 											class="form-textarea form-textarea-mono"
+											disabled={!allowLiterals}
 											bind:value={formCustomHeaders}
 											rows={3}
 											placeholder={'{"X-Custom": "value"}'}></textarea>
@@ -610,7 +685,8 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" onclick={closeForm}>Cancel</Button>
+							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
+							>
 							<Button
 								variant="primary"
 								size="sm"
@@ -639,6 +715,18 @@
 />
 
 <style>
+	.probe-target {
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+	}
+	.probe-target summary {
+		cursor: pointer;
+	}
+	.probe-target input {
+		margin-top: var(--space-2);
+		max-width: 100%;
+	}
+
 	.providers-section {
 		display: flex;
 		flex-direction: column;
@@ -699,6 +787,7 @@
 	}
 
 	.provider-info {
+		flex-wrap: wrap;
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
@@ -719,9 +808,7 @@
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-primary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.toggle-label {
@@ -830,34 +917,6 @@
 		border-color: var(--color-feedback-error-fg);
 	}
 
-	.panel-header {
-		display: flex;
-		align-items: center;
-		gap: var(--space-2);
-	}
-
-	.panel-title {
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-medium);
-		color: var(--color-text-primary);
-	}
-
-	.panel-detail {
-		font-size: var(--font-size-xs);
-		color: var(--color-text-tertiary);
-	}
-
-	.panel-body {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-1);
-	}
-
-	.error-text {
-		font-size: var(--font-size-xs);
-		color: var(--color-feedback-error-fg);
-	}
-
 	.dismiss-link {
 		align-self: flex-end;
 	}
@@ -920,7 +979,6 @@
 
 	.form-row-triple {
 		display: grid;
-		grid-template-columns: 1fr 1fr 1fr;
 		gap: var(--space-3);
 	}
 

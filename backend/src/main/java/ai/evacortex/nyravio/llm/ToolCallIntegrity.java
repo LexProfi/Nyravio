@@ -31,15 +31,19 @@ public final class ToolCallIntegrity {
     private ToolCallIntegrity() {}
 
     public static boolean complete(MessageEntry assistant, List<MessageEntry> results) {
+        return validatedCalls(assistant, results) != null;
+    }
+
+    private static JsonNode validatedCalls(MessageEntry assistant, List<MessageEntry> results) {
         if (assistant == null || assistant.role() != LlmRole.ASSISTANT
                 || assistant.toolCalls() == null || assistant.toolCalls().isBlank()
                 || results == null || results.isEmpty()) {
-            return false;
+            return null;
         }
         try {
             JsonNode calls = JSON.readTree(assistant.toolCalls());
             if (calls == null || !calls.isArray() || calls.isEmpty()) {
-                return false;
+                return null;
             }
             Set<String> expected = new LinkedHashSet<>();
             for (JsonNode call : calls) {
@@ -48,19 +52,19 @@ public final class ToolCallIntegrity {
                         || node.asString().length() > 255
                         || !expected.add(node.asString())
                         || !validFunctionCall(call)) {
-                    return false;
+                    return null;
                 }
             }
             Set<String> actual = new LinkedHashSet<>();
             for (MessageEntry result : results) {
                 if (result.role() != LlmRole.TOOL || result.toolCallId() == null
                         || !actual.add(result.toolCallId())) {
-                    return false;
+                    return null;
                 }
             }
-            return expected.equals(actual);
+            return expected.equals(actual) ? calls : null;
         } catch (Exception invalidJson) {
-            return false;
+            return null;
         }
     }
 
@@ -86,9 +90,17 @@ public final class ToolCallIntegrity {
         // Gemini uses args, Anthropic input, OpenAI arguments. Missing input
         // denotes {} for legacy no-argument tools; present input must be an
         // object, not a scalar, list, or truncated JSON fragment.
+        return validArguments(arguments(fn));
+    }
+
+    private static JsonNode arguments(JsonNode fn) {
         JsonNode args = fn.get("args");
         if (args == null) args = fn.get("input");
         if (args == null) args = fn.get("arguments");
+        return args;
+    }
+
+    private static boolean validArguments(JsonNode args) {
         if (args == null) return true;
         if (args.isObject()) return true;
         if (!args.isString()) return false;
@@ -102,6 +114,14 @@ public final class ToolCallIntegrity {
     }
 
     public static List<MessageEntry> sanitize(List<MessageEntry> history) {
+        return sanitize(history, false);
+    }
+
+    static List<MessageEntry> sanitizeStored(List<MessageEntry> history) {
+        return sanitize(history, true);
+    }
+
+    private static List<MessageEntry> sanitize(List<MessageEntry> history, boolean stored) {
         List<MessageEntry> clean = new ArrayList<>(history.size());
         for (int i = 0; i < history.size();) {
             MessageEntry message = history.get(i);
@@ -116,9 +136,15 @@ public final class ToolCallIntegrity {
                         && history.get(end).role() == LlmRole.TOOL) {
                     end++;
                 }
-                if (complete(message, history.subList(i + 1, end))) {
-                    for (int member = i; member < end; member++) {
-                        clean.add(normalizeToolMetadata(history.get(member)));
+                var results = history.subList(i + 1, end);
+                var calls = validatedCalls(message, results);
+                if (calls != null) {
+                    if (stored) {
+                        appendReplayable(clean, message, results, calls);
+                    } else {
+                        for (int member = i; member < end; member++) {
+                            clean.add(normalizeToolMetadata(history.get(member)));
+                        }
                     }
                 }
                 i = end;
@@ -129,6 +155,37 @@ public final class ToolCallIntegrity {
         }
         return clean;
     }
+
+    // Only a validated batch reaches this method. Remove each execution-scoped call
+    // together with its own result, preserving independent parallel exchanges.
+    private static void appendReplayable(List<MessageEntry> clean, MessageEntry assistant,
+                                         List<MessageEntry> results, JsonNode calls) {
+        var retained = JSON.createArrayNode();
+        var ids = new LinkedHashSet<String>();
+        for (var call : calls) {
+            var function = call.has("function") ? call.get("function") : call;
+            String name = function.get("name").asString();
+            if (WorkspaceHistory.executionOnly(name)) continue;
+
+            // Project only portable fields. Never forward provider extensions from persisted JSON.
+            String id = call.get("id").asString();
+            ids.add(id);
+            var entry = retained.addObject();
+            entry.put("id", id);
+            entry.put("type", "function");
+            var fn = entry.putObject("function");
+            fn.put("name", name);
+            JsonNode input = arguments(function);
+            String args = input == null ? "" : input.isString() ? input.asString() : input.toString();
+            fn.put("arguments", args.isBlank() ? "{}" : args);
+        }
+        if (retained.isEmpty()) return;
+        clean.add(new MessageEntry(LlmRole.ASSISTANT, assistant.content(), null, retained.toString()));
+        for (var result : results) {
+            if (ids.contains(result.toolCallId())) clean.add(normalizeToolMetadata(result));
+        }
+    }
+
     private static MessageEntry normalizeToolMetadata(MessageEntry message) {
         String callId = message.role() == LlmRole.TOOL ? message.toolCallId() : null;
         String calls = message.role() == LlmRole.ASSISTANT && message.toolCalls() != null
@@ -138,6 +195,6 @@ public final class ToolCallIntegrity {
             return message;
         }
         return new MessageEntry(message.role(), message.content(), callId, calls,
-                message.richToolContent(), message.name(), message.evidence());
+                message.richToolContent(), message.name(), message.evidence(), message.origin(), message.canvas());
     }
 }

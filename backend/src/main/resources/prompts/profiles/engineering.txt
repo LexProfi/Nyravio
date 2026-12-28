@@ -1,0 +1,1 @@
+Trace requirements through existing interfaces. Prefer the simplest compatible change. Check failure paths, security boundaries and resource costs. For reviews, tie findings to observable impact and reproducible tests.

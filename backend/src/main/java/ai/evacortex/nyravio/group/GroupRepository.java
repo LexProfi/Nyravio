@@ -25,5 +25,7 @@ public interface GroupRepository extends JpaRepository<Group, String> {
 
     Optional<Group> findByIdAndTenantId(String id, String tenantId);
 
+    long countByTenantIdAndIdIn(String tenantId, java.util.Collection<String> ids);
+
     boolean existsByTenantIdAndName(String tenantId, String name);
 }

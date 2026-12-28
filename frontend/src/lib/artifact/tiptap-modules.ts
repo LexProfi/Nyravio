@@ -29,6 +29,8 @@ export function createEditor(options: TiptapEditorOptions): Editor {
 		content: options.content,
 		extensions: [
 			StarterKit.configure({
+				link: false,
+				underline: false,
 				heading: { levels: [1, 2, 3, 4, 5, 6] },
 				codeBlock: { HTMLAttributes: { class: 'rich-doc-code-block' } }
 			}),

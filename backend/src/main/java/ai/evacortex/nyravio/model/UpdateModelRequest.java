@@ -24,6 +24,7 @@ public record UpdateModelRequest(
         String longDescription,
         String providerConnectionId,
         String customSystemPrompt,
+        PromptProfile promptProfile,
         String parameterOverrides,
         String capabilities,
         Integer contextWindow,
@@ -38,5 +39,10 @@ public record UpdateModelRequest(
         String costTier,
         String iconBadge,
         Boolean locked,
-        String metadata
-) {}
+        String metadata,
+        java.util.Set<String> clearFields
+) {
+    boolean clears(String field) {
+        return clearFields != null && clearFields.contains(field);
+    }
+}

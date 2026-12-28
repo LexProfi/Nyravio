@@ -17,5 +17,15 @@ package ai.evacortex.nyravio.llm;
 public record ProviderRoute(
         ProviderConnection connection,
         String tenantId,
-        String correlationId
-) {}
+        String correlationId,
+        @com.fasterxml.jackson.annotation.JsonIgnore ProviderContinuation continuation
+) {
+    /** Reserve only native content missing from the regular tool history estimate. */
+    public int continuationTokens(java.util.function.ToIntFunction<CharSequence> estimate) {
+        return continuation == null ? 0 : continuation.extraTokens(estimate);
+    }
+
+    public ProviderRoute(ProviderConnection connection, String tenantId, String correlationId) {
+        this(connection, tenantId, correlationId, null);
+    }
+}

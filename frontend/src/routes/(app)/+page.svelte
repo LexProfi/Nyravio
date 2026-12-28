@@ -13,8 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
-	import { goto } from '$app/navigation';
+	import { untrack } from 'svelte';
+	import { afterNavigate, goto } from '$app/navigation';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { corpusStore } from '#lib/corpus/store.svelte.ts';
@@ -41,8 +42,22 @@
 		{ capability: 'Image gen', label: 'Generate images' }
 	];
 
-	let sending = $state(false);
-	let composerPrefill = $state('');
+	const userId = $derived(authService.user?.id);
+	const draftContext = $derived(
+		projectStore.activeContext.type === 'project'
+			? 'new:' + projectStore.activeContext.projectId
+			: 'new:personal'
+	);
+	let composerKey = $state(0);
+
+	afterNavigate(({ from, to }) => {
+		if (from?.url.pathname === '/' && to?.url.pathname === '/') {
+			chatStore.beginNewConversation();
+			composerPrefill = null;
+			composerKey++;
+		}
+	});
+	let composerPrefill = $state<{ context: string; text: string } | null>(null);
 
 	const activeCapabilities = $derived.by(() => {
 		const model =
@@ -53,19 +68,26 @@
 	});
 
 	$effect(() => {
+		if (!userId) return;
 		const ctx = projectStore.activeContext;
 		const projectId = ctx.type === 'project' ? ctx.projectId : undefined;
-		untrack(() => corpusStore.loadKnowledgeSources(projectId));
-	});
-
-	onMount(() => {
-		return () => corpusStore.clearKnowledgeSources();
+		untrack(() => {
+			chatStore.beginNewConversation();
+			composerKey++;
+			composerPrefill = null;
+			void corpusStore.loadKnowledgeSources(projectId);
+		});
+		return () => {
+			corpusStore.clearKnowledgeSources();
+			chatStore.cancelConversationStart();
+		};
 	});
 
 	function handlePromptClick(text: string) {
-		composerPrefill = '';
+		composerPrefill = null;
+		const context = draftContext;
 		queueMicrotask(() => {
-			composerPrefill = text;
+			composerPrefill = { context, text };
 		});
 	}
 
@@ -75,51 +97,48 @@
 		systemComponent?: string,
 		webSearchEnabled?: boolean
 	) {
-		if (sending) return false;
-		if (!modelStore.selectedModelId && modelStore.models.length === 0) {
-			toast.error('No models configured. Please contact your administrator.');
+		if (chatStore.isCreatingConversation) return false;
+		if (!modelStore.canGenerate) {
+			toast.error(modelStore.guidance.message);
 			return false;
 		}
-		sending = true;
 		try {
-			const threadId = await chatStore.sendMessage(
+			const threadId = await chatStore.startConversation(
 				content,
-				undefined,
 				fileIds,
 				systemComponent,
 				webSearchEnabled
 			);
+			if (!threadId) return false;
 			goto(`/chat/${threadId}`, { replaceState: true });
 			return true;
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to start conversation');
 			return false;
-		} finally {
-			sending = false;
 		}
 	}
 </script>
 
 <div class="new-chat">
-	{#if modelStore.models.length === 0 && !modelStore.isLoading}
-		<SystemReadinessBanner />
-	{/if}
+	<SystemReadinessBanner />
 	<div class="new-chat-hero">
-		<h1 class="new-chat-heading">How can I help you?</h1>
-		<p class="new-chat-hint">Start a conversation with Nyravio</p>
+		<h1 class="new-chat-heading">
+			{modelStore.canGenerate ? 'How can I help you?' : 'Your workspace'}
+		</h1>
+		{#if modelStore.canGenerate}<p class="new-chat-hint">Start a conversation with Nyravio</p>{/if}
 		<div class="new-chat-model">
 			<ModelPicker />
 		</div>
 	</div>
 
-	<div class="prompt-pills" role="group" aria-label="Suggested prompts">
-		{#each SUGGESTED_PROMPTS as prompt (prompt)}
-			<button type="button" class="prompt-pill" onclick={() => handlePromptClick(prompt)}>
-				{prompt}
-			</button>
-		{/each}
-	</div>
-
+	{#if modelStore.canGenerate}<div class="prompt-pills" role="group" aria-label="Suggested prompts">
+			{#each SUGGESTED_PROMPTS as prompt (prompt)}
+				<button type="button" class="prompt-pill" onclick={() => handlePromptClick(prompt)}>
+					{prompt}
+				</button>
+			{/each}
+		</div>
+	{/if}
 	{#if activeCapabilities.length > 0}
 		<div class="capability-hints" aria-label="Available capabilities">
 			{#each activeCapabilities as hint (hint.capability)}
@@ -168,13 +187,19 @@
 		</div>
 	{/if}
 	<div class="new-chat-composer">
-		<ChatComposer
-			onsend={handleSend}
-			isStreaming={chatStore.isStreaming}
-			disabled={sending}
-			placeholder="Ask anything..."
-			prefill={composerPrefill}
-		/>
+		{#if userId}
+			{#key JSON.stringify([userId, draftContext, composerKey])}
+				<ChatComposer
+					sendBlocked={!modelStore.canGenerate}
+					{draftContext}
+					onsend={handleSend}
+					isStreaming={chatStore.isStreaming}
+					disabled={chatStore.isCreatingConversation || chatStore.isStreaming}
+					placeholder="Ask anything..."
+					prefill={composerPrefill?.context === draftContext ? composerPrefill.text : ''}
+				/>
+			{/key}
+		{/if}
 	</div>
 </div>
 

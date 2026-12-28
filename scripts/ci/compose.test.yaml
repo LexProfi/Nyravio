@@ -1,0 +1,8 @@
+# Test instances must stay down after the Docker daemon restarts.
+services:
+  nyravio:
+    restart: "no"
+  db:
+    restart: "no"
+  tika:
+    restart: "no"

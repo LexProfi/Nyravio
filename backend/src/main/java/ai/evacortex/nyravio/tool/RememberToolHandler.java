@@ -41,19 +41,20 @@ public class RememberToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "remember";
 
     static final String DESCRIPTION =
-            "Store a personal fact about the user for future conversations";
+            "Save one permitted personal fact. Avoid duplicates. Only stored or superseded confirms a change."
+            + " Do not retry no_change.";
 
     static final String PARAMETERS_SCHEMA = """
-            {"type":"object","properties":{"fact":{"type":"string",\
-            "description":"A declarative sentence about the user"},\
+            {"type":"object","properties":{"fact":{"type":"string","minLength":1,"maxLength":2000,\
+            "description":"One specific statement about the user"},\
             "category":{"type":"string","enum":["identity","profession",\
             "project","preference","relationship","location",\
             "technical_skill","communication_style","uncategorized"]},\
             "origin_hint":{"type":"string","enum":["direct","inferred"],\
-            "description":"Whether the user stated this directly or it was inferred"},\
+            "description":"direct only for a verbatim personal statement, otherwise inferred (default)"},\
             "relation":{"type":"object","properties":{\
             "type":{"type":"string","enum":["independent","equivalent","supersedes"]},\
-            "target":{"type":"string","description":"Content of the existing fact"}},\
+            "target":{"type":"string","description":"For supersedes or equivalent copy a same-scope search ref or exact text from the current personal memory block"}},\
             "required":["type"]}},\
             "required":["fact"]}""";
 
@@ -64,6 +65,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
     private final MemoryOperationPolicy operationPolicy;
     private final MemoryGroundingService groundingService;
     private final ObjectMapper objectMapper;
+    private final JsonNode properties;
 
     public RememberToolHandler(PersonalMemoryService memoryService,
                                MemoryOperationPolicy operationPolicy,
@@ -73,6 +75,7 @@ public class RememberToolHandler implements BuiltInToolHandler {
         this.operationPolicy = operationPolicy;
         this.groundingService = groundingService;
         this.objectMapper = objectMapper;
+        this.properties = objectMapper.readTree(PARAMETERS_SCHEMA).path("properties");
     }
 
     @Override
@@ -103,48 +106,38 @@ public class RememberToolHandler implements BuiltInToolHandler {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Memory extraction denied: " + policy.reason()));
+                                "memory:policy_denied"));
             }
 
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode factNode = args.get("fact");
-            if (factNode == null || factNode.isNull() || factNode.asString().isBlank()) {
+            if (factNode == null || !factNode.isString() || factNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
                                 "Missing required parameter: fact"));
             }
 
+            var signal = args.path("relation");
+            if (factNode.asString().length() > properties.at("/fact/maxLength").asInt()
+                    || !BuiltInToolHandler.validChoice(args, properties, "category")
+                    || !BuiltInToolHandler.validChoice(args, properties, "origin_hint")
+                    || args.has("relation") && (!signal.isObject() || !signal.has("type")
+                    || !BuiltInToolHandler.validChoice(signal, properties.at("/relation/properties"), "type")
+                    || signal.has("target") && !signal.get("target").isString())) {
+                return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                        call.toolCallId(), call.name(), "Invalid fact length, category, origin or relation."));
+            }
             String fact = factNode.asString();
             JsonNode categoryNode = args.get("category");
             String category = categoryNode != null && !categoryNode.isNull()
                     ? categoryNode.asString() : null;
 
-            // Parse origin hint
-            JsonNode originHintNode = args.get("origin_hint");
-            String originHint = originHintNode != null && !originHintNode.isNull()
-                    ? originHintNode.asString() : "direct";
-
-            // Parse relation
-            FactRelation relation = null;
-            String relationTarget = null;
-            JsonNode relationNode = args.get("relation");
-            if (relationNode != null && relationNode.isObject()) {
-                JsonNode typeNode = relationNode.get("type");
-                if (typeNode != null && typeNode.isString()) {
-                    try {
-                        relation = FactRelation.valueOf(
-                                typeNode.asString().toUpperCase());
-                    } catch (IllegalArgumentException ignored) {
-                        // Unknown relation type — treat as no signal
-                    }
-                }
-                JsonNode targetNode = relationNode.get("target");
-                if (targetNode != null && targetNode.isString()) {
-                    relationTarget = targetNode.asString();
-                }
-            }
+            String originHint = args.path("origin_hint").asString("inferred");
+            FactRelation relation = signal.isObject()
+                    ? FactRelation.valueOf(signal.get("type").asString().toUpperCase(java.util.Locale.ROOT)) : null;
+            String relationTarget = signal.path("target").asString(null);
 
             // Grounding: verify source message provenance from the
             // authoritative prepared message ID. No fallback to
@@ -181,10 +174,8 @@ public class RememberToolHandler implements BuiltInToolHandler {
             }
 
             // Resolve origin author from grounding or hint
-            OriginAuthor origin = grounding.resolvedOriginAuthor() != null
-                    ? grounding.resolvedOriginAuthor()
-                    : ("inferred".equalsIgnoreCase(originHint)
-                    ? OriginAuthor.ASSISTANT : OriginAuthor.USER);
+            OriginAuthor origin = "direct".equals(originHint) && grounding.resolvedOriginAuthor() == OriginAuthor.USER
+                    ? OriginAuthor.USER : OriginAuthor.ASSISTANT;
 
             // Derive operation identity from the ToolExecutionLedger
             // reservation to enable replay detection in the domain service.
@@ -202,7 +193,10 @@ public class RememberToolHandler implements BuiltInToolHandler {
                     relation, relationTarget,
                     operationId);
 
-            MemoryOperationResult result = memoryService.storeFact(command);
+            var reference = context.memoryReference(relationTarget);
+            MemoryOperationResult result = relation == FactRelation.SUPERSEDES || relation == FactRelation.EQUIVALENT
+                    ? memoryService.storeFact(command, reference, context.dispatchedVersions())
+                    : memoryService.storeFact(command);
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));
@@ -225,19 +219,21 @@ public class RememberToolHandler implements BuiltInToolHandler {
             case MemoryOperationResult.NoChange nc ->
                     new ToolCallResult.Success(call.toolCallId(), call.name(), "no_change");
             case MemoryOperationResult.ConservativeSkip cs ->
-                    new ToolCallResult.Success(call.toolCallId(), call.name(), "no_change");
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "conservative_skip");
+            case MemoryOperationResult.NotFound nf ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:stale_reference");
             case MemoryOperationResult.QuotaExceeded qe ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Memory storage limit reached");
+                            "memory:quota_exceeded");
             case MemoryOperationResult.UserCorrectionProtected ucp ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "Cannot override user-corrected fact");
             case MemoryOperationResult.PolicyDenied pd ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Operation denied: " + pd.reason());
+                            "memory:policy_denied");
             case MemoryOperationResult.InvalidInput ii ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Invalid input: " + ii.reason());
+                            "memory:invalid_input");
             case MemoryOperationResult.GroundingFailed gf ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
                             "Grounding failed: " + gf.reason());

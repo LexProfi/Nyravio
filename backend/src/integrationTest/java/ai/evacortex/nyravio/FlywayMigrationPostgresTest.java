@@ -384,6 +384,25 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
         }
     }
 
+    @Test
+    void upgradesBinaryMemoryVectorsWithoutChangingSpaceOrVersion() {
+        String schema = "memory_" + UUID.randomUUID().toString().replace("-", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        try {
+            Flyway.configure().dataSource(dataSource).defaultSchema(schema).schemas(schema)
+                    .target("89").load().migrate();
+            jdbc.execute("INSERT INTO " + schema + ".memory_fact_vectors "
+                    + "(fact_id,tenant_id,embedding,model_id,dimensions,fact_version) "
+                    + "VALUES ('sample','tenant',decode('3f800000bf000000','hex'),'encoder',2,42)");
+            Flyway.configure().dataSource(dataSource).defaultSchema(schema).schemas(schema).load().migrate();
+            assertThat(jdbc.queryForObject("SELECT embedding::text FROM " + schema + ".memory_fact_vectors "
+                    + "WHERE fact_id='sample' AND tenant_id='tenant' AND model_id='encoder' "
+                    + "AND fact_version=42 AND dimensions=2", String.class)).isEqualTo("[1,-0.5]");
+        } finally {
+            jdbc.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
+    }
+
     private void assertColumnExists(JdbcTemplate jdbc, String table, String column) {
         Integer count = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM information_schema.columns "

@@ -35,6 +35,13 @@ public class SpeechToTextController {
         this.speechToTextService = speechToTextService;
     }
 
+    @org.springframework.web.bind.annotation.GetMapping("/settings")
+    public java.util.Map<String, Object> settings(HttpServletRequest request) {
+        requireClaims(request);
+        var settings = speechToTextService.settings();
+        return java.util.Map.of("enabled", settings.enabled(), "maxDurationSeconds", settings.maxDurationSeconds());
+    }
+
     @PostMapping(value = "/transcribe",
                  consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<TranscriptionResponse> transcribe(

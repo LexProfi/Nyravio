@@ -25,6 +25,20 @@ class ProviderAuthenticatorTest {
     private final ProviderAuthenticator authenticator = new ProviderAuthenticator();
 
     @Test
+    void googleApiKeyHeaderIsSpecificToTheNativeEndpoint() {
+        for (String host : java.util.List.of("generativelanguage.googleapis.com", "gateway.test")) {
+            var builder = baseBuilder();
+            var connection = new ProviderConnection(ProviderType.GOOGLE, 0, "https://" + host,
+                    "test-value", AuthStrategy.CUSTOM_HEADER, true, null, null, null, null);
+            authenticator.apply(builder, connection, null, null);
+            var headers = builder.build().headers();
+            assertThat(headers.firstValue(host.equals("gateway.test") ? "X-Api-Key" : "x-goog-api-key"))
+                    .hasValue("test-value");
+            assertThat(headers.map()).hasSize(1);
+        }
+    }
+
+    @Test
     void bearerTokenSetsAuthorizationHeader() {
         HttpRequest.Builder builder = baseBuilder();
         ProviderConnection connection = connection(
@@ -118,5 +132,32 @@ class ProviderAuthenticatorTest {
                 "https://api.example.com", credential,
                 strategy, true,
                 null, null, null, null);
+    }
+
+    @Test
+    void rejectsUnboundOrRedirectedManagedCredentialsBeforeReadingSecrets() {
+        var resolver = org.mockito.Mockito.mock(ai.evacortex.nyravio.secret.SecretResolutionService.class);
+        var endpoint = "https://gateway.test/v1";
+        var binding = new ProviderSecrets.Binding("tenant", 7, ProviderType.OPENAI_COMPATIBLE, endpoint,
+                AuthStrategy.BEARER_TOKEN, "env:PROVIDER");
+        var auth = new ProviderAuthenticator(new ProviderSecrets(java.util.List.of(binding)), resolver);
+        var connection = new ProviderConnection(binding.providerType(), 7, endpoint, null,
+                binding.authStrategy(), true, null, null, null, null, true);
+        ai.evacortex.nyravio.tenant.TenantContext.set("tenant");
+        try {
+            var request = HttpRequest.newBuilder(URI.create(endpoint));
+            var redirected = HttpRequest.newBuilder(URI.create("https://other.test/v1"));
+            for (Runnable attempt : java.util.List.<Runnable>of(
+                    () -> auth.apply(redirected, connection, "tenant", null),
+                    () -> auth.apply(request, connection, "other", null),
+                    () -> auth.apply(request, connection.withCredential("ambiguous"), "tenant", null),
+                    () -> new ProviderAuthenticator().apply(request, connection, "tenant", null))) {
+                org.assertj.core.api.Assertions.assertThatThrownBy(attempt::run)
+                        .hasMessage("Managed provider credential unavailable").hasNoCause();
+            }
+            org.mockito.Mockito.verifyNoInteractions(resolver);
+        } finally {
+            ai.evacortex.nyravio.tenant.TenantContext.clear();
+        }
     }
 }

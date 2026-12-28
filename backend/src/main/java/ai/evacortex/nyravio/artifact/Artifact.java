@@ -48,6 +48,9 @@ public class Artifact {
     @Column(name = "artifact_id", nullable = false, length = 255)
     private String artifactId;
 
+    @Column(name = "model_identifier", nullable = false, length = 255)
+    private String modelIdentifier;
+
     @NotNull
     @Column(nullable = false, length = 64)
     private String type;
@@ -83,6 +86,7 @@ public class Artifact {
         this.threadId = threadId;
         this.tenantId = tenantId;
         this.artifactId = artifactId;
+        this.modelIdentifier = artifactId;
         this.type = type;
         this.createdBy = createdBy;
         this.version = 1;
@@ -112,6 +116,8 @@ public class Artifact {
     public String getMessageId() { return messageId; }
     public void setMessageId(String messageId) { this.messageId = messageId; }
 
+    public String getModelIdentifier() { return modelIdentifier; }
+    void setModelIdentifier(String identifier) { this.modelIdentifier = identifier; }
     public String getArtifactId() { return artifactId; }
 
     public String getType() { return type; }

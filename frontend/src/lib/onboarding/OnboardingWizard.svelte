@@ -26,15 +26,17 @@
 	import FirstConversationStep from './steps/FirstConversationStep.svelte';
 
 	let {
+		onsetup,
 		onsendmessage
 	}: {
+		onsetup?: (section: 'providers' | 'models') => void;
 		onsendmessage?: (content: string) => void;
 	} = $props();
 
 	let panelRef: HTMLDivElement | undefined = $state(undefined);
 
 	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 200);
-	const stepTransitionDuration = $derived(reducedMotionStore.active ? 0 : 100);
+
 	const progressWidth = $derived(
 		(onboardingStore.progress.current / onboardingStore.progress.total) * 100
 	);
@@ -98,13 +100,9 @@
 			<div class="progress-fill" style:width="{progressWidth}%"></div>
 		</div>
 
-		<div class="wizard-content">
-			{#key onboardingStore.currentStep}
-				<div
-					class="step-wrapper"
-					in:fade={{ duration: stepTransitionDuration, delay: stepTransitionDuration }}
-					out:fade={{ duration: stepTransitionDuration }}
-				>
+		{#key onboardingStore.currentStep}
+			<div class="wizard-content">
+				<div class="step-wrapper" class:animate={!reducedMotionStore.active}>
 					{#if onboardingStore.currentStep === 'welcome'}
 						<WelcomeStep oncontinue={handleStepComplete} />
 					{:else if onboardingStore.currentStep === 'connect-provider'}
@@ -118,11 +116,11 @@
 					{:else if onboardingStore.currentStep === 'key-concepts'}
 						<KeyConceptsStep oncontinue={handleStepComplete} />
 					{:else if onboardingStore.currentStep === 'first-conversation'}
-						<FirstConversationStep onsend={handleFirstConversation} />
+						<FirstConversationStep onsend={handleFirstConversation} {onsetup} />
 					{/if}
 				</div>
-			{/key}
-		</div>
+			</div>
+		{/key}
 
 		<div class="wizard-footer">
 			<div class="footer-left">
@@ -162,7 +160,8 @@
 		transform: translate(-50%, -50%);
 		width: calc(100% - var(--space-8));
 		max-width: 560px;
-		max-height: 80vh;
+		/* Allow space for the two-row card grids. Longer forms scroll inside the frame. */
+		block-size: min(33rem, calc(100dvh - 2 * var(--space-4)));
 		background: var(--color-surface-elevated);
 		border-radius: var(--radius-xl);
 		box-shadow: var(--shadow-xl);
@@ -190,12 +189,27 @@
 		overflow-y: auto;
 		padding: var(--space-8) var(--space-8) var(--space-4);
 		position: relative;
-		min-height: 280px;
+		min-height: 0;
+		overflow-wrap: anywhere;
 	}
 
 	.step-wrapper {
+		min-height: 100%;
 		display: flex;
 		flex-direction: column;
+	}
+
+	.step-wrapper > :global(div) {
+		flex: 1;
+		min-width: 0;
+	}
+	.animate {
+		animation: step-in var(--duration-normal) var(--ease-out);
+	}
+	@keyframes step-in {
+		from {
+			opacity: 0.8;
+		}
 	}
 
 	.wizard-footer {
@@ -229,7 +243,7 @@
 
 	@media (max-width: 480px) {
 		.wizard-panel {
-			max-height: 90vh;
+			block-size: min(36rem, calc(100dvh - 2 * var(--space-4)));
 		}
 
 		.wizard-content {

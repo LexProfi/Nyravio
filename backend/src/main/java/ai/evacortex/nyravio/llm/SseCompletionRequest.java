@@ -36,7 +36,17 @@ public record SseCompletionRequest(
         @JsonProperty("folder_id") String folderId,
         @JsonProperty("session_id") String sessionId,
         @JsonProperty("file_ids") List<String> fileIds,
-        @JsonProperty("auxiliary_fields") Map<String, String> auxiliaryFields) {
+        @JsonProperty("auxiliary_fields") Map<String, String> auxiliaryFields,
+        @JsonProperty("response_format") @com.fasterxml.jackson.annotation.JsonAlias("responseFormat")
+        JsonNode responseFormat) {
+
+    public SseCompletionRequest(String model, List<SseMessage> messages, Boolean stream, Double temperature,
+                                Integer maxTokens, Double topP, List<SseTool> tools, JsonNode modelItem,
+                                Map<String, String> metadata, String chatId, String folderId, String sessionId,
+                                List<String> fileIds, Map<String, String> auxiliaryFields) {
+        this(model, messages, stream, temperature, maxTokens, topP, tools, modelItem, metadata,
+                chatId, folderId, sessionId, fileIds, auxiliaryFields, null);
+    }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record SseMessage(

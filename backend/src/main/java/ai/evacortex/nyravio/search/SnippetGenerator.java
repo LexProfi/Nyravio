@@ -14,63 +14,15 @@
  */
 package ai.evacortex.nyravio.search;
 
-import ai.evacortex.nyravio.chat.ChatMessage;
-import ai.evacortex.nyravio.chat.MessageRepository;
-import ai.evacortex.nyravio.chat.MessageRole;
-import java.util.List;
 import java.util.Locale;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 @Component
 class SnippetGenerator {
 
-    private final MessageRepository messageRepository;
-
-    SnippetGenerator(MessageRepository messageRepository) {
-        this.messageRepository = messageRepository;
-    }
-
-    String generate(String threadId, String query,
-                    int messageFetchLimit, int snippetMaxLength) {
-        List<ChatMessage> messages = messageRepository
-                .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
-                        threadId, PageRequest.of(0, messageFetchLimit))
-                .getContent();
-
-        List<ChatMessage> candidates = messages.stream()
-                .filter(m -> m.getRole() != MessageRole.SYSTEM)
-                .filter(m -> m.getContent() != null && !m.getContent().isBlank())
-                .toList();
-
-        if (candidates.isEmpty()) {
-            return "";
-        }
-
-        String[] terms = query.strip().split("\\s+");
-
-        ChatMessage bestMatch = null;
-        int bestCount = 0;
-
-        for (ChatMessage msg : candidates) {
-            String lower = msg.getContent().toLowerCase(Locale.ROOT);
-            int count = 0;
-            for (String term : terms) {
-                if (lower.contains(term.toLowerCase(Locale.ROOT))) {
-                    count++;
-                }
-            }
-            if (count > bestCount) {
-                bestCount = count;
-                bestMatch = msg;
-            }
-        }
-
-        if (bestMatch == null || bestCount == 0) {
-            return fallbackSnippet(candidates.getFirst().getContent(), snippetMaxLength);
-        }
-
-        return extractWindow(bestMatch.getContent(), terms, snippetMaxLength);
+    String generate(String content, String query, int snippetMaxLength) {
+        if (content == null || content.isBlank()) return "";
+        return extractWindow(content, query.strip().split("\\s+"), snippetMaxLength);
     }
 
     private String extractWindow(String content, String[] terms, int maxLength) {

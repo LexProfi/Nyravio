@@ -31,21 +31,27 @@ public record ProviderConnectionResponse(
         List<String> allowedModels,
         List<String> tags,
         Map<String, String> customHeaders,
-        ConnectionTimeouts timeouts
+        ConnectionTimeouts timeouts,
+        boolean managedCredential
 ) {
+
+    @com.fasterxml.jackson.annotation.JsonProperty("protocolOptions")
+    public List<ProtocolOption> protocolOptions() {
+        return ProtocolOption.OPTIONS;
+    }
 
     public static ProviderConnectionResponse from(ProviderConnection conn) {
         return new ProviderConnectionResponse(
                 conn.providerType(),
                 conn.connectionIndex(),
                 conn.baseUrl(),
-                redactCredential(conn.credential()),
+                conn.managedCredential() ? null : redactCredential(conn.credential()),
                 conn.authStrategy(),
                 conn.enabled(),
                 conn.allowedModels(),
                 conn.tags(),
                 redactHeaders(conn.customHeaders()),
-                conn.timeouts()
+                conn.timeouts(), conn.managedCredential()
         );
     }
 

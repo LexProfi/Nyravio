@@ -87,15 +87,19 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         boolean customInstructionsEnabled = preferencesService.checkCustomInstructionsEnabled(policy);
         Optional<JsonNode> adminConfig = policy instanceof ConfigResult.Loaded<JsonNode> loaded
                 ? Optional.of(loaded.value()) : Optional.empty();
-        boolean threadHasOverride = request.messages() != null && request.messages().stream()
-                .anyMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
+        String inheritance = request.auxiliaryFields() == null ? null
+                : request.auxiliaryFields().get(SystemPromptProvider.INHERIT_CUSTOM);
+        // Requests predating the explicit decision used the thread marker alone.
+        boolean inheritPersonal = inheritance != null ? Boolean.parseBoolean(inheritance)
+                : request.messages() == null || request.messages().stream()
+                        .noneMatch(message -> SystemPromptProvider.THREAD_INSTRUCTIONS.equals(message.name()));
 
         List<String> styleFragments = new ArrayList<>();
-        appendStyleFragments(styleFragments, prefs, adminConfig);
+        if (!request.isBackgroundTask()) appendStyleFragments(styleFragments, prefs, adminConfig);
         appendLanguageDirective(styleFragments, prefs, adminConfig);
 
         String userInstructions = null;
-        if (customInstructionsEnabled && !threadHasOverride) {
+        if (!request.isBackgroundTask() && customInstructionsEnabled && inheritPersonal) {
             String instructions = prefs.getCustomInstructions();
             if (instructions != null && !instructions.isBlank()) {
                 userInstructions = instructions;
@@ -108,7 +112,9 @@ public class UserPreferencesPipelineStage implements PipelineStage {
 
         List<MessageEntry> entries = new ArrayList<>(2);
         if (!styleFragments.isEmpty()) {
-            String combined = "Use these style preferences unless the conversation or current request specifies otherwise.\n\n"
+            String combined = (request.isBackgroundTask()
+                    ? "Language preference, subject to the task format and language rules.\n"
+                    : "Use these style preferences unless the conversation or current request specifies otherwise.\n\n")
                     + String.join("\n\n", styleFragments);
             entries.add(new MessageEntry(LlmRole.USER, combined, null, null,
                     null, STYLE_PREFERENCES_BLOCK_NAME));
@@ -175,15 +181,17 @@ public class UserPreferencesPipelineStage implements PipelineStage {
     private void appendLanguageDirective(List<String> fragments, UserPreferences prefs,
                                          Optional<JsonNode> adminConfig) {
         String lang = prefs.getPreferredResponseLanguage();
-        if (lang == null || lang.isBlank()) {
+        if (!UserPreferencesService.isValidLanguageTag(lang)) {
             return;
         }
 
         String languageName = resolveLanguageName(lang);
         String template = preferencesService.resolveTemplateFromConfig(
                 adminConfig, "language", UserPreferencesService.DEFAULT_LANGUAGE_TEMPLATE);
-        String directive = template.replace("{language}", languageName);
-        fragments.add(directive);
+        if (!template.isBlank()) {
+            fragments.add("Fallback only when the request, standing instructions and conversation leave the language unclear: "
+                    + template.replace("{language}", languageName));
+        }
     }
 
     private String resolveVerbosityTemplate(Verbosity verbosity, Optional<JsonNode> adminConfig) {
@@ -225,6 +233,12 @@ public class UserPreferencesPipelineStage implements PipelineStage {
         return preferencesService.resolveTemplateFromConfig(adminConfig, path, defaultValue);
     }
 
+    public static boolean includesCustomInstruction(List<MessageEntry> messages, String content) {
+        return messages.stream().anyMatch(message -> CUSTOM_INSTRUCTIONS_BLOCK_NAME.equals(message.name())
+                && message.content() != null && message.content().contains(
+                        CUSTOM_INSTRUCTIONS_BEGIN + "\n" + content + "\n" + CUSTOM_INSTRUCTIONS_END));
+    }
+
     private Optional<UserPreferences> loadPreferences(String tenantId, String userId) {
         try {
             return preferencesService.getPreferences(tenantId, userId);
@@ -244,17 +258,11 @@ public class UserPreferencesPipelineStage implements PipelineStage {
     }
 
     static String resolveLanguageName(String tag) {
-        if (tag == null || tag.isBlank()) {
-            return tag;
-        }
-        try {
-            Locale locale = Locale.forLanguageTag(tag);
-            String displayName = locale.getDisplayLanguage(Locale.ENGLISH);
-            if (!displayName.isBlank() && !displayName.equals(tag)) {
-                return displayName;
-            }
-        } catch (Exception ignored) {
-        }
-        return tag;
+        if (!UserPreferencesService.isValidLanguageTag(tag)) return null;
+        String value = tag.strip();
+        Locale locale = new Locale.Builder().setLanguageTag(value).build();
+        String name = locale.getDisplayLanguage(Locale.ENGLISH);
+        if (name.isBlank() || name.equalsIgnoreCase(locale.getLanguage())) return value;
+        return value.contains("-") ? name + " (" + value + ")" : name;
     }
 }

@@ -17,7 +17,7 @@
 	import { goto } from '$app/navigation';
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import { searchStore } from '#lib/search/store.svelte.ts';
-	import { highlightSnippet } from '#lib/search/types.ts';
+	import { highlightSnippet, type ConversationSearchResult } from '#lib/search/types.ts';
 	import { formatRelativeTime } from '#lib/utils/time.ts';
 	import { projectStore } from '#lib/projects/store.svelte.ts';
 	import SearchModalSkeleton from './SearchModalSkeleton.svelte';
@@ -77,6 +77,13 @@
 				return;
 			}
 
+			if (
+				e.isComposing ||
+				e.target instanceof HTMLSelectElement ||
+				e.target instanceof HTMLButtonElement
+			)
+				return;
+
 			if (e.key === 'ArrowDown') {
 				e.preventDefault();
 				searchStore.selectNext();
@@ -95,7 +102,7 @@
 				e.preventDefault();
 				const result = searchStore.results[searchStore.selectedIndex];
 				if (result) {
-					selectResult(result.threadId);
+					selectResult(result);
 				}
 				return;
 			}
@@ -106,6 +113,7 @@
 	});
 
 	function handleClose() {
+		if (debounceTimer) clearTimeout(debounceTimer);
 		searchStore.close();
 		onclose();
 	}
@@ -121,14 +129,19 @@
 	}
 
 	function handleProjectChange(e: Event) {
+		if (debounceTimer) clearTimeout(debounceTimer);
 		const value = (e.target as HTMLSelectElement).value;
 		searchStore.setProjectFilter(value || null);
 	}
 
-	function selectResult(threadId: string) {
+	function selectResult(result: ConversationSearchResult) {
+		if (searchStore.isLoading || !searchStore.results.includes(result)) return;
+		const { threadId, messageId, projectId } = result;
 		searchStore.addToHistory(searchStore.query);
 		handleClose();
-		goto(`/chat/${threadId}`);
+		goto(`/chat/${encodeURIComponent(threadId)}`, {
+			state: { conversationHit: { threadId, messageId, projectId } }
+		});
 	}
 
 	function selectHistoryEntry(q: string) {
@@ -263,7 +276,7 @@
 						role="option"
 						tabindex="-1"
 						aria-selected={i === searchStore.selectedIndex}
-						onclick={() => selectResult(result.threadId)}
+						onclick={() => selectResult(result)}
 					>
 						<div class="result-title">{result.title || 'Untitled conversation'}</div>
 						<div class="result-snippet">
@@ -496,6 +509,8 @@
 	}
 
 	.result-project {
+		min-width: 0;
+		overflow-wrap: anywhere;
 		padding: 1px var(--space-1_5);
 		border-radius: var(--radius-sm);
 		background: var(--color-surface-sunken);

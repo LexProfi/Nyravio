@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio.artifact;
 
+import java.util.List;
+
 public record ArtifactSummaryResponse(
         String id,
         String artifactId,
@@ -23,9 +25,13 @@ public record ArtifactSummaryResponse(
         String title,
         String language,
         int version,
-        String createdAt
+        String createdAt,
+        List<Reference> earlierMessages
 ) {
-    public static ArtifactSummaryResponse from(Artifact a) {
+    public record Reference(String artifactId, String messageId, int version, String type,
+                            String title, String language) {}
+
+    public static ArtifactSummaryResponse from(Artifact a, List<Reference> references) {
         return new ArtifactSummaryResponse(
                 a.getId(),
                 a.getArtifactId(),
@@ -35,7 +41,8 @@ public record ArtifactSummaryResponse(
                 a.getTitle(),
                 a.getLanguage(),
                 a.getVersion(),
-                a.getCreatedAt().toString()
+                a.getCreatedAt().toString(),
+                references.stream().filter(ref -> ref.version() < a.getVersion()).toList()
         );
     }
 }

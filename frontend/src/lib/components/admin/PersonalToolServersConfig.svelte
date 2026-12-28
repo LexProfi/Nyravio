@@ -23,25 +23,19 @@
 
 	const CONFIG_KEY = 'personal-tool-servers';
 
-	const DEFAULTS: PersonalToolServersConfig = {
-		enabled: true,
-		maxServersPerUser: 10,
-		blanketApprovalRequired: false,
-		trustLevelsEnabled: true,
-		adminAuditVisible: false,
-		complianceVisible: false
-	};
+	let DEFAULTS = $state<PersonalToolServersConfig>({});
+	let form = $state<HTMLDivElement>();
 
 	let loading = $state(true);
 	let saving = $state(false);
 	let loadError = $state('');
 
-	let enabled = $state(DEFAULTS.enabled!);
-	let maxServersPerUser = $state(String(DEFAULTS.maxServersPerUser));
-	let blanketApprovalRequired = $state(DEFAULTS.blanketApprovalRequired!);
-	let trustLevelsEnabled = $state(DEFAULTS.trustLevelsEnabled!);
-	let adminAuditVisible = $state(DEFAULTS.adminAuditVisible!);
-	let complianceVisible = $state(DEFAULTS.complianceVisible!);
+	let enabled = $state(false);
+	let maxServersPerUser = $state('');
+	let blanketApprovalRequired = $state(false);
+	let trustLevelsEnabled = $state(false);
+	let adminAuditVisible = $state(false);
+	let complianceVisible = $state(false);
 
 	let serverSnapshot = $state('');
 
@@ -66,11 +60,20 @@
 		loading = true;
 		loadError = '';
 		try {
+			DEFAULTS = await adminApi.personalToolDefaults();
+			if (!DEFAULTS || typeof DEFAULTS.enabled !== 'boolean')
+				throw new Error('Configuration defaults unavailable');
+		} catch {
+			loading = false;
+			loadError = 'Unable to load the server defaults.';
+			return;
+		}
+		try {
 			const entry = await adminApi.getConfig<PersonalToolServersConfig>(CONFIG_KEY);
-			applyValues(entry.value);
+			applyValues(entry.value ?? {});
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
-				applyValues(DEFAULTS);
+				applyValues({});
 			} else {
 				loadError = err instanceof Error ? err.message : 'Failed to load configuration';
 			}
@@ -99,11 +102,15 @@
 	}
 
 	function resetToDefaults() {
-		applyValues(DEFAULTS, false);
+		applyValues({}, false);
 	}
 
 	async function handleSave() {
 		if (!isDirty || saving) return;
+		if (form?.querySelector(':invalid')) {
+			toast.error('Check the numeric limits.');
+			return;
+		}
 		saving = true;
 		try {
 			const value: PersonalToolServersConfig = {
@@ -115,10 +122,14 @@
 				complianceVisible
 			};
 
+			const baseline = JSON.parse(serverSnapshot);
+			const changes = Object.fromEntries(
+				Object.entries(value).filter(([key, item]) => String(item) !== String(baseline[key]))
+			);
 			const entry = await adminApi.writeConfig<PersonalToolServersConfig>(CONFIG_KEY, {
-				value
+				value: changes
 			});
-			applyValues(entry.value);
+			applyValues(entry.value ?? {});
 			toast.success('Personal tool servers configuration saved');
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to save configuration');
@@ -142,7 +153,7 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<div class="config-form" bind:this={form}>
 			<div class="form-section">
 				<h4 class="form-section-title">Feature access</h4>
 
@@ -160,6 +171,7 @@
 						id="pts-max-servers"
 						class="form-input form-input-narrow"
 						type="number"
+						required
 						min="1"
 						max="100"
 						bind:value={maxServersPerUser}
@@ -177,8 +189,8 @@
 						<span class="toggle-text">Require blanket approval</span>
 					</label>
 					<p class="form-hint">
-						When enabled, administrators must pre-approve personal servers before users can connect
-						them. Recommended for multi-tenant deployments.
+						Ask the user before every personal tool call, even for previously trusted tools.
+						Recommended for multi-tenant deployments.
 					</p>
 				</div>
 
@@ -188,7 +200,7 @@
 						<span class="toggle-text">Trust levels enabled</span>
 					</label>
 					<p class="form-hint">
-						Enable tiered trust levels for tool execution (sandboxed, confirmed, trusted).
+						Enable tiered trust levels for tool execution (ask, session, always).
 					</p>
 				</div>
 			</div>
@@ -201,7 +213,7 @@
 						<input type="checkbox" bind:checked={adminAuditVisible} />
 						<span class="toggle-text">Admin audit visibility</span>
 					</label>
-					<p class="form-hint">Make personal tool server activity visible in admin audit logs.</p>
+					<p class="form-hint">Allow administrators to see aggregate personal server statistics.</p>
 				</div>
 
 				<div class="form-row form-row-toggle">
@@ -210,7 +222,7 @@
 						<span class="toggle-text">Compliance visibility</span>
 					</label>
 					<p class="form-hint">
-						Include personal tool server data in compliance reports and exports.
+						Allow compliance officers to inspect individual server settings without credentials.
 					</p>
 				</div>
 			</div>

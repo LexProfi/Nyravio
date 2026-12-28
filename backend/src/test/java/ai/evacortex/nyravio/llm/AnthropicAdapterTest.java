@@ -113,7 +113,7 @@ class AnthropicAdapterTest {
         JsonNode node = objectMapper.readTree(json);
 
         assertThat(node.get("temperature").asDouble()).isEqualTo(0.7);
-        assertThat(node.get("top_p").asDouble()).isEqualTo(0.9);
+        assertThat(node.has("top_p")).isFalse();
         assertThat(node.get("top_k").asInt()).isEqualTo(40);
         assertThat(node.get("max_tokens").asInt()).isEqualTo(2000);
         assertThat(node.has("frequency_penalty")).isFalse();
@@ -127,7 +127,7 @@ class AnthropicAdapterTest {
                 "claude-3-opus-20240229",
                 List.of(new MessageEntry(
                         LlmRole.USER, "Think hard", null, null)),
-                true, null, null, null, null, 5000,
+                true, null, 6000, null, null, 5000,
                 null, null, null);
 
         String json = adapter.translateRequest(request, testRoute());
@@ -280,14 +280,14 @@ class AnthropicAdapterTest {
                 .expectNext(new StreamEvent.ContentDelta("Hello"))
                 .expectNext(new StreamEvent.ContentDelta(" world"))
                 .expectNext(new StreamEvent.UsageReport(
-                        0, 20, null, null, null))
+                        null, 20, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))
                 .verifyComplete();
     }
 
     @Test
-    void translateStreamThinkingDeltas() {
+    void translateStreamKeepsThinkingPrivate() {
         String sseData = sseEvents(
                 event("content_block_delta",
                         "{\"type\":\"content_block_delta\",\"index\":0,"
@@ -304,10 +304,10 @@ class AnthropicAdapterTest {
 
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
-                .expectNext(new StreamEvent.ThinkingDelta("Let me think"))
+                .expectNext(StreamEvent.ProviderProgress.INSTANCE)
                 .expectNext(new StreamEvent.ContentDelta("Answer"))
                 .expectNext(new StreamEvent.UsageReport(
-                        0, 15, null, null, null))
+                        null, 15, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))
                 .verifyComplete();
@@ -337,7 +337,7 @@ class AnthropicAdapterTest {
                 .expectNext(new StreamEvent.ToolCallDelta(
                         0, null, null, "{\"loc\""))
                 .expectNext(new StreamEvent.UsageReport(
-                        0, 30, null, null, null))
+                        null, 30, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.TOOL_CALL, null))
                 .verifyComplete();
@@ -386,7 +386,7 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.UsageReport(
-                        100, 10, null, 50, 30))
+                        180, 10, null, 50, 30))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.STOP, null))
                 .verifyComplete();
@@ -404,7 +404,7 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.UsageReport(
-                        0, 4096, null, null, null))
+                        null, 4096, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.LENGTH, null))
                 .verifyComplete();
@@ -422,7 +422,7 @@ class AnthropicAdapterTest {
         StepVerifier.create(adapter.translateStream(
                         testRoute(), toStream(sseData)))
                 .expectNext(new StreamEvent.UsageReport(
-                        0, 50, null, null, null))
+                        null, 50, null, null, null))
                 .expectNext(new StreamEvent.FinishEvent(
                         FinishReason.TOOL_CALL, null))
                 .verifyComplete();

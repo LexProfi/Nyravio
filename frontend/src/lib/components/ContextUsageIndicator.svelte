@@ -13,20 +13,49 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import type { UsageInfo } from '#lib/chat/types.ts';
+	import type { UsageCounters, UsageInfo } from '#lib/chat/types.ts';
 
-	let { usage, contextWindow }: { usage: UsageInfo | null; contextWindow: number | null } =
-		$props();
+	let {
+		usage,
+		contextWindow,
+		modelName,
+		compact = false
+	}: {
+		modelName?: string;
+		usage: UsageInfo | null;
+		compact?: boolean;
+		contextWindow: number | null;
+	} = $props();
 
+	const names: Record<keyof UsageCounters, string> = {
+		promptTokens: 'Input',
+		completionTokens: 'Output',
+		reasoningTokens: 'Reasoning · included',
+		cacheReadTokens: 'Cache read · included',
+		cacheWriteTokens: 'Cache write · included'
+	};
+	const keys = Object.keys(names) as (keyof UsageCounters)[];
 	let showPanel = $state(false);
 	let containerEl: HTMLDivElement | undefined = $state(undefined);
 
 	const panelId = `context-usage-panel-${Math.random().toString(36).slice(2, 9)}`;
 
 	const percentage = $derived.by(() => {
-		if (!usage || !contextWindow || contextWindow === 0) return 0;
+		if (usage?.totalTokens == null || !contextWindow || contextWindow === 0) return 0;
 		return Math.min(100, Math.round((usage.totalTokens / contextWindow) * 100));
 	});
+
+	const known = $derived(usage?.totalTokens != null && !!contextWindow && contextWindow > 0);
+	const partial = $derived(usage?.partial?.promptTokens || usage?.partial?.completionTokens);
+	const label = $derived(
+		known
+			? `Context usage ${percentage}%`
+			: usage?.reportedTokens != null
+				? usage.totalTokens != null
+					? 'Context usage unavailable'
+					: 'Partial usage'
+				: 'Usage unavailable'
+	);
 
 	const thresholdLevel = $derived<'normal' | 'warning' | 'alert'>(
 		percentage >= 90 ? 'alert' : percentage >= 75 ? 'warning' : 'normal'
@@ -40,7 +69,7 @@
 	});
 
 	const availableTokens = $derived.by(() => {
-		if (!usage || !contextWindow) return 0;
+		if (usage?.totalTokens == null || !contextWindow) return 0;
 		return Math.max(0, contextWindow - usage.totalTokens);
 	});
 
@@ -77,10 +106,6 @@
 		};
 	});
 
-	function handleFocusIn() {
-		showPanel = true;
-	}
-
 	function handleFocusOut(e: FocusEvent) {
 		if (containerEl && !containerEl.contains(e.relatedTarget as Node)) {
 			showPanel = false;
@@ -92,17 +117,12 @@
 	}
 </script>
 
-{#if usage && contextWindow && contextWindow > 0}
-	<div
-		class="context-usage"
-		role="status"
-		aria-label="Context usage {percentage}%"
-		bind:this={containerEl}
-	>
+{#if usage}
+	<div class="context-usage" class:compact role="status" aria-label={label} bind:this={containerEl}>
 		<button
 			type="button"
 			class="usage-trigger"
-			onfocusin={handleFocusIn}
+			aria-label={label}
 			onfocusout={handleFocusOut}
 			onclick={() => (showPanel = !showPanel)}
 			aria-expanded={showPanel}
@@ -124,78 +144,101 @@
 				<path d="M6 20v-4" />
 				<path d="M18 20V10" />
 			</svg>
-			<div class="usage-bar">
-				<div
-					class="usage-fill"
-					class:normal={thresholdLevel === 'normal'}
-					class:warning={thresholdLevel === 'warning'}
-					class:alert={thresholdLevel === 'alert'}
-					style:width="{percentage}%"
-				></div>
-			</div>
-			<span
-				class="usage-label"
-				class:warning={thresholdLevel === 'warning'}
-				class:alert={thresholdLevel === 'alert'}
-			>
-				{percentage}%
-			</span>
-		</button>
-
-		{#if showPanel}
-			<div class="usage-panel" id={panelId}>
-				<div class="panel-header">
-					<span class="panel-title">Context window</span>
-					<span class="panel-total">{formatNumber(contextWindow)} tokens</span>
-				</div>
-
-				<div class="panel-bar">
+			{#if known}<div class="usage-bar">
 					<div
-						class="panel-bar-fill"
+						class="usage-fill"
 						class:normal={thresholdLevel === 'normal'}
 						class:warning={thresholdLevel === 'warning'}
 						class:alert={thresholdLevel === 'alert'}
 						style:width="{percentage}%"
 					></div>
 				</div>
+				<span
+					class="usage-label"
+					class:warning={thresholdLevel === 'warning'}
+					class:alert={thresholdLevel === 'alert'}
+				>
+					{percentage}%
+				</span>{:else}<span class="usage-label"
+					>{usage.reportedTokens != null && usage.totalTokens == null ? 'Partial' : '—'}</span
+				>{/if}
+		</button>
 
+		{#if showPanel}
+			<div class="usage-panel" id={panelId}>
+				{#if modelName}<div class="breakdown-key">Last call · {modelName}</div>{/if}
+				<div class="panel-header">
+					<span class="panel-title">Context window</span>
+					<span class="panel-total"
+						>{contextWindow && contextWindow > 0
+							? formatNumber(contextWindow) + ' tokens'
+							: 'Unknown'}</span
+					>
+				</div>
+
+				{#if known}<div class="panel-bar">
+						<div
+							class="panel-bar-fill"
+							class:normal={thresholdLevel === 'normal'}
+							class:warning={thresholdLevel === 'warning'}
+							class:alert={thresholdLevel === 'alert'}
+							style:width="{percentage}%"
+						></div>
+					</div>
+				{:else}<span class="panel-total">Context usage unavailable</span>{/if}
 				<div class="panel-breakdown">
-					<div class="breakdown-row">
-						<span class="breakdown-key">Conversation history</span>
-						<span class="breakdown-value"
-							>{formatNumber(usage.promptTokens)}<span class="breakdown-pct"
-								>{componentPercentage(usage.promptTokens)}%</span
-							></span
-						>
-					</div>
-					<div class="breakdown-row">
-						<span class="breakdown-key">Completion</span>
-						<span class="breakdown-value"
-							>{formatNumber(usage.completionTokens)}<span class="breakdown-pct"
-								>{componentPercentage(usage.completionTokens)}%</span
-							></span
-						>
-					</div>
-					{#if usage.reasoningTokens}
+					{#each [['Prompt input', usage.promptTokens], ['Completion', usage.completionTokens]] as [name, value] (name)}
 						<div class="breakdown-row">
-							<span class="breakdown-key">Reasoning</span>
+							<span class="breakdown-key">{name}</span>
 							<span class="breakdown-value"
-								>{formatNumber(usage.reasoningTokens)}<span class="breakdown-pct"
-									>{componentPercentage(usage.reasoningTokens)}%</span
+								>{#if typeof value === 'number'}{formatNumber(value)}{#if known}<span
+											class="breakdown-pct">{componentPercentage(value)}%</span
+										>{/if}{:else}—{/if}</span
+							>
+						</div>
+					{/each}
+					{#each [['Cache read', usage.cacheReadTokens], ['Cache write', usage.cacheWriteTokens], ['Reasoning', usage.reasoningTokens]] as [label, count] (label)}
+						{#if typeof count === 'number'}
+							<div class="breakdown-row">
+								<span class="breakdown-key"><span>{label}</span> · included</span>
+								<span class="breakdown-value">{formatNumber(count)}</span>
+							</div>
+						{/if}
+					{/each}
+					{#if known}<div class="breakdown-row breakdown-row--available">
+							<span class="breakdown-key">Remaining window</span>
+							<span class="breakdown-value"
+								>{formatNumber(availableTokens)}<span class="breakdown-pct"
+									>{availablePercentage}%</span
 								></span
 							>
 						</div>
 					{/if}
-					<div class="breakdown-row breakdown-row--available">
-						<span class="breakdown-key">Available for response</span>
-						<span class="breakdown-value"
-							>{formatNumber(availableTokens)}<span class="breakdown-pct"
-								>{availablePercentage}%</span
-							></span
-						>
-					</div>
 				</div>
 
+				{#if !known || partial || (usage.reportedTokens ?? 0) > (usage.totalTokens ?? 0) || (usage.callIndex ?? 0) > 0}
+					<div class="breakdown-row breakdown-row--available">
+						<span class="panel-title">{partial ? 'Turn usage' : 'Reported across calls'}</span>
+						<span class="breakdown-value"
+							>{usage.reportedTokens == null
+								? 'Usage unavailable'
+								: (partial ? 'At least ' : '') +
+									formatNumber(usage.reportedTokens) +
+									' tokens'}</span
+						>
+					</div>
+					{#each keys as key (key)}
+						{@const count = usage.totals?.[key]}
+						{#if count != null}
+							<div class="breakdown-row">
+								<span class="breakdown-key">{names[key]}</span>
+								<span class="breakdown-value"
+									>{usage.partial?.[key] ? 'At least ' : ''}{formatNumber(count)}</span
+								>
+							</div>
+						{/if}
+					{/each}
+				{/if}
 				{#if warningLabel}
 					<div class="panel-warning" class:alert={thresholdLevel === 'alert'}>
 						{warningLabel}
@@ -290,7 +333,7 @@
 		position: absolute;
 		top: calc(100% + var(--space-1));
 		right: 0;
-		min-width: 260px;
+		min-width: 280px;
 		padding: var(--space-3);
 		background: var(--color-surface-elevated);
 		border: 1px solid var(--color-border-subtle);
@@ -386,7 +429,26 @@
 		color: var(--color-feedback-error-fg);
 	}
 
+	.compact .usage-bar {
+		display: none;
+	}
+	.compact .meter-icon {
+		display: block;
+	}
+	.compact .usage-panel {
+		right: auto;
+		left: 50%;
+		transform: translateX(-50%);
+	}
 	@media (max-width: 767px) {
+		.context-usage {
+			position: static;
+		}
+		.usage-panel {
+			inset-inline: var(--space-3);
+			min-width: 0;
+		}
+
 		.meter-icon {
 			display: block;
 		}

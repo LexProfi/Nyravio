@@ -25,38 +25,49 @@ public final class ToolBudgetEnforcer {
     public static EnforcementResult enforce(
             List<ToolDefinition> tools, int budgetTokens) {
 
-        if (tools == null || tools.isEmpty()) {
-            return new EnforcementResult(
-                    List.of(), List.of(), 0);
-        }
+        return enforce(tools, budgetTokens, false);
+    }
 
-        int totalTokens = TokenEstimator.estimateToolDefinitions(tools);
-
-        if (totalTokens <= budgetTokens) {
-            return new EnforcementResult(
-                    List.copyOf(tools), List.of(), totalTokens);
-        }
-
-        List<ToolDefinition> included = new ArrayList<>();
-        List<String> excluded = new ArrayList<>();
-        int runningTokens = 0;
-
-        for (ToolDefinition tool : tools) {
-            int toolTokens =
-                    TokenEstimator.estimateToolDefinition(tool);
-
-            if (runningTokens + toolTokens <= budgetTokens) {
-                included.add(tool);
-                runningTokens += toolTokens;
-            } else {
-                excluded.add(tool.name());
+    static EnforcementResult enforce(List<ToolDefinition> tools, int budgetTokens, boolean conversationHit) {
+        if (tools == null || tools.isEmpty()) return new EnforcementResult(List.of(), List.of(), 0);
+        var included = new ArrayList<ToolDefinition>();
+        var excluded = new ArrayList<String>();
+        int used = 0;
+        // Admit both memory operations together because they share one policy instruction.
+        var memory = tools.stream().filter(t -> memoryOperation(t.name())).toList();
+        boolean memoryDecided = false;
+        boolean memoryIncluded = false;
+        // A reader can only use IDs from a search in this execution.
+        var ordered = new ArrayList<>(tools);
+        if (!conversationHit) ordered.sort(java.util.Comparator.comparing(t -> "read_conversation".equals(t.name())));
+        boolean canRead = conversationHit;
+        for (var tool : ordered) {
+            if (memoryOperation(tool.name())) {
+                if (!memoryDecided) {
+                    int pair = TokenEstimator.estimateToolDefinitions(memory);
+                    memoryIncluded = memory.stream().map(ToolDefinition::name).distinct().count() == 2
+                            && pair <= budgetTokens - used;
+                    if (memoryIncluded) used += pair;
+                    memoryDecided = true;
+                }
+                if (memoryIncluded) included.add(tool);
+                else excluded.add(tool.name());
+                continue;
             }
+            int cost = TokenEstimator.estimateToolDefinition(tool);
+            if (cost > budgetTokens - used || (!canRead && "read_conversation".equals(tool.name()))) {
+                excluded.add(tool.name());
+                continue;
+            }
+            included.add(tool);
+            used += cost;
+            canRead |= "search_conversations".equals(tool.name());
         }
+        return new EnforcementResult(List.copyOf(included), List.copyOf(excluded), used);
+    }
 
-        return new EnforcementResult(
-                List.copyOf(included),
-                List.copyOf(excluded),
-                runningTokens);
+    private static boolean memoryOperation(String name) {
+        return "remember".equals(name) || "forget".equals(name);
     }
 
     public record EnforcementResult(

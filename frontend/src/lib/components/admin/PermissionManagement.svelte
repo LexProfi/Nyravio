@@ -13,12 +13,12 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { groupApi } from '#lib/admin/groupApi.ts';
 	import type {
-		GroupResponse,
 		PermissionGrantResponse,
 		GranteeType,
 		GrantType,
@@ -30,14 +30,15 @@
 	import Button from '../Button.svelte';
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 
+	let { catalogs }: { catalogs: AdminCatalogs } = $props();
+
 	/* --- State --- */
 
 	let granteeType = $state<GranteeType>('USER');
 	let granteeId = $state('');
 
-	let groups = $state<GroupResponse[]>([]);
-	let groupsLoading = $state(false);
-
+	const groups = $derived(catalogs.groups.items);
+	const groupsLoading = $derived(catalogs.groups.loading);
 	let grants = $state<PermissionGrantResponse[]>([]);
 	let grantsLoaded = $state(false);
 	let loading = $state(false);
@@ -59,26 +60,43 @@
 	/* --- Lifecycle --- */
 
 	onMount(() => {
-		loadGroups();
+		void catalogs.groups.ensure();
 	});
 
-	/* --- Data loading --- */
-
-	async function loadGroups() {
-		const guard = authService.createSessionGuard();
-		groupsLoading = true;
-		try {
-			const result = await groupApi.listGroups();
-			if (!guard.isValid()) return;
-			groups = result;
-		} catch {
-			// Groups are optional for the selector; swallow quietly.
-		} finally {
-			if (guard.isValid()) {
-				groupsLoading = false;
-			}
+	function clearGrants() {
+		grantRequestGen++;
+		grantsLoaded = false;
+		grants = [];
+		effectivePerms = null;
+		loading = false;
+		effectiveLoading = false;
+		granting = false;
+		error = '';
+		revokeTargetId = null;
+		revokeTargetLabel = '';
+		newPermission = ALL_PERMISSIONS[0];
+		newGrantType = 'GRANT';
+	}
+	function selectTarget(id: string) {
+		if (granteeId !== id) {
+			clearGrants();
+			granteeId = id;
 		}
 	}
+
+	// A manually entered ID need not be in the quick selector. Only clear a known removal.
+	let previousGroups: typeof groups = [];
+	$effect(() => {
+		const id = granteeId.trim();
+
+		if (
+			granteeType === 'GROUP' &&
+			previousGroups.some((g) => g.id === id) &&
+			!groups.some((g) => g.id === id)
+		)
+			selectTarget('');
+		previousGroups = groups;
+	});
 
 	async function loadGrants() {
 		if (!canLoad) return;
@@ -153,6 +171,7 @@
 			const selectionValid =
 				granteeType === targetType && granteeId.trim() === targetId && grantRequestGen === gen;
 			if (selectionValid) {
+				granting = false;
 				toast.success('Permission grant created');
 				await loadGrants();
 			}
@@ -213,23 +232,7 @@
 		if (type === granteeType) return;
 		granteeType = type;
 		granteeId = '';
-		grantsLoaded = false;
-		grants = [];
-		effectivePerms = null;
-		error = '';
-		// Reset deny when switching to group (groups are additive only)
-		if (type === 'GROUP') {
-			newGrantType = 'GRANT';
-		}
-	}
-
-	/* --- Group quick-select --- */
-
-	function handleGroupSelect(e: Event) {
-		const target = e.target as HTMLSelectElement;
-		if (target.value) {
-			granteeId = target.value;
-		}
+		clearGrants();
 	}
 
 	/* --- Formatting --- */
@@ -283,7 +286,8 @@
 					id="perm-grantee-id"
 					type="text"
 					class="form-input"
-					bind:value={granteeId}
+					value={granteeId}
+					oninput={(e) => selectTarget(e.currentTarget.value)}
 					placeholder={granteeType === 'USER'
 						? 'Enter user ID\u2026'
 						: 'Enter group ID or select below\u2026'}
@@ -300,10 +304,21 @@
 		{#if granteeType === 'GROUP'}
 			<div class="selector-row">
 				<label class="selector-label" for="perm-group-select">Quick-select group</label>
-				{#if groupsLoading}
+				{#if catalogs.groups.error}
+					<span role="alert">{catalogs.groups.error}</span><Button
+						variant="secondary"
+						size="sm"
+						onclick={() => catalogs.groups.load()}>Retry</Button
+					>
+				{:else if groupsLoading}
 					<Spinner size="sm" />
 				{:else if groups.length > 0}
-					<select id="perm-group-select" class="form-input" onchange={handleGroupSelect}>
+					<select
+						id="perm-group-select"
+						class="form-input"
+						value={granteeId}
+						onchange={(e) => selectTarget(e.currentTarget.value)}
+					>
 						<option value="">Choose a group\u2026</option>
 						{#each groups as group (group.id)}
 							<option value={group.id}>{group.name} ({group.id})</option>

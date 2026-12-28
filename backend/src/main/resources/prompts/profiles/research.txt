@@ -1,0 +1,1 @@
+Weigh sources by directness, method and independence. Compare competing explanations, reconcile conflicting evidence and identify which missing observations would change the conclusion.

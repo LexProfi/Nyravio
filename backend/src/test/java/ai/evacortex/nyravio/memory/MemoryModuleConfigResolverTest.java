@@ -19,9 +19,15 @@ import static org.mockito.Mockito.when;
 
 import ai.evacortex.nyravio.admin.AdminConfigService;
 import ai.evacortex.nyravio.admin.ConfigResult;
+import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ThreadRepository;
+import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import tools.jackson.databind.ObjectMapper;
@@ -38,6 +44,40 @@ class MemoryModuleConfigResolverTest {
     @BeforeEach
     void setUp() {
         resolver = new MemoryModuleConfigResolver(adminConfigService);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"missing,true", "true,true", "false,false"})
+    void validInjectionFlagControlsOnlyAutomaticRecall(String flag, boolean recall) {
+        var node = objectMapper.createObjectNode();
+        if (!flag.equals("missing")) node.put("autoInjectionEnabled", Boolean.parseBoolean(flag));
+        when(adminConfigService.readSafe(MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+        var threads = org.mockito.Mockito.mock(ThreadRepository.class);
+        var chat = org.mockito.Mockito.mock(ChatThread.class);
+        when(chat.isMemoryExtractionEnabled()).thenReturn(true);
+        when(threads.findByIdAndTenantId("chat", "tenant")).thenReturn(Optional.of(chat));
+        var policy = new MemoryOperationPolicy(resolver, threads);
+
+        assertThat(policy.checkAutoRecall("tenant", "chat").allowed()).isEqualTo(recall);
+        assertThat(policy.checkToolRecall("tenant", "chat").allowed()).isTrue();
+        assertThat(policy.checkAutoExtraction("tenant", "chat").allowed()).isTrue();
+        assertThat(policy.checkManualCreate("tenant").allowed()).isTrue();
+        assertThat(policy.checkImport("tenant").allowed()).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"\"false\"", "0", "null", "{}", "[]"})
+    void invalidInjectionFlagAloneSuspendsMemory(String value) {
+        ObjectNode node = objectMapper.createObjectNode();
+        node.put("memoryModuleEnabled", true);
+        node.put("toolExposureEnabled", true);
+        node.put("perConversationMemoryExtractionDefault", true);
+        node.set("autoInjectionEnabled", objectMapper.readTree(value));
+        when(adminConfigService.readSafe(MemoryModuleConfigResolver.ADMIN_CONFIG_KEY))
+                .thenReturn(new ConfigResult.Loaded<>(node));
+
+        assertThat(resolver.resolve().configState()).isEqualTo(MemoryModuleConfig.ConfigState.SUSPENDED);
     }
 
     @Test

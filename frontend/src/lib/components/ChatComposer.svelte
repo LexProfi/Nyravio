@@ -13,6 +13,15 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
+	import { onDestroy, untrack } from 'svelte';
+	import {
+		draftKey,
+		flushDraft,
+		loadDraft,
+		removeDraft,
+		scheduleDraft
+	} from '#lib/chat/draftStore.svelte.ts';
 	import { uploadStore } from '#lib/upload/store.svelte.ts';
 	import { isImageType } from '#lib/upload/types.ts';
 	import { errorStore } from '#lib/errors/store.svelte.ts';
@@ -29,9 +38,13 @@
 	let {
 		onsend,
 		onstop,
-		ondraftchange,
+		draftContext = '',
+		unsentContent = null,
+		onrecover,
+		oncanceledit,
 		isStreaming = false,
 		disabled = false,
+		sendBlocked = false,
 		placeholder = 'Send a message...',
 		prefill = ''
 	}: {
@@ -42,14 +55,54 @@
 			webSearchEnabled?: boolean
 		) => boolean | void | Promise<boolean | void>;
 		onstop?: () => void;
-		ondraftchange?: (content: string) => void;
+		draftContext?: string;
+		unsentContent?: string | null;
+		onrecover?: () => void;
+		oncanceledit?: () => void;
 		isStreaming?: boolean;
 		disabled?: boolean;
+		sendBlocked?: boolean;
 		placeholder?: string;
 		prefill?: string;
 	} = $props();
 
-	let value = $state('');
+	// The parent keys each instance by conversation (or workspace) and edit target.
+	const key = untrack(() => draftKey(draftContext));
+	let value = $state(untrack(() => loadDraft(key)));
+	let initialized = false;
+	let disposed = false;
+
+	$effect(() => {
+		const text = value;
+		resize();
+		if (initialized) untrack(() => scheduleDraft(key, text));
+		initialized = true;
+	});
+
+	let recovered: string | null = null;
+	$effect(() => {
+		const content = unsentContent;
+		untrack(() => {
+			if (content !== null && !value) {
+				onrecover?.();
+				recovered = content;
+				value = content;
+			} else if (!content && recovered) {
+				if (isStreaming && value === recovered) value = '';
+				recovered = null;
+			}
+		});
+	});
+
+	function flush() {
+		flushDraft(key);
+	}
+	onDestroy(() => {
+		disposed = true;
+		flush();
+		autocompleteStore.clear();
+		promptLibraryStore.clearPendingSystemComponent();
+	});
 	let webSearchEnabled = $state(false);
 	let textarea: HTMLTextAreaElement | undefined = $state(undefined);
 	let fileInput: HTMLInputElement | undefined = $state(undefined);
@@ -93,13 +146,27 @@
 	$effect(() => {
 		if (prefill && textarea) {
 			value = prefill;
-			resize();
 			textarea.focus();
 		}
 	});
 
 	$effect(() => {
 		autocompleteStore.checkEnabled();
+		if (sttStore.isSupported) void sttStore.refresh();
+	});
+
+	// The sidebar can finish collapsing after the viewport resize event.
+	$effect(() => {
+		if (!textarea || typeof ResizeObserver === 'undefined') return;
+		let width = textarea.clientWidth;
+		const observer = new ResizeObserver(() => {
+			if (textarea && textarea.clientWidth !== width) {
+				width = textarea.clientWidth;
+				resize();
+			}
+		});
+		observer.observe(textarea);
+		return () => observer.disconnect();
 	});
 
 	function resize() {
@@ -111,7 +178,6 @@
 	}
 
 	function handleInput() {
-		resize();
 		if (value === '/') {
 			showSlashOverlay = true;
 			slashFilter = '';
@@ -135,11 +201,15 @@
 		) {
 			autocompleteStore.requestCompletion(value);
 		}
-
-		ondraftchange?.(value);
 	}
 
 	function handleKeydown(event: KeyboardEvent) {
+		if (event.key === 'Escape' && oncanceledit && !composing) {
+			event.preventDefault();
+			event.stopPropagation();
+			oncanceledit();
+			return;
+		}
 		if (
 			autocompleteStore.completion &&
 			!showSlashOverlay &&
@@ -151,7 +221,6 @@
 				const text = autocompleteStore.acceptCompletion();
 				if (text) {
 					value += text;
-					resize();
 					requestAnimationFrame(() => {
 						if (textarea) {
 							textarea.setSelectionRange(value.length, value.length);
@@ -205,7 +274,6 @@
 			if (nextIndex !== historyIndex) {
 				historyIndex = nextIndex;
 				value = inputHistory[inputHistory.length - 1 - historyIndex];
-				resize();
 			}
 			return;
 		}
@@ -219,11 +287,18 @@
 			} else {
 				value = inputHistory[inputHistory.length - 1 - historyIndex];
 			}
-			resize();
 			return;
 		}
 
-		if (event.key === 'Enter' && !event.shiftKey && !composing && !event.isComposing) {
+		if (
+			event.key === 'Enter' &&
+			!event.shiftKey &&
+			!composing &&
+			!event.isComposing &&
+			(preferencesStore.preferences.sendBehavior !== 'MODIFIER_SENDS' ||
+				event.ctrlKey ||
+				event.metaKey)
+		) {
 			event.preventDefault();
 			send();
 		}
@@ -246,7 +321,6 @@
 	function applyPrompt(prompt: PromptTemplate, values: Record<string, string>) {
 		const result = promptLibraryStore.invokePrompt(prompt, values);
 		value = result.userText ?? '';
-		resize();
 		textarea?.focus();
 	}
 
@@ -309,7 +383,7 @@
 			return;
 		}
 		const trimmed = value.trim();
-		if (!trimmed || isStreaming || disabled || sendPending || uploadStore.hasPending) return;
+		if (!canSend) return;
 
 		const fileIds = uploadStore.getReadyFileIds();
 		const systemComponent = promptLibraryStore.pendingSystemComponent ?? undefined;
@@ -321,14 +395,17 @@
 				systemComponent,
 				webSearchEnabled ? true : undefined
 			);
-			if (accepted === false) return; // keep draft and uploads for retry
-			if (inputHistory[inputHistory.length - 1] !== trimmed) {
+			if (disposed || accepted === false) return; // keep draft and uploads for retry
+			if (trimmed && inputHistory[inputHistory.length - 1] !== trimmed) {
 				inputHistory.push(trimmed);
 				if (inputHistory.length > MAX_HISTORY) inputHistory.shift();
 			}
 			historyIndex = -1;
 			historyDraft = '';
-			if (value.trim() === trimmed) value = '';
+			if (value.trim() === trimmed) {
+				removeDraft(key);
+				value = '';
+			}
 			if (systemComponent === promptLibraryStore.pendingSystemComponent) {
 				promptLibraryStore.clearPendingSystemComponent();
 			}
@@ -336,7 +413,6 @@
 			hapticPulse();
 			uploadStore.clearAll();
 			if (textarea) {
-				textarea.style.height = 'auto';
 				textarea.focus();
 			}
 		} catch (error) {
@@ -361,13 +437,13 @@
 			value += ' ';
 		}
 		value += text;
-		resize();
 		textarea?.focus();
 	}
 
 	const canSend = $derived(
-		value.trim().length > 0 &&
+		(value.trim().length > 0 || (!oncanceledit && uploadStore.getReadyFileIds().length > 0)) &&
 			!isStreaming &&
+			!sendBlocked &&
 			!disabled &&
 			!sendPending &&
 			!uploadStore.hasPending &&
@@ -375,7 +451,15 @@
 	);
 </script>
 
+<svelte:window onpagehide={flush} onblur={flush} onresize={resize} />
+<svelte:document onvisibilitychange={flush} />
 <div class="composer" class:disabled role="region" aria-label="Message composer">
+	{#if oncanceledit}
+		<div class="edit-banner">
+			<span role="status">Editing message</span>
+			<button type="button" onclick={oncanceledit}>Cancel edit</button>
+		</div>
+	{/if}
 	<input
 		bind:this={fileInput}
 		type="file"
@@ -547,8 +631,9 @@
 					/>
 				</svg>
 			</button>
-			{#if sttStore.isSupported}
+			{#if sttStore.isSupported && sttStore.recordingLimit}
 				<MicButton
+					maxDurationSeconds={sttStore.recordingLimit}
 					onTranscript={handleTranscript}
 					disabled={isStreaming || disabled || sendPending}
 				/>
@@ -658,6 +743,18 @@
 {/if}
 
 <style>
+	.edit-banner {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		padding: 0.5rem 1rem;
+	}
+	.edit-banner button {
+		color: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+		min-height: 2.75rem;
+	}
 	.composer {
 		display: flex;
 		flex-direction: column;
@@ -1195,6 +1292,13 @@
 	@media (max-width: 767px) {
 		.composer-row {
 			padding: var(--space-1_5);
+			flex-wrap: wrap;
+		}
+		.composer-input {
+			flex-basis: 10rem;
+		}
+		.composer-actions {
+			margin-inline-start: auto;
 		}
 		.attach-btn,
 		.web-search-btn,

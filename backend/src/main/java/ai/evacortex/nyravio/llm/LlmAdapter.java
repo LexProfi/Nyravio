@@ -46,6 +46,22 @@ public interface LlmAdapter {
 
     /** Normalize one provider turn, retaining usage after the provider's finish frame. */
     static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source) {
+        return normalizeTurn(source, java.util.function.UnaryOperator.identity());
+    }
+
+    /** Convert provider-specific counters once, after merging partial cumulative frames. */
+    static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source,
+            java.util.function.UnaryOperator<StreamEvent.UsageReport> totals) {
+        return normalizeTurn(source, totals, null);
+    }
+
+    /** Only the outer provider call has an index. Missing measurements still close that call. */
+    static Flux<StreamEvent> normalizeCall(Flux<StreamEvent> source, int index) {
+        return normalizeTurn(source, java.util.function.UnaryOperator.identity(), index);
+    }
+
+    private static Flux<StreamEvent> normalizeTurn(Flux<StreamEvent> source,
+            java.util.function.UnaryOperator<StreamEvent.UsageReport> totals, Integer index) {
         return Flux.defer(() -> {
             class Turn {
                 StreamEvent.FinishEvent finish;
@@ -59,7 +75,8 @@ public interface LlmAdapter {
                 }
 
                 void usage(StreamEvent.UsageReport next) {
-                    if (next.inputTokens() < 0 || next.outputTokens() < 0
+                    if (next.inputTokens() != null && next.inputTokens() < 0
+                            || next.outputTokens() != null && next.outputTokens() < 0
                             || next.reasoningTokens() != null && next.reasoningTokens() < 0
                             || next.cacheReadTokens() != null && next.cacheReadTokens() < 0
                             || next.cacheWriteTokens() != null && next.cacheWriteTokens() < 0) {
@@ -67,8 +84,8 @@ public interface LlmAdapter {
                         return;
                     }
                     usage = usage == null ? next : new StreamEvent.UsageReport(
-                            Math.max(usage.inputTokens(), next.inputTokens()),
-                            Math.max(usage.outputTokens(), next.outputTokens()),
+                            maximum(usage.inputTokens(), next.inputTokens()),
+                            maximum(usage.outputTokens(), next.outputTokens()),
                             maximum(usage.reasoningTokens(), next.reasoningTokens()),
                             maximum(usage.cacheReadTokens(), next.cacheReadTokens()),
                             maximum(usage.cacheWriteTokens(), next.cacheWriteTokens()));
@@ -91,7 +108,11 @@ public interface LlmAdapter {
                 StreamEvent.FinishEvent terminal = turn.invalid || turn.finish == null
                         ? new StreamEvent.FinishEvent(FinishReason.ERROR, "Invalid or incomplete provider response")
                         : turn.finish;
-                return turn.usage == null ? Flux.just(terminal) : Flux.just(turn.usage, terminal);
+                var usage = turn.usage == null ? null : totals.apply(turn.usage);
+                if (index == null) return usage == null ? Flux.just(terminal) : Flux.just(usage, terminal);
+                return Flux.just(usage == null
+                        ? new StreamEvent.UsageReport(null, null, null, null, null, index)
+                        : usage.forCall(index), terminal);
             }));
         });
     }

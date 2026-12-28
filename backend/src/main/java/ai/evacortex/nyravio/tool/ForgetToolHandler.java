@@ -23,7 +23,6 @@ import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.MemoryOperationResult;
 import ai.evacortex.nyravio.memory.PersonalMemoryService;
 import java.util.concurrent.CompletableFuture;
-import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -38,11 +37,12 @@ public class ForgetToolHandler implements BuiltInToolHandler {
     static final String TOOL_NAME = "forget";
 
     static final String DESCRIPTION =
-            "Remove a previously stored personal fact about the user";
+            "Delete only on explicit request. Only forgotten confirms removal now. "
+            + "If needs_clarification, ask which fact.";
 
     static final String PARAMETERS_SCHEMA = """
-            {"type":"object","properties":{"description":{"type":"string",\
-            "description":"Description of the information to forget"}},\
+            {"type":"object","properties":{"description":{"type":"string","minLength":1,\
+            "description":"Exact statement from the current automatic memory block or supported ref from this run. A topic alone cannot delete a fact."}},\
             "required":["description"]}""";
 
     private static final ToolDefinition DEFINITION =
@@ -88,13 +88,13 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
-                                "Memory operation denied: " + policy.reason()));
+                                "memory:policy_denied"));
             }
 
             JsonNode args = objectMapper.readTree(call.arguments());
 
             JsonNode descNode = args.get("description");
-            if (descNode == null || descNode.isNull() || descNode.asString().isBlank()) {
+            if (descNode == null || !descNode.isString() || descNode.asString().isBlank()) {
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
@@ -105,10 +105,17 @@ public class ForgetToolHandler implements BuiltInToolHandler {
                     context.tenantId(), context.userId(),
                     context.executionId(), call.toolCallId());
 
+            String description = descNode.asString().strip();
+            ai.evacortex.nyravio.memory.MemoryReference reference;
+            try {
+                reference = context.memoryReference(description);
+            } catch (IllegalArgumentException expired) {
+                return CompletableFuture.completedFuture(
+                        new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:stale_reference"));
+            }
             MemoryOperationResult result = memoryService.forgetByDescription(
-                    context.tenantId(), context.userId(),
-                    context.projectId(), descNode.asString(), operationId,
-                    context.conversationId());
+                    context.tenantId(), context.userId(), context.projectId(), description,
+                    operationId, context.conversationId(), reference, context.dispatchedVersions());
 
             return CompletableFuture.completedFuture(
                     mapResult(call, result));
@@ -133,21 +140,17 @@ public class ForgetToolHandler implements BuiltInToolHandler {
             case MemoryOperationResult.NoMatches nm ->
                     new ToolCallResult.Success(call.toolCallId(), call.name(),
                             "no_matches");
-            case MemoryOperationResult.NeedsClarification nc -> {
-                String candidateList = nc.candidates().stream()
-                        .map(MemoryOperationResult.FactSummary::content)
-                        .collect(Collectors.joining("; "));
-                yield new ToolCallResult.Success(call.toolCallId(), call.name(),
-                        "needs_clarification: " + candidateList);
-            }
+            case MemoryOperationResult.NeedsClarification nc ->
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "needs_clarification");
             case MemoryOperationResult.PolicyDenied pd ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Operation denied: " + pd.reason());
+                            "memory:policy_denied");
             case MemoryOperationResult.InvalidInput ii ->
                     new ToolCallResult.Failure(call.toolCallId(), call.name(),
-                            "Invalid input: " + ii.reason());
-            default ->
-                    new ToolCallResult.Success(call.toolCallId(), call.name(), "ok");
+                            "memory:invalid_input");
+            case MemoryOperationResult.NotFound nf ->
+                    new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:stale_reference");
+            default -> new ToolCallResult.Failure(call.toolCallId(), call.name(), "memory:unavailable");
         };
     }
 }

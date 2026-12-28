@@ -14,6 +14,8 @@
  */
 
 export interface ThreadSummary {
+	unreadAnswerId?: string | null;
+	readRevision?: number;
 	id: string;
 	projectId: string | null;
 	title: string | null;
@@ -39,11 +41,21 @@ export interface ToolCallInfo {
 	error?: string;
 }
 
-export interface UsageInfo {
-	promptTokens: number;
-	completionTokens: number;
+export interface UsageCounters {
+	promptTokens?: number;
+	completionTokens?: number;
 	reasoningTokens?: number;
-	totalTokens: number;
+	cacheReadTokens?: number;
+	cacheWriteTokens?: number;
+}
+
+export interface UsageInfo extends UsageCounters {
+	/** Only a complete final provider call establishes context occupancy. */
+	totalTokens?: number;
+	reportedTokens?: number;
+	callIndex?: number;
+	totals?: UsageCounters;
+	partial?: Partial<Record<keyof UsageCounters, boolean>>;
 }
 
 export type MessageRating = 'good' | 'bad' | null;
@@ -74,6 +86,7 @@ export interface ReactionInfo {
 }
 
 export interface ChatMessage {
+	siblingIds?: string[];
 	optimistic?: boolean;
 	id: string;
 	threadId: string;
@@ -83,7 +96,7 @@ export interface ChatMessage {
 	thinkingContent?: string;
 	toolCalls?: ToolCallInfo[];
 	toolCallId?: string;
-	finishReason?: string;
+	finishReason?: string | null;
 	usage?: UsageInfo;
 	attachments?: AttachmentInfo[];
 	parentMessageId?: string;
@@ -150,6 +163,7 @@ export interface TaskStepInfo {
 }
 
 export interface StreamDelta {
+	partial_receipt?: string;
 	content?: string;
 	reasoning_content?: string;
 	tool_calls?: Array<{
@@ -161,6 +175,9 @@ export interface StreamDelta {
 }
 
 export interface StreamChunk {
+	/** Server-authorized registration. The envelope model can be the original request. */
+	resolved_model_id?: string;
+	effective_window?: number | null;
 	id?: string;
 	object?: string;
 	model?: string;
@@ -169,16 +186,20 @@ export interface StreamChunk {
 		index: number;
 		finish_reason?: string | null;
 	}>;
+	usage_call?: number;
 	usage?: {
-		prompt_tokens: number;
-		completion_tokens: number;
+		prompt_tokens?: number;
+		completion_tokens?: number;
 		reasoning_tokens?: number;
+		cache_read_tokens?: number;
+		cache_write_tokens?: number;
 	};
 	error?: { message: string; type: string };
 	limit_detail?: string;
 	status?: { id: string; label: string; phase: string };
 	approval_required?: {
 		approval_id: string;
+		tool_call_id?: string;
 		tool_name: string;
 		tool_description: string | null;
 		arguments: string;
@@ -191,7 +212,7 @@ export interface StreamChunk {
 		title?: string;
 		language?: string;
 		content_delta?: string;
-		version?: number;
+		version?: number | 'complete';
 	};
 	task?: {
 		id: string;
@@ -210,6 +231,7 @@ export interface StreamChunk {
 		duration_ms?: number;
 	};
 	tool_result?: {
+		failed?: boolean;
 		tool_call_id: string;
 		content: string;
 	};
@@ -240,3 +262,16 @@ export function getThinkingDelta(chunk: StreamChunk): string | null {
 	if (!chunk.choices || chunk.choices.length === 0) return null;
 	return chunk.choices[0].delta.reasoning_content ?? null;
 }
+
+export type ResponsePhase =
+	| 'idle'
+	| 'syncing'
+	| 'sync_failed'
+	| 'approval'
+	| 'waiting'
+	| 'slow'
+	| 'text'
+	| 'thinking'
+	| 'tools'
+	| 'artifact'
+	| 'task';

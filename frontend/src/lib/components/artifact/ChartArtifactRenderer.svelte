@@ -15,7 +15,7 @@
 <script lang="ts">
 	import { onDestroy } from 'svelte';
 	import { parseChartContent, chartDataToCsv, chartDataToJson } from '#lib/artifact/chart-types.ts';
-	import { createChart, updateChartTheme, exportChartPng } from '#lib/artifact/chart-service.ts';
+	import { createChart, exportChartPng } from '#lib/artifact/chart-service.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 
 	let {
@@ -68,14 +68,14 @@
 	});
 
 	$effect(() => {
-		const payload = parsed?.payload;
+		const payload = parsed?.view;
 		const canvas = canvasEl;
 		const streaming = isStreaming;
 		const source = showSource;
 
 		if (!payload || !canvas || streaming || source) return;
 
-		let cancelled = false;
+		const controller = new AbortController();
 		rendering = true;
 
 		if (chartInstance) {
@@ -83,10 +83,10 @@
 			chartInstance = null;
 		}
 
-		const dark = themeStore.resolved === 'dark';
-		createChart(canvas, payload, dark)
+		const dark = isDark;
+		createChart(canvas, payload, dark, controller.signal)
 			.then((chart) => {
-				if (cancelled) {
+				if (controller.signal.aborted) {
 					chart.destroy();
 					return;
 				}
@@ -94,21 +94,16 @@
 				rendering = false;
 			})
 			.catch((e) => {
-				if (cancelled) return;
+				if (controller.signal.aborted) return;
 				renderError = e instanceof Error ? e.message : 'Failed to render chart';
 				rendering = false;
 			});
 
 		return () => {
-			cancelled = true;
+			controller.abort();
+			chartInstance?.destroy();
+			chartInstance = null;
 		};
-	});
-
-	$effect(() => {
-		const dark = themeStore.resolved === 'dark';
-		const payload = parsed?.payload;
-		if (!chartInstance || !payload) return;
-		updateChartTheme(chartInstance, payload, dark);
 	});
 
 	onDestroy(() => {
@@ -231,7 +226,7 @@
 					Data
 				{/if}
 			</button>
-			{#if parsed?.payload && !showSource}
+			{#if parsed?.payload && (!showSource || renderError)}
 				<div class="export-wrapper">
 					<button
 						type="button"
@@ -261,9 +256,13 @@
 					{#if showExportMenu}
 						<!-- svelte-ignore a11y_no_static_element_interactions -->
 						<div class="export-menu" onmousedown={(e) => e.preventDefault()}>
-							<button type="button" class="export-menu-item" onclick={downloadPng}>
-								Download PNG
-							</button>
+							{#if !renderError && !showSource && !rendering && canvasEl}<button
+									type="button"
+									class="export-menu-item"
+									onclick={downloadPng}
+								>
+									Download PNG
+								</button>{/if}
 							<button type="button" class="export-menu-item" onclick={downloadCsv}>
 								Download CSV
 							</button>
@@ -393,7 +392,7 @@
 					<line x1="12" y1="8" x2="12" y2="12" />
 					<line x1="12" y1="16" x2="12.01" y2="16" />
 				</svg>
-				<span>Chart parse error: {renderError}</span>
+				<span>{parsed?.payload ? 'Preview unavailable' : 'Invalid chart'} — {renderError}</span>
 			</div>
 			<pre class="error-source"><code>{content}</code></pre>
 		</div>
@@ -401,8 +400,8 @@
 		<div class="chart-viewport">
 			{#if parsed.downsampled}
 				<div class="downsample-notice" aria-live="polite">
-					Data down-sampled from {parsed.originalCount.toLocaleString()} to 10,000 points for performance.
-					Download the full dataset for complete data.
+					Sampled preview of {parsed.originalCount.toLocaleString()} values. Download the full dataset
+					for complete data.
 				</div>
 			{/if}
 			<div class="chart-canvas-wrapper">
@@ -443,14 +442,16 @@
 	}
 
 	.chart-label {
-		color: var(--color-text-tertiary);
-		flex-shrink: 0;
+		color: var(--color-text-secondary);
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
 	.header-actions {
+		flex-shrink: 0;
+		max-width: 100%;
 		display: flex;
 		align-items: center;
 		gap: var(--space-1);

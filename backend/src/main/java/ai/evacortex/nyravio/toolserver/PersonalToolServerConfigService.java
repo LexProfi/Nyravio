@@ -108,6 +108,12 @@ public class PersonalToolServerConfigService {
         return readBoolean("complianceVisible", false);
     }
 
+    public java.util.Map<String, Object> defaults() {
+        return java.util.Map.of("enabled", singleTenant, "maxServersPerUser", DEFAULT_MAX_SERVERS,
+                "blanketApprovalRequired", !singleTenant, "trustLevelsEnabled", true,
+                "adminAuditVisible", false, "complianceVisible", false);
+    }
+
     private boolean readBoolean(String field, boolean defaultValue) {
         try {
             Optional<JsonNode> config = adminConfigService.read(

@@ -42,7 +42,7 @@ public class PromptInjectionPipelineStage implements PipelineStage {
     @Override
     public ChatCompletionRequest preDispatch(ChatCompletionRequest request,
                                               ProviderRoute route) {
-        if (request.auxiliaryFields() == null) {
+        if (request.isBackgroundTask() || request.auxiliaryFields() == null) {
             return request;
         }
 

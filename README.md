@@ -117,7 +117,7 @@ Depending on the artifact format, available capabilities include:
 - **Interactive components** — previews in an isolated browser environment.
 - **Multi-file artifacts** — file trees, navigation between components, and file downloads.
 
-Artifacts appear in a dedicated workspace panel without interrupting your conversation with the model.
+Artifacts appear in a dedicated workspace panel without interrupting your conversation with the model. Charts and diagrams can also appear directly in a reply. Open an inline visualization in Canvas to work on it separately.
 
 Work with multiple artifacts, edit their content, reference them in subsequent requests, browse version history, and compare changes.
 
@@ -264,7 +264,7 @@ Complete the initial setup and create your administrator account.
 
 If prompted for a setup token, use the `NYRAVIO_SETUP_TOKEN` value from your `.env` file.
 
-After signing in, open **Settings > Providers** and connect your first model.
+After signing in, follow the setup wizard or connect a provider under **Settings → Admin → LLM Providers** and register a model in **Model Management**. [Check the connection](docs/INSTALL.md#checking-provider-metadata) before trying a chat request.
 
 You can now create projects, start conversations, and configure your workspace.
 

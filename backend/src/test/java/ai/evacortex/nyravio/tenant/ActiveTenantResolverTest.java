@@ -30,7 +30,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 class ActiveTenantResolverTest {
     private final TenantRepository tenants = mock(TenantRepository.class);
-    private final TenantProperties properties = new TenantProperties(false, "default", null);
+    private final TenantBinding properties = new TenantBinding(false, "default");
     private final ActiveTenantResolver resolver = new ActiveTenantResolver(properties, tenants);
 
     @AfterEach
@@ -40,7 +40,7 @@ class ActiveTenantResolverTest {
 
     @Test
     void singleTenantIgnoresBothInputs() {
-        var single = new ActiveTenantResolver(new TenantProperties(true, "default", null), tenants);
+        var single = new ActiveTenantResolver(new TenantBinding(true, "default"), tenants);
         assertThat(single.fromHeader(null)).isEqualTo("default");
         assertThat(single.fromParameter("invalid/tenant")).isEqualTo("default");
         verifyNoInteractions(tenants);
@@ -59,7 +59,7 @@ class ActiveTenantResolverTest {
     @Test
     void onlyReusesTheExactTenantValidatedByTheFilter() throws Exception {
         when(tenants.findByIdAndStatus("one", TenantStatus.ACTIVE)).thenReturn(Optional.of(new Tenant("one", "One")));
-        var filter = new TenantFilter(properties, resolver, new tools.jackson.databind.ObjectMapper());
+        var filter = new TenantFilter(new TenantProperties(false, "default", null), resolver, new tools.jackson.databind.ObjectMapper());
         var request = new MockHttpServletRequest();
         request.addHeader("X-Tenant-Id", "one");
         filter.doFilter(request, new MockHttpServletResponse(), (req, res) -> {

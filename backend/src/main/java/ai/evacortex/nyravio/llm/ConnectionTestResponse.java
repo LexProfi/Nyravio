@@ -14,21 +14,10 @@
  */
 package ai.evacortex.nyravio.llm;
 
-/**
- * Result of a connection test against an LLM provider endpoint.
- */
+/** Evidence for one metadata request. No probe performs inference. */
 public record ConnectionTestResponse(
-        boolean success,
-        int statusCode,
-        long responseTimeMs,
-        String error
-) {
-
-    public static ConnectionTestResponse success(int statusCode, long responseTimeMs) {
-        return new ConnectionTestResponse(true, statusCode, responseTimeMs, null);
-    }
-
-    public static ConnectionTestResponse failure(String error, long responseTimeMs) {
-        return new ConnectionTestResponse(false, 0, responseTimeMs, error);
-    }
+        boolean success, int statusCode, long responseTimeMs, String error,
+        State reachability, State protocol, State authentication, State permission,
+        State model, State generation, String operation, String reason) {
+    public enum State { VERIFIED, FAILED, UNKNOWN, NOT_APPLICABLE }
 }

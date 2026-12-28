@@ -150,10 +150,14 @@ public class CorpusService {
         if (corpus == null) {
             return null;
         }
+        // Check before reading totals so the final snapshot includes published chunks.
+        boolean pending = fileUploadRepository.existsByCorpusIdAndTenantIdAndStatusAndIngestionStatusIn(
+                corpusId, tenantId, FileUploadStatus.READY,
+                List.of(FileIngestionStatus.UPLOADED, FileIngestionStatus.PROCESSING));
         long fileCount = fileUploadRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
         long totalSize = fileUploadRepository.sumFileSizeByCorpusId(corpusId, tenantId);
         long chunkCount = documentChunkRepository.countByCorpusIdAndTenantId(corpusId, tenantId);
-        return CorpusResponse.from(corpus, fileCount, totalSize, chunkCount);
+        return CorpusResponse.from(corpus, fileCount, totalSize, chunkCount, pending);
     }
 
     @Transactional(readOnly = true)

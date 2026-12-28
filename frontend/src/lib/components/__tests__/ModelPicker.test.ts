@@ -478,11 +478,24 @@ describe('ModelPicker', () => {
 		expect(screen.getByPlaceholderText('Search models...')).toBeTruthy();
 	});
 
-	it('shows loading spinner when isLoading is true', async () => {
-		// eslint-disable-next-line @typescript-eslint/no-explicit-any -- test-only helper on mock
-		(modelStore as Record<string, any>)._testIsLoading = true;
-		render(ModelPicker);
+	it('shows a spinner while loading the first snapshot', async () => {
+		const empty = vi.spyOn(modelStore, 'models', 'get').mockReturnValue([]);
+		try {
+			Object.assign(modelStore, { _testIsLoading: true });
+			const { container } = render(ModelPicker);
+			await fireEvent.click(screen.getByLabelText('Select model'));
+			expect(container.querySelector('.picker-loading')).toBeTruthy();
+			expect(screen.queryAllByRole('option')).toHaveLength(0);
+		} finally {
+			empty.mockRestore();
+		}
+	});
+
+	it('retains available options during a background refresh', async () => {
+		Object.assign(modelStore, { _testIsLoading: true });
+		const { container } = render(ModelPicker);
 		await fireEvent.click(screen.getByLabelText('Select model'));
-		expect(screen.queryAllByRole('option')).toHaveLength(0);
+		expect(container.querySelector('.picker-loading')).toBeNull();
+		expect(screen.getByText('GPT-4o')).toBeTruthy();
 	});
 });

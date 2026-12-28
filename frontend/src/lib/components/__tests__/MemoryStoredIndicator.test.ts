@@ -27,12 +27,21 @@ function makeToolCall(overrides: Partial<ToolCallInfo> = {}): ToolCallInfo {
 		status: 'completed',
 		startedAt: Date.now(),
 		completedAt: Date.now(),
-		result: 'ok',
+		result: 'stored',
 		...overrides
 	};
 }
 
 describe('MemoryStoredIndicator', () => {
+	it.each(['no_change', 'conservative_skip', 'ok', undefined])(
+		'requires a confirmed change (%s)',
+		(result) => {
+			const { container } = render(MemoryStoredIndicator, {
+				props: { toolCalls: [makeToolCall({ result })] }
+			});
+			expect(container.querySelector('.memory-stored-indicators')).toBeNull();
+		}
+	);
 	it('renders nothing when no tool calls', () => {
 		const { container } = render(MemoryStoredIndicator, { props: { toolCalls: [] } });
 		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
@@ -56,13 +65,13 @@ describe('MemoryStoredIndicator', () => {
 		const toolCalls: ToolCallInfo[] = [makeToolCall()];
 		render(MemoryStoredIndicator, { props: { toolCalls } });
 		expect(screen.getByText('Remembered')).toBeTruthy();
-		expect(screen.getByText(/User prefers dark mode/)).toBeTruthy();
+		expect(screen.queryByText(/User prefers dark mode/)).toBeNull();
 	});
 
-	it('shows category badge when present', () => {
+	it('does not infer category from arguments', () => {
 		const toolCalls: ToolCallInfo[] = [makeToolCall()];
 		render(MemoryStoredIndicator, { props: { toolCalls } });
-		expect(screen.getByText('preference')).toBeTruthy();
+		expect(screen.queryByText('preference')).toBeNull();
 	});
 
 	it('handles multiple remember calls', () => {
@@ -83,21 +92,31 @@ describe('MemoryStoredIndicator', () => {
 		expect(pills).toHaveLength(2);
 	});
 
-	it('truncates long facts in collapsed state', () => {
-		const longFact = 'A'.repeat(80);
-		const toolCalls: ToolCallInfo[] = [
-			makeToolCall({ arguments: JSON.stringify({ fact: longFact }) })
-		];
-		render(MemoryStoredIndicator, { props: { toolCalls } });
-		expect(screen.getByText(/\.\.\.$/)).toBeTruthy();
+	it('uses only the confirmed outcome and deduplicates replayed results', () => {
+		const call = makeToolCall({ arguments: 'malformed' });
+		render(MemoryStoredIndicator, { props: { toolCalls: [call, call] } });
+		expect(screen.getAllByText('Remembered')).toHaveLength(1);
+		expect(screen.queryByText(/malformed/)).toBeNull();
 	});
 
-	it('skips tool calls with malformed arguments', () => {
-		const toolCalls: ToolCallInfo[] = [makeToolCall({ arguments: 'not-json' })];
-		const { container } = render(MemoryStoredIndicator, { props: { toolCalls } });
-		expect(container.querySelector('.memory-stored-indicators')).toBeNull();
+	it('distinguishes confirmed updates and deletions', () => {
+		render(MemoryStoredIndicator, {
+			props: {
+				toolCalls: [
+					makeToolCall({ result: 'superseded' }),
+					makeToolCall({
+						name: 'forget',
+						id: 'f',
+						arguments: '{"description":"mem:secret"}',
+						result: 'forgotten'
+					})
+				]
+			}
+		});
+		expect(screen.getByText('Updated')).toBeTruthy();
+		expect(screen.getByText('Forgotten')).toBeTruthy();
+		expect(screen.queryByText(/mem:secret/)).toBeNull();
 	});
-
 	it('has accessible role and label', () => {
 		const toolCalls: ToolCallInfo[] = [makeToolCall()];
 		render(MemoryStoredIndicator, { props: { toolCalls } });

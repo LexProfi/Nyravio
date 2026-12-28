@@ -46,6 +46,7 @@ export interface UserPreferences {
 	notifySystemAnnouncements: boolean | null;
 	notifyQuotaWarnings: boolean | null;
 	customKeybindings: string | null;
+	customInstructionsEnabled?: boolean;
 	maxCustomInstructionsLength: number;
 }
 
@@ -68,6 +69,7 @@ interface PreferencesResponse {
 	notifySystemAnnouncements: boolean | null;
 	notifyQuotaWarnings: boolean | null;
 	customKeybindings: string | null;
+	customInstructionsEnabled?: boolean;
 	maxCustomInstructionsLength: number;
 }
 
@@ -173,6 +175,7 @@ function snapshotResponse(response: PreferencesResponse): Record<string, unknown
 		notifySystemAnnouncements: response.notifySystemAnnouncements ?? null,
 		notifyQuotaWarnings: response.notifyQuotaWarnings ?? null,
 		customKeybindings: response.customKeybindings ?? null,
+		customInstructionsEnabled: response.customInstructionsEnabled ?? true,
 		maxCustomInstructionsLength: response.maxCustomInstructionsLength
 	};
 }
@@ -196,6 +199,7 @@ async function update(
 				...(partial as Record<string, unknown>)
 			};
 			delete fullState.maxCustomInstructionsLength;
+			delete fullState.customInstructionsEnabled;
 			queuedOp = {
 				type: 'put',
 				partial: fullState,

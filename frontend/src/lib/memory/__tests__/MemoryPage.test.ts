@@ -279,6 +279,10 @@ describe('Memory Page', () => {
 		const forgetBtn = screen.getByLabelText('Forget fact');
 		await fireEvent.click(forgetBtn);
 		expect(screen.getByText('Forget this fact')).toBeTruthy();
+		const dialog = screen.getByRole('alertdialog');
+		expect(dialog.textContent).toContain('Deletable fact');
+		expect(dialog.textContent).toContain('Global');
+		expect(dialog.textContent).not.toContain('f1');
 	});
 
 	it('renders pagination when multiple pages', async () => {
@@ -297,6 +301,17 @@ describe('Memory Page', () => {
 		render(Page);
 		const searchInput = screen.getByPlaceholderText('Search facts...');
 		expect(searchInput).toBeTruthy();
+	});
+
+	it('displays explicit persistent preferences separately from ordinary facts', async () => {
+		mockFacts = [
+			makeFact({ id: 'f1', content: 'A', persistentPreference: true, singleValueKey: 'Language' }),
+			makeFact({ id: 'f2', content: 'B' })
+		];
+		const Page = (await importPage()).default;
+		render(Page);
+		expect(screen.getAllByText(/Always apply/)).toHaveLength(1);
+		expect(screen.getByText('Always apply · Language')).toBeTruthy();
 	});
 
 	it('shows project scope badge', async () => {
@@ -320,14 +335,18 @@ describe('Memory Page', () => {
 	it('shows source indicator on facts', async () => {
 		mockFacts = [
 			makeFact({ id: 'f1', content: 'AI fact', source: 'ai' }),
-			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual' })
+			makeFact({ id: 'f2', content: 'Manual fact', source: 'manual' }),
+			makeFact({ id: 'f3', content: 'Transferred', source: 'import' }),
+			makeFact({ id: 'f4', content: 'Legacy', source: 'unknown' })
 		];
 		const Page = (await importPage()).default;
 		const { container } = render(Page);
 		const sources = container.querySelectorAll('.memory-card-source');
-		expect(sources.length).toBe(2);
+		expect(sources.length).toBe(4);
 		expect(sources[0].textContent?.trim()).toBe('AI');
 		expect(sources[1].textContent?.trim()).toBe('Manual');
+		expect(sources[2].textContent?.trim()).toBe('Imported');
+		expect(sources[3].textContent?.trim()).toBe('Unknown');
 	});
 
 	it('shows export and import buttons', async () => {

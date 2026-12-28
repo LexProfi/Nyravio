@@ -117,7 +117,8 @@ public class OpenAiImageAdapter implements ImageGenerationProviderAdapter {
             Duration readTimeout = Duration.ofSeconds(
                     connection.timeouts() != null
                             && connection.timeouts().readSeconds() != null
-                            ? connection.timeouts().readSeconds() : 60);
+                            ? Math.min(connection.timeouts().readSeconds(), request.callTimeoutSeconds())
+                            : request.callTimeoutSeconds());
 
             HttpRequest.Builder httpBuilder = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))

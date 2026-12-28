@@ -25,26 +25,32 @@
 
 	const DEFAULTS: SystemPromptCascadeConfig = {
 		default: undefined,
-		threadOverrideMode: 'replace'
+		threadOverrideMode: 'append'
 	};
 
 	let loading = $state(true);
 	let saving = $state(false);
 	let loadError = $state('');
 
+	let policy = $state('');
 	let defaultPrompt = $state('');
 	let overrideMode = $state<'replace' | 'append'>('replace');
 
 	let serverSnapshot = $state('');
 
-	const currentSnapshot = $derived(JSON.stringify({ defaultPrompt, overrideMode }));
+	const currentSnapshot = $derived(JSON.stringify({ policy, defaultPrompt, overrideMode }));
 
 	const isDirty = $derived(currentSnapshot !== serverSnapshot);
 
 	const charCount = $derived(defaultPrompt.length);
 	const MAX_CHARS = 32768;
 
+	let builtins = $state<import('#lib/admin/api.ts').PromptDefaults>();
 	onMount(() => {
+		void adminApi
+			.promptDefaults?.()
+			.then((v) => (builtins = v))
+			.catch(() => toast.error('Cannot load prompt defaults'));
 		loadConfig();
 	});
 
@@ -66,14 +72,15 @@
 	}
 
 	function applyValues(cfg: SystemPromptCascadeConfig) {
+		policy = cfg.policy ?? '';
 		defaultPrompt = cfg.default ?? '';
 		overrideMode = cfg.threadOverrideMode === 'append' ? 'append' : 'replace';
-		serverSnapshot = JSON.stringify({ defaultPrompt, overrideMode });
+		serverSnapshot = JSON.stringify({ policy, defaultPrompt, overrideMode });
 	}
 
 	function resetToDefaults() {
 		defaultPrompt = '';
-		overrideMode = 'replace';
+		overrideMode = 'append';
 	}
 
 	async function handleSave() {
@@ -83,7 +90,8 @@
 			const value: SystemPromptCascadeConfig = {
 				threadOverrideMode: overrideMode
 			};
-			if (defaultPrompt.trim()) {
+			value.policy = policy.trim();
+			{
 				value.default = defaultPrompt.trim();
 			}
 			const entry = await adminApi.writeConfig<SystemPromptCascadeConfig>(CONFIG_KEY, { value });
@@ -108,8 +116,22 @@
 	{:else}
 		<div class="config-form">
 			<div class="form-section">
-				<h4 class="form-section-title">Tenant default prompt</h4>
+				<h4 class="form-section-title">Organization instructions</h4>
 
+				{#if builtins}<details class="form-hint">
+						<summary>Platform instructions · always active in chat</summary>
+						<p>{builtins.core}</p>
+						<p>{builtins.behavior}</p>
+					</details>{/if}
+				<div class="form-row">
+					<label class="form-label" for="sp-policy">Required organization policy</label><textarea
+						id="sp-policy"
+						class="form-textarea"
+						rows="3"
+						maxlength={MAX_CHARS}
+						bind:value={policy}></textarea>
+					<p class="form-hint">Retained in both modes for interactive conversations.</p>
+				</div>
 				<div class="form-row">
 					<label class="form-label" for="sp-default-prompt">Default system instructions</label>
 					<textarea
@@ -122,8 +144,7 @@
 						bind:value={defaultPrompt}></textarea>
 					<div class="form-row-meta">
 						<p id="sp-default-prompt-hint" class="form-hint">
-							Applied as priority 2 in the system prompt cascade, after the platform base prompt.
-							Leave empty to use only the platform default.
+							Optional behavior inherited by conversations.
 						</p>
 						<span class="char-count" class:near-limit={charCount > MAX_CHARS * 0.9}>
 							{charCount.toLocaleString()} / {MAX_CHARS.toLocaleString()}
@@ -133,7 +154,7 @@
 			</div>
 
 			<div class="form-section">
-				<h4 class="form-section-title">Thread override behavior</h4>
+				<h4 class="form-section-title">Conversation instructions</h4>
 
 				<div class="form-row">
 					<fieldset class="mode-fieldset">
@@ -149,9 +170,9 @@
 							<div class="radio-content">
 								<span class="radio-label">Replace</span>
 								<span id="mode-replace-desc" class="radio-desc">
-									Thread instructions replace all other sources (tenant, model, project). Only the
-									platform base prompt is preserved.
-								</span>
+									Conversation instructions replace optional organization, model, personal and
+									project instructions. Platform rules and required policy remain.</span
+								>
 							</div>
 						</label>
 						<label class="radio-option">
@@ -165,9 +186,8 @@
 							<div class="radio-content">
 								<span class="radio-label">Append</span>
 								<span id="mode-append-desc" class="radio-desc">
-									Thread instructions are added after all other cascade sources. All sources remain
-									active.
-								</span>
+									Keep inherited instructions alongside conversation instructions.</span
+								>
 							</div>
 						</label>
 					</fieldset>

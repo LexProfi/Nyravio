@@ -198,6 +198,7 @@ class RetrievedKnowledgeProviderTest {
         assertThat(chunks).contains("Engineering Wiki");
         assertThat(chunks).contains("From \"Engineering Wiki\" [doc-42]:");
         assertThat(chunks).contains("Deploy with kubectl apply");
+        ai.evacortex.nyravio.llm.EvidenceSerialization.assertUserData(block.messages(), "Deploy with kubectl apply");
     }
 
     @Test

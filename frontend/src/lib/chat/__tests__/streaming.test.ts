@@ -22,7 +22,7 @@ function makeCallbacks(): StreamCallbacks & {
 	thinkingParts: string[];
 	finishReasons: string[];
 	errors: Error[];
-	usages: Array<{ promptTokens: number; completionTokens: number }>;
+	usages: Array<{ promptTokens?: number; completionTokens?: number }>;
 	toolCalls: Array<{
 		index: number;
 		id: string | undefined;
@@ -34,7 +34,7 @@ function makeCallbacks(): StreamCallbacks & {
 	const thinkingParts: string[] = [];
 	const finishReasons: string[] = [];
 	const errors: Error[] = [];
-	const usages: Array<{ promptTokens: number; completionTokens: number }> = [];
+	const usages: Array<{ promptTokens?: number; completionTokens?: number }> = [];
 	const toolCalls: Array<{
 		index: number;
 		id: string | undefined;
@@ -63,7 +63,7 @@ function makeCallbacks(): StreamCallbacks & {
 		) {
 			toolCalls.push({ index, id, name, args });
 		},
-		onUsage(usage: { promptTokens: number; completionTokens: number }) {
+		onUsage(usage: { promptTokens?: number; completionTokens?: number }) {
 			usages.push(usage);
 		},
 		onFinish(reason: string) {
@@ -166,6 +166,14 @@ describe('dispatchChunk', () => {
 		expect(cb.toolCalls[0].name).toBe('search');
 	});
 
+	it('forwards partial and empty usage without filling missing counters', () => {
+		const cb = makeCallbacks();
+		dispatchChunk({ usage: { completion_tokens: 7 } }, cb);
+		dispatchChunk({ usage: { prompt_tokens: 0 } }, cb);
+		dispatchChunk({ usage: {} }, cb);
+		expect(cb.usages).toEqual([{ completionTokens: 7 }, { promptTokens: 0 }, {}]);
+	});
+
 	it('dispatches usage report', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
@@ -207,6 +215,14 @@ describe('dispatchChunk', () => {
 		expect(cb.errors[0].message).toBe('Server error');
 	});
 
+	it('distinguishes an exhausted output budget from a broken connection', () => {
+		const cb = makeCallbacks();
+		expect(dispatchChunk({ choices: [{ delta: {}, index: 0, finish_reason: 'length' }] }, cb)).toBe(
+			false
+		);
+		expect(cb.finishReasons).toEqual([]);
+		expect(cb.errors[0].message).toContain('output token limit');
+	});
 	it('treats provider content filtering as a failed generation', () => {
 		const cb = makeCallbacks();
 		const result = dispatchChunk(
@@ -242,13 +258,21 @@ describe('dispatchChunk', () => {
 	it('handles usage with reasoning tokens', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
-			usage: { prompt_tokens: 100, completion_tokens: 50, reasoning_tokens: 25 }
+			usage: {
+				prompt_tokens: 100,
+				completion_tokens: 50,
+				reasoning_tokens: 25,
+				cache_read_tokens: 40,
+				cache_write_tokens: 0
+			}
 		};
 		dispatchChunk(chunk, cb);
 		expect(cb.usages[0]).toEqual({
 			promptTokens: 100,
 			completionTokens: 50,
-			reasoningTokens: 25
+			reasoningTokens: 25,
+			cacheReadTokens: 40,
+			cacheWriteTokens: 0
 		});
 	});
 
@@ -282,7 +306,7 @@ describe('dispatchChunk', () => {
 		expect(approvals[0].isPersonal).toBe(true);
 	});
 
-	it('dispatches onModelResolved when chunk.model is present', () => {
+	it('only reports server-confirmed registrations, ignoring the requested model', () => {
 		const cb = makeCallbacks();
 		const resolvedModels: string[] = [];
 		cb.onModelResolved = (modelId: string) => resolvedModels.push(modelId);
@@ -291,8 +315,9 @@ describe('dispatchChunk', () => {
 			model: 'gpt-4o',
 			choices: [{ delta: { content: 'Hi' }, index: 0 }]
 		};
+		dispatchChunk({ resolved_model_id: 'authorized', choices: [] }, cb);
 		dispatchChunk(chunk, cb);
-		expect(resolvedModels).toEqual(['gpt-4o']);
+		expect(resolvedModels).toEqual(['authorized']);
 		expect(cb.contentParts).toEqual(['Hi']);
 	});
 
@@ -311,7 +336,7 @@ describe('dispatchChunk', () => {
 	it('skips onModelResolved when callback is not provided', () => {
 		const cb = makeCallbacks();
 		const chunk: StreamChunk = {
-			model: 'claude-sonnet',
+			resolved_model_id: 'claude-sonnet',
 			choices: [{ delta: { content: 'Hi' }, index: 0 }]
 		};
 		expect(() => dispatchChunk(chunk, cb)).not.toThrow();
@@ -355,6 +380,17 @@ describe('dispatchChunk', () => {
 		expect(toolResults).toHaveLength(1);
 		expect(toolResults[0].toolCallId).toBe('call_abc123');
 		expect(toolResults[0].content).toContain('"success"');
+	});
+
+	it('delivers a failed tool result without inferring status from its text', () => {
+		const cb = makeCallbacks();
+		const statuses: (boolean | undefined)[] = [];
+		cb.onToolResult = (_id, _content, failed) => statuses.push(failed);
+		dispatchChunk(
+			{ tool_result: { tool_call_id: 'lookup', content: 'unavailable', failed: true } },
+			cb
+		);
+		expect(statuses).toEqual([true]);
 	});
 
 	it('ignores tool_result when onToolResult callback is not provided', () => {
@@ -447,6 +483,51 @@ describe('streamCompletion', () => {
 			}
 		});
 	}
+
+	it.each([true, false])(
+		'reconnect cancels an interrupted turn only while its signal is live (%s)',
+		async (abort) => {
+			const { streamCompletion } = await import('../streaming');
+			const { api } = await import('#lib/api/client.ts');
+			const post = vi.spyOn(api, 'post').mockResolvedValue(undefined);
+			const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+			try {
+				const controller = new AbortController();
+				const cb = makeCallbacks();
+				fetchMock.mockResolvedValue({
+					ok: true,
+					body: new ReadableStream({
+						start(stream) {
+							stream.error(new TypeError('Connection lost'));
+						}
+					})
+				});
+				await streamCompletion(
+					{
+						messages: [],
+						stream: true,
+						auxiliary_fields: {
+							managed_history: 'true',
+							request_id: 'interrupted'
+						}
+					},
+					cb,
+					controller.signal
+				);
+				expect(cb.errors).toHaveLength(1);
+				expect(post).not.toHaveBeenCalled();
+				if (abort) controller.abort();
+				window.dispatchEvent(new Event('online'));
+				window.dispatchEvent(new Event('online'));
+				expect(post).toHaveBeenCalledTimes(abort ? 0 : 1);
+				if (!abort) expect(post).toHaveBeenCalledWith('/api/chat/turns/interrupted/cancel', {});
+				expect(fetchMock).toHaveBeenCalledTimes(1);
+			} finally {
+				post.mockRestore();
+				online.mockRestore();
+			}
+		}
+	);
 
 	it('streams content deltas to callback', async () => {
 		const { streamCompletion } = await import('../streaming');

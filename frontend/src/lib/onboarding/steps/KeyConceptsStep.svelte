@@ -106,12 +106,6 @@
 		gap: var(--space-3);
 	}
 
-	@media (max-width: 480px) {
-		.concepts-grid {
-			grid-template-columns: 1fr;
-		}
-	}
-
 	.concept-card {
 		display: flex;
 		gap: var(--space-3);
@@ -150,6 +144,21 @@
 	.step-action {
 		display: flex;
 		justify-content: center;
-		margin-top: var(--space-2);
+		margin-top: auto;
+	}
+	@media (max-width: 480px) {
+		.concepts-step {
+			gap: var(--space-3);
+		}
+		.concept-text {
+			gap: var(--space-0_5);
+		}
+		.concept-card {
+			padding: var(--space-1_5) var(--space-3);
+		}
+		.concepts-grid {
+			grid-template-columns: 1fr;
+			gap: var(--space-2);
+		}
 	}
 </style>

@@ -37,7 +37,8 @@ public record MessageResponse(
         Instant createdAt,
         List<AttachmentInfo> attachments,
         List<ReactionResponse> reactions,
-        FeedbackResponse feedback
+        FeedbackResponse feedback,
+        List<String> siblingIds
 ) {
     public static MessageResponse from(ChatMessage message) {
         return from(message, List.of(), List.of(), null);
@@ -52,6 +53,12 @@ public record MessageResponse(
                                         List<AttachmentInfo> attachments,
                                         List<ReactionResponse> reactions,
                                         FeedbackResponse feedback) {
+        return from(message, attachments, reactions, feedback, null);
+    }
+
+    static MessageResponse from(ChatMessage message, List<AttachmentInfo> attachments,
+                                List<ReactionResponse> reactions, FeedbackResponse feedback,
+                                List<String> siblingIds) {
         return new MessageResponse(
                 message.getId(),
                 message.getThreadId(),
@@ -72,6 +79,7 @@ public record MessageResponse(
                 message.getCreatedAt(),
                 attachments,
                 reactions,
-                feedback);
+                feedback,
+                siblingIds);
     }
 }

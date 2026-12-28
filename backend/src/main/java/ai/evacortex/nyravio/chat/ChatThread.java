@@ -25,6 +25,7 @@ import java.util.Objects;
 import java.util.UUID;
 
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "chat_threads")
 public class ChatThread {
 
@@ -43,6 +44,12 @@ public class ChatThread {
 
     @Column(length = 500)
     private String title;
+
+    enum TitleOrigin { LOCAL, LOCAL_FINAL, GENERATED, MANUAL }
+
+    @jakarta.persistence.Enumerated(jakarta.persistence.EnumType.STRING)
+    @Column(name = "title_origin", length = 16)
+    private TitleOrigin titleOrigin;
 
     @Column(nullable = false)
     private boolean pinned;
@@ -71,6 +78,20 @@ public class ChatThread {
     @Column(name = "active_head_message_id", length = 255)
     private String activeHeadMessageId;
 
+    @Column(name = "unread_answer_id", length = 255)
+    private String unreadAnswerId;
+
+    @Column(name = "read_revision", nullable = false)
+    private long readRevision;
+
+    public String getUnreadAnswerId() { return unreadAnswerId; }
+    public long getReadRevision() { return readRevision; }
+
+    void changeUnreadAnswer(String id) {
+        unreadAnswerId = id;
+        readRevision++;
+    }
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -84,7 +105,7 @@ public class ChatThread {
         this.id = UUID.randomUUID().toString();
         this.tenantId = tenantId;
         this.ownerId = ownerId;
-        this.title = title;
+        if (title != null && !title.isBlank()) setTitle(title);
         this.projectId = projectId;
         this.modelId = modelId;
         this.systemPromptOverride = systemPromptOverride;
@@ -93,6 +114,15 @@ public class ChatThread {
         this.memoryExtractionEnabled = true;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
+    }
+
+    static ChatThread firstTurn(String id, String tenantId, String ownerId, String projectId) {
+        if (!UUID.fromString(id).toString().equals(id)) {
+            throw new IllegalArgumentException("Invalid draft ID");
+        }
+        ChatThread thread = new ChatThread(tenantId, ownerId, null, projectId, null, null);
+        thread.id = id;
+        return thread;
     }
 
     @PrePersist
@@ -118,7 +148,36 @@ public class ChatThread {
     public void setProjectId(String projectId) { this.projectId = projectId; }
 
     public String getTitle() { return title; }
-    public void setTitle(String title) { this.title = title; }
+    public void setTitle(String title) {
+        this.title = title;
+        titleOrigin = TitleOrigin.MANUAL;
+    }
+
+    public boolean canGenerateTitle() {
+        return titleOrigin == null || titleOrigin == TitleOrigin.LOCAL;
+    }
+
+    boolean initializeTitle(String content) {
+        if (titleOrigin != null || activeHeadMessageId != null) return false;
+        title = LocalTitle.from(content);
+        if (title == null) return false;
+        titleOrigin = TitleOrigin.LOCAL;
+        return true;
+    }
+
+    boolean claimTitleGeneration() {
+        if (!canGenerateTitle()) return false;
+        // The local title remains final even if the worker exits without a result.
+        titleOrigin = TitleOrigin.LOCAL_FINAL;
+        return true;
+    }
+
+    boolean acceptGeneratedTitle(String value) {
+        if (titleOrigin != TitleOrigin.LOCAL_FINAL || value == null || value.isBlank()) return false;
+        title = value;
+        titleOrigin = TitleOrigin.GENERATED;
+        return true;
+    }
 
     public boolean isPinned() { return pinned; }
     public void setPinned(boolean pinned) { this.pinned = pinned; }

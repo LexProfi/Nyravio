@@ -30,6 +30,7 @@ services:
       NYRAVIO_MCP_MASTER_KEYS: ${NYRAVIO_MCP_MASTER_KEYS:-}
       NYRAVIO_MCP_OAUTH_CLIENT_ID: ${NYRAVIO_MCP_OAUTH_CLIENT_ID:-}
       NYRAVIO_MCP_OAUTH_REDIRECT_URI: ${NYRAVIO_MCP_OAUTH_REDIRECT_URI:-}
+      NYRAVIO_DEFAULT_GENERATION_BUDGET: ${NYRAVIO_DEFAULT_GENERATION_BUDGET:-0}
       NYRAVIO_SPA_ENABLED: "true"
       # ── Setup wizard access control ──
       # Docker bridge networks assign container-internal IPs (e.g. 172.x.x.x)

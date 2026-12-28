@@ -8,14 +8,14 @@ We are developing Nyravio as an independent, context-aware, and extensible envir
 
 Nyravio is built on an architecture that brings together workspace management, cognitive capabilities, and execution mechanisms.
 
-- A unified workspace for cloud and local AI models.
-- **Context Engine** — controlled context assembly, context budget allocation, and conversation history compression.
-- Persistent personal and project-scoped memory.
-- Document processing, hybrid search, and contextual knowledge retrieval.
-- Agent execution and governed tool interactions through MCP.
-- Artifact Canvas for working with generated content.
-- Collaboration, access management, and tenant isolation.
-- Operational monitoring, auditing, and system health management.
+- **Model orchestration** — capability-driven requests across OpenAI-compatible, Anthropic, Google and local endpoints, with native tool continuations and structured output where supported.
+- **Context Engine** — context budgets, history compression and usage reporting across model changes.
+- **Assistant personalization** — inherited instructions, editable model profiles, response language preferences and built-in Skills.
+- **Memory and knowledge** — persistent preferences, hybrid memory retrieval across personal and project scopes, document processing and permission-aware search with opt-in access to conversation history.
+- **Governed execution** — agent tasks, MCP tools, action approvals, generation cancellation and conversation recovery.
+- **Artifact Canvas** — editable, versioned work alongside inline charts and diagrams in chat.
+- **Workspace administration** — collaboration, access control, tenant isolation, managed model credentials and secret rotation.
+- Operational monitoring, auditing and system health management.
 
 This foundation defines the platform's future development.
 
@@ -32,10 +32,12 @@ Our current priority is to turn this architectural foundation into a reliable pr
 
 Practical use cases and community feedback will guide further development priorities.
 
-## Next — Intelligence, privacy, and automation
+## Next — Intelligence, accessibility, privacy, and automation
 
 Advance the capabilities that define the quality and independence of AI work.
 
+- **Internationalization & Localization** — multilingual user and administration interfaces, interface language preferences, locale-aware formatting and an extensible translation framework for community contributions.
+- **Accessibility** — more consistent keyboard navigation and assistive technology support across the workspace.
 - **Privacy Shield** — configurable protection of sensitive information across interactions with models, knowledge sources, and external tools.
 - **Context Engine** — improved precision, efficiency, and control over context assembly.
 - **Memory** — further development of long-term memory, recall quality, and accumulated knowledge management.

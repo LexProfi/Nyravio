@@ -88,7 +88,7 @@ class ForgetToolHandlerTest {
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("my email"),
-                anyString(), anyString()))
+                anyString(), anyString(), isNull(), any()))
                 .thenReturn(new MemoryOperationResult.Forgotten(1));
 
         var call = new AccumulatedToolCall(
@@ -107,7 +107,7 @@ class ForgetToolHandlerTest {
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("nonexistent"),
-                anyString(), anyString()))
+                anyString(), anyString(), isNull(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -133,7 +133,7 @@ class ForgetToolHandlerTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
         verify(memoryService, never()).forgetByDescription(
-                any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), isNull(), any());
     }
 
     @Test
@@ -165,7 +165,7 @@ class ForgetToolHandlerTest {
         assertThat(((ToolCallResult.Failure) result).errorMessage())
                 .contains("description");
         verify(memoryService, never()).forgetByDescription(
-                any(), any(), any(), any(), any(), any());
+                any(), any(), any(), any(), any(), any(), isNull(), any());
     }
 
     @Test
@@ -186,7 +186,7 @@ class ForgetToolHandlerTest {
         when(operationPolicy.checkAutoExtraction(anyString(), anyString()))
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
-                any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), isNull(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -204,7 +204,7 @@ class ForgetToolHandlerTest {
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), eq(PROJECT), eq("my email"),
-                anyString(), anyString()))
+                anyString(), anyString(), isNull(), any()))
                 .thenReturn(new MemoryOperationResult.Forgotten(1));
 
         var call = new AccumulatedToolCall(
@@ -216,7 +216,7 @@ class ForgetToolHandlerTest {
         assertThat(result).isInstanceOf(ToolCallResult.Success.class);
         verify(memoryService).forgetByDescription(
                 eq("tenant"), eq("user"), eq(PROJECT), eq("my email"),
-                anyString(), eq("conv"));
+                anyString(), eq("conv"), isNull(), any());
     }
 
     @Test
@@ -225,7 +225,7 @@ class ForgetToolHandlerTest {
                 .thenReturn(new MemoryOperationPolicy.PolicyDecision(true, null));
         when(memoryService.forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("test"),
-                anyString(), anyString()))
+                anyString(), anyString(), isNull(), any()))
                 .thenReturn(new MemoryOperationResult.NoMatches());
 
         var call = new AccumulatedToolCall(
@@ -236,6 +236,6 @@ class ForgetToolHandlerTest {
 
         verify(memoryService).forgetByDescription(
                 eq("tenant"), eq("user"), isNull(), eq("test"),
-                anyString(), eq("conv"));
+                anyString(), eq("conv"), isNull(), any());
     }
 }

@@ -14,6 +14,7 @@
  */
 package ai.evacortex.nyravio.llm;
 
+import ai.evacortex.nyravio.artifact.ArtifactService;
 import ai.evacortex.nyravio.chat.ChatMessage;
 import ai.evacortex.nyravio.chat.ChatThread;
 import ai.evacortex.nyravio.chat.MessageAttachment;
@@ -48,6 +49,10 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class ManagedConversationHistoryService {
 
+    static final class HistoryChanged extends IllegalStateException {
+        HistoryChanged(String detail) { super(detail); }
+    }
+
     private final ExecutionControl.Cancellations cancellations = new ExecutionControl.Cancellations();
 
     public reactor.core.publisher.Mono<Void> cancellationSignal(String id, String tenant, String owner, Duration checkInterval) {
@@ -55,6 +60,7 @@ public class ManagedConversationHistoryService {
                 && operations.existsByIdAndTenantIdAndOwnerIdAndStatusIn(id, tenant, owner, java.util.List.of("IN_PROGRESS", "COMPLETED")), checkInterval);
     }
 
+    private final ArtifactService artifacts;
     private final ThreadService threadService;
     private final MessageRepository messageRepository;
     private final ThreadRepository threadRepository;
@@ -89,7 +95,9 @@ public class ManagedConversationHistoryService {
                                              MessageService messageService,
                                              FileUploadRepository fileUploads,
                                              MessageAttachmentRepository messageAttachments,
-                                             CompletionProperties completionProperties) {
+                                             CompletionProperties completionProperties,
+                                             ArtifactService artifacts) {
+        this.artifacts = artifacts;
         this.threadService = threadService;
         this.messageRepository = messageRepository;
         this.threadRepository = threadRepository;
@@ -115,13 +123,29 @@ public class ManagedConversationHistoryService {
         this.messageService = messageService;
         this.fileUploads = fileUploads;
         this.messageAttachments = messageAttachments;
+        this.artifacts = null;
         this.maxHistoryMessages = 1000;
         this.maxBranchLoad = 5000;
     }
 
     public record PreparedTurn(List<MessageEntry> messages, String userMessageId,
                                String assistantParentId, int assistantParentEditCount,
-                               List<String> restoredFileIds) {}
+                               List<String> restoredFileIds, PartialReceipt receipt) {
+        public PreparedTurn(List<MessageEntry> messages, String userMessageId, String assistantParentId,
+                            int assistantParentEditCount, List<String> restoredFileIds) {
+            this(messages, userMessageId, assistantParentId, assistantParentEditCount, restoredFileIds, null);
+        }
+    }
+
+    /** Commit the conversation and its first user message together, or neither. */
+    @Transactional
+    public PreparedTurn prepareFirstTurn(String threadId, String tenantId, String ownerId,
+                                         String projectId, String content, String requestId,
+                                         List<String> fileIds) {
+        threadService.insertFirstTurnThread(threadId, tenantId, ownerId, projectId);
+        return prepareTurn(threadId, tenantId, ownerId, content, requestId,
+                null, null, null, fileIds);
+    }
 
     /**
      * Reserve a managed turn under an owner-scoped database row lock. Branch
@@ -144,6 +168,15 @@ public class ManagedConversationHistoryService {
                                     String content, String requestId, String action,
                                     String targetMessageId, String expectedHeadId,
                                     List<String> fileIds) {
+        return prepareTurn(threadId, tenantId, ownerId, content, requestId, action, targetMessageId,
+                expectedHeadId, fileIds, null, null);
+    }
+
+    @Transactional
+    public PreparedTurn prepareTurn(String threadId, String tenantId, String ownerId,
+                                    String content, String requestId, String action,
+                                    String targetMessageId, String expectedHeadId, List<String> fileIds,
+                                    String selectedArtifact, String selectedVersion) {
         if (requestId == null) {
             throw new IllegalArgumentException("A canonical UUID request_id is required");
         }
@@ -160,13 +193,13 @@ public class ManagedConversationHistoryService {
         ChatThread thread = threadRepository.lockOwned(threadId, tenantId, ownerId)
                 .orElseThrow(() -> new IllegalArgumentException("Thread not found or forbidden"));
         if (operations.existsById(requestId)) {
-            throw new IllegalStateException("Duplicate request_id; refresh conversation before retry");
+            throw new HistoryChanged("Duplicate request_id; refresh conversation before retry");
         }
         var active = operations.findFirstByThreadIdAndStatusOrderByCreatedAtDesc(
                 threadId, "IN_PROGRESS");
         if (active.isPresent()) {
             if (active.get().getUpdatedAt().isAfter(Instant.now().minus(ABANDONED_REQUEST_AGE))) {
-                throw new IllegalStateException("A generation is already active in this conversation");
+                throw new HistoryChanged("A generation is already active in this conversation");
             }
             // A process crash may leave an interrupted branch active in the DB.
             // Restore its predecessor before admitting another request.
@@ -219,7 +252,7 @@ public class ManagedConversationHistoryService {
             actualHead = live.getLast().getId();
         }
         if (!java.util.Objects.equals(expectedHeadId, actualHead)) {
-            throw new IllegalStateException("Conversation changed; reload it before sending");
+            throw new HistoryChanged("Conversation changed; reload it before sending");
         }
         boolean regenerate = "regenerate".equals(action);
         boolean edit = "edit".equals(action);
@@ -370,6 +403,9 @@ public class ManagedConversationHistoryService {
                 start++;
             }
         }
+        var context = selectedArtifact == null
+                ? restoreArtifacts(threadId, tenantId, live.subList(start, live.size()))
+                : java.util.Map.<String, ArtifactService.Source>of();
         for (int i = start; i < live.size(); i++) {
             ChatMessage msg = live.get(i);
             if (msg.getRole() == MessageRole.SYSTEM) {
@@ -377,8 +413,21 @@ public class ManagedConversationHistoryService {
                 // They remain in the database but cannot become trusted prompts.
                 continue;
             }
-            result.add(new MessageEntry(LlmRole.valueOf(msg.getRole().name()),
-                    msg.getContent(), msg.getToolCallId(), msg.getToolCalls()));
+            // A selected excerpt replaces artifact-only turns. Synthetic assistant
+            // placeholders here would teach the model to repeat them in revisions.
+            if (selectedArtifact != null && msg.getRole() == MessageRole.ASSISTANT
+                    && (msg.getToolCalls() == null || msg.getToolCalls().isBlank())
+                    && (msg.getContent() == null || msg.getContent().isBlank())) {
+                continue;
+            }
+            result.add(entry(msg, context));
+        }
+        if (selectedArtifact != null) {
+            // Treat the open item like an attached source for the current question.
+            // It is neither a policy nor an example of an assistant response.
+            var selected = artifacts.selectedSource(threadId, tenantId, selectedArtifact, selectedVersion);
+            result.add(result.size() - 1, new MessageEntry(LlmRole.USER, selected.text(), null, null,
+                    null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS, selected.ranges()));
         }
         String userMsgId = persistedUser != null ? persistedUser.getId() : null;
         // assistantParentId: the message the assistant response should be a
@@ -399,7 +448,56 @@ public class ManagedConversationHistoryService {
         }
         return new PreparedTurn(List.copyOf(sanitizeToolHistory(result)),
                 userMsgId, assistantParentId, assistantParentEditCount,
-                restoredFileIds);
+                restoredFileIds, operation.replacedMessageIds().isEmpty() && assistantParentId != null
+                        ? new PartialReceipt(operation.partialKey(), assistantParentEditCount) : null);
+    }
+
+    /** Serialize with both turn admission and terminal rollback. Never re-enter generation. */
+    @Transactional
+    public boolean keepPartial(String id, String threadId, String tenant, String owner, String text, String receipt) {
+        if (text == null || text.isBlank() || receipt == null || threadId == null) return false;
+        var thread = threadRepository.lockOwned(threadId, tenant, owner).orElse(null);
+        if (thread == null) return false;
+        if (!threadService.canAccessProject(thread)) {
+            throw new ai.evacortex.nyravio.error.ForbiddenOperationException("Project access unavailable");
+        }
+        if (thread.isArchived()) return false;
+        var turn = operations.findFirstByThreadIdOrderByCreatedAtDesc(threadId).orElse(null);
+        if (turn == null || !turn.getId().equals(id) || !tenant.equals(turn.getTenantId())
+                || !owner.equals(turn.getOwnerId()) || !"FAILED".equals(turn.getStatus())) return false;
+        if (turn.keptMessageId() != null) {
+            return turn.keptMessageId().equals(thread.getActiveHeadMessageId())
+                    && messageRepository.findByIdAndThreadId(turn.keptMessageId(), threadId)
+                            .filter(m -> "partial".equals(m.getFinishReason()) && text.equals(m.getContent())).isPresent();
+        }
+        String parentId = turn.replacementUserMessageId();
+        if (parentId == null || !parentId.equals(thread.getActiveHeadMessageId())
+                || !turn.replacedMessageIds().isEmpty() || turn.partialKey() == null) return false;
+        var parent = messageRepository.findByIdAndThreadId(parentId, threadId).orElse(null);
+        if (parent == null || !tenant.equals(parent.getTenantId()) || parent.getRole() != MessageRole.USER
+                || parent.isTruncated()
+                || !new PartialReceipt(turn.partialKey(), parent.getEditCount()).verifies(text, receipt)) return false;
+        var saved = messageService.createMessage(threadId, tenant, owner, MessageRole.ASSISTANT, text,
+                null, null, null, parentId, null, null, "partial", null);
+        turn.markKept(saved.getId());
+        return true;
+    }
+
+    public enum StopOutcome { STOPPED, COMPLETED, UNCONFIRMED }
+
+    /** Resolve Stop against the same unique request ID used by admission. */
+    @Transactional
+    public StopOutcome settleTurn(String id, String tenant, String owner) {
+        try {
+            if (id == null || !UUID.fromString(id).toString().equals(id)) return StopOutcome.UNCONFIRMED;
+        } catch (IllegalArgumentException invalid) {
+            return StopOutcome.UNCONFIRMED;
+        }
+        if (operations.preventAdmission(id, tenant, owner) == 1 || cancelTurn(id, tenant, owner)) {
+            return StopOutcome.STOPPED;
+        }
+        return operations.existsByIdAndTenantIdAndOwnerIdAndStatus(id, tenant, owner, "COMPLETED")
+                ? StopOutcome.COMPLETED : StopOutcome.UNCONFIRMED;
     }
 
     /**
@@ -419,6 +517,7 @@ public class ManagedConversationHistoryService {
                 || !ownerId.equals(operation.getOwnerId())) {
             return false;
         }
+        if (operation.getThreadId() == null) return "FAILED".equals(operation.getStatus());
         var threadOpt = threadRepository.lockOwned(
                 operation.getThreadId(), tenantId, ownerId);
         if (threadOpt.isEmpty()) {
@@ -452,6 +551,7 @@ public class ManagedConversationHistoryService {
         ChatTurnRequest operation = existing.get();
         if (!operation.getTenantId().equals(tenantId)
                 || !operation.getOwnerId().equals(ownerId)) return;
+        if (operation.getThreadId() == null) return;
         // Match lock ordering with prepareTurn. This also prevents an
         // unsuccessful operation from restoring messages over a newer turn.
         ChatThread finishThread = null;
@@ -584,6 +684,7 @@ public class ManagedConversationHistoryService {
         }
 
         List<MessageEntry> history = new ArrayList<>(persisted.size() + 1);
+        var context = restoreArtifacts(threadId, tenantId, persisted);
         for (ChatMessage message : persisted) {
             if (message.isTruncated()
                     || message.getRole() == MessageRole.SYSTEM) {
@@ -597,11 +698,7 @@ public class ManagedConversationHistoryService {
                 }
                 completeFromTurnStart = true;
             }
-            history.add(new MessageEntry(
-                    LlmRole.valueOf(message.getRole().name()),
-                    message.getContent(),
-                    message.getToolCallId(),
-                    message.getToolCalls()));
+            history.add(entry(message, context));
         }
         List<MessageEntry> safeHistory = sanitizeToolHistory(history);
         safeHistory.add(new MessageEntry(LlmRole.USER, newContent, null, null));
@@ -698,6 +795,7 @@ public class ManagedConversationHistoryService {
 
         List<MessageEntry> prefix = new ArrayList<>();
         boolean started = fullHistory;
+        var context = restoreArtifacts(threadId, tenantId, stored.subList(0, end));
         for (ChatMessage message : stored.subList(0, end)) {
             if (message.isTruncated() || message.getRole() == MessageRole.SYSTEM) {
                 continue;
@@ -708,14 +806,40 @@ public class ManagedConversationHistoryService {
                 }
                 started = true;
             }
-            prefix.add(new MessageEntry(LlmRole.valueOf(message.getRole().name()),
-                    message.getContent(), message.getToolCallId(), message.getToolCalls()));
+            prefix.add(entry(message, context));
         }
         return List.copyOf(sanitizeToolHistory(prefix));
     }
 
+    private java.util.Map<String, ArtifactService.Source> restoreArtifacts(String thread, String tenant,
+                                                            List<ChatMessage> branch) {
+        if (artifacts == null) return java.util.Map.of();
+        var ids = branch.stream().filter(m -> m.getRole() == MessageRole.ASSISTANT && !m.isTruncated()
+                && (m.getToolCalls() == null || m.getToolCalls().isBlank()))
+                .map(ChatMessage::getId).toList();
+        return artifacts.recentSources(thread, tenant, ids);
+    }
+
+    private static MessageEntry entry(ChatMessage message, java.util.Map<String, ArtifactService.Source> context) {
+        ArtifactService.Source source = null;
+        String text = message.getContent();
+        if (message.getRole() == MessageRole.ASSISTANT
+                && (message.getToolCalls() == null || message.getToolCalls().isBlank())) {
+            if (message.getId() != null) source = context.get(message.getId());
+            String excerpt = source == null ? null : source.text();
+            if (excerpt != null) {
+                text = text == null || text.isBlank() ? excerpt : text + "\n" + excerpt;
+            } else if (text == null || text.isBlank()) {
+                text = "[Previous assistant output unavailable]";
+            }
+        }
+        return new MessageEntry(LlmRole.valueOf(message.getRole().name()),
+                text, message.getToolCallId(), message.getToolCalls(), null, null, null, null,
+                source == null ? null : source.ranges());
+    }
+
     static List<MessageEntry> sanitizeToolHistory(List<MessageEntry> history) {
-        return ToolCallIntegrity.sanitize(history);
+        return ToolCallIntegrity.sanitizeStored(history);
     }
 
 }

@@ -8,34 +8,53 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
-### Fixed
+### Added
 
-- Cancelling context assembly stops subsequent providers and memory vector repairs. Local embedding timeouts still allow lexical results.
-- Concurrent requests to add the same project member now return the same membership and record the assignment only after commit.
-- Sign-in remains available when the browser blocks access to local storage. Display preferences fall back to in-memory defaults.
-- Late avatar responses no longer replace newer profile images or leave unused object URLs allocated.
-- Password reset emails are sent only after the new link commits. Delivery skips links already superseded at the time of the check. Mail failures leave the response unchanged.
-- Concurrent permanent project deletions return a not-found response to the second request after the first commits.
-- Reactivating a user now preserves the security epoch increase, so credentials issued before the transition stay invalid.
-- Requesting a new password reset link invalidates previous links for that account. Completing a reset also invalidates all other outstanding links, including links issued concurrently before the reset committed.
-- Generated image downloads and thread listings are restricted to the image owner within the tenant. Rolling back a deletion preserves the image file.
-- Concurrent setup requests return a conflict for the losing request and only the committed administrator receives a session cookie.
-- Rolling back a profile update removes newly uploaded avatar data from storage.
-- Concurrent password reset confirmations can consume a token only once.
-- Sign-in and refresh set session cookies only after the database transaction commits. Updating login counters preserves the last accepted authenticator time step.
-- Memory imports reject unsupported file versions and keep identical facts in different projects or global memory. Invalid entries no longer interrupt the batch. The summary distinguishes invalid entries from duplicates, unavailable projects and entries skipped at quota.
-- Reactions in publicly shared conversations now include only the emoji. Private reactions retain their existing fields.
-- Concurrent first SSO sign-ins with the same email in a tenant now use one account without failing on a duplicate email.
-- OIDC sign-in reads discovery, signing keys and token responses within the 512 KiB limit. SAML sign-in initializes OpenSAML at startup so the first signed response can be processed.
-- Canvas wraps artifact tabs, open files and actions onto additional rows in narrow panels.
-- Canvas saves edits as new versions and keeps unsaved changes visible when a save fails. Editing an older revision cannot silently overwrite a newer one.
-- HTML documents open in an isolated preview with adjustable width. Charts and SVGs with only a view box render correctly. Mermaid and SVG previews can be exported as PNG.
-- Opening the command palette with repeated category headings no longer interrupts the chat. Temporary chat messages skip sibling lookups until the server returns their IDs.
+- Choose among five editable model profiles, inspect inherited conversation instructions and review built-in background prompts. Response language preferences preserve regional and script variants.
+- Seven built-in Skills supply compact authoring guidance and load more detail on demand. Models can combine specialties during a turn.
+- Configure generation budgets independently of model ceilings and context reserves. Review protocol-specific request options and restore recommended defaults.
+- Request JSON objects or JSON Schema through the completion API with explicit opt-in for text fallback.
+- Use operator-managed model credentials and rotate mounted keys between requests. [Check provider or model metadata](docs/INSTALL.md#checking-provider-metadata) without starting generation.
+- Pin personal or project preferences, control automatic recall independently of deliberate memory search and opt into conversation search.
+- See running work, approval requests, unread replies and unseen errors in the sidebar. Stop pending requests, reconcile cancellation and explicitly keep eligible interrupted replies.
+- Inspect the last call's context window separately from turn totals. Model changes can warn about reduced capacity or unavailable capabilities.
+- Preview diagrams and charts inline, inspect their source and open them in Canvas. Export complete chart data as CSV or JSON even when a valid dataset exceeds preview limits.
+- Edit Canvas content as new versions, compare revisions on wide or narrow screens and inspect historical versions. Thread owners can append a revision with `POST /api/artifacts/{artifactId}/versions`.
 
 ### Changed
 
-- During generation, Canvas gently fades groups of stationary dots in and out. Image generation in chat uses a compact text status. Both respect reduced motion. Saved previews use a static loading status. Canvas refreshes saved artifact references after a response completes.
-- The thread owner can append a revision with `POST /api/artifacts/{artifactId}/versions`. Send JSON with `content` (up to 2,000,000 UTF-16 code units) and `baseVersion` (the positive integer from the current artifact). A successful request returns HTTP 201 with the version summary. On HTTP 409, preserve the draft and fetch the latest version before reconciling changes.
+- Model capabilities determine request roles, token fields, sampling restrictions and tool support. Native continuations preserve Gemini signed parts and function IDs and Anthropic thinking blocks within a turn.
+- Mandatory organization policy is refreshed for model dispatches. New installations append conversation instructions by default. Upgrades preserve existing inheritance and custom prompts.
+- The assistant follows the current request language by default and distinguishes the language of a deliverable from the conversation. Personal preferences remain subordinate to current instructions.
+- Independent reads can run concurrently on eligible models. Sequential tools wait for approval and completion. Failed or denied calls retain their status in history.
+- Token reports distinguish missing counters from zero, show partial sums as lower bounds and account for separately reported reasoning and cache usage.
+- Memory retrieval combines scoped text and semantic evidence, filters weak matches and checks competing preferences. PostgreSQL with pgvector limits candidates before loading full facts.
+- Memory management identifies imported and unknown sources, checks revisions on deletion and validates import versions. See the [upgrade notes](docs/INSTALL.md#database-changes) before updating an installation.
+- Background requests use the initiating user's access and separate task formats. New chats receive a local title with the first saved message.
+- Model and permission forms reflect registry changes. Administrators can restore deleted models. Retired connection identifiers cannot silently bind existing models to another provider.
+
+### Fixed
+
+- Connection tests reject incompatible metadata and distinguish authentication failures, restricted discovery and unavailable models. Late results cannot confirm edited settings.
+- Repeated Skill requests leave other specialties available. Rebuilding context avoids duplicate instructions and keeps temporary references out of later turns.
+- Context budgeting respects small windows and avoids counting reasoning twice. Invalid tool schemas, provider refusals, empty replies, output limits and timeouts have distinct handling.
+- Stop aborts silent upstream requests. Lost acknowledgements can be reconciled without repeating tool actions. Cancelling a transition or keeping a partial reply preserves the next draft and ready attachments.
+- Chat creation waits for the first send. Drafts, uploads, live replies, reading position and Canvas edits stay with their conversation. Ready attachments can start a chat without text.
+- Response navigation follows persisted branches across edits, regeneration and reloads. Earlier artifact cards open their matching versions. Interrupted or stale replacements cannot overwrite a newer revision.
+- Shortened previews retain the full source for editing and download. Failed saves keep unsaved edits available. Narrow panels wrap controls and wide tables scroll locally.
+- Mermaid handles multilingual labels, ampersands and math in isolated previews. Chart sampling aligns series and retains missing values. Math fonts load locally.
+- The image viewer traps keyboard focus and restores it on close. Narrow screens retain access to setup, administration, notifications and message actions.
+- Project membership changes handle concurrent requests. Archived projects reject new chats. Shared collections, file processing status and verified citation links follow current access and data.
+- Realtime connections release resources on navigation and avoid secondary error responses after disconnects. Health checks no longer rely on stale offline responses.
+- Setup, profile updates, password reset delivery and session cookies respect transaction outcomes. Sign-in works with blocked local storage. Concurrent first SSO sign-ins reuse one account.
+
+### Security
+
+- Managed secrets require an operator binding matching the tenant, registration, protocol, destination and authentication method. Missing sources fail closed.
+- Invalid safety settings suspend model access to personal memory while preserving owner management. Model deletion requires current scoped evidence. Recall rechecks access before dispatch.
+- Generated images are restricted to their owner. Publicly shared reactions omit private user details.
+- Password reset tokens are single-use and superseded links expire. Account reactivation preserves credential invalidation. OIDC discovery, key and token responses are size-limited.
+
 
 ## [0.0.1-alpha]
 

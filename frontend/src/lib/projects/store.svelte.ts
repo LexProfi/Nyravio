@@ -16,7 +16,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { api } from '#lib/api/client.ts';
 import { authService } from '#lib/auth/service.svelte.ts';
-import type { PageResponse } from '#lib/api/types.ts';
+import { HttpError, type PageResponse } from '#lib/api/types.ts';
 import type { ThreadSummary } from '#lib/chat/types.ts';
 import type { Corpus } from '#lib/corpus/types.ts';
 import { listCorpora, getCorpus } from '#lib/corpus/api.ts';
@@ -83,7 +83,36 @@ function activeProject(): ProjectSummary | null {
 
 function getProjectName(projectId: string): string | null {
 	const project = projects.find((p) => p.id === projectId);
-	return project?.name ?? null;
+	return project && !project.archived ? project.name : null;
+}
+
+// The active list is paginated and excludes archived projects.
+async function loadProject(id: string): Promise<ProjectSummary | null> {
+	const guard = authService.createSessionGuard();
+	const gen = generation;
+	try {
+		const project = await api.get<ProjectSummary>(`/api/projects/${encodeURIComponent(id)}`);
+		if (!guard.isValid() || gen !== generation || project.id !== id) return null;
+		projects = [...projects.filter((p) => p.id !== id), project];
+		if (project.archived) leaveProject(id);
+		return project;
+	} catch (error) {
+		if (
+			guard.isValid() &&
+			gen === generation &&
+			error instanceof HttpError &&
+			[403, 404].includes(error.status)
+		) {
+			projects = projects.filter((p) => p.id !== id);
+			leaveProject(id);
+		}
+		return null;
+	}
+}
+
+function leaveProject(id: string) {
+	if (activeContext.type === 'project' && activeContext.projectId === id)
+		setContext({ type: 'personal' });
 }
 
 async function loadProjects(): Promise<void> {
@@ -91,12 +120,23 @@ async function loadProjects(): Promise<void> {
 	const guard = authService.createSessionGuard();
 	const gen = generation;
 	isLoadingProjects = true;
+	const previous = new Set(projects);
 	try {
 		const response = await api.get<PageResponse<ProjectSummary>>(
 			'/api/projects?page=0&size=50&sort=updatedAt,desc'
 		);
 		if (!guard.isValid() || gen !== generation) return;
-		projects = response.content;
+		// Detail requests may finish before this page. Keep their authoritative
+		// state even for projects absent from the first page of active projects.
+		const listed = new SvelteMap(response.content.map((p) => [p.id, p]));
+		for (const project of projects) {
+			if (!previous.has(project) || (project.archived && !listed.has(project.id))) {
+				listed.set(project.id, project);
+			}
+		}
+		projects = [...listed.values()];
+		const ctx = activeContext;
+		if (ctx.type === 'project' && !activeProject()) await loadProject(ctx.projectId);
 	} catch {
 		// non-fatal
 	} finally {
@@ -141,9 +181,7 @@ async function archiveProject(id: string): Promise<ProjectSummary> {
 	const archived = await api.post<ProjectSummary>(`/api/projects/${id}/archive`);
 	if (!guard.isValid()) return archived;
 	projects = projects.map((p) => (p.id === id ? archived : p));
-	if (activeContext.type === 'project' && activeContext.projectId === id) {
-		setContext({ type: 'personal' });
-	}
+	leaveProject(id);
 	return archived;
 }
 
@@ -154,9 +192,7 @@ async function deleteProject(id: string): Promise<void> {
 	if (!guard.isValid()) return;
 	projects = projects.filter((p) => p.id !== id);
 	membersCache.delete(id);
-	if (activeContext.type === 'project' && activeContext.projectId === id) {
-		setContext({ type: 'personal' });
-	}
+	leaveProject(id);
 }
 
 async function loadProjectThreads(projectId: string): Promise<void> {
@@ -323,6 +359,7 @@ async function removeMember(projectId: string, userId: string): Promise<void> {
 }
 
 function setContext(ctx: WorkspaceContext): void {
+	if (ctx.type === 'project' && projects.some((p) => p.id === ctx.projectId && p.archived)) return;
 	activeContext = ctx;
 	persistContext(ctx);
 }
@@ -398,6 +435,7 @@ export const projectStore = {
 	get isLoadingBoundCorpora() {
 		return isLoadingBoundCorpora;
 	},
+	loadProject,
 	loadProjects,
 	loadProjectThreads,
 	createProject,

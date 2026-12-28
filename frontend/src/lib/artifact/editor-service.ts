@@ -210,6 +210,9 @@ export async function createEditorState(
 	const langExt = await getLanguageExtension(language);
 
 	const extensions: Extension[] = [
+		EditorState.lineSeparator.of(
+			doc.includes('\r\n') && !doc.replaceAll('\r\n', '').includes('\n') ? '\r\n' : '\n'
+		),
 		...baseExtensions(),
 		compartments.theme.of(createNyravioTheme(dark)),
 		compartments.language.of(langExt ?? []),
@@ -220,7 +223,7 @@ export async function createEditorState(
 		extensions.push(
 			EditorView.updateListener.of((update) => {
 				if (update.docChanged) {
-					onchange(update.state.doc.toString());
+					onchange(update.state.sliceDoc());
 				}
 			})
 		);

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { readModelPages } from '#lib/model/pages.ts';
 import { api } from '#lib/api/client.ts';
 import type {
 	FederationProviderRequest,
@@ -45,7 +46,29 @@ const MODELS_BASE = '/api/models';
 const LLM_PROVIDERS_BASE = '/api/admin/llm-providers';
 const CONFIG_BASE = '/api/admin/config';
 
+export type PromptDefaults = {
+	preferences: Record<string, string>;
+	memory: import('./types.ts').PersonalMemoryConfig;
+	background: import('./types.ts').BackgroundTasksConfig;
+	profiles: { id: string; label: string; text: string }[];
+	core: string;
+	behavior: string;
+};
 export const adminApi = {
+	personalToolDefaults() {
+		return api.get<import('./types.ts').PersonalToolServersConfig>(
+			`${CONFIG_BASE}/personal-tool-servers/defaults`
+		);
+	},
+	async allowsNewLiterals(): Promise<boolean> {
+		const config = await api.get<{ allowNewLiterals: boolean }>(
+			`${LLM_PROVIDERS_BASE}/credential-policy`
+		);
+		return config.allowNewLiterals === true;
+	},
+	promptDefaults(): Promise<PromptDefaults> {
+		return api.get<PromptDefaults>(`${CONFIG_BASE}/prompts/builtins`);
+	},
 	listFederationProviders(): Promise<FederationProviderResponse[]> {
 		return api.get<FederationProviderResponse[]>(FEDERATION_BASE);
 	},
@@ -153,8 +176,8 @@ export const adminApi = {
 		);
 	},
 
-	listModels(): Promise<AdminModelResponse[]> {
-		return api.get<AdminModelResponse[]>(MODELS_BASE);
+	listModels(current: () => boolean): Promise<AdminModelResponse[]> {
+		return readModelPages<AdminModelResponse>('includeDeleted', current);
 	},
 
 	createModel(req: AdminCreateModelRequest): Promise<AdminModelResponse> {
@@ -196,8 +219,10 @@ export const adminApi = {
 		return api.delete<void>(`${LLM_PROVIDERS_BASE}/${index}`);
 	},
 
-	testLlmProvider(index: number): Promise<ConnectionTestResult> {
-		return api.post<ConnectionTestResult>(`${LLM_PROVIDERS_BASE}/${index}/test`);
+	testLlmProvider(index: number, model?: string): Promise<ConnectionTestResult> {
+		return api.post<ConnectionTestResult>(
+			`${LLM_PROVIDERS_BASE}/${index}/test` + (model ? '?model=' + encodeURIComponent(model) : '')
+		);
 	},
 
 	getConfig<T = unknown>(key: string): Promise<AdminConfigEntry<T>> {

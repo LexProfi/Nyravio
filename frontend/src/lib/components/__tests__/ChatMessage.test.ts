@@ -38,6 +38,74 @@ function makeMessage(overrides: Partial<ChatMessageType> = {}): ChatMessageType 
 }
 
 describe('ChatMessage', () => {
+	it('waits above attribution without creating a blank paragraph or cursor', () => {
+		const { container } = render(ChatMessage, { isStreaming: true, streamingModelId: 'model' });
+		expect(container.querySelector('.streaming-cursor')).toBeNull();
+		expect(container.querySelector('.message-content')).toBeNull();
+		expect(screen.getByText('Waiting for model...')).toBeTruthy();
+		expect(
+			container
+				.querySelector('.message-meta')
+				?.previousElementSibling?.classList.contains('streaming-wait')
+		).toBe(true);
+	});
+	it('does not show a cursor or wait indicator during reasoning', () => {
+		const { container } = render(ChatMessage, {
+			isStreaming: true,
+			streamingThinking: 'Reasoning'
+		});
+		expect(container.querySelector('.streaming-cursor, .streaming-wait')).toBeNull();
+	});
+
+	it('replaces each live phase in place and releases the cursor on completion', async () => {
+		const { container, rerender } = render(ChatMessage, {
+			isStreaming: true,
+			responsePhase: 'slow'
+		});
+		expect(screen.getByText(/Still waiting/)).toBeTruthy();
+		await rerender({ isStreaming: true, responsePhase: 'artifact' });
+		expect(screen.getByText(/Generating artifact/)).toBeTruthy();
+		expect(container.querySelector('.streaming-cursor')).toBeNull();
+		for (const [streamingContent, selector] of [
+			['First\n\nLast', 'p'],
+			['- one\n- two', 'li'],
+			['```java\nint x;\n```', '.code-block']
+		]) {
+			await rerender({ isStreaming: true, responsePhase: 'text', streamingContent });
+			expect(container.querySelectorAll('.streaming-cursor')).toHaveLength(1);
+			expect(container.querySelector(selector + '.streaming-cursor')).toBeTruthy();
+			expect(container.querySelector('.streaming-wait')).toBeNull();
+		}
+		await rerender({ isStreaming: false, message: makeMessage() });
+		expect(container.querySelector('.streaming-cursor, .streaming-wait')).toBeNull();
+	});
+
+	it.each(['', ' \n', '```xml\n\n```'])(
+		'keeps only response actions for an artifact with residual text %j',
+		(content) => {
+			const { container } = render(ChatMessage, {
+				message: makeMessage({ content }),
+				artifacts: [
+					{
+						id: 'a',
+						artifactId: 'a',
+						threadId: 'thread-1',
+						messageId: 'msg-1',
+						type: 'code',
+						title: 'Example',
+						language: 'java',
+						version: 1,
+						createdAt: new Date().toISOString()
+					}
+				]
+			});
+			expect(container.querySelector('.message-content')).toBeNull();
+			expect(container.querySelector('.artifact-ref-card')).toBeTruthy();
+			expect(screen.queryByLabelText('Edit response')).toBeNull();
+			expect(screen.queryByLabelText('Copy message')).toBeNull();
+			expect(container.querySelector('.message-actions')).toBeTruthy();
+		}
+	);
 	it('renders user message with user class', () => {
 		const msg = makeMessage({ role: 'user', content: 'Hi there' });
 		const { container } = render(ChatMessage, { message: msg });
@@ -292,4 +360,33 @@ describe('ChatMessage', () => {
 			expect(oncancelall).toHaveBeenCalledOnce();
 		});
 	});
+});
+
+it('activates only attributed assistant markers when sources arrive after text', async () => {
+	const text = 'Source [1] and section [42].';
+	const message = makeMessage({ content: text });
+	const calls = [
+		{
+			index: 0,
+			id: 'search',
+			name: 'web_search',
+			status: 'completed' as const,
+			arguments: '{}',
+			startedAt: 0,
+			result: '[1] Example\nURL: https://example.com\nResult'
+		}
+	];
+	const { container, rerender } = render(ChatMessage, {
+		message,
+		isStreaming: true,
+		streamingContent: text,
+		streamingToolCalls: []
+	});
+	expect(container.querySelector('.citation-marker')).toBeNull();
+	await rerender({ message, isStreaming: true, streamingContent: text, streamingToolCalls: calls });
+	expect(container.querySelectorAll('.citation-marker')).toHaveLength(1);
+	await rerender({ isStreaming: false, message: { ...message, toolCalls: calls } });
+	expect(container.querySelector('[data-citation="1"]')).toBeTruthy();
+	await rerender({ isStreaming: false, message: { ...message, role: 'user', toolCalls: calls } });
+	expect(container.querySelector('.citation-marker')).toBeNull();
 });

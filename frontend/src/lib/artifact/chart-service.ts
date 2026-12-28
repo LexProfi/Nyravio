@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { ChartPayload, ChartKind } from './chart-types.ts';
+import { chartX, type ChartView, type ChartKind } from './chart-types.ts';
 
 type ChartJS = typeof import('chart.js');
 type ChartInstance = InstanceType<ChartJS['Chart']>;
@@ -46,6 +46,7 @@ function getChartJs(): Promise<ChartJS> {
 					mod.Filler,
 					mod.Legend,
 					mod.Title,
+					mod.SubTitle,
 					mod.Tooltip
 				);
 				return mod;
@@ -76,19 +77,7 @@ function getColor(index: number, custom?: string): string {
 }
 
 function withAlpha(color: string, alpha: number): string {
-	if (color.startsWith('oklch(')) {
-		return color.replace(')', ` / ${alpha})`);
-	}
-	if (color.startsWith('#')) {
-		const hex = Math.round(alpha * 255)
-			.toString(16)
-			.padStart(2, '0');
-		return color.length === 7 ? color + hex : color.slice(0, 7) + hex;
-	}
-	if (color.startsWith('rgb(')) {
-		return color.replace('rgb(', 'rgba(').replace(')', `, ${alpha})`);
-	}
-	return color;
+	return `color-mix(in srgb, ${color} ${alpha * 100}%, transparent)`;
 }
 
 function mapChartJsType(kind: ChartKind): string {
@@ -96,31 +85,53 @@ function mapChartJsType(kind: ChartKind): string {
 	return kind;
 }
 
-function buildConfig(payload: ChartPayload, dark: boolean): ChartConfiguration {
+function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 	const type = mapChartJsType(payload.kind) as ChartConfiguration['type'];
 	const gridColor = dark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.06)';
 	const textColor = dark ? 'rgba(255,255,255,0.7)' : 'rgba(0,0,0,0.7)';
 
+	const xScale = payload.xAxis?.scaleType;
+	const time = xScale === 'time';
+	const indexed = !!payload.indices && !xScale;
+	const continuous = indexed || (xScale !== undefined && xScale !== 'category');
+	const width = Math.max(...payload.series.map((s) => s.values.length));
+	const labels = payload.labels ?? Array.from({ length: width }, (_, i) => String(i + 1));
+	const timeFormat = time
+		? new Intl.DateTimeFormat(undefined, {
+				dateStyle: 'medium',
+				timeStyle: 'short',
+				timeZone: 'UTC'
+			})
+		: null;
+	const arcs =
+		payload.kind === 'pie' || payload.kind === 'doughnut' || payload.kind === 'polarArea';
 	const datasets = payload.series.map((s, i) => {
 		const color = getColor(i, s.color);
+		const sectors =
+			arcs && payload.series.length === 1 ? s.values.map((_, j) => getColor(j)) : null;
+		const alpha = payload.kind === 'area' ? 0.3 : arcs || payload.kind === 'bar' ? 0.7 : 1;
 		const base: Record<string, unknown> = {
 			label: s.name,
-			data: s.values,
-			borderColor: color,
-			backgroundColor:
-				payload.kind === 'pie' || payload.kind === 'doughnut' || payload.kind === 'polarArea'
-					? payload.series.length === 1
-						? s.values.map((_, vi) => withAlpha(getColor(vi), 0.7))
-						: withAlpha(color, 0.7)
-					: payload.kind === 'area'
-						? withAlpha(color, 0.3)
-						: payload.kind === 'bar'
-							? withAlpha(color, 0.7)
-							: color,
-			pointRadius: payload.kind === 'scatter' || payload.kind === 'bubble' ? 4 : 2,
+			data: continuous
+				? s.values.map((value, j) => ({
+						x: indexed ? payload.indices![j] + 1 : chartX(payload, j),
+						y: value == null ? null : Number(value)
+					}))
+				: s.values,
+			borderColor: sectors ?? color,
+			backgroundColor: sectors
+				? sectors.map((fill) => withAlpha(fill, alpha))
+				: alpha === 1
+					? color
+					: withAlpha(color, alpha),
+			// Chart.js cannot derive hover colors from CSS Color 4 values such as OKLCH.
+			hoverBackgroundColor: sectors ?? color,
+			hoverBorderColor: dark ? '#fff' : '#182236',
+			pointRadius:
+				payload.kind === 'scatter' || payload.kind === 'bubble' ? 4 : width > 150 ? 0 : 3,
 			pointHoverRadius: 6,
 			borderWidth: payload.kind === 'bar' ? 1 : 2,
-			tension: payload.kind === 'line' || payload.kind === 'area' ? 0.3 : 0
+			tension: 0
 		};
 		if (payload.kind === 'area') {
 			base.fill = true;
@@ -128,23 +139,30 @@ function buildConfig(payload: ChartPayload, dark: boolean): ChartConfiguration {
 		return base;
 	});
 
-	const isRadial =
-		payload.kind === 'pie' ||
-		payload.kind === 'doughnut' ||
-		payload.kind === 'radar' ||
-		payload.kind === 'polarArea';
+	const isRadial = arcs || payload.kind === 'radar';
 
 	const scales: Record<string, unknown> = {};
 	if (!isRadial) {
 		scales.x = {
-			type: payload.xAxis?.scaleType ?? 'category',
+			type: time || indexed ? 'linear' : (xScale ?? 'category'),
 			title: payload.xAxis?.label
 				? { display: true, text: payload.xAxis.label, color: textColor }
 				: { display: false },
 			min: payload.xAxis?.min,
 			max: payload.xAxis?.max,
 			grid: { color: gridColor },
-			ticks: { color: textColor }
+			ticks: {
+				color: textColor,
+				maxRotation: 35,
+				...(indexed
+					? {
+							precision: 0,
+							callback: (value: number) => payload.sourceLabels?.[value - 1] ?? value
+						}
+					: timeFormat
+						? { callback: (value: number) => timeFormat.format(value) }
+						: {})
+			}
 		};
 		scales.y = {
 			type: payload.yAxis?.scaleType ?? 'linear',
@@ -156,7 +174,7 @@ function buildConfig(payload: ChartPayload, dark: boolean): ChartConfiguration {
 			grid: { color: gridColor },
 			ticks: { color: textColor }
 		};
-	} else if (payload.kind === 'radar') {
+	} else if (payload.kind === 'radar' || payload.kind === 'polarArea') {
 		scales.r = {
 			grid: { color: gridColor },
 			ticks: { color: textColor, backdropColor: 'transparent' },
@@ -167,13 +185,13 @@ function buildConfig(payload: ChartPayload, dark: boolean): ChartConfiguration {
 	return {
 		type,
 		data: {
-			labels: payload.labels ?? payload.series[0].values.map((_, i) => String(i + 1)),
+			labels,
 			datasets: datasets as unknown as ChartConfiguration['data']['datasets']
 		},
 		options: {
 			responsive: true,
 			maintainAspectRatio: false,
-			animation: { duration: 300 },
+			animation: false,
 			plugins: {
 				title: payload.title
 					? {
@@ -193,7 +211,17 @@ function buildConfig(payload: ChartPayload, dark: boolean): ChartConfiguration {
 				tooltip: {
 					enabled: true,
 					mode: 'nearest' as const,
-					intersect: false
+					// The nearest center can belong to a different slice or a shorter neighboring bar.
+					intersect: arcs || payload.kind === 'bar',
+					// A linear scale would otherwise display the numeric position or epoch.
+					...(continuous && payload.labels
+						? {
+								callbacks: {
+									title: (items: { dataIndex: number }[]) =>
+										items.length ? labels[items[0].dataIndex] : ''
+								}
+							}
+						: {})
 				}
 			},
 			scales: Object.keys(scales).length > 0 ? scales : undefined
@@ -203,17 +231,26 @@ function buildConfig(payload: ChartPayload, dark: boolean): ChartConfiguration {
 
 export async function createChart(
 	canvas: HTMLCanvasElement,
-	payload: ChartPayload,
-	dark: boolean
+	payload: ChartView,
+	dark: boolean,
+	signal?: AbortSignal
 ): Promise<ChartInstance> {
 	const mod = await getChartJs();
+	signal?.throwIfAborted();
+	// A previous asynchronous mount can finish between two effects on the same canvas.
+	mod.Chart.getChart(canvas)?.destroy();
 	const config = buildConfig(payload, dark);
-	return new mod.Chart(canvas, config);
+	try {
+		return new mod.Chart(canvas, config);
+	} catch (error) {
+		mod.Chart.getChart(canvas)?.destroy();
+		throw error;
+	}
 }
 
 export async function updateChartTheme(
 	chart: ChartInstance,
-	payload: ChartPayload,
+	payload: ChartView,
 	dark: boolean
 ): Promise<void> {
 	const config = buildConfig(payload, dark);

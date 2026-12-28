@@ -50,3 +50,10 @@ export async function createArtifactVersion(
 		baseVersion
 	});
 }
+
+export function openVisualization(thread: string, message: string, line: number, source: string) {
+	return api.post<{ artifactId: string }>(
+		`/api/threads/${encodeURIComponent(thread)}/messages/${encodeURIComponent(message)}/visualizations`,
+		{ line, source }
+	);
+}

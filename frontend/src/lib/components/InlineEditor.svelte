@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	let {
 		content,
 		onsave,
@@ -23,7 +24,8 @@
 		oncancel: () => void;
 	} = $props();
 
-	let editedContent = $state(content);
+	// Capture the initial draft once so refreshed messages cannot overwrite local edits.
+	let editedContent = $state(untrack(() => content));
 	let textareaEl: HTMLTextAreaElement | undefined = $state();
 
 	const hasChanges = $derived(editedContent !== content);

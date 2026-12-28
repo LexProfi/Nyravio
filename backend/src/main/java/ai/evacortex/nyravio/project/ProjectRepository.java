@@ -27,6 +27,10 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
 
     Optional<Project> findByIdAndTenantId(String id, String tenantId);
 
+    // Serialize admission with archival until the thread insert commits.
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    Optional<Project> findByIdAndTenantIdAndArchivedFalse(String id, String tenantId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     Optional<Project> findForDeletionByIdAndTenantId(String id, String tenantId);
 

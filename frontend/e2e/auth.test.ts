@@ -294,3 +294,31 @@ test.describe('Forgot password page', () => {
 		await expect(page.locator('[role="alert"]')).toContainText(/not configured|administrator/i);
 	});
 });
+
+for (const path of ['/login', '/setup']) {
+	test(`brand and heading stay centered on one line at ${path}`, async ({ page }) => {
+		if (path === '/login') await mockUnauthenticatedApi(page);
+		else await mockSetupRequiredApi(page);
+		await page.goto(path);
+		const heading = page.getByRole('heading', { name: /Nyravio/ });
+		await expect(heading).toBeVisible();
+		for (const width of [1920, 390, 320]) {
+			await page.setViewportSize({ width, height: 844 });
+			const offsets = await heading.evaluate((h) => {
+				const logo = h.querySelector('svg')!.getBoundingClientRect();
+				const label = h.querySelector('span')!;
+				const range = document.createRange();
+				range.selectNodeContents(label);
+				const text = label.getBoundingClientRect();
+				return {
+					lines: range.getClientRects().length,
+					vertical: Math.abs(logo.top + logo.height / 2 - text.top - text.height / 2),
+					center: Math.abs((logo.left + text.right - innerWidth) / 2)
+				};
+			});
+			expect(offsets.lines).toBe(1);
+			expect(offsets.vertical).toBeLessThan(1);
+			expect(offsets.center).toBeLessThan(1);
+		}
+	});
+}

@@ -33,7 +33,7 @@ import tools.jackson.databind.JsonNode;
  *       safety-critical field has wrong type</li>
  * </ul>
  *
- * <p>Safety-critical fields ({@code memoryModuleEnabled},
+ * <p>Safety-critical fields ({@code memoryModuleEnabled}, {@code autoInjectionEnabled},
  * {@code toolExposureEnabled}, {@code maxFactsPerUser}) use fail-closed
  * extraction: a present but mistyped value yields SUSPENDED.
  * Non-safety fields fall back to code defaults on invalid values.
@@ -54,11 +54,12 @@ public class MemoryModuleConfigResolver {
     static final boolean DEFAULT_PER_CONVERSATION_DEFAULT = true;
 
     static final String DEFAULT_MEMORY_TOOL_INSTRUCTION =
-            "When the user reveals identity, role, location, language, profession, "
-            + "technical preferences, communication style, or long-term goals, call the "
-            + "remember tool silently. Do not store transient feelings, passing remarks, "
-            + "or speculation. Never announce that you are remembering or forgetting. "
-            + "Format each fact as: subject + explicit predicate + specific entity.";
+            "Respect consent, sensitive-data restrictions and requests not to store information."
+            + " Save only stable or explicitly requested facts in complete sentences linking the user to the value."
+            + " Categorize the relationship, not just the topic. Keep project facts local."
+            + " Never infer personal facts from plans, hypotheticals, quotes, documents or other people."
+            + " Skip temporary details and guesses. Correct clear conflicts. Keep routine updates silent."
+            + " Confirm requested changes only after the tool reports success.";
 
     static final String DEFAULT_USER_PROFILE_OPENING_LINE =
             "Known facts about the current user:";
@@ -89,7 +90,7 @@ public class MemoryModuleConfigResolver {
             0,
             DEFAULT_TOP_K,
             DEFAULT_MIN_RELEVANCE_SCORE,
-            DEFAULT_PER_CONVERSATION_DEFAULT,
+            false,
             DEFAULT_MEMORY_TOOL_INSTRUCTION,
             DEFAULT_USER_PROFILE_OPENING_LINE,
             DEFAULT_USER_PROFILE_TRAILING_LINE);
@@ -121,7 +122,23 @@ public class MemoryModuleConfigResolver {
         };
     }
 
-    private MemoryModuleConfig parseConfig(JsonNode node) {
+    private static boolean extractionDefault(JsonNode node) {
+        return safeBooleanField(node, "perConversationMemoryExtractionDefault", DEFAULT_PER_CONVERSATION_DEFAULT);
+    }
+
+    public static java.util.Map<String, Object> defaults() {
+        return java.util.Map.of("memoryModuleEnabled", DEFAULTS.enabled(),
+                "autoInjectionEnabled", DEFAULT_AUTO_INJECTION_ENABLED,
+                "toolExposureEnabled", DEFAULT_TOOL_EXPOSURE_ENABLED,
+                "maxFactsPerUser", DEFAULT_MAX_FACTS_PER_USER, "topKRetrieval", DEFAULT_TOP_K,
+                "minRelevanceScore", DEFAULT_MIN_RELEVANCE_SCORE,
+                "perConversationMemoryExtractionDefault", DEFAULT_PER_CONVERSATION_DEFAULT,
+                "memoryToolInstruction", DEFAULT_MEMORY_TOOL_INSTRUCTION,
+                "userProfileOpeningLine", DEFAULT_USER_PROFILE_OPENING_LINE,
+                "userProfileTrailingLine", DEFAULT_USER_PROFILE_TRAILING_LINE);
+    }
+
+    public static MemoryModuleConfig parseConfig(JsonNode node) {
         if (!node.isObject()) {
             log.warn("Personal memory config is not a JSON object — "
                     + "suspending memory module (fail-closed)");
@@ -137,7 +154,7 @@ public class MemoryModuleConfigResolver {
                     MemoryModuleConfig.ConfigState.EXPLICITLY_DISABLED,
                     false, false, 0,
                     DEFAULT_TOP_K, DEFAULT_MIN_RELEVANCE_SCORE,
-                    DEFAULT_PER_CONVERSATION_DEFAULT,
+                    extractionDefault(node),
                     DEFAULT_MEMORY_TOOL_INSTRUCTION,
                     DEFAULT_USER_PROFILE_OPENING_LINE,
                     DEFAULT_USER_PROFILE_TRAILING_LINE);
@@ -167,11 +184,10 @@ public class MemoryModuleConfigResolver {
                 safeBooleanField(node, "toolExposureEnabled",
                         DEFAULT_TOOL_EXPOSURE_ENABLED),
                 maxFacts,
-                intField(node, "topKRetrieval", DEFAULT_TOP_K),
+                Math.min(MemoryModuleConfig.MAX_RETRIEVAL_DEPTH, intField(node, "topKRetrieval", DEFAULT_TOP_K)),
                 doubleField(node, "minRelevanceScore",
                         DEFAULT_MIN_RELEVANCE_SCORE),
-                safeBooleanField(node, "perConversationMemoryExtractionDefault",
-                        DEFAULT_PER_CONVERSATION_DEFAULT),
+                extractionDefault(node),
                 stringField(node, "memoryToolInstruction",
                         DEFAULT_MEMORY_TOOL_INSTRUCTION),
                 stringField(node, "userProfileOpeningLine",
@@ -244,6 +260,7 @@ public class MemoryModuleConfigResolver {
      */
     private static boolean hasMistypedSafetyField(JsonNode node) {
         return isMistypedBoolean(node, "memoryModuleEnabled")
+                || isMistypedBoolean(node, "autoInjectionEnabled")
                 || isMistypedBoolean(node, "toolExposureEnabled")
                 || isMistypedInt(node, "maxFactsPerUser");
     }

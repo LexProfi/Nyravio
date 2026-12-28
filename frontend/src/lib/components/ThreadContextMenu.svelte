@@ -70,15 +70,14 @@
 	);
 
 	$effect(() => {
-		requestAnimationFrame(() => {
-			const firstItem = menuRef?.querySelector<HTMLElement>('[role="menuitem"]');
-			if (firstItem) {
-				firstItem.focus();
-				focusedIndex = 0;
-			} else {
-				menuRef?.focus();
-			}
-		});
+		// Escape must reach the menu as soon as its trigger reports it open.
+		const firstItem = menuRef?.querySelector<HTMLElement>('[role="menuitem"]');
+		if (firstItem) {
+			firstItem.focus();
+			focusedIndex = 0;
+		} else {
+			menuRef?.focus();
+		}
 	});
 
 	$effect(() => {
@@ -174,6 +173,11 @@
 					/><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /><polyline
 						points="10 9 9 9 8 9"
 					/>
+				{:else if item.id === 'folder'}
+					<path
+						d="M3 7V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"
+					/>
+					<path d="M8 13h8m-3-3 3 3-3 3" />
 				{:else if item.id === 'archive'}
 					<rect width="20" height="5" x="2" y="3" rx="1" /><path
 						d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"

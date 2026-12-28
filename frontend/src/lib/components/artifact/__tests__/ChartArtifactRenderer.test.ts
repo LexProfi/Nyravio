@@ -153,6 +153,22 @@ describe('ChartArtifactRenderer', () => {
 		expect(screen.getByText('No chart content')).toBeTruthy();
 	});
 
+	it('keeps both original formats without offering a blank PNG when preview is limited', async () => {
+		const content = JSON.stringify({
+			kind: 'bar',
+			series: [{ name: 'Revenue', values: Array(10001).fill(0) }]
+		});
+		render(ChartArtifactRenderer, { content, isStreaming: false });
+		await fireEvent.click(screen.getByLabelText('Export chart'));
+		expect(screen.queryByText('Download PNG')).toBeNull();
+		expect(screen.getByText('Download JSON')).toBeTruthy();
+		expect(screen.getByText('Download CSV')).toBeTruthy();
+		await fireEvent.click(screen.getByText('Copy as CSV'));
+		expect(vi.mocked(navigator.clipboard.writeText).mock.calls[0][0].split('\n').at(-1)).toBe(
+			'10001,0'
+		);
+	});
+
 	it('hides export button in source view', async () => {
 		render(ChartArtifactRenderer, { content: VALID_CHART, isStreaming: false });
 		await fireEvent.click(screen.getByLabelText('View data'));

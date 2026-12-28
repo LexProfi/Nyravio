@@ -62,6 +62,10 @@ public interface FileUploadRepository extends JpaRepository<FileUpload, String> 
             @Param("corpusIds") Collection<String> corpusIds,
             @Param("tenantId") String tenantId);
 
+    boolean existsByCorpusIdAndTenantIdAndStatusAndIngestionStatusIn(
+            String corpusId, String tenantId, FileUploadStatus status,
+            Collection<FileIngestionStatus> states);
+
     long countByCorpusIdAndTenantId(String corpusId, String tenantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

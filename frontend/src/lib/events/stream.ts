@@ -82,6 +82,54 @@ export function parseSseFrames(
 	return { frames, remainder };
 }
 
+const PENDING_CLOSE = 'nyravio.events.pending-close';
+
+// A disconnect can precede pagehide, and browsers may discard the keepalive. Only hand off an ID that the
+// previous document already closed, never a live identifier that a cloned tab
+// could inherit. Retry once, independently of opening the new subscription.
+function retryInterruptedClose(): void {
+	try {
+		const id = sessionStorage.getItem(PENDING_CLOSE);
+		if (!id) return;
+		sessionStorage.removeItem(PENDING_CLOSE);
+		void closeEventStream(id);
+	} catch {
+		// Storage may be disabled. The transport still detects disconnects.
+	}
+}
+
+export async function closeEventStream(
+	connectionId: string,
+	retryIfUnconfirmed = false
+): Promise<void> {
+	if (!/^[a-zA-Z0-9-]{1,64}$/.test(connectionId)) return;
+	const headers = getAuthHeaders();
+	if (!headers.Authorization) return;
+	if (retryIfUnconfirmed) {
+		try {
+			sessionStorage.setItem(PENDING_CLOSE, connectionId);
+		} catch {
+			// Keep sending the close even if storage is unavailable.
+		}
+	}
+	try {
+		const response = await fetch(`${EVENT_STREAM_URL}/${connectionId}`, {
+			method: 'DELETE',
+			headers,
+			keepalive: true
+		});
+		if (
+			retryIfUnconfirmed &&
+			response.ok &&
+			sessionStorage.getItem(PENDING_CLOSE) === connectionId
+		) {
+			sessionStorage.removeItem(PENDING_CLOSE);
+		}
+	} catch {
+		// Offline or already retryIfUnconfirmed. Server-side transport cleanup remains authoritative.
+	}
+}
+
 export async function connectEventStream(
 	lastEventId: string | null,
 	handlers: StreamHandlers,
@@ -89,6 +137,7 @@ export async function connectEventStream(
 ): Promise<void> {
 	const sessionSignal = authService.getSessionSignal();
 	const combinedSignal = AbortSignal.any([sessionSignal, signal]);
+	if (!combinedSignal.aborted) retryInterruptedClose();
 	const response = await doConnect(lastEventId, handlers, combinedSignal, false);
 	if (!response) return;
 	await consumeStream(response, handlers, combinedSignal);
@@ -128,7 +177,7 @@ async function doConnect(
 		return null;
 	}
 
-	if (response.status === 403) {
+	if (response.status === 401 || response.status === 403) {
 		handlers.onDisconnected('unauthorized');
 		return null;
 	}
@@ -157,12 +206,13 @@ async function consumeStream(
 	try {
 		while (true) {
 			const { done, value } = await reader.read();
-			if (done) break;
+			if (done || signal.aborted) break;
 
 			const result = parseSseFrames(value, buffer);
 			buffer = result.remainder;
 
 			for (const frame of result.frames) {
+				if (signal.aborted) return;
 				if (frame.id === null && frame.event === null && frame.data === null) {
 					handlers.onHeartbeat();
 					continue;

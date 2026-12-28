@@ -19,14 +19,16 @@
 		phase,
 		oncancel
 	}: {
-		phase: 'waiting' | 'slow';
-		oncancel: () => void;
+		phase: 'waiting' | 'slow' | 'artifact';
+		oncancel?: () => void;
 	} = $props();
 </script>
 
 <div class="streaming-wait" role="status" aria-live="polite">
 	<Spinner size="sm" />
-	{#if phase === 'waiting'}
+	{#if phase === 'artifact'}
+		<span class="wait-label">Generating artifact…</span>
+	{:else if phase === 'waiting'}
 		<span class="wait-label">Waiting for model...</span>
 	{:else}
 		<span class="wait-label">Still waiting — the model may be under heavy load</span>

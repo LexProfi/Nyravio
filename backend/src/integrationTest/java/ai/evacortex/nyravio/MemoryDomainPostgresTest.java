@@ -630,4 +630,40 @@ class MemoryDomainPostgresTest extends PostgresIntegrationTestBase {
         // Clean up
         memoryService.forgetById(TENANT, USER, fact.getId(), null);
     }
+
+    @Autowired private jakarta.persistence.EntityManagerFactory sessionFactory;
+
+    @Test
+    void oldFactsRemainSearchableAndProjectQueriesAreBounded() {
+        String project = UUID.randomUUID().toString();
+        jdbc.update("insert into projects(id,tenant_id,owner_id,name,created_at,updated_at) values (?,?,?,?,now(),now())",
+                project, TENANT, USER, "Research");
+        var stats = sessionFactory.unwrap(org.hibernate.SessionFactory.class).getStatistics();
+        boolean enabled = stats.isStatisticsEnabled();
+        try {
+            stats.setStatisticsEnabled(true);
+            jdbc.update("""
+                    insert into user_facts (id,tenant_id,user_id,project_id,content,category,source,forgotten,
+                      created_at,updated_at,version,origin_author,extraction_method,last_modified_by)
+                    select ? || n, ?, ?, ?, case when n=1 then 'PostgreSQL' else 'Item ' || n end,
+                      'general','ai',false,now()+n*interval '1 second',now(),1,'USER','TOOL_EXTRACTION','ASSISTANT'
+                    from generate_series(1, 510) n
+                    """, project, TENANT, USER, project);
+            long before = stats.getPrepareStatementCount();
+            var hits = memoryService.retrieveForContext(TENANT, USER, project, "PostgreSQL", 3, THREAD_ID);
+            long queries = stats.getPrepareStatementCount() - before;
+            assertThat(queries).isLessThan(20);
+            assertThat(hits).extracting(UserFact::getContent).containsExactly("PostgreSQL");
+            assertThat(memoryService.exportFacts(TENANT, USER).facts())
+                    .filteredOn(f -> project.equals(f.projectId())).hasSize(510);
+            var oldest = org.springframework.data.domain.PageRequest.of(0, 2,
+                    org.springframework.data.domain.Sort.by("createdAt"));
+            assertThat(memoryService.listFacts(TENANT, USER, "Item ", null, oldest).getContent())
+                    .extracting(UserFact::getContent).containsExactly("Item 2", "Item 3");
+        } finally {
+            stats.setStatisticsEnabled(enabled);
+            jdbc.update("delete from user_facts where project_id=?", project);
+            jdbc.update("delete from projects where id=?", project);
+        }
+    }
 }

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { modalFocus } from '#lib/components/modal-focus.ts';
 	import { onMount, onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { toast } from 'svelte-sonner';
@@ -308,8 +309,8 @@
 		aria-modal="true"
 		aria-labelledby="kb-form-title"
 		tabindex="-1"
-		onkeydown={(e) => {
-			if (e.key === 'Escape' && !saving) closeForm();
+		use:modalFocus={() => {
+			if (!saving) closeForm();
 		}}
 	>
 		<h3 id="kb-form-title" class="kb-dialog-title">New organization collection</h3>
@@ -345,7 +346,9 @@
 					disabled={saving}></textarea>
 			</div>
 			<div class="kb-form-actions">
-				<Button variant="secondary" size="sm" onclick={closeForm} disabled={saving}>Cancel</Button>
+				<Button variant="secondary" size="sm" type="button" onclick={closeForm} disabled={saving}
+					>Cancel</Button
+				>
 				<Button
 					type="submit"
 					variant="primary"
@@ -384,6 +387,7 @@
 	}
 
 	.kb-search {
+		min-width: 0;
 		flex: 1;
 		display: flex;
 		align-items: center;
@@ -648,6 +652,8 @@
 	}
 
 	.kb-dialog {
+		max-height: 85dvh;
+		overflow-y: auto;
 		position: fixed;
 		top: 50%;
 		left: 50%;

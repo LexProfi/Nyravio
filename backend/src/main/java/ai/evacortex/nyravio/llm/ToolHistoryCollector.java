@@ -22,7 +22,7 @@ public final class ToolHistoryCollector {
     private final int maxCallsPerIteration;
     private final List<ToolIteration> completedIterations = new ArrayList<>();
     private ToolCallAccumulator currentAccumulator;
-    private List<ToolResultEntry> currentResults = new ArrayList<>();
+    private List<StreamEvent.ToolResultEvent> currentResults = new ArrayList<>();
 
     public ToolHistoryCollector(int maxCallsPerIteration) {
         this.maxCallsPerIteration = maxCallsPerIteration;
@@ -34,8 +34,7 @@ public final class ToolHistoryCollector {
             case StreamEvent.ToolCallDelta delta ->
                     currentAccumulator.observe(event);
             case StreamEvent.ToolResultEvent result ->
-                    currentResults.add(new ToolResultEntry(
-                            result.toolCallId(), result.content()));
+                    currentResults.add(result);
             case StreamEvent.IterationComplete ic ->
                     flushIteration();
             default -> {}
@@ -69,9 +68,5 @@ public final class ToolHistoryCollector {
 
     public record ToolIteration(
             String toolCallsJson,
-            List<ToolResultEntry> results) {}
-
-    public record ToolResultEntry(
-            String toolCallId,
-            String content) {}
+            List<StreamEvent.ToolResultEvent> results) {}
 }

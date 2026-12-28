@@ -27,6 +27,10 @@ export type ArtifactType =
 	| 'rich_document';
 
 export interface ArtifactSummary {
+	earlierMessages?: Pick<
+		ArtifactSummary,
+		'artifactId' | 'messageId' | 'type' | 'title' | 'language' | 'version'
+	>[];
 	id: string;
 	artifactId: string;
 	threadId: string;
@@ -45,7 +49,7 @@ export interface ArtifactFile {
 }
 
 export interface ArtifactFull extends ArtifactSummary {
-	content: string;
+	content: string | null;
 	files?: ArtifactFile[];
 }
 
@@ -65,7 +69,7 @@ export interface ArtifactStreamEvent {
 	title: string | undefined;
 	language: string | undefined;
 	contentDelta: string | undefined;
-	version: number | undefined;
+	version: number | 'complete' | undefined;
 }
 
 export interface ArtifactVersionSummary {

@@ -30,6 +30,24 @@ class ProviderStreamIntegrityTest {
     }
 
     @Test
+    void refusalOverridesToolFinishAndNeverBecomesAnswerText() {
+        for (var adapter : List.of(new OpenAiAdapter(new ObjectMapper()), new LocalAdapter(new ObjectMapper()))) {
+            String refusal = """
+                    {"choices":[{"delta":{"refusal":"declined"}}]}
+                    """.strip();
+            for (var reason : List.of("stop", "tool_calls", "content_filter")) {
+                var events = read(adapter, refusal, refusal,
+                        "{\"choices\":[{\"delta\":{},\"finish_reason\":\"" + reason + "\"}]}", "[DONE]");
+                assertThat(events).containsExactly(new StreamEvent.FinishEvent(FinishReason.CONTENT_FILTER, null));
+            }
+            var incomplete = read(adapter, refusal, "[DONE]");
+            assertThat(((StreamEvent.FinishEvent) incomplete.getLast()).reason()).isEqualTo(FinishReason.ERROR);
+            assertThat(read(adapter, "{\"choices\":[{\"delta\":{\"refusal\":null},\"finish_reason\":\"stop\"}]}", "[DONE]"))
+                    .containsExactly(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        }
+    }
+
+    @Test
     void malformedAnthropicIndicesAndGoogleFunctionFieldsAreRejected() {
         var json = new ObjectMapper();
         for (String index : List.of("", "\"index\":null,", "\"index\":0.5,", "\"index\":\"0\",")) {
@@ -160,6 +178,48 @@ class ProviderStreamIntegrityTest {
         assertThat(response.getUsageReport()).isEqualTo(new StreamEvent.UsageReport(30, 12, 6, 8, null));
     }
 
+    @Test
+    void missingCallsAndReplayPreserveKnownLowerBounds() {
+        var accumulator = new ResponseAccumulator();
+        var first = new StreamEvent.UsageReport(5000, 300, null, 10, null, 0);
+        var second = new StreamEvent.UsageReport(null, 800, 90, null, 0, 1);
+        var last = new StreamEvent.UsageReport(8000, 1000, 0, 100, 0, 2);
+        for (var report : List.of(first, second, second, first, last)) accumulator.observe(report);
+        assertThat(accumulator.getUsageReport()).isEqualTo(new StreamEvent.UsageReport(13000, 2100, 90, 110, 0));
+        assertThat(accumulator.complete(ResponseAccumulator.Counter.INPUT)).isFalse();
+        assertThat(accumulator.complete(ResponseAccumulator.Counter.CACHE_READ)).isFalse();
+        assertThat(accumulator.complete(ResponseAccumulator.Counter.OUTPUT)).isTrue();
+        assertThat(accumulator.getOutputTokens()).isEqualTo(2100);
+        accumulator.observe(new StreamEvent.UsageReport(null, null, null, null, null, 3));
+        assertThat(accumulator.getOutputTokens()).isNull();
+        assertThat(accumulator.getUsageReport().outputTokens()).isEqualTo(2100);
+    }
+
+    @Test
+    void partialProviderFramesRemainPartialOnTheWire() throws Exception {
+        var json = new ObjectMapper();
+        for (var adapter : adapters()) {
+            var events = switch (adapter.providerType()) {
+                case ANTHROPIC -> read(adapter,
+                        "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}",
+                        "{\"type\":\"message_stop\"}");
+                case GOOGLE -> read(adapter,
+                        "{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"candidatesTokenCount\":5,\"thoughtsTokenCount\":2}}");
+                default -> read(adapter, "{\"usage\":{\"completion_tokens\":7}}",
+                        "{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                        "{\"usage\":{\"completion_tokens\":7}}", "[DONE]");
+            };
+            var turn = LlmAdapter.normalizeCall(reactor.core.publisher.Flux.fromIterable(events), 1)
+                    .collectList().block();
+            assertThat(turn).hasSize(2);
+            var wire = json.readTree(new SseEventSerializer(json).serialize(turn.getFirst(), "id", "model", 0));
+            assertThat(wire.get("usage_call").asInt()).isOne();
+            assertThat(wire.get("usage").has("prompt_tokens")).isFalse();
+            assertThat(wire.get("usage").get("completion_tokens").asInt()).isEqualTo(7);
+            assertThat(turn.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        }
+    }
+
     private List<LlmAdapter> adapters() {
         var json = new ObjectMapper();
         return List.of(new OpenAiAdapter(json), new LocalAdapter(json),
@@ -179,5 +239,31 @@ class ProviderStreamIntegrityTest {
                         });
             }
         }
+    }
+
+    @Test
+    void cacheAndThoughtCountsAreIncludedOnceAcrossPartialSnapshots() {
+        var claude = read(new AnthropicAdapter(new ObjectMapper()),
+                "{\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":25}}}",
+                "{\"type\":\"message_delta\",\"usage\":{\"cache_read_input_tokens\":25,\"cache_creation_input_tokens\":5}}",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}",
+                "{\"type\":\"message_stop\"}");
+        assertThat(claude).containsExactly(new StreamEvent.UsageReport(40, 4, null, 25, 5),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+        var google = read(new GoogleAdapter(new ObjectMapper()),
+                "{\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":10,\"thoughtsTokenCount\":6}}",
+                "{\"candidates\":[{\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"candidatesTokenCount\":3}}",
+                "{\"usageMetadata\":{\"thoughtsTokenCount\":6,\"candidatesTokenCount\":3}}");
+        assertThat(google).containsExactly(new StreamEvent.UsageReport(20, 9, 6, 10, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
+
+    @Test
+    void omittedCountsStayUnknownAndExplicitZeroIsPreserved() {
+        var events = read(new OpenAiAdapter(new ObjectMapper()),
+                "{\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}",
+                "{\"choices\":[],\"usage\":{\"completion_tokens\":0}}", "[DONE]");
+        assertThat(events).containsExactly(new StreamEvent.UsageReport(null, 0, null, null, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null));
     }
 }

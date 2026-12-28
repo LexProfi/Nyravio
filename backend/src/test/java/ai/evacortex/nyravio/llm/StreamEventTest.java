@@ -63,6 +63,7 @@ class StreamEventTest {
     void sealedInterfaceExhaustiveSwitch() {
         List<StreamEvent> events = List.of(
                 new StreamEvent.ContentDelta("text"),
+                StreamEvent.ProviderProgress.INSTANCE,
                 new StreamEvent.ThinkingDelta("think"),
                 new StreamEvent.StatusEvent("op1", "Searching", null, StatusPhase.STARTED),
                 new StreamEvent.ToolCallDelta(0, "tc1", "search", "{\"q\":"),
@@ -84,6 +85,7 @@ class StreamEventTest {
         for (StreamEvent event : events) {
             String type = switch (event) {
                 case StreamEvent.ContentDelta e -> "content";
+                case StreamEvent.ProviderProgress ignored -> "progress";
                 case StreamEvent.ThinkingDelta e -> "thinking";
                 case StreamEvent.StatusEvent e -> "status";
                 case StreamEvent.ToolCallDelta e -> "tool_call";

@@ -17,6 +17,7 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.chat.ThreadService;
 import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.identity.UserRepository;
+import ai.evacortex.nyravio.model.ModelCapability;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.ModelService;
 import ai.evacortex.nyravio.project.ProjectAccessPolicy;
@@ -31,9 +32,12 @@ final class DispatchAuthorizationStage implements PipelineStage {
     private final ThreadService threads;
     private final ProjectAccessPolicy projects;
     private final UserRepository users;
+    private final ProviderCatalogueService providers;
 
     DispatchAuthorizationStage(ModelRepository models, ModelService modelService,
-                               ThreadService threads, ProjectAccessPolicy projects, UserRepository users) {
+                               ThreadService threads, ProjectAccessPolicy projects, UserRepository users,
+                               ProviderCatalogueService providers) {
+        this.providers = providers;
         this.models = models;
         this.modelService = modelService;
         this.threads = threads;
@@ -81,17 +85,38 @@ final class DispatchAuthorizationStage implements PipelineStage {
         } else if (user != null || modelId != null || chatId != null || project != null) {
             throw new IllegalStateException("Model dispatch principal is unavailable");
         }
+        var validatedAux = new java.util.HashMap<>(aux);
+        boolean supportsTools = false;
         Integer contextWindow = null;
         if (modelId != null) {
             var model = modelService.getModel(modelId, tenant, user, role);
+            var current = ModelCapability.parse(model.getCapabilities());
+            // A fresh turn can adopt the current wire format. Tool exchanges must keep their original protocol.
+            if (!current.equals(request.capabilities())
+                    && request.messages().stream().anyMatch(message -> message.role() == LlmRole.TOOL)) {
+                throw new IllegalStateException("Model capabilities changed during execution");
+            }
+            metadata = metadata.withCapabilities(current);
             contextWindow = model.getContextWindow();
+            // A changed ceiling must not be bypassed by an in-flight tool continuation.
+            Integer ceiling = model.getMaxOutputTokens();
+            if (ceiling != null && ceiling > 0) {
+                int output = Objects.requireNonNullElse(request.maxOutputTokens(), 0);
+                if (output <= 0 || output > ceiling) {
+                    throw new IllegalStateException("Model output limit changed during execution");
+                }
+            }
+            supportsTools = request.supportsTools() && ModelCapability.allowsTools(current);
+            if (route.connection() == null || !providers.getCatalogue().contains(route.connection())) {
+                throw new IllegalStateException("Provider configuration changed during execution");
+            }
             if ((model.getBaseModelId() != null && !Objects.equals(model.getBaseModelId(), request.modelIdentifier()))
                     || (model.getProviderConnectionId() != null
                         && (route.connection() == null || !model.getProviderConnectionId()
                                 .equals(String.valueOf(route.connection().connectionIndex()))))) {
                 throw new IllegalStateException("Resolved model route changed during execution");
             }
-        } else if (models.existsByTenantIdAndDeletedFalse(tenant)) {
+        } else if (models.existsByTenantId(tenant)) {
             throw new IllegalStateException("Registered model identity is unavailable");
         }
         if (chatId != null && !chatId.isBlank()) {
@@ -103,11 +128,11 @@ final class DispatchAuthorizationStage implements PipelineStage {
         if (project != null && !projects.canAccess(tenant, user, project)) {
             throw new IllegalStateException("Project access is unavailable");
         }
-        var validatedAux = new java.util.HashMap<>(aux);
+        validatedAux.put(PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, Boolean.toString(supportsTools));
         validatedAux.put(PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW,
                 contextWindow == null ? "" : contextWindow.toString());
         return new ChatCompletionRequest(request.modelIdentifier(), request.messages(), request.streaming(),
-                request.samplingParameters(), request.maxOutputTokens(), request.tools(), request.responseFormat(),
+                request.samplingParameters(), request.maxOutputTokens(), supportsTools ? request.tools() : java.util.List.of(), request.responseFormat(),
                 request.thinkingBudget(), request.routingHints(), metadata, Map.copyOf(validatedAux));
     }
 }

@@ -71,6 +71,7 @@
 
 <style>
 	.project-header {
+		overflow-wrap: anywhere;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
@@ -85,6 +86,7 @@
 	}
 
 	.breadcrumb-link {
+		flex-shrink: 0;
 		font-size: var(--font-size-sm);
 		color: var(--color-text-tertiary);
 		background: none;
@@ -164,6 +166,7 @@
 	}
 
 	.project-meta {
+		flex-wrap: wrap;
 		display: flex;
 		gap: var(--space-4);
 	}
@@ -175,6 +178,7 @@
 
 	@media (prefers-reduced-motion: reduce) {
 		.breadcrumb-link {
+			flex-shrink: 0;
 			transition: none;
 		}
 	}

@@ -19,6 +19,10 @@ package ai.evacortex.nyravio.embedding;
  */
 public class EmbeddingException extends RuntimeException {
 
+    public static final class InvalidResponse extends EmbeddingException {
+        InvalidResponse(String message) { super(message); }
+    }
+
     public EmbeddingException(String message) {
         super(message);
     }

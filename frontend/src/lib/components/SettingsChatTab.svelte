@@ -195,7 +195,32 @@
 
 	function confirmReset() {
 		showResetConfirm = false;
-		void preferencesStore.reset();
+		if (debounceTimer) clearTimeout(debounceTimer);
+		pendingUpdate = null;
+		void preferencesStore
+			.update({
+				customInstructions: null,
+				verbosity: null,
+				formality: null,
+				codeStyle: null,
+				preferredResponseLanguage: null,
+				autoRoutingEnabled: null,
+				personalDefaultModelId: null,
+				sendBehavior: null,
+				messageFontSize: null,
+				codeBlockTheme: null,
+				autoTitleEnabled: null,
+				autoScrollEnabled: null,
+				notificationSound: null,
+				thinkingBlockDefault: null
+			})
+			.then(() => {
+				const current = preferencesStore.preferences;
+				modelStore.syncFromPreferences({
+					...current,
+					autoRoutingEnabled: current.autoRoutingEnabled ?? true
+				});
+			});
 	}
 
 	function cancelReset() {
@@ -248,11 +273,14 @@
 		<section class="settings-section">
 			<h2 class="section-label">Custom instructions</h2>
 			<p class="section-description">
-				Tell the AI about your preferences, role, or how it should respond.
+				{#if prefs.customInstructionsEnabled === false}Your organization has disabled custom
+					instructions. Saved instructions are inactive.{:else}Personal instructions apply across
+					chats unless conversation instructions replace them.{/if}
 			</p>
 			<div class="textarea-wrapper">
 				<textarea
 					class="instructions-textarea"
+					disabled={prefs.customInstructionsEnabled === false}
 					placeholder="Tell the AI about your preferences..."
 					value={prefs.customInstructions ?? ''}
 					maxlength={maxChars}
@@ -303,11 +331,19 @@
 
 		<section class="settings-section">
 			<h2 class="section-label">Response language</h2>
-			<p class="section-description">Preferred language for AI responses (IETF tag).</p>
+			<p class="section-description" id="response-language-help">
+				Auto follows your request and keeps the conversation language for short replies. Set a
+				fallback language tag for ambiguous conversations. You can always request a different
+				language for a reply or document.
+			</p>
 			<input
 				type="text"
 				class="language-input"
-				placeholder="e.g., en, ru, de"
+				placeholder="Auto · en-GB, pt-BR, zh-Hant"
+				maxlength="64"
+				autocomplete="off"
+				spellcheck="false"
+				aria-describedby="response-language-help"
 				value={prefs.preferredResponseLanguage ?? ''}
 				oninput={handleLanguageInput}
 				aria-label="Response language"
@@ -534,7 +570,7 @@
 	}
 
 	.language-input {
-		max-width: 200px;
+		width: min(100%, 20rem);
 		padding: var(--space-2) var(--space-3);
 		border: 1px solid var(--color-border-default);
 		border-radius: var(--radius-md);

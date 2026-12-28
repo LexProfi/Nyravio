@@ -27,8 +27,42 @@ public record ProviderConnection(
         List<String> allowedModels,
         List<String> tags,
         Map<String, String> customHeaders,
-        ConnectionTimeouts timeouts
+        ConnectionTimeouts timeouts,
+        Boolean managedCredential
 ) {
+    public ProviderConnection {
+        // Catalogues written before managed bindings contain only encrypted literals.
+        managedCredential = Boolean.TRUE.equals(managedCredential);
+    }
+
+    public ProviderConnection(ProviderType providerType, int connectionIndex, String baseUrl,
+            String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
+            List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts) {
+        this(providerType, connectionIndex, baseUrl, credential, authStrategy, enabled, allowedModels,
+                tags, customHeaders, timeouts, false);
+    }
+
+    boolean hasHost(String host) {
+        return baseUrl != null && host.equalsIgnoreCase(java.net.URI.create(baseUrl).getHost());
+    }
+
+    String endpoint(String path) {
+        String base = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+        for (String version : List.of("/v1", "/v1beta")) {
+            if (base.endsWith(version) && path.startsWith(version + "/")) return base + path.substring(version.length());
+        }
+        return base + path;
+    }
+
+    public boolean allowsModel(String model) {
+        if (allowedModels == null || allowedModels.isEmpty()) {
+            return true;
+        }
+        if (model == null || model.isBlank()) {
+            return true;
+        }
+        return allowedModels.contains(model);
+    }
 
     /**
      * Returns a copy with a different credential value.
@@ -37,7 +71,7 @@ public record ProviderConnection(
         return new ProviderConnection(
                 providerType, connectionIndex, baseUrl, newCredential,
                 authStrategy, enabled, allowedModels, tags,
-                customHeaders, timeouts);
+                customHeaders, timeouts, managedCredential);
     }
 
     /**
@@ -47,7 +81,7 @@ public record ProviderConnection(
         return new ProviderConnection(
                 providerType, connectionIndex, baseUrl, credential,
                 authStrategy, enabled, allowedModels, tags,
-                newCustomHeaders, timeouts);
+                newCustomHeaders, timeouts, managedCredential);
     }
 
     @Override

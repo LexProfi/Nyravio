@@ -43,6 +43,8 @@ export interface AgentTaskInfo {
 	totalToolCalls: number;
 	totalInputTokens: number;
 	totalOutputTokens: number;
+	inputUsage?: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
+	outputUsage?: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
 	maxIterations: number;
 	maxWallClockSeconds: number;
 	maxToolCalls: number;

@@ -353,8 +353,7 @@ public class AgentTaskOrchestrator {
             case StreamEvent.UsageReport usage -> {
                 try {
                     taskService.addTokenUsage(task,
-                            usage.inputTokens(),
-                            usage.outputTokens());
+                            usage.inputTokens(), usage.outputTokens());
                 } catch (Exception e) {
                     log.warn("Failed to update token usage for task {}",
                             task.getId());

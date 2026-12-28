@@ -63,7 +63,11 @@ export interface MockApiTracker {
 }
 
 /** Intercept backend endpoints with canned responses suitable for an authenticated session. */
-export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> {
+export async function mockAuthenticatedApi(
+	page: Page,
+	onboarding = false,
+	role = 'ADMIN'
+): Promise<MockApiTracker> {
 	const tracker: MockApiTracker = {
 		unmockedCalls: [],
 		assertNoUnmockedCalls() {
@@ -73,7 +77,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 		}
 	};
 
-	await seedRefreshToken(page);
+	if (!onboarding) await seedRefreshToken(page);
 
 	// ── Catch-all MUST be registered FIRST ──
 	// Playwright uses LIFO (last-registered = highest priority).
@@ -93,6 +97,17 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 
 	// ── Specific routes (registered after catch-all → higher priority) ──
 
+	await page.route('**/api/stt/settings', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ json: { enabled: false, maxDurationSeconds: 300 } })
+			: route.fallback()
+	);
+	await page.route('**/api/admin/llm-providers/credential-policy', (route) =>
+		route.request().method() === 'GET'
+			? route.fulfill({ json: { allowNewLiterals: true } })
+			: route.fallback()
+	);
+
 	await page.route(/^https?:\/\/[^/]+\/api\/auth\/refresh$/, (route) =>
 		route.fulfill({
 			status: 200,
@@ -103,7 +118,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 				userId: 'e2e-user',
 				displayName: 'E2E User',
 				email: 'e2e@test.local',
-				role: 'ADMIN',
+				role,
 				csrfToken: 'e2e-csrf-token'
 			})
 		})
@@ -234,7 +249,7 @@ export async function mockAuthenticatedApi(page: Page): Promise<MockApiTracker> 
 				userId: 'e2e-user',
 				displayName: 'E2E User',
 				email: 'e2e@test.local',
-				role: 'ADMIN'
+				role
 			})
 		})
 	);

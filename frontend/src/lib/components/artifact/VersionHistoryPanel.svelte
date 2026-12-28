@@ -315,4 +315,24 @@
 		font-size: var(--font-size-xs);
 		padding: var(--space-4);
 	}
+	@container canvas (max-width:40rem) {
+		.version-panel {
+			width: 100%;
+			min-width: 0;
+			border-left: none;
+			border-top: 1px solid var(--color-border-subtle);
+			max-height: 45%;
+			overflow-y: auto;
+		}
+		.version-list {
+			flex: 0 0 auto;
+			display: flex;
+			overflow-x: auto;
+			overscroll-behavior-inline: contain;
+		}
+		.version-item {
+			flex: 0 0 auto;
+			width: min(12rem, 80%);
+		}
+	}
 </style>

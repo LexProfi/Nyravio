@@ -225,7 +225,15 @@ export type ModelCapability =
 	| 'PARALLEL_FUNCTION_CALLING'
 	| 'STRUCTURED_OUTPUT_JSON'
 	| 'STRUCTURED_OUTPUT_SCHEMA'
+	| 'STRUCTURED_OUTPUT_WITH_TOOLS'
 	| 'REASONING_TRACE'
+	| 'DEVELOPER_INSTRUCTIONS'
+	| 'COMPLETION_TOKEN_LIMIT'
+	| 'RESTRICTED_SAMPLING'
+	| 'LOCAL_TOP_K'
+	| 'ADAPTIVE_THINKING'
+	| 'MULTIMODAL_TOOL_RESULTS'
+	| 'THINKING_LEVEL'
 	| 'LONG_CONTEXT'
 	| 'WEB_SEARCH'
 	| 'CODE_INTERPRETER'
@@ -239,6 +247,7 @@ export interface AdminModelResponse {
 	longDescription: string | null;
 	baseModelId: string;
 	providerConnectionId: string | null;
+	promptProfile?: string | null;
 	customSystemPrompt: string | null;
 	parameterOverrides: string | null;
 	capabilities: string | null;
@@ -270,6 +279,7 @@ export interface AdminCreateModelRequest {
 	shortDescription?: string;
 	longDescription?: string;
 	providerConnectionId?: string;
+	promptProfile?: string;
 	customSystemPrompt?: string;
 	parameterOverrides?: string;
 	capabilities?: string;
@@ -299,6 +309,7 @@ export interface ProviderConnectionRequest {
 	providerType: LlmProviderType;
 	baseUrl: string;
 	credential?: string;
+	managedCredential?: boolean;
 	authStrategy: AuthStrategy;
 	enabled: boolean;
 	allowedModels?: string[];
@@ -307,11 +318,21 @@ export interface ProviderConnectionRequest {
 	timeouts?: ConnectionTimeouts;
 }
 
+export interface ProtocolOption {
+	flag: ModelCapability;
+	label: string;
+	hint: string;
+	compatibility: boolean;
+	protocols: LlmProviderType[];
+}
+
 export interface ProviderConnectionResponse {
+	protocolOptions?: ProtocolOption[];
 	providerType: LlmProviderType;
 	connectionIndex: number;
 	baseUrl: string;
 	credentialHint: string | null;
+	managedCredential?: boolean;
 	authStrategy: AuthStrategy;
 	enabled: boolean;
 	allowedModels: string[] | null;
@@ -320,7 +341,16 @@ export interface ProviderConnectionResponse {
 	timeouts: ConnectionTimeouts | null;
 }
 
+type CheckState = 'VERIFIED' | 'FAILED' | 'UNKNOWN' | 'NOT_APPLICABLE';
 export interface ConnectionTestResult {
+	reason?: string;
+	operation?: 'GET_MODEL' | 'LIST_MODELS';
+	reachability?: CheckState;
+	protocol?: CheckState;
+	authentication?: CheckState;
+	permission?: CheckState;
+	model?: CheckState;
+	generation?: CheckState;
 	success: boolean;
 	statusCode: number;
 	responseTimeMs: number;
@@ -330,6 +360,7 @@ export interface ConnectionTestResult {
 // --- Admin Config ---
 
 export interface AdminConfigEntry<T = unknown> {
+	moduleState?: string;
 	configKey: string;
 	value: T;
 	description: string | null;
@@ -363,6 +394,9 @@ export interface BackgroundTasksConfig {
 }
 
 export interface PersonalMemoryConfig {
+	memoryToolInstruction?: string;
+	userProfileOpeningLine?: string;
+	userProfileTrailingLine?: string;
 	memoryModuleEnabled?: boolean;
 	autoInjectionEnabled?: boolean;
 	toolExposureEnabled?: boolean;
@@ -412,15 +446,18 @@ export interface WebSearchConfig {
 
 export interface SystemPromptCascadeConfig {
 	default?: string;
+	policy?: string;
 	threadOverrideMode?: 'replace' | 'append';
 }
 
 export interface AdminUpdateModelRequest {
+	clearFields?: string[];
 	displayName?: string;
 	baseModelId?: string;
 	shortDescription?: string;
 	longDescription?: string;
 	providerConnectionId?: string;
+	promptProfile?: string;
 	customSystemPrompt?: string;
 	parameterOverrides?: string;
 	capabilities?: string;

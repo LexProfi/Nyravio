@@ -35,6 +35,36 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.data.domain.PageRequest;
 
 class MessageServiceBranchTest {
+    @Test
+    void localTitleRespectsGraphemeBoundariesAndManualOwnership() {
+        String family = "👩‍👩‍👧‍👦";
+        assertThat(LocalTitle.from(family.repeat(80))).isEqualTo(family.repeat(LocalTitle.LIMIT));
+        assertThat(LocalTitle.from("a".repeat(55) + "e\u0301z")).isEqualTo("a".repeat(55) + "e\u0301");
+        assertThat(LocalTitle.from("[Attached files]")).isEqualTo("[Attached files]");
+        var thread = new ChatThread("tenant", "owner", null, null, null, null);
+        assertThat(thread.initializeTitle("Hello")).isTrue();
+        assertThat(thread.claimTitleGeneration()).isTrue();
+        assertThat(thread.claimTitleGeneration()).isFalse();
+        thread.setTitle("Hello");
+        assertThat(thread.acceptGeneratedTitle("Late")).isFalse();
+        assertThat(thread.getTitle()).isEqualTo("Hello");
+    }
+
+    @Test
+    void firstUserMessageImmediatelyNamesUntitledThreadEvenWithoutAnAnswer() {
+        var messages = mock(MessageRepository.class);
+        var threads = mock(ThreadService.class);
+        var thread = new ChatThread("tenant", "owner", null, null, null, null);
+        when(threads.getThreadForOwner("thread", "tenant", "owner")).thenReturn(thread);
+        when(messages.save(any(ChatMessage.class))).thenAnswer(i -> i.getArgument(0));
+        var service = new MessageService(messages, mock(MessageVersionRepository.class), threads,
+                mock(ChatProperties.class), mock(AuditService.class), mock(MessageEmbeddingService.class));
+        service.createManualUserMessage("thread", "tenant", "owner", "  ## **План**\n  проекта 🌎", null);
+        assertThat(thread.getTitle()).isEqualTo("План проекта 🌎");
+        service.createManualUserMessage("thread", "tenant", "owner", "Next", null);
+        assertThat(thread.getTitle()).isEqualTo("План проекта 🌎");
+    }
+
 
     @Test
     void directEditInvalidatesDependentTurnsAndPreservesOldVersion() {

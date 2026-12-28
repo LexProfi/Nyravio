@@ -25,6 +25,7 @@ public record CreateModelRequest(
         String longDescription,
         String providerConnectionId,
         String customSystemPrompt,
+        PromptProfile promptProfile,
         String parameterOverrides,
         String capabilities,
         Integer contextWindow,

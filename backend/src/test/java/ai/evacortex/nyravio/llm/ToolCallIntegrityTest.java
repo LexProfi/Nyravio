@@ -100,4 +100,51 @@ class ToolCallIntegrityTest {
                 before, malformed, tool("x"), after)))
                 .containsExactly(before, after);
     }
+
+    @Test
+    void previousWorkspaceReadsCannotReturnAsAuthorizedEvidence() {
+        var privateCall = canonicalCall("lookup", "search_memory");
+        var other = canonicalCall("other", "lookup");
+        var skill = canonicalCall("guidance", "read_skill");
+        var batch = assistant("[" + privateCall + "," + skill + "," + other + "]");
+        var sensitive = new MessageEntry(LlmRole.TOOL, "obsolete personal data", "lookup", null);
+        var history = List.of(batch, sensitive, tool("guidance"), tool("other"));
+        assertThat(ToolCallIntegrity.sanitize(history)).isEqualTo(history);
+        var replay = ManagedConversationHistoryService.sanitizeToolHistory(history);
+        assertThat(replay).hasSize(2);
+        assertThat(replay.getFirst().toolCalls()).isEqualTo("[" + other + "]");
+        assertThat(replay.getLast()).isEqualTo(tool("other"));
+        assertThat(ManagedConversationHistoryService.sanitizeToolHistory(
+                List.of(assistant("[" + privateCall + "]"), sensitive))).isEmpty();
+    }
+
+    @Test
+    void workspaceReferencesArePrivateToLiveToolCalls() {
+        for (String name : List.of("search_memory", "remember", "forget")) {
+            String history = ToolLoopOrchestrator.serializeToolCallsForHistory(List.of(
+                    new AccumulatedToolCall(0, "lookup", name, "{\"ref\":\"private-reference\"}")));
+            assertThat(history).contains(name, "lookup").doesNotContain("private-reference");
+        }
+        var result = new ToolCallResult.Success("lookup", "search_memory", "private-result");
+        assertThat(result.content()).isEqualTo("private-result");
+        assertThat(result.publicContent()).doesNotContain("private-result");
+        assertThat(new ToolCallResult.Success("edit", "remember", "stored").publicContent()).isEqualTo("stored");
+    }
+
+    @Test
+    void portableReplayDropsPrivateMutationsAndNativeMetadataWithoutChangingLiveBatch() {
+        var batch = assistant("""
+                [{"id":"a","name":"remember","args":{"content":"obsolete"}},
+                 {"id":"b","type":"tool_use","name":"forget","input":{"ref":"temporary"}},
+                 {"id":"c","name":"lookup","args":{"n":1},"thoughtSignature":"sensitive"}]
+                """);
+        var history = List.of(batch, tool("c"), tool("b"), tool("a"));
+        var safe = ToolCallIntegrity.sanitizeStored(history);
+        assertThat(safe).hasSize(2);
+        assertThat(safe.getLast()).isEqualTo(tool("c"));
+        assertThat(safe.getFirst().toolCalls()).contains("lookup", "arguments")
+                .doesNotContain("obsolete", "temporary", "sensitive", "remember", "forget");
+        assertThat(ToolCallIntegrity.sanitizeStored(safe)).isEqualTo(safe);
+        assertThat(ToolCallIntegrity.sanitize(history)).isEqualTo(history);
+    }
 }

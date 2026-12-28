@@ -22,6 +22,7 @@ import ai.evacortex.nyravio.llm.ProviderRoute;
 import ai.evacortex.nyravio.llm.RequestMetadata;
 import ai.evacortex.nyravio.llm.StageCategory;
 import ai.evacortex.nyravio.memory.MemoryModuleConfig;
+import ai.evacortex.nyravio.memory.MemoryConflictResolver;
 import ai.evacortex.nyravio.memory.MemoryOperationPolicy;
 import ai.evacortex.nyravio.memory.UserFact;
 import ai.evacortex.nyravio.memory.UserFactRepository;
@@ -59,7 +60,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             LoggerFactory.getLogger(MemoryFactRevalidationStage.class);
 
     static final int PRIORITY = 95;
-    static final String FACT_IDS_AUX_KEY = "nyravio.memory_fact_ids";
+    static final String FACT_IDS_AUX_KEY = ai.evacortex.nyravio.llm.ToolDispatchContext.DispatchedFacts.IDS;
     static final String EXCLUDED_FACT_IDS_AUX_KEY = "nyravio.memory_excluded_fact_ids";
     static final String MEMORY_COUNT_AUX_KEY = "nyravio.memory_facts_count";
 
@@ -155,6 +156,11 @@ public class MemoryFactRevalidationStage implements PipelineStage {
         }
 
         List<UserFact> validFacts = new ArrayList<>();
+        // Only the request project can qualify. Recheck once on every dispatch.
+        String requestProjectId = meta.projectId();
+        boolean projectAllowed = requestProjectId != null
+                && currentFacts.stream().anyMatch(f -> requestProjectId.equals(f.getProjectId()))
+                && projectAccessPolicy.canAccess(route.tenantId(), requestUserId, requestProjectId);
         Set<String> newlyExcluded = new HashSet<>();
 
         for (Map.Entry<String, Integer> entry : expectedVersions.entrySet()) {
@@ -206,7 +212,6 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             // Project scope: project-scoped facts must match the current
             // request's project context and pass authorization
             if (fact.getProjectId() != null) {
-                String requestProjectId = meta != null ? meta.projectId() : null;
                 if (requestProjectId == null
                         || !fact.getProjectId().equals(requestProjectId)) {
                     log.debug("Revalidation: fact {} project scope mismatch "
@@ -215,16 +220,30 @@ public class MemoryFactRevalidationStage implements PipelineStage {
                     newlyExcluded.add(factId);
                     continue;
                 }
-                if (!projectAccessPolicy.canAccess(
-                        route.tenantId(), requestUserId,
-                        fact.getProjectId())) {
+                if (!projectAllowed) {
                     log.debug("Revalidation: fact {} project access revoked", factId);
                     newlyExcluded.add(factId);
                     continue;
                 }
             }
 
+            if (fact.isPersistentPreference()
+                    && ai.evacortex.nyravio.preferences.UserPreferencesPipelineStage
+                        .includesCustomInstruction(request.messages(), fact.getContent())) {
+                newlyExcluded.add(factId);
+                continue;
+            }
             validFacts.add(fact);
+        }
+
+        var winners = MemoryConflictResolver.currentValues(factRepository, route.tenantId(),
+                requestUserId, requestProjectId, validFacts);
+        if (winners.size() != validFacts.size()) {
+            var retained = winners.stream().map(UserFact::getId).collect(java.util.stream.Collectors.toSet());
+            for (var fact : validFacts) {
+                if (!retained.contains(fact.getId())) newlyExcluded.add(fact.getId());
+            }
+            validFacts = winners;
         }
 
         // Update excluded set (monotonic: union of previous + newly excluded)
@@ -239,7 +258,8 @@ public class MemoryFactRevalidationStage implements PipelineStage {
             return stripMemoryMessage(request, memoryIdx, excluded);
         }
 
-        return rebuildMemoryBlock(request, memoryIdx, validFacts, excluded);
+        return rebuildMemoryBlock(request, memoryIdx, validFacts, excluded,
+                policy.configOr(operationPolicy::resolveConfig));
     }
 
     /**
@@ -247,7 +267,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
      * Only messages with the canonical name are recognized — client
      * messages cannot set this identity.
      */
-    private int findMemoryMessageIndex(List<MessageEntry> messages) {
+    private static int findMemoryMessageIndex(List<MessageEntry> messages) {
         for (int i = 0; i < messages.size(); i++) {
             if (DurableUserFactsProvider.MEMORY_BLOCK_NAME.equals(
                     messages.get(i).name())) {
@@ -259,8 +279,7 @@ public class MemoryFactRevalidationStage implements PipelineStage {
 
     private ChatCompletionRequest rebuildMemoryBlock(
             ChatCompletionRequest request, int memoryIdx,
-            List<UserFact> validFacts, Set<String> excluded) {
-        MemoryModuleConfig config = operationPolicy.resolveConfig();
+            List<UserFact> validFacts, Set<String> excluded, MemoryModuleConfig config) {
         String newContent = DurableUserFactsProvider.formatFactBlock(validFacts, config);
         // The structural name is always server-assigned
         String name = DurableUserFactsProvider.MEMORY_BLOCK_NAME;
@@ -375,20 +394,6 @@ public class MemoryFactRevalidationStage implements PipelineStage {
     }
 
     static Map<String, Integer> parseFactIds(String raw) {
-        Map<String, Integer> result = new HashMap<>();
-        if (raw == null || raw.isBlank()) {
-            return result;
-        }
-        for (String entry : raw.split(",")) {
-            String[] parts = entry.split(":", 2);
-            if (parts.length == 2) {
-                try {
-                    result.put(parts[0], Integer.parseInt(parts[1]));
-                } catch (NumberFormatException e) {
-                    result.put(parts[0], -1);
-                }
-            }
-        }
-        return result;
+        return ai.evacortex.nyravio.llm.ToolDispatchContext.DispatchedFacts.parseFactIds(raw);
     }
 }

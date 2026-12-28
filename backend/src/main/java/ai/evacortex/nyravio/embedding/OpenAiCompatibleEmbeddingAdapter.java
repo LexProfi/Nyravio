@@ -25,8 +25,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Consumer;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -39,9 +37,6 @@ import tools.jackson.databind.node.ObjectNode;
  * with exponential backoff plus jitter.
  */
 final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
-
-    private static final Logger log = LoggerFactory.getLogger(
-            OpenAiCompatibleEmbeddingAdapter.class);
 
     private static final long BASE_RETRY_DELAY_MS = 1_000L;
     private static final long MAX_RETRY_DELAY_MS = 30_000L;
@@ -89,7 +84,7 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
         long deadline = now + Math.min(deadlineNanos - now, timeoutNanos);
         float[] result = encodeBatch(List.of(text), deadline, onCancel).getFirst();
         if (result == null) {
-            throw new EmbeddingException("Encoding returned no valid vector");
+            throw new EmbeddingException.InvalidResponse("Encoding returned no valid vector");
         }
         return result;
     }
@@ -202,16 +197,12 @@ final class OpenAiCompatibleEmbeddingAdapter implements EmbeddingAdapter {
 
         JsonNode errorNode = root.get("error");
         if (errorNode != null && !errorNode.isNull()) {
-            String msg = errorNode.has("message")
-                    ? errorNode.get("message").asString()
-                    : errorNode.toString();
-            log.warn("Embedding provider returned error: {}", msg);
             throw new EmbeddingException("Embedding provider returned an error");
         }
 
         JsonNode dataArray = root.get("data");
         if (dataArray == null || !dataArray.isArray()) {
-            throw new EmbeddingException("Invalid embedding response: missing 'data' array");
+            throw new EmbeddingException.InvalidResponse("Invalid embedding response: missing 'data' array");
         }
 
         List<float[]> results = new ArrayList<>(

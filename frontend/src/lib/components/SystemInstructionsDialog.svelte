@@ -39,6 +39,27 @@
 	let saving = $state(false);
 	let previouslyFocused: HTMLElement | null = $state(null);
 
+	import { api } from '#lib/api/client.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
+	type Sources = { mode: string; active: string[]; excluded: string[] };
+	let sources = $state<Sources>();
+	$effect(() => {
+		if (!open || !thread) return;
+		sources = undefined;
+		let live = true;
+		const model = modelStore.resolveEffectiveModelInfo()?.id;
+		void api
+			.get<Sources>(
+				`/api/threads/${encodeURIComponent(thread.id)}/instruction-sources?modelId=${encodeURIComponent(model ?? '')}`
+			)
+			.then((data) => {
+				if (live) sources = data;
+			})
+			.catch(() => {});
+		return () => {
+			live = false;
+		};
+	});
 	const charCount = $derived(value.length);
 	const isDirty = $derived(value !== (thread?.systemPromptOverride ?? ''));
 
@@ -143,7 +164,9 @@
 	>
 		<h2 id="si-dialog-title" class="si-title">System instructions</h2>
 		<p id="si-dialog-desc" class="si-desc">
-			Custom instructions for this conversation. These override all other prompt sources.
+			Applies to this conversation only.
+			{#if sources}<br />{sources.mode} · Active — {sources.active.join(', ')}
+				{#if sources.excluded.length}<br />Replaced — {sources.excluded.join(', ')}{/if}{/if}
 		</p>
 
 		<div class="si-textarea-group">

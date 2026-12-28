@@ -18,4 +18,9 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 public record AutocompleteRequest(
-        @NotBlank @Size(max = 10000) String input) {}
+        @NotBlank @Size(max = 10000) String input,
+        @Size(max = 500) String modelId) {
+    public AutocompleteRequest(String input) {
+        this(input, null);
+    }
+}

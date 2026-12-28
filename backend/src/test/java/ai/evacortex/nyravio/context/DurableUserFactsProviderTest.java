@@ -59,6 +59,23 @@ class DurableUserFactsProviderTest {
     }
 
     @Test
+    void explicitPreferencesLeaveTheFullRetrievalDepthAvailable() {
+        for (int count : new int[]{0, 1, DEFAULT_TOP_K, DEFAULT_TOP_K + 1}) {
+            var pinned = java.util.stream.IntStream.range(0, count)
+                    .mapToObj(i -> new UserFact(TENANT, USER, "Pinned " + i, "preference", null, null, null))
+                    .toList();
+            when(memoryService.persistentPreferences(eq(TENANT), eq(USER), isNull(), eq("chat"),
+                    org.mockito.ArgumentMatchers.anyInt())).thenReturn(pinned);
+            var ordinary = new UserFact(TENANT, USER, "Ordinary", "general", null, null, null);
+            when(memoryService.retrieveForContext(eq(TENANT), eq(USER), isNull(), isNull(),
+                    eq(DEFAULT_TOP_K), eq("chat"))).thenReturn(List.of(ordinary));
+            var block = provider.provide(globalContext(), 2000);
+            assertThat(block.messages().getFirst().content()).containsOnlyOnce("Ordinary");
+            assertThat(block.metadata().get("facts_dispatched")).isEqualTo(String.valueOf(count + 1));
+        }
+    }
+
+    @Test
     void targetClassIsDurableUserFacts() {
         assertThat(provider.targetClass())
                 .isEqualTo(ContentClass.DURABLE_USER_FACTS);
@@ -135,8 +152,9 @@ class DurableUserFactsProviderTest {
         assertThat(content).contains(DurableUserFactsProvider.FACTS_BEGIN);
         assertThat(content).contains(DurableUserFactsProvider.FACTS_END);
         assertThat(content).contains(DEFAULT_OPENING);
-        assertThat(content).contains("- Likes Java");
-        assertThat(content).contains("- Lives in Berlin");
+        assertThat(content).contains("- [unknown, unconfirmed] Likes Java");
+        assertThat(content).contains("- [unknown, unconfirmed] Lives in Berlin");
+        ai.evacortex.nyravio.llm.EvidenceSerialization.assertUserData(block.messages(), "Lives in Berlin");
     }
 
     @Test
@@ -292,8 +310,8 @@ class DurableUserFactsProviderTest {
         assertThat(block.included()).isTrue();
         assertThat(block.itemCount()).isEqualTo(2);
         String content = block.messages().getFirst().content();
-        assertThat(content).contains("- global");
-        assertThat(content).contains("- project");
+        assertThat(content).contains("- [unknown, unconfirmed] global");
+        assertThat(content).contains("- [unknown, unconfirmed] project");
     }
 
     @Test
@@ -366,5 +384,22 @@ class DurableUserFactsProviderTest {
                 MemoryModuleConfig.ConfigState.ACTIVE,
                 true, true, 500, DEFAULT_TOP_K, 0.0, true,
                 "instruction", DEFAULT_OPENING, "");
+    }
+
+    @Test
+    void incrementalSelectionMatchesExactWholeBlockEstimates() {
+        var config = defaultConfig();
+        var facts = List.of("測試".repeat(120), "а".repeat(205), "a", "x();".repeat(90), "小")
+                .stream().map(text -> new UserFact(TENANT, USER, text, "general", null, null, null)).toList();
+        for (int budget = 1; budget <= 1024; budget++) {
+            var expected = new java.util.ArrayList<UserFact>();
+            for (var fact : facts) {
+                expected.add(fact);
+                if (TokenEstimator.estimate(DurableUserFactsProvider.formatFactBlock(expected, config)) > budget) {
+                    expected.removeLast();
+                }
+            }
+            assertThat(DurableUserFactsProvider.selectWholeFactBudget(facts, config, budget)).isEqualTo(expected);
+        }
     }
 }

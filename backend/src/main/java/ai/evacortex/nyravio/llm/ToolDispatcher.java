@@ -18,6 +18,9 @@ import java.util.concurrent.CompletableFuture;
 
 public interface ToolDispatcher {
 
+    /** Unknown operations may mutate shared state. Only explicitly independent reads can overlap. */
+    default boolean canRunConcurrently(String toolName) { return false; }
+
     CompletableFuture<ToolCallResult> dispatch(
             AccumulatedToolCall call,
             ToolDispatchContext context);

@@ -20,5 +20,10 @@ public record ImageGenerationRequest(
         String quality,
         String style,
         int count,
-        String modelId
-) {}
+        String modelId,
+        int callTimeoutSeconds
+) {
+    public ImageGenerationRequest(String prompt, String size, String quality, String style, int count, String modelId) {
+        this(prompt, size, quality, style, count, modelId, ImageGenerationConfig.DEFAULT_CALL_TIMEOUT_SECONDS);
+    }
+}

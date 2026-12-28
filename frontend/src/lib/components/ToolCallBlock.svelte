@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { memoryOutcome } from '#lib/memory/outcome.ts';
 	import type { ToolCallInfo } from '#lib/chat/types.ts';
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { GENERATE_IMAGE_TOOL, parseImageToolResult } from '#lib/imagegen/types.ts';
@@ -42,15 +43,17 @@
 	let now = $state(Date.now());
 
 	const detailId = $derived(`tool-detail-${toolCall.id ?? toolCall.index}`);
-	const isRunning = $derived(toolCall.status === 'running' || toolCall.status === 'pending');
+	const isRunning = $derived(toolCall.status === 'running');
 	const isAwaitingApproval = $derived(toolCall.status === 'awaiting_approval');
+	const privateMemory = $derived(['remember', 'forget', 'search_memory'].includes(toolCall.name));
+	const outcome = $derived(memoryOutcome(toolCall));
 	const isFailed = $derived(toolCall.status === 'failed');
 	const isPersonalTool = $derived(toolCall.name.startsWith('personal::'));
 
 	const elapsed = $derived.by(() => {
 		const start = toolCall.startedAt || now;
 		const end = toolCall.completedAt ?? now;
-		return ((end - start) / 1000).toFixed(1);
+		return (Math.max(0, end - start) / 1000).toFixed(1);
 	});
 
 	const parsedArgs = $derived.by(() => {
@@ -73,6 +76,7 @@
 
 	$effect(() => {
 		if (!isRunning && !isAwaitingApproval) return;
+		now = Date.now();
 		const id = setInterval(() => {
 			now = Date.now();
 		}, 100);
@@ -143,48 +147,56 @@
 			{#if isAwaitingApproval}
 				Awaiting approval
 			{:else}
-				{toolCall.status}
+				{outcome?.failure ?? outcome?.label ?? toolCall.status}
 			{/if}
 		</span>
 
-		<span class="elapsed-time">{elapsed}s</span>
+		{#if toolCall.status !== 'pending'}<span class="elapsed-time">{elapsed}s</span>{/if}
 	</button>
 
 	{#if expanded}
 		<div class="tool-detail" id={detailId}>
-			<div class="detail-section">
-				<span class="detail-label">Input</span>
-				{#if parsedArgs}
-					<pre class="detail-content">{JSON.stringify(parsedArgs, null, 2)}</pre>
-				{:else if toolCall.arguments}
-					<pre class="detail-content">{toolCall.arguments}</pre>
-				{:else}
-					<span class="detail-empty">No arguments</span>
+			{#if privateMemory}
+				<span class="detail-empty"
+					>{outcome?.failure ??
+						outcome?.change ??
+						outcome?.label ??
+						'Memory details are private'}</span
+				>
+			{:else}
+				<div class="detail-section">
+					<span class="detail-label">Input</span>
+					{#if parsedArgs}
+						<pre class="detail-content">{JSON.stringify(parsedArgs, null, 2)}</pre>
+					{:else if toolCall.arguments}
+						<pre class="detail-content">{toolCall.arguments}</pre>
+					{:else}
+						<span class="detail-empty">No arguments</span>
+					{/if}
+				</div>
+
+				{#if imageResult}
+					<div class="detail-section">
+						<GeneratedImageBlock
+							images={imageResult.images}
+							onregenerate={onregenerateprompt}
+							oneditregenerate={oneditregenerateprompt}
+						/>
+					</div>
+				{:else if toolCall.result}
+					<div class="detail-section">
+						<span class="detail-label">Output</span>
+						<pre class="detail-content">{toolCall.result}</pre>
+					</div>
 				{/if}
-			</div>
 
-			{#if imageResult}
-				<div class="detail-section">
-					<GeneratedImageBlock
-						images={imageResult.images}
-						onregenerate={onregenerateprompt}
-						oneditregenerate={oneditregenerateprompt}
-					/>
-				</div>
-			{:else if toolCall.result}
-				<div class="detail-section">
-					<span class="detail-label">Output</span>
-					<pre class="detail-content">{toolCall.result}</pre>
-				</div>
+				{#if toolCall.error}
+					<div class="detail-section error-section">
+						<span class="detail-label">Error</span>
+						<pre class="detail-content error-content">{toolCall.error}</pre>
+					</div>
+				{/if}
 			{/if}
-
-			{#if toolCall.error}
-				<div class="detail-section error-section">
-					<span class="detail-label">Error</span>
-					<pre class="detail-content error-content">{toolCall.error}</pre>
-				</div>
-			{/if}
-
 			{#if isAwaitingApproval && approval && onapprove && onreject && oncancelall}
 				<ToolApprovalPanel {approval} {onapprove} {onreject} {oncancelall} />
 			{:else if !toolCall.result && !toolCall.error && isRunning}

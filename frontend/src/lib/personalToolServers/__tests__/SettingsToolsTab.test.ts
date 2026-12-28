@@ -121,7 +121,9 @@ describe('SettingsToolsTab', () => {
 
 	it('shows empty state when no servers', async () => {
 		const Comp = (await importComponent()).default;
-		render(Comp);
+		const { container } = render(Comp);
+		expect(container.textContent).not.toContain('\\t');
+		expect(screen.getByText('Allow conversation search')).toBeTruthy();
 		expect(screen.getByText('No personal tool servers')).toBeTruthy();
 		expect(screen.getByText('Add your first server')).toBeTruthy();
 	});

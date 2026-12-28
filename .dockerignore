@@ -68,3 +68,7 @@ nyravio-image-backup.tar.sha256
 *.tmp
 .DS_Store
 *.hprof
+
+# Browser tests and their external provider fixture
+frontend/e2e
+scripts/ci

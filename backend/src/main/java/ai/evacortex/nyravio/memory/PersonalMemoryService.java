@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -75,6 +76,7 @@ public class PersonalMemoryService {
     private final MemoryOperationLedger operationLedger;
     private final MemoryVectorService vectorService;
     private final MemoryRecallRanker recallRanker;
+    private final MemoryCandidates candidates;
 
     public PersonalMemoryService(UserFactRepository repository,
                                  FactCorrectionRepository correctionRepository,
@@ -86,6 +88,22 @@ public class PersonalMemoryService {
                                  MemoryGroundingService groundingService,
                                  MemoryOperationLedger operationLedger,
                                  MemoryVectorService vectorService) {
+        this(repository, correctionRepository, auditService, advisoryLockService, configResolver,
+                projectAccessPolicy, operationPolicy, groundingService, operationLedger, vectorService, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public PersonalMemoryService(UserFactRepository repository,
+                                 FactCorrectionRepository correctionRepository,
+                                 AuditService auditService,
+                                 AdvisoryLockService advisoryLockService,
+                                 MemoryModuleConfigResolver configResolver,
+                                 ProjectAccessPolicy projectAccessPolicy,
+                                 MemoryOperationPolicy operationPolicy,
+                                 MemoryGroundingService groundingService,
+                                 MemoryOperationLedger operationLedger,
+                                 MemoryVectorService vectorService, MemoryCandidates candidates) {
+        this.candidates = candidates;
         this.repository = repository;
         this.correctionRepository = correctionRepository;
         this.auditService = auditService;
@@ -109,6 +127,24 @@ public class PersonalMemoryService {
      */
     @Transactional
     public MemoryOperationResult storeFact(StoreFactCommand command) {
+        return storeFact(command, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult storeFact(StoreFactCommand command, MemoryReference reference) {
+        return storeFact(command, reference, Map.of());
+    }
+
+    @Transactional
+    public MemoryOperationResult storeFact(StoreFactCommand command, MemoryReference reference,
+                                           Map<String, Integer> dispatched) {
+        if (reference != null && (!(command instanceof StoreFactCommand.ToolRemember tool)
+                || (tool.relation() != FactRelation.SUPERSEDES && tool.relation() != FactRelation.EQUIVALENT)
+                || !reference.inScope(tool.tenantId(), tool.userId(), tool.conversationId(), tool.projectId())
+                || !java.util.Objects.equals(reference.factProject(), tool.projectId())
+                || !operationPolicy.checkToolRecall(tool.tenantId(), tool.conversationId()).allowed())) {
+            return new MemoryOperationResult.PolicyDenied("Reference unavailable in this scope");
+        }
         MemoryOperationResult validation = validateStoreInput(command);
         if (validation != null) {
             return validation;
@@ -163,6 +199,12 @@ public class PersonalMemoryService {
             if (!recheck.valid()) {
                 return new MemoryOperationResult.GroundingFailed(recheck.reason());
             }
+            if (recheck.prohibitsStorage()) {
+                return new MemoryOperationResult.PolicyDenied("User declined memory storage");
+            }
+            if (tool.originAuthor() == OriginAuthor.USER && recheck.attribution(tool.content()) != OriginAuthor.USER) {
+                command = tool.asInference();
+            }
         }
 
         MemoryModuleConfig config = configResolver.resolve();
@@ -170,13 +212,37 @@ public class PersonalMemoryService {
 
         // Handle relation-based operations
         if (command instanceof StoreFactCommand.ToolRemember tool && tool.relation() != null) {
-            return handleRelation(tool, maxFacts);
+            if (tool.relation() != FactRelation.INDEPENDENT && reference == null) {
+                String text = tool.relationTarget();
+                if (text == null || text.isBlank()) {
+                    return tool.relation() == FactRelation.EQUIVALENT
+                            ? new MemoryOperationResult.ConservativeSkip()
+                            : new MemoryOperationResult.InvalidInput("supersession_target_required");
+                }
+                if (!dispatched.isEmpty() && operationPolicy.checkAutoRecall(tool.tenantId(), tool.conversationId()).allowed()) {
+                    var eligible = repository.findActiveByContentAndScope(tool.tenantId(), tool.userId(), text, tool.projectId())
+                            .stream().filter(f -> Integer.valueOf(f.getVersion()).equals(dispatched.get(f.getId())))
+                            .filter(f -> text.equals(f.getContent())).toList();
+                    if (eligible.size() == 1) {
+                        var f = eligible.getFirst();
+                        reference = new MemoryReference(tool.tenantId(), tool.userId(), tool.conversationId(),
+                                tool.projectId(), f.getId(), f.getVersion(), f.getProjectId());
+                    }
+                }
+                if (reference == null) return new MemoryOperationResult.NotFound();
+            }
+            return handleRelation(tool, maxFacts, reference);
         }
 
         // Deduplication: check for content-identical active facts in the same scope
         List<UserFact> duplicates = repository.findActiveByContentAndScope(
                 command.tenantId(), command.userId(),
                 command.content(), command.projectId());
+        if (command instanceof StoreFactCommand.UserDirect direct) {
+            var key = new ActiveFactKey(direct.projectId(), direct.content(), direct.singleValueKey());
+            duplicates = duplicates.stream().filter(f -> java.util.Objects.equals(
+                    f.getSingleValueKey(), key.singleValueKey())).toList();
+        }
         if (!duplicates.isEmpty()) {
             return new MemoryOperationResult.NoChange(duplicates.getFirst());
         }
@@ -211,6 +277,10 @@ public class PersonalMemoryService {
                         ? ActorType.USER : ActorType.ASSISTANT,
                 sourceConversationId, sourceMessageId, sourceMessageRevision);
         fact.setOperationId(operationId);
+        if (command instanceof StoreFactCommand.UserDirect direct) {
+            fact.setSingleValueKey(direct.singleValueKey());
+            fact.setPersistentPreference(direct.persistentPreference());
+        }
 
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
@@ -276,6 +346,25 @@ public class PersonalMemoryService {
                                                       String description,
                                                       String operationId,
                                                       String conversationId) {
+        return forgetByDescription(tenantId, userId, projectId, description, operationId, conversationId, null, Map.of());
+    }
+
+    private List<UserFact> currentTarget(MemoryReference reference) {
+        var targets = repository.findByIdAndTenantIdAndUserId(reference.id(), reference.tenant(), reference.user())
+                .filter(reference::matches).stream().toList();
+        return MemoryConflictResolver.currentValues(repository, reference.tenant(), reference.user(), reference.project(), targets);
+    }
+
+    @Transactional
+    public MemoryOperationResult forgetByDescription(String tenantId, String userId, String projectId,
+                                                      String description, String operationId,
+                                                      String conversationId, MemoryReference reference, Map<String, Integer> dispatched) {
+        if (reference != null && (operationId == null
+                || !reference.inScope(tenantId, userId, conversationId, projectId)
+                || !operationPolicy.checkToolRecall(tenantId, conversationId).allowed()
+                || projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId))) {
+            return new MemoryOperationResult.PolicyDenied("Reference unavailable in this scope");
+        }
         // Defense-in-depth: tool path checks auto-extraction (strict),
         // manual path checks manual-forget (lenient, allows SUSPENDED)
         if (operationId != null) {
@@ -310,36 +399,24 @@ public class PersonalMemoryService {
             }
         }
 
-        List<UserFact> activeFacts = filterAccessible(
-                loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
-
-        String[] rawKeywords = description.toLowerCase(Locale.ROOT).split("\\s+");
-        List<String> keywords = new ArrayList<>();
-        for (String kw : rawKeywords) {
-            if (!kw.isEmpty()) {
-                keywords.add(kw);
-            }
+        if (projectId != null && !projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
+            return new MemoryOperationResult.PolicyDenied("Project unavailable");
         }
-        if (keywords.isEmpty()) {
-            return new MemoryOperationResult.NoMatches();
-        }
-
-        List<UserFact> matches = new ArrayList<>();
-        for (UserFact fact : activeFacts) {
-            String lower = fact.getContent().toLowerCase(Locale.ROOT);
-            boolean allMatch = true;
-            for (String keyword : keywords) {
-                if (!lower.contains(keyword)) {
-                    allMatch = false;
-                    break;
-                }
-            }
-            if (allMatch) {
-                matches.add(fact);
-            }
+        List<UserFact> matches;
+        if (reference != null) {
+            matches = currentTarget(reference);
+        } else {
+            if (description.strip().regionMatches(true, 0, "mem:", 0, 4)) return new MemoryOperationResult.NotFound();
+            var keywords = MemoryTerms.words(description);
+            if (keywords.isEmpty()) return new MemoryOperationResult.NoMatches();
+            matches = candidates != null && candidates.available()
+                    ? candidates.deletionCandidates(tenantId, userId, projectId, description)
+                    : filterAccessible(loadVisibleFacts(tenantId, userId, projectId), tenantId, userId).stream()
+                            .filter(f -> MemoryTerms.words(f.getContent()).containsAll(keywords)).limit(2).toList();
         }
 
         if (matches.isEmpty()) {
+            if (reference != null) return new MemoryOperationResult.NotFound();
             return new MemoryOperationResult.NoMatches();
         }
 
@@ -352,8 +429,19 @@ public class PersonalMemoryService {
             return new MemoryOperationResult.NeedsClarification(candidates);
         }
 
-        // Single high-confidence match — forget it
         UserFact fact = matches.getFirst();
+        if (reference == null && !MemoryConflictResolver.normalize(description)
+                .equals(MemoryConflictResolver.normalize(fact.getContent()))) {
+            return new MemoryOperationResult.NeedsClarification(List.of());
+        }
+        if (operationId != null && reference == null) {
+            // Text copied from an exploratory result is not a mutation capability.
+            if (!Integer.valueOf(fact.getVersion()).equals(dispatched.get(fact.getId()))
+                    || !operationPolicy.checkAutoRecall(tenantId, conversationId).allowed()
+                    || MemoryConflictResolver.currentValues(repository, tenantId, userId, projectId, matches).isEmpty()) {
+                return new MemoryOperationResult.NeedsClarification(List.of());
+            }
+        }
         forgetSingleFact(fact, tenantId, userId, ActorType.ASSISTANT);
 
         // Record FORGOTTEN outcome for tool-dispatched operations
@@ -407,6 +495,16 @@ public class PersonalMemoryService {
                                              String factId, String content,
                                              String category,
                                              Integer expectedVersion) {
+        return updateFact(tenantId, userId, factId, content, category, expectedVersion, null, null);
+    }
+
+    @Transactional
+    public MemoryOperationResult updateFact(String tenantId, String userId, String factId,
+                                            String content, String category, Integer expectedVersion,
+                                            Boolean persistent, String key) {
+        if ((persistent != null || key != null) && expectedVersion == null)
+            return new MemoryOperationResult.InvalidInput("version_required");
+        if (key != null && key.length() > 96) return new MemoryOperationResult.InvalidInput("invalid_key");
         MemoryOperationPolicy.PolicyDecision editPolicy =
                 operationPolicy.checkManualEdit(tenantId);
         if (!editPolicy.allowed()) {
@@ -445,8 +543,11 @@ public class PersonalMemoryService {
         String oldContent = fact.getContent();
         NormalizationResult norm = normalizeCategory(category);
 
-        // No-op edit: unchanged content does not increment version
-        if (oldContent.equals(content) && fact.getCategory().equals(norm.category())) {
+        boolean changed = !oldContent.equals(content) || !fact.getCategory().equals(norm.category());
+        boolean preference = persistent == null ? fact.isPersistentPreference() : persistent;
+        String nextKey = key == null ? fact.getSingleValueKey() : key.isBlank() ? null : key.strip();
+        if (!changed && preference == fact.isPersistentPreference()
+                && java.util.Objects.equals(nextKey, fact.getSingleValueKey())) {
             return new MemoryOperationResult.NoChange(fact);
         }
 
@@ -455,15 +556,18 @@ public class PersonalMemoryService {
         if (norm.metadata() != null) {
             fact.setMetadata(norm.metadata());
         }
-        fact.setLastModifiedBy(ActorType.USER);
-        fact.setSource("user_corrected");
+        fact.setPersistentPreference(preference);
+        fact.setSingleValueKey(nextKey);
+        // Changing the inclusion policy alone does not confirm an inferred claim.
+        if (changed) {
+            fact.setLastModifiedBy(ActorType.USER);
+            fact.setSource("user_corrected");
+        }
         fact.incrementVersion();
         repository.save(fact);
 
-        // Re-index vector when content changes (after commit)
-        if (!oldContent.equals(content)) {
-            scheduleVectorIndex(fact);
-        }
+        // An index entry is bound to the whole fact revision.
+        scheduleVectorIndex(fact);
 
         if (!oldContent.equals(content)) {
             correctionRepository.save(new FactCorrection(
@@ -518,24 +622,56 @@ public class PersonalMemoryService {
     public List<UserFact> retrieveForContext(String tenantId, String userId,
                                              String projectId, String query,
                                              int topK, String conversationId) {
-        // Policy gate: skip if memory module is not active
-        MemoryModuleConfig config = configResolver.resolve();
-        if (!config.enabled()) {
-            return List.of();
-        }
+        return retrieveWithTopic(tenantId, userId, projectId, query, topK, conversationId, "");
+    }
 
-        // Effective recall policy: apply the same auto-recall check that
-        // the revalidation stage uses, so retrieval respects policy even
-        // before the first dispatch.
-        MemoryOperationPolicy.PolicyDecision recallDecision =
-                operationPolicy.checkAutoRecall(tenantId, conversationId);
-        if (!recallDecision.allowed()) {
-            return List.of();
-        }
+    public List<UserFact> persistentPreferences(String tenant, String user, String project, String chat, int limit) {
+        if (limit <= 0 || !operationPolicy.checkAutoRecall(tenant, chat).allowed()) return List.of();
+        String scope = project != null && projectAccessPolicy.canAccess(tenant, user, project) ? project : null;
+        var selected = repository.findPreferences(tenant, user, scope,
+                PageRequest.of(0, MemoryRecallRanker.candidateLimit(limit)));
+        return MemoryConflictResolver.currentValues(repository, tenant, user, scope, selected)
+                .stream().limit(limit).toList();
+    }
 
+    public List<UserFact> retrieveWithTopic(String tenantId, String userId, String projectId, String query,
+                                             int topK, String conversationId, String topic) {
+        return retrieve(tenantId, userId, projectId, query, topK, conversationId, topic, RecallPolicy.Purpose.AUTOMATIC, "").facts();
+    }
+
+    public RecallResult search(String tenant, String user, String project, String query, String chat) {
+        return search(tenant, user, project, query, chat, "");
+    }
+
+    public RecallResult search(String tenant, String user, String project, String query, String chat,
+                               String clarification) {
+        if (query == null || query.isBlank()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
+        // Limit excerpts per tool result independently of automatic context depth.
+        return retrieve(tenant, user, project, query, 5, chat, "", RecallPolicy.Purpose.SEARCH, clarification);
+    }
+
+    private RecallResult retrieve(String tenantId, String userId, String projectId, String query,
+                                    int topK, String conversationId, String topic, RecallPolicy.Purpose purpose, String clarification) {
+        var decision = switch (purpose) {
+            case AUTOMATIC -> operationPolicy.checkAutoRecall(tenantId, conversationId);
+            case SEARCH -> operationPolicy.checkToolRecall(tenantId, conversationId);
+        };
+        if (!decision.allowed()) return RecallResult.empty(RecallResult.Status.UNAVAILABLE);
+        var config = decision.configOr(configResolver::resolve);
+        if (!config.enabled()) return RecallResult.empty(RecallResult.Status.UNAVAILABLE);
+        var policy = new RecallPolicy(purpose, config.minRelevanceScore(), clarification);
+        if (topK <= 0) return RecallResult.empty(RecallResult.Status.NO_MATCH);
+        if (query != null && !query.isBlank() && candidates != null && candidates.available()) {
+            var terms = new MemoryTerms.Query(query, topic).candidates();
+            if (terms.isEmpty()) return RecallResult.empty(RecallResult.Status.NO_MATCH);
+            String authorized = projectId != null && projectAccessPolicy.canAccess(tenantId, userId, projectId)
+                    ? projectId : null;
+            return candidates.retrieve(tenantId, userId, authorized, query, terms, topK,
+                    policy, vectorService, topic);
+        }
         List<UserFact> visible = filterAccessible(
                 loadVisibleFacts(tenantId, userId, projectId), tenantId, userId);
-        return recallRanker.rank(tenantId, visible, projectId, query, topK, config.minRelevanceScore());
+        return recallRanker.evaluate(tenantId, visible, projectId, query, topK, policy, topic);
     }
 
     @Transactional(readOnly = true)
@@ -552,7 +688,12 @@ public class PersonalMemoryService {
             return Page.empty();
         }
 
-        pageable = capPageSize(pageable);
+        var orders = pageable.getSort().stream()
+                .filter(order -> Set.of("createdAt", "updatedAt", "content", "category").contains(order.getProperty()))
+                .toList();
+        Sort sort = orders.isEmpty() ? Sort.by("createdAt").descending() : Sort.by(orders);
+        pageable = PageRequest.of(pageable.getPageNumber(), capPageSize(pageable).getPageSize(),
+                sort.and(Sort.by("id")));
 
         // Project access filtering applied consistently to all query paths
         Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId);
@@ -584,7 +725,7 @@ public class PersonalMemoryService {
         Specification<UserFact> spec = UserFactSpecifications.base(tenantId, userId)
                 .and(UserFactSpecifications.accessibleProjects(
                         resolveAccessibleProjectIds(tenantId, userId)));
-        List<UserFact> accessibleFacts = repository.findAll(spec, FACT_LIMIT).getContent();
+        List<UserFact> accessibleFacts = repository.findAll(spec, Sort.by("createdAt", "id").descending());
 
         List<MemoryExportEntry> entries = accessibleFacts.stream()
                 .map(MemoryExportEntry::from)
@@ -627,7 +768,9 @@ public class PersonalMemoryService {
                 ? repository.findKeysByTenantIdAndUserIdAndForgottenFalse(tenantId, userId, PageRequest.of(0, maxFacts))
                 : List.of();
         Set<ActiveFactKey> seen = new HashSet<>(active);
-        Map<String, Boolean> projectAccess = new LinkedHashMap<>();
+        var projectAccess = accessibleProjects(tenantId, userId, request.facts().stream()
+                .filter(java.util.Objects::nonNull).map(MemoryExportEntry::projectId)
+                .filter(java.util.Objects::nonNull).distinct().toList());
         int duplicates = 0;
         int unavailable = 0;
         int overQuota = 0;
@@ -637,6 +780,7 @@ public class PersonalMemoryService {
         for (MemoryExportEntry entry : request.facts()) {
             if (entry == null || entry.content() == null || entry.content().isBlank()
                     || entry.content().length() > MAX_CONTENT_LENGTH
+                    || (entry.singleValueKey() != null && entry.singleValueKey().length() > 96)
                     || (entry.conversationId() != null && entry.conversationId().length() > 255)) {
                 failed++;
                 continue;
@@ -645,12 +789,11 @@ public class PersonalMemoryService {
                 overQuota++;
                 continue;
             }
-            if (entry.projectId() != null && !projectAccess.computeIfAbsent(entry.projectId(),
-                    id -> projectAccessPolicy.canAccess(tenantId, userId, id))) {
+            if (entry.projectId() != null && !projectAccess.contains(entry.projectId())) {
                 unavailable++;
                 continue;
             }
-            if (!seen.add(new ActiveFactKey(entry.projectId(), entry.content()))) {
+            if (!seen.add(new ActiveFactKey(entry.projectId(), entry.content(), entry.singleValueKey()))) {
                 duplicates++;
                 continue;
             }
@@ -661,6 +804,7 @@ public class PersonalMemoryService {
                     entry.conversationId(), entry.projectId(), null,
                     OriginAuthor.UNKNOWN, ExtractionMethod.IMPORT,
                     ActorType.IMPORT, null, null, null);
+            fact.setSingleValueKey(entry.singleValueKey());
             if (norm.metadata() != null) {
                 fact.setMetadata(norm.metadata());
             }
@@ -831,7 +975,7 @@ public class PersonalMemoryService {
     // ---- Internal ----
 
     private MemoryOperationResult handleRelation(StoreFactCommand.ToolRemember command,
-                                                  int maxFacts) {
+                                                  int maxFacts, MemoryReference reference) {
         return switch (command.relation()) {
             case INDEPENDENT -> {
                 // Exact deduplication applies regardless of relation
@@ -849,45 +993,20 @@ public class PersonalMemoryService {
                 yield createFact(command);
             }
             case EQUIVALENT -> {
-                // Check for existing match
-                List<UserFact> matches = repository.findActiveByContentAndScope(
-                        command.tenantId(), command.userId(),
-                        command.content(), command.projectId());
-                if (!matches.isEmpty()) {
-                    yield new MemoryOperationResult.NoChange(matches.getFirst());
-                }
-                // No match for equivalence — conservative skip
-                yield new MemoryOperationResult.ConservativeSkip();
+                var targets = currentTarget(reference);
+                if (targets.isEmpty()) yield new MemoryOperationResult.NotFound();
+                yield new MemoryOperationResult.NoChange(targets.getFirst());
             }
             case SUPERSEDES -> {
-                // Find the target fact by content match
-                if (command.relationTarget() == null || command.relationTarget().isBlank()) {
-                    yield new MemoryOperationResult.InvalidInput(
-                            "supersession_target_required");
-                }
-
-                // Operation-id dedup: return canonical outcome on replay
-                if (command.operationId() != null) {
-                    Optional<MemoryOperationLedger.CanonicalOutcome> canonical =
-                            operationLedger.findOutcome(command.operationId(),
-                                    command.tenantId(), command.userId());
-                    if (canonical.isPresent()) {
-                        String replayHash = computeStorePayloadHash(command);
-                        yield replayCanonicalOutcome(canonical.get(),
-                                command.tenantId(), command.userId(), replayHash);
-                    }
-                }
-
-                List<UserFact> targets = repository.findActiveByContentAndScope(
-                        command.tenantId(), command.userId(),
-                        command.relationTarget(), command.projectId());
+                List<UserFact> targets = currentTarget(reference);
+                if (targets.size() > 1) yield new MemoryOperationResult.ConservativeSkip();
                 if (targets.isEmpty()) {
                     yield new MemoryOperationResult.NotFound();
                 }
                 UserFact target = targets.getFirst();
 
                 // Protection: reject model correction of user-corrected fact
-                if (target.getLastModifiedBy() == ActorType.USER) {
+                if (target.isPersistentPreference() || target.getLastModifiedBy() == ActorType.USER) {
                     yield new MemoryOperationResult.UserCorrectionProtected();
                 }
 
@@ -900,11 +1019,13 @@ public class PersonalMemoryService {
                 List<UserFact> existingSuccessor = repository.findActiveByContentAndScope(
                         command.tenantId(), command.userId(),
                         command.content(), command.projectId());
+                existingSuccessor = existingSuccessor.stream().filter(f -> java.util.Objects.equals(
+                        f.getSingleValueKey(), target.getSingleValueKey())).toList();
                 UserFact successor;
                 if (!existingSuccessor.isEmpty()) {
                     successor = existingSuccessor.getFirst();
                 } else {
-                    // Successor inherits predecessor's origin and scope
+                    // The correction has new evidence and retains the target scope.
                     successor = UserFact.withProvenance(
                             command.tenantId(), command.userId(),
                             command.content(),
@@ -913,12 +1034,13 @@ public class PersonalMemoryService {
                             target.getProjectId() != null ? target.getProjectId()
                                     : command.projectId(),
                             command.confidence(),
-                            target.getOriginAuthor(),
+                            command.originAuthor(),
                             ExtractionMethod.CORRECTION,
                             ActorType.ASSISTANT,
                             command.conversationId(),
                             command.sourceMessageId(),
                             command.sourceMessageRevision());
+                    successor.setSingleValueKey(target.getSingleValueKey());
                     successor.setOperationId(command.operationId());
                     repository.save(successor);
                 }
@@ -1018,17 +1140,7 @@ public class PersonalMemoryService {
     }
 
     private void scheduleVectorIndex(UserFact fact) {
-        if (TransactionSynchronizationManager.isSynchronizationActive()) {
-            TransactionSynchronizationManager.registerSynchronization(
-                    new TransactionSynchronization() {
-                        @Override
-                        public void afterCommit() {
-                            vectorService.indexFact(fact);
-                        }
-                    });
-        } else {
-            vectorService.indexFact(fact);
-        }
+        scheduleVectorBatchIndex(List.of(fact));
     }
 
     private void scheduleVectorBatchIndex(List<UserFact> facts) {
@@ -1041,11 +1153,11 @@ public class PersonalMemoryService {
                     new TransactionSynchronization() {
                         @Override
                         public void afterCommit() {
-                            vectorService.indexFactsBatch(snapshot);
+                            vectorService.schedule(snapshot);
                         }
                     });
         } else {
-            vectorService.indexFactsBatch(snapshot);
+            vectorService.schedule(snapshot);
         }
     }
 
@@ -1059,19 +1171,19 @@ public class PersonalMemoryService {
         return null;
     }
 
-    private static final Pageable FACT_LIMIT = PageRequest.of(0, MAX_FACTS_PER_USER);
+    private static final Pageable ALL_CANDIDATES = Pageable.unpaged(Sort.by("id"));
 
     private List<UserFact> loadVisibleFacts(String tenantId, String userId,
                                              String projectId) {
         List<UserFact> globalFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdIsNullAndForgottenFalseOrderByCreatedAtDesc(
-                        tenantId, userId, FACT_LIMIT);
+                        tenantId, userId, ALL_CANDIDATES);
         if (projectId == null) {
             return globalFacts;
         }
         List<UserFact> projectFacts = repository
                 .findAllByTenantIdAndUserIdAndProjectIdAndForgottenFalseOrderByCreatedAtDesc(
-                        tenantId, userId, projectId, FACT_LIMIT);
+                        tenantId, userId, projectId, ALL_CANDIDATES);
         if (projectFacts.isEmpty()) {
             return globalFacts;
         }
@@ -1109,12 +1221,7 @@ public class PersonalMemoryService {
 
     private List<String> resolveAccessibleProjectIds(String tenantId, String userId) {
         List<String> projectIds = repository.findDistinctProjectIds(tenantId, userId);
-        if (projectIds.isEmpty()) {
-            return List.of();
-        }
-        return projectIds.stream()
-                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
-                .toList();
+        return List.copyOf(accessibleProjects(tenantId, userId, projectIds));
     }
 
     /**
@@ -1125,12 +1232,7 @@ public class PersonalMemoryService {
             String tenantId, String userId) {
         List<String> projectIds = repository.findDistinctProjectIdsIncludingForgotten(
                 tenantId, userId);
-        if (projectIds.isEmpty()) {
-            return List.of();
-        }
-        return projectIds.stream()
-                .filter(pid -> projectAccessPolicy.canAccess(tenantId, userId, pid))
-                .toList();
+        return List.copyOf(accessibleProjects(tenantId, userId, projectIds));
     }
 
     /**
@@ -1158,10 +1260,21 @@ public class PersonalMemoryService {
 
     private List<UserFact> filterAccessible(List<UserFact> facts,
                                              String tenantId, String userId) {
-        return facts.stream()
-                .filter(f -> f.getProjectId() == null
-                        || projectAccessPolicy.canAccess(tenantId, userId, f.getProjectId()))
+        var allowed = accessibleProjects(tenantId, userId, facts.stream()
+                .map(UserFact::getProjectId).filter(java.util.Objects::nonNull).distinct().toList());
+        return facts.stream().filter(f -> f.getProjectId() == null || allowed.contains(f.getProjectId()))
                 .toList();
+    }
+
+    private Set<String> accessibleProjects(String tenantId, String userId, List<String> ids) {
+        if (ids.isEmpty()) return Set.of();
+        if (ids.size() == 1) {
+            String id = ids.getFirst();
+            return projectAccessPolicy.canAccess(tenantId, userId, id) ? Set.of(id) : Set.of();
+        }
+        var grants = ids.stream().map(id -> new ProjectAccessPolicy.ProjectGrant(id, userId)).toList();
+        return projectAccessPolicy.filterAccessible(tenantId, grants).stream()
+                .map(ProjectAccessPolicy.ProjectGrant::projectId).collect(Collectors.toSet());
     }
 
     record NormalizationResult(String category, String metadata) {}

@@ -14,10 +14,10 @@
  -->
 <script lang="ts">
 	interface Props {
-		size?: 'sm' | 'md' | 'lg';
+		size?: 'xs' | 'sm' | 'md' | 'lg';
 	}
 
-	const SIZES = { sm: 16, md: 20, lg: 32 } as const;
+	const SIZES = { xs: 14, sm: 16, md: 20, lg: 32 } as const;
 
 	let { size = 'md' }: Props = $props();
 	const px = $derived(SIZES[size]);

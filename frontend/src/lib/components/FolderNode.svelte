@@ -16,6 +16,8 @@
 	import type { FolderTreeNode } from '#lib/folders/types.ts';
 	import { folderStore } from '#lib/folders/store.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import ConversationActivity from './ConversationActivity.svelte';
+	import type { ConversationActivity as Activity } from '#lib/chat/store.svelte.ts';
 	import FolderNode from './FolderNode.svelte';
 
 	let {
@@ -42,6 +44,13 @@
 	let dropHighlight = $state(false);
 
 	const isEditing = $derived(editingFolderId === node.folder.id);
+	function collapsedActivity(tree: FolderTreeNode): Activity {
+		const states: Activity[] = [
+			...tree.folder.items.map((item) => chatStore.activityFor?.(item.id)),
+			...tree.children.map(collapsedActivity)
+		];
+		return chatStore.highestActivity?.(states) ?? null;
+	}
 	const itemCount = $derived(node.folder.items.length);
 	const indentPx = $derived(12 + node.depth * 16);
 
@@ -189,6 +198,7 @@
 			/>
 		{:else}
 			<span class="folder-name">{node.folder.name}</span>
+			{#if !node.folder.expanded}<ConversationActivity state={collapsedActivity(node)} />{/if}
 			{#if itemCount > 0}
 				<span class="item-count">{itemCount}</span>
 			{/if}
@@ -233,7 +243,9 @@
 					>
 						<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
 					</svg>
-					<span class="item-title">{getThreadTitle(item.id)}</span>
+					<span class="item-title">{getThreadTitle(item.id)}</span><ConversationActivity
+						state={chatStore.activityFor?.(item.id)}
+					/>
 				</button>
 			{/each}
 

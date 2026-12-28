@@ -450,7 +450,19 @@
 	text-decoration: var(--shiki-light-text-decoration, inherit);
 }
 
-:root.dark .syntax-hl .line span {
+[data-code-theme='LIGHT'] {
+	color-scheme: light;
+}
+[data-code-theme='DARK'] {
+	color-scheme: dark;
+}
+[data-code-theme='LIGHT'].code-body,
+[data-code-theme='DARK'].code-body {
+	background: Canvas;
+	color: CanvasText;
+}
+[data-code-theme='DARK'] .syntax-hl .line span,
+:root.dark :not([data-code-theme='LIGHT']).code-body .syntax-hl .line span {
 	color: var(--shiki-dark, inherit);
 	font-style: var(--shiki-dark-font-style, inherit);
 	font-weight: var(--shiki-dark-font-weight, inherit);

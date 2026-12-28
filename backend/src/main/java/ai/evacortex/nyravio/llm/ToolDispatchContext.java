@@ -29,8 +29,61 @@ public record ToolDispatchContext(
         String executionId,
         String preparedUserMessageId,
         Integer preparedUserMessageRevision,
-        String resolvedModelId
+        String resolvedModelId,
+        DispatchedFacts dispatchedFacts
 ) {
+
+    /** Per-execution, text-free proof from the most recent accepted provider request. */
+    public static final class DispatchedFacts {
+        private volatile MessageEntry.CanvasRange selection;
+
+        public MessageEntry.CanvasRange selection() { return selection; }
+
+        private volatile Map<String, Integer> versions = Map.of();
+
+        public static final String IDS = "nyravio.memory_fact_ids";
+        public static final String BLOCK = "nyravio.memory_facts";
+
+        void record(ChatCompletionRequest request) {
+            selection = request.messages().stream()
+                    .filter(m -> m.origin() == MessageEntry.InstructionOrigin.CANVAS)
+                    .flatMap(m -> m.canvas().stream()).findFirst().orElse(null);
+            var aux = request.auxiliaryFields();
+            versions = aux != null && aux.containsKey(IDS)
+                    && request.messages().stream().anyMatch(m -> BLOCK.equals(m.name()))
+                    ? Map.copyOf(parseFactIds(aux.get(IDS))) : Map.of();
+        }
+
+        public static Map<String, Integer> parseFactIds(String raw) {
+            Map<String, Integer> result = new java.util.HashMap<>();
+            if (raw == null || raw.isBlank()) {
+                return result;
+            }
+            for (String entry : raw.split(",")) {
+                String[] parts = entry.split(":", 2);
+                if (parts.length == 2) {
+                    try {
+                        result.put(parts[0], Integer.parseInt(parts[1]));
+                    } catch (NumberFormatException e) {
+                        result.put(parts[0], -1);
+                    }
+                }
+            }
+            return result;
+        }
+
+        public Map<String, Integer> versions() {
+            return versions;
+        }
+    }
+
+    public ToolDispatchContext(String tenantId, String userId, String projectId, String correlationId,
+                               String conversationId, Map<String, AtomicInteger> counters,
+                               java.util.Set<String> allowedToolNames, ExecutionControl executionControl,
+                               String executionId, String messageId, Integer revision, String model) {
+        this(tenantId, userId, projectId, correlationId, conversationId, counters, allowedToolNames,
+                executionControl, executionId, messageId, revision, model, null);
+    }
 
     public ToolDispatchContext(String tenantId, String userId, String projectId, String correlationId,
                                String conversationId, Map<String, AtomicInteger> counters,
@@ -100,41 +153,54 @@ public record ToolDispatchContext(
         return new ToolDispatchContext(
                 tenantId, userId, projectId, correlationId,
                 conversationId, counters, allowedToolNames, executionControl,
-                executionId, preparedUserMessageId, preparedUserMessageRevision, resolvedModelId);
+                executionId, preparedUserMessageId, preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withExecutionControl(ExecutionControl control) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, control, executionId, preparedUserMessageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
+    }
+
+    public Map<String, Integer> dispatchedVersions() {
+        return dispatchedFacts == null ? Map.of() : dispatchedFacts.versions();
+    }
+
+    public ai.evacortex.nyravio.memory.MemoryReference memoryReference(String value) {
+        if (value == null || !value.startsWith("mem:")) return null;
+        var hit = executionControl == null ? null : executionControl.memoryHit(value);
+        if (hit == null || !hit.inScope(tenantId, userId, conversationId, projectId)) {
+            throw new IllegalArgumentException("Unknown or expired memory reference");
+        }
+        return hit;
     }
 
     public ToolDispatchContext withExecutionId(String id) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, id, preparedUserMessageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withAllowedToolNames(java.util.Set<String> names) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 names, executionControl, executionId, preparedUserMessageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withPreparedUserMessageId(String messageId) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId, messageId,
-                preparedUserMessageRevision, resolvedModelId);
+                preparedUserMessageRevision, resolvedModelId, dispatchedFacts);
     }
 
     public ToolDispatchContext withPreparedUserMessageRevision(Integer revision) {
         return new ToolDispatchContext(tenantId, userId, projectId,
                 correlationId, conversationId, toolInvocationCounters,
                 allowedToolNames, executionControl, executionId,
-                preparedUserMessageId, revision, resolvedModelId);
+                preparedUserMessageId, revision, resolvedModelId, dispatchedFacts);
     }
 }

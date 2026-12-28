@@ -67,6 +67,13 @@ public class DefaultToolDispatcher implements ToolDispatcher {
     }
 
     @Override
+    public boolean canRunConcurrently(String toolName) {
+        return !ToolNameRouter.parse(toolName).isExternal() && registry.handler(toolName)
+                .filter(handler -> handler.executionType() == ToolExecutionType.RESULT_BACK)
+                .map(BuiltInToolHandler::canRunConcurrently).orElse(false);
+    }
+
+    @Override
     public CompletableFuture<ToolCallResult> dispatch(
             AccumulatedToolCall call,
             ToolDispatchContext context) {

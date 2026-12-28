@@ -86,13 +86,21 @@ public class SpaWebConfig implements WebMvcConfigurer {
 
     private final String cspDirectives;
     private final String frontendDir;
+    private final Resource shell;
 
     public SpaWebConfig(
             @Value("${nyravio.spa.frontend-dir:" + DEFAULT_FRONTEND_DIR + "}") String frontendDir) {
         this.frontendDir = frontendDir.endsWith("/") ? frontendDir : frontendDir + "/";
         String resourceLocation = "file:" + this.frontendDir;
         log.info("SPA mode enabled — serving frontend from {}", resourceLocation);
-        this.cspDirectives = buildCsp();
+        // Boot HTML and its CSP are one immutable deployment unit. Never serve
+        // replacement bytes under the hashes calculated for a previous build.
+        byte[] index = readShell(this.frontendDir);
+        this.shell = new org.springframework.core.io.ByteArrayResource(index) {
+            @Override public String getFilename() { return "index.html"; }
+            @Override public long lastModified() { return 0L; }
+        };
+        this.cspDirectives = buildCsp(new String(index, StandardCharsets.UTF_8));
     }
 
     // Exact path for the sandbox runtime — no wildcards. Other resources
@@ -156,28 +164,28 @@ public class SpaWebConfig implements WebMvcConfigurer {
     @Override
     public void addResourceHandlers(ResourceHandlerRegistry registry) {
         String resourceLocation = "file:" + frontendDir;
-        registry.addResourceHandler("/_app/**")
-                .addResourceLocations(resourceLocation + "_app/")
+        registry.addResourceHandler("/_app/immutable/**")
+                .addResourceLocations(resourceLocation + "_app/immutable/")
                 .setCacheControl(CacheControl.maxAge(365, TimeUnit.DAYS));
 
         registry.addResourceHandler("/**")
                 .addResourceLocations(resourceLocation)
+                .setCacheControl(CacheControl.noStore())
                 .resourceChain(true)
                 .addResolver(new PathResourceResolver() {
                     @Override
                     protected Resource getResource(String resourcePath,
                                                    Resource location) throws IOException {
+                        if ("index.html".equals(resourcePath) || "".equals(resourcePath)) return shell;
                         Resource resource = super.getResource(resourcePath, location);
+                        if (resource != null && "index.html".equals(resource.getFilename())) return shell;
                         if (resource != null && resource.isReadable()) {
                             return resource;
                         }
                         // SPA fallback: return index.html for client-side routes
                         // (paths without a file extension).
                         if (resourcePath != null && !hasFileExtension(resourcePath)) {
-                            Resource fallback = location.createRelative("index.html");
-                            if (fallback.isReadable()) {
-                                return fallback;
-                            }
+                            return shell;
                         }
                         return resource;
                     }
@@ -197,8 +205,8 @@ public class SpaWebConfig implements WebMvcConfigurer {
      * to execute. Hashes are computed at startup so they automatically match
      * the deployed frontend build.
      */
-    private String buildCsp() {
-        List<String> scriptHashes = computeInlineScriptHashes(frontendDir);
+    private String buildCsp(String html) {
+        List<String> scriptHashes = computeScriptHashes(html);
         StringBuilder scriptSrc = new StringBuilder("'self' 'wasm-unsafe-eval'");
         for (String hash : scriptHashes) {
             scriptSrc.append(" 'sha256-").append(hash).append("'");
@@ -219,8 +227,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
     }
 
     /**
-     * Reads the SvelteKit-generated index.html, extracts inline {@code <script>}
-     * blocks, and computes their SHA-256 hashes for inclusion in the CSP header.
+     * Reads the SvelteKit shell once for both delivery and CSP generation.
      *
      * <p>This class is only active when {@code nyravio.spa.enabled=true}
      * (see {@link ConditionalOnProperty} on the class). In that mode, the
@@ -229,7 +236,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
      * Backend-only deployments ({@code spa.enabled=false}) never load this
      * class. Tests that do not enable SPA mode are unaffected.</p>
      */
-    private static List<String> computeInlineScriptHashes(String dir) {
+    private static byte[] readShell(String dir) {
         Path indexHtml = Path.of(dir, "index.html");
         if (!Files.isReadable(indexHtml)) {
             throw new IllegalStateException(
@@ -238,12 +245,7 @@ public class SpaWebConfig implements WebMvcConfigurer {
                             + "or set nyravio.spa.enabled=false for backend-only deployment.");
         }
         try {
-            String html = Files.readString(indexHtml, StandardCharsets.UTF_8);
-            List<String> hashes = computeScriptHashes(html);
-            if (hashes.isEmpty()) {
-                log.info("No inline scripts found in index.html — CSP script-src will not include hashes");
-            }
-            return hashes;
+            return Files.readAllBytes(indexHtml);
         } catch (IOException e) {
             throw new IllegalStateException(
                     "Failed to read index.html for CSP hash computation: " + e.getMessage(), e);

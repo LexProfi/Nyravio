@@ -47,8 +47,51 @@ public class MemoryGroundingService {
             String reason,
             String sourceMessageId,
             OriginAuthor resolvedOriginAuthor,
-            int sourceMessageRevision
+            int sourceMessageRevision,
+            String evidence
     ) {
+        public GroundingResult(boolean valid, String reason, String sourceMessageId,
+                               OriginAuthor origin, int revision) {
+            this(valid, reason, sourceMessageId, origin, revision, null);
+        }
+
+        @Override
+        public String toString() {
+            return "GroundingResult[valid=" + valid + ", revision=" + sourceMessageRevision + "]";
+        }
+
+        // Matching a complete first-person sentence prevents attribution through a
+        // nested quote or a fragment that discards a conditional or negation.
+        OriginAuthor attribution(String claim) {
+            if (resolvedOriginAuthor != OriginAuthor.USER || evidence == null) return OriginAuthor.ASSISTANT;
+            var sentences = java.text.BreakIterator.getSentenceInstance(java.util.Locale.ROOT);
+            sentences.setText(evidence);
+            String expected = statement(claim);
+            for (int start = sentences.first(), end = sentences.next(); end != java.text.BreakIterator.DONE;
+                    start = end, end = sentences.next()) {
+                String sentence = statement(evidence.substring(start, end));
+                if (sentence.equals(expected) && PERSONAL.matcher(sentence).find()
+                        && !UNCERTAIN.matcher(sentence).find()) return OriginAuthor.USER;
+            }
+            return OriginAuthor.ASSISTANT;
+        }
+
+        private static String statement(String text) {
+            String value = text.strip().toLowerCase(java.util.Locale.ROOT);
+            return value.endsWith(".") ? value.substring(0, value.length() - 1) : value;
+        }
+
+        private static final java.util.regex.Pattern PERSONAL = java.util.regex.Pattern.compile(
+                "^(?:i |i'm |i’m |my name is |я |меня зовут |предпочитаю |работаю |живу )");
+        private static final java.util.regex.Pattern UNCERTAIN = java.util.regex.Pattern.compile(
+                "(?U)\\b(?:might|would|plan|imagine|if|если|планирую|думаю|возможно|бы)\\b|[?«»\\x22]");
+        private static final java.util.regex.Pattern OPT_OUT = java.util.regex.Pattern.compile(
+                "(?iuU)\\b(?:не (?:запоминай(?:те)?|сохраняй(?:те)?)|(?:do not|don['’]t) (?:remember|store|save))\\b");
+
+        boolean prohibitsStorage() {
+            return evidence != null && OPT_OUT.matcher(evidence).find();
+        }
+
         static final GroundingResult SKIPPED =
                 new GroundingResult(true, "no_source_reference",
                         null, null, 0);
@@ -176,7 +219,7 @@ public class MemoryGroundingService {
         }
 
         OriginAuthor resolved = resolveOriginAuthor(message.getRole(), originHint);
-        return GroundingResult.success(message.getId(), resolved, actualRevision);
+        return new GroundingResult(true, null, message.getId(), resolved, actualRevision, message.getContent());
     }
 
     /**

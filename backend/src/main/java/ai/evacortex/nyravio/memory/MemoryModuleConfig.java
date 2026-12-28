@@ -39,6 +39,9 @@ public record MemoryModuleConfig(
         String userProfileTrailingLine
 ) {
 
+    /** Matches the maximum supported page depth in memory administration. */
+    public static final int MAX_RETRIEVAL_DEPTH = 100;
+
     public enum ConfigState {
         ACTIVE,
         EXPLICITLY_DISABLED,
