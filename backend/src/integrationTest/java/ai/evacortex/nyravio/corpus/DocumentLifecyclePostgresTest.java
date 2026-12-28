@@ -82,6 +82,9 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @TestPropertySource(properties = {
+        // Cached application contexts share a database. Their schedulers must not claim these jobs.
+        "spring.flyway.default-schema=document_lifecycle",
+        "spring.datasource.hikari.connection-init-sql=SET search_path TO document_lifecycle, public",
         "nyravio.ingestion.extract-initial-delay-ms=3600000",
         "nyravio.ingestion.bridge-initial-delay-ms=3600000",
         "nyravio.ingestion.ingest-initial-delay-ms=3600000"
@@ -126,6 +129,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
 
     @BeforeEach
     void setup() {
+        assertThat(jdbc.queryForObject("select current_schema()", String.class)).isEqualTo("document_lifecycle");
         tenant = "retrieval-" + UUID.randomUUID();
         TenantContext.set(tenant);
         user = UUID.randomUUID().toString();

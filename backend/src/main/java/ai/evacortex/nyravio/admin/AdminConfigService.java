@@ -297,7 +297,7 @@ public class AdminConfigService {
             entry.setDescription(description);
         }
         entry.setUpdatedBy(updatedBy);
-        entry.setUpdatedAt(Instant.now());
+        entry.setUpdatedAt(Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
         AdminConfigEntry saved = repository.save(entry);
         eventPublisher.publishEvent(new ConfigUpdatedEvent(
                 this, tenantId, configKey, ConfigUpdatedEvent.Action.UPDATED));

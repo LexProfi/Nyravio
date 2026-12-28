@@ -17,16 +17,19 @@
 	import { reducedMotionStore } from '#lib/stores/reducedMotion.svelte.ts';
 	import Button from './Button.svelte';
 	import Input from './Input.svelte';
+	import UserPicker from './admin/UserPicker.svelte';
 
 	const transitionDuration = $derived(reducedMotionStore.active ? 0 : 150);
 
 	let {
 		open,
+		directory = false,
 		isLoading = false,
 		onclose,
 		onadd
 	}: {
 		open: boolean;
+		directory?: boolean;
 		isLoading?: boolean;
 		onclose: () => void;
 		onadd: (userId: string) => void;
@@ -108,13 +111,15 @@
 				handleSubmit();
 			}}
 		>
-			<Input
-				label="User ID"
-				placeholder="Enter user ID"
-				bind:value={userId}
-				{error}
-				autocomplete="off"
-			/>
+			{#if directory}<UserPicker onselect={(id) => (userId = id)} />{#if error}<span role="alert"
+						>{error}</span
+					>{/if}{:else}<Input
+					label="User ID"
+					placeholder="Enter user ID"
+					bind:value={userId}
+					{error}
+					autocomplete="off"
+				/>{/if}
 
 			<div class="dialog-actions">
 				<Button variant="secondary" size="sm" onclick={onclose}>Cancel</Button>

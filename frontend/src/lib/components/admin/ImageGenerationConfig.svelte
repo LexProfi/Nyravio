@@ -13,6 +13,16 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -84,10 +94,12 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<ImageGenerationConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -153,26 +165,24 @@
 			const value: ImageGenerationConfig = {
 				enabled,
 				defaultProvider: defaultProvider.trim() || DEFAULTS.defaultProvider,
-				dailyQuotaPerTenant: parseNonNegativeInt(
-					dailyQuotaPerTenant,
-					DEFAULTS.dailyQuotaPerTenant!
-				),
-				hourlyLimitPerUser: parseNonNegativeInt(hourlyLimitPerUser, DEFAULTS.hourlyLimitPerUser!),
+				dailyQuotaPerTenant: integer(dailyQuotaPerTenant, 0),
+				hourlyLimitPerUser: integer(hourlyLimitPerUser, 0),
 				safetyEnabled,
 				safetyBlocklist: blocklist,
-				maxImagesPerRequest: parsePositiveInt(maxImagesPerRequest, DEFAULTS.maxImagesPerRequest!),
+				maxImagesPerRequest: integer(maxImagesPerRequest, 1, 10),
 				allowedSizes: sizes.length > 0 ? sizes : DEFAULTS.allowedSizes,
 				defaultSize: defaultSize.trim() || DEFAULTS.defaultSize,
 				defaultQuality: defaultQuality.trim() || DEFAULTS.defaultQuality,
 				defaultStyle: defaultStyle.trim() || DEFAULTS.defaultStyle,
-				callTimeoutSeconds: parsePositiveInt(callTimeoutSeconds, DEFAULTS.callTimeoutSeconds!),
-				downloadTimeoutSeconds: parsePositiveInt(
-					downloadTimeoutSeconds,
-					DEFAULTS.downloadTimeoutSeconds!
-				)
+				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300),
+				downloadTimeoutSeconds: integer(downloadTimeoutSeconds, 1, 120)
 			};
 
-			const entry = await adminApi.writeConfig<ImageGenerationConfig>(CONFIG_KEY, { value });
+			const entry = await adminApi.writeConfig<ImageGenerationConfig>(CONFIG_KEY, {
+				expectedVersion: version,
+				value
+			});
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 			toast.success('Image generation configuration saved');
 		} catch (err) {
@@ -180,16 +190,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
-	}
-
-	function parseNonNegativeInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n >= 0 ? n : fallback;
 	}
 </script>
 
@@ -202,7 +202,8 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
 

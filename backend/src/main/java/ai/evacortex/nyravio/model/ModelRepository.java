@@ -109,8 +109,8 @@ public interface ModelRepository extends JpaRepository<RegisteredModel, String> 
     Optional<RegisteredModel> findFirstByTenantIdAndBaseModelIdAndDeletedFalseOrderByCreatedAtAsc(
             String tenantId, String baseModelId);
 
-    @Modifying(clearAutomatically = true)
+    @Modifying
     @Query("UPDATE RegisteredModel m SET m.defaultModel = false "
-            + "WHERE m.tenantId = :tenantId AND m.defaultModel = true")
-    void clearDefaultForTenant(@Param("tenantId") String tenantId);
+            + "WHERE m.tenantId = :tenantId AND m.defaultModel = true AND m.id <> :selected")
+    int clearOtherDefaults(@Param("tenantId") String tenantId, @Param("selected") String selected);
 }

@@ -101,9 +101,12 @@ export function isValidJsonOrEmpty(val: string): boolean {
 	}
 }
 
+import { integer } from '#lib/admin/numbers.ts';
 function optNum(val: string): number | undefined {
-	const n = parseFloat(val);
-	return !isNaN(n) ? n : undefined;
+	if (!val.trim()) return undefined;
+	if (!/^\d+(?:\.\d+)?$/.test(val.trim()) || !Number.isFinite(Number(val)))
+		throw new Error('Enter a valid non-negative number.');
+	return Number(val);
 }
 
 export function buildCreateRequest(
@@ -154,7 +157,7 @@ export function buildUpdateRequest(
 	const clear = draft.populated.filter((key) => !draft[key].trim());
 	if (clear.length) req.clearFields = clear;
 	req.pinned = draft.pinned;
-	req.displayOrder = parseInt(draft.displayOrder, 10) || 0;
+	req.displayOrder = integer(draft.displayOrder, -2147483648);
 	req.locked = draft.locked;
 	return req;
 }

@@ -20,13 +20,18 @@ public record GroupMemberResponse(
         String id,
         String userId,
         String roleLabel,
+        String displayName,
         Instant createdAt
 ) {
     public static GroupMemberResponse from(GroupMember member) {
+        return from(member, null);
+    }
+
+    public static GroupMemberResponse from(GroupMember member, String name) {
         return new GroupMemberResponse(
                 member.getId(),
                 member.getUserId(),
                 member.getRoleLabel(),
-                member.getCreatedAt());
+                name, member.getCreatedAt());
     }
 }

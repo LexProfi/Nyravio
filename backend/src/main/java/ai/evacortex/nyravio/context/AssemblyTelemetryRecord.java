@@ -27,5 +27,24 @@ public record AssemblyTelemetryRecord(
         PressureMode pressureMode,
         long assemblyDurationMillis,
         long timestampEpochMillis,
-        List<ClassDecision> classDecisions
-) {}
+        List<ClassDecision> classDecisions,
+        String registrationId,
+        @com.fasterxml.jackson.annotation.JsonIgnore String tenantId
+) {
+    public AssemblyTelemetryRecord(
+        String correlationId,
+        String conversationId,
+        String normalizedModelId,
+        int totalPromptTokens,
+        int reservedOutputTokens,
+        int totalAvailableBudget,
+        double utilizationRatio,
+        PressureMode pressureMode,
+        long assemblyDurationMillis,
+        long timestampEpochMillis,
+        List<ClassDecision> classDecisions) {
+        this(correlationId, conversationId, normalizedModelId, totalPromptTokens, reservedOutputTokens,
+                totalAvailableBudget, utilizationRatio, pressureMode, assemblyDurationMillis,
+                timestampEpochMillis, classDecisions, null, ai.evacortex.nyravio.tenant.TenantContext.get());
+    }
+}

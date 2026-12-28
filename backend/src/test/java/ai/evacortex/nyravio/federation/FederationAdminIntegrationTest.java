@@ -114,6 +114,8 @@ class FederationAdminIntegrationTest {
         mockMvc.perform(get("/api/admin/federation/providers")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header()
+                        .string("X-Saml-Enabled", "false"))
                 .andExpect(jsonPath("$[0].providerName").value("Provider1"));
     }
 

@@ -13,8 +13,22 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([formDisplayName, formRole, email, password]);
+	}
+	const protect = registerDraft(
+		() => showForm && baseline !== snapshot(),
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
-	import { onMount } from 'svelte';
+	import { authService } from '#lib/auth/service.svelte.ts';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type {
@@ -43,22 +57,12 @@
 
 	let searchQuery = $state('');
 
-	const filteredUsers = $derived(
-		page
-			? page.content.filter((u) => {
-					if (!searchQuery.trim()) return true;
-					const q = searchQuery.toLowerCase();
-					return (
-						u.email.toLowerCase().includes(q) ||
-						u.displayName.toLowerCase().includes(q) ||
-						u.role.toLowerCase().includes(q) ||
-						u.id.toLowerCase().includes(q)
-					);
-				})
-			: []
-	);
-
+	const filteredUsers = $derived(page?.content ?? []);
+	let sequence = 0;
 	let showForm = $state(false);
+	let email = $state(''),
+		password = $state('');
+	const system = $derived(authService.user?.role === 'SYSTEM_ADMIN');
 	let editingUser = $state<UserAdminResponse | null>(null);
 	let formDisplayName = $state('');
 	let formRole = $state<UserRole>('USER');
@@ -73,20 +77,29 @@
 
 	const canSave = $derived(formDisplayName.trim().length > 0);
 
-	onMount(() => {
-		loadUsers(0);
+	$effect(() => {
+		const query = searchQuery.trim();
+		const revision = ++sequence;
+		const timer = setTimeout(() => void loadUsers(0, query, revision), query ? 250 : 0);
+		return () => {
+			clearTimeout(timer);
+			sequence++;
+		};
 	});
 
-	async function loadUsers(pageNum: number) {
+	async function loadUsers(pageNum: number, query = searchQuery.trim(), revision = ++sequence) {
 		loading = true;
 		error = '';
 		try {
-			page = await adminApi.listUsers({ page: pageNum, size: PAGE_SIZE });
+			const result = await adminApi.listUsers({ page: pageNum, size: PAGE_SIZE, query });
+			if (sequence !== revision) return;
+			page = result;
 			currentPage = pageNum;
 		} catch (err) {
-			error = err instanceof Error ? err.message : 'Failed to load users';
+			if (sequence === revision)
+				error = err instanceof Error ? err.message : 'Failed to load users';
 		} finally {
-			loading = false;
+			if (sequence === revision) loading = false;
 		}
 	}
 
@@ -94,18 +107,35 @@
 		editingUser = user;
 		formDisplayName = user.displayName;
 		formRole = user.role;
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
+		password = '';
+		email = '';
+		baseline = '';
 		showForm = false;
 		editingUser = null;
 	}
 
 	async function handleSave() {
-		if (!canSave || saving || !editingUser) return;
+		if (!canSave || saving) return;
 		saving = true;
 		try {
+			if (!editingUser) {
+				await adminApi.createUser({
+					email: email.trim(),
+					password,
+					displayName: formDisplayName.trim(),
+					role: formRole
+				});
+				closeForm();
+				searchQuery = '';
+				await loadUsers(0);
+				toast.success('Account created');
+				return;
+			}
 			const req: UpdateUserAdminRequest = {};
 			if (formDisplayName.trim() !== editingUser.displayName) {
 				req.displayName = formDisplayName.trim();
@@ -236,6 +266,15 @@
 		</div>
 	{:else if page}
 		<div class="section-toolbar">
+			<Button
+				size="sm"
+				onclick={() => {
+					formRole = 'USER';
+					formDisplayName = '';
+					baseline = snapshot();
+					showForm = true;
+				}}>Create user</Button
+			>
 			<div class="toolbar-left">
 				<span class="user-count"
 					>{page.totalElements} user{page.totalElements !== 1 ? 's' : ''}</span
@@ -244,7 +283,7 @@
 					type="search"
 					class="search-input"
 					bind:value={searchQuery}
-					placeholder="Search by name, email, role\u2026"
+					placeholder="Search by name or email\u2026"
 					aria-label="Search users"
 				/>
 			</div>
@@ -375,28 +414,48 @@
 			{/if}
 		{/if}
 
-		{#if showForm && editingUser}
+		{#if showForm}
 			<div
 				class="form-overlay"
 				role="dialog"
 				aria-modal="true"
-				aria-label="Edit user"
+				aria-label={editingUser ? 'Edit user' : 'Create user'}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
-					<h3 class="form-title">Edit user</h3>
+					<h3 class="form-title">{editingUser ? 'Edit user' : 'Create local user'}</h3>
 					<form
 						onsubmit={(e) => {
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
 						class="form-body"
 						novalidate
 					>
 						<div class="form-row">
-							<span class="form-label">Email</span>
-							<span class="form-value">{editingUser.email}</span>
+							{#if editingUser}<span class="form-label">Email</span>
+								<span class="form-value">{editingUser.email}</span>{:else}
+								<label for="u-email">Email</label><input
+									class="form-input"
+									id="u-email"
+									type="email"
+									bind:value={email}
+									required
+									autocomplete="off"
+								/>
+								<label for="u-password">Initial password</label><input
+									class="form-input"
+									id="u-password"
+									type="password"
+									autocomplete="new-password"
+									required
+									bind:value={password}
+								/>
+								<p class="form-hint">
+									Share the password privately. Ask the user to change it after signing in.
+								</p>{/if}
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="u-name">Display name</label>
@@ -410,45 +469,50 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="u-role">Role</label>
-							<select id="u-role" class="form-input" bind:value={formRole}>
+							<select
+								id="u-role"
+								disabled={!system || editingUser?.id === authService.user?.id}
+								class="form-input"
+								bind:value={formRole}
+							>
 								<option value="USER">User</option>
 								<option value="ADMIN">Admin</option>
-								<option value="SYSTEM_ADMIN">System Admin</option>
+								{#if editingUser}<option value="SYSTEM_ADMIN">System Admin</option>{/if}
 							</select>
-							{#if formRole !== editingUser.role}
+							{#if editingUser && formRole !== editingUser.role}
 								<span class="form-hint-warning"
 									>Changing role will revoke all active sessions for this user.</span
 								>
 							{/if}
 						</div>
-						<div class="form-row">
-							<span class="form-label">Status</span>
-							<span class="form-value">
-								{editingUser.enabled ? 'Active' : 'Disabled'}
-								{#if editingUser.locked}
-									&middot; Locked until {formatDateTime(editingUser.lockedUntil)}
-								{/if}
-							</span>
-						</div>
-						<div class="form-row">
-							<span class="form-label">MFA</span>
-							<span class="form-value">{editingUser.mfaEnabled ? 'Enabled' : 'Not enrolled'}</span>
-						</div>
-						<div class="form-row">
-							<span class="form-label">Created</span>
-							<span class="form-value">{formatDateTime(editingUser.createdAt)}</span>
-						</div>
+						{#if editingUser}<div class="form-row">
+								<span class="form-label">Status</span>
+								<span class="form-value">
+									{editingUser.enabled ? 'Active' : 'Disabled'}
+									{#if editingUser.locked}
+										&middot; Locked until {formatDateTime(editingUser.lockedUntil)}
+									{/if}
+								</span>
+							</div>
+							<div class="form-row">
+								<span class="form-label">MFA</span>
+								<span class="form-value">{editingUser.mfaEnabled ? 'Enabled' : 'Not enrolled'}</span
+								>
+							</div>
+							<div class="form-row">
+								<span class="form-label">Created</span>
+								<span class="form-value">{formatDateTime(editingUser.createdAt)}</span>
+							</div>{/if}
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"
 								type="submit"
-								disabled={!canSave}
+								disabled={!canSave || (!editingUser && (!password || !email.trim()))}
 								loading={saving}
 							>
-								Save changes
+								{editingUser ? 'Save changes' : 'Create account'}
 							</Button>
 						</div>
 					</form>

@@ -27,6 +27,8 @@ import ai.evacortex.nyravio.llm.ProviderConnectionRequest;
 import ai.evacortex.nyravio.llm.ProviderType;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.preferences.UserPreferences;
+import ai.evacortex.nyravio.preferences.UserPreferencesRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -45,6 +47,67 @@ class ProviderIdentityPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ModelRepository models;
     @Autowired TenantRepository tenants;
     @Autowired UserRepository users;
+    @Autowired UserPreferencesRepository preferences;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transaction;
+
+    private List<String> defaults(String tenant) {
+        return jdbc.queryForList("select id from registered_models where tenant_id = ? and default_model",
+                String.class, tenant);
+    }
+
+    @Test
+    void tenantDefaultIsExclusiveTransactionalAndIndependentOfPersonalChoice() throws Exception {
+        String other = tenant();
+        String outsider = users.save(new User(other, other + "@example.test", "Other", "hash", Role.ADMIN)).getId();
+        String foreign = models.save(new RegisteredModel(other, outsider, "Other", "other")).getId();
+        modelService.setDefaultModel(foreign, other, outsider, Role.ADMIN);
+        TenantContext.clear();
+        String tenant = tenant();
+        String actor = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
+        var first = new RegisteredModel(tenant, actor, "First", "first");
+        first.setLocked(true);
+        String firstId = models.save(first).getId();
+        String next = models.save(new RegisteredModel(tenant, actor, "Next", "next")).getId();
+        String third = models.save(new RegisteredModel(tenant, actor, "Third", "third")).getId();
+        var personal = new UserPreferences(tenant, actor);
+        personal.setPersonalDefaultModelId(next);
+        preferences.save(personal);
+        modelService.setDefaultModel(firstId, tenant, actor, Role.ADMIN);
+        modelService.setDefaultModel(firstId, tenant, actor, Role.ADMIN);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.setDefaultModel(next, tenant, actor, Role.USER))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.setDefaultModel(foreign, tenant, actor, Role.ADMIN))
+                .isInstanceOf(ai.evacortex.nyravio.model.ModelNotFoundException.class);
+        transaction.executeWithoutResult(status -> {
+            modelService.setDefaultModel(next, tenant, actor, Role.ADMIN);
+            models.flush();
+            assertThat(defaults(tenant)).containsExactly(next);
+            status.setRollbackOnly();
+        });
+        assertThat(defaults(tenant)).containsExactly(firstId);
+        assertThat(jdbc.queryForList("select resource_id from audit_log where tenant_id = ?", String.class, tenant))
+                .containsExactly(firstId);
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writes = List.of(third, next).stream().map(id -> pool.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    return modelService.setDefaultModel(id, tenant, actor, Role.ADMIN).isDefaultModel();
+                } finally {
+                    TenantContext.clear();
+                }
+            })).toList();
+            for (var write : writes) assertThat(write.get(15, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(defaults(tenant)).singleElement().isIn(third, next);
+        assertThat(defaults(other)).containsExactly(foreign);
+        assertThat(preferences.findByTenantIdAndUserId(tenant, actor).orElseThrow()
+                .getPersonalDefaultModelId()).isEqualTo(next);
+    }
 
     private String tenant() {
         String id = UUID.randomUUID().toString();
@@ -61,6 +124,52 @@ class ProviderIdentityPostgresTest extends PostgresIntegrationTestBase {
     private ProviderConnectionRequest request(int port) {
         return new ProviderConnectionRequest(ProviderType.LOCAL, "http://localhost:" + port,
                 null, AuthStrategy.NONE, true, null, null, null, null);
+    }
+
+    @Autowired ai.evacortex.nyravio.model.ModelService modelService;
+
+    @Test
+    void delegatedWritersCannotUnlockOrRemoveAnAdministratorLockedModel() {
+        String tenant = tenant();
+        String owner = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
+        String writer = users.save(new User(tenant, "writer-" + tenant + "@example.test", "Writer", "hash", Role.USER)).getId();
+        var model = new RegisteredModel(tenant, owner, "Writer", "base");
+        model.setLocked(true);
+        models.save(model);
+        var unlock = new tools.jackson.databind.ObjectMapper().readValue(
+                "{\"locked\":false}", ai.evacortex.nyravio.model.UpdateModelRequest.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.updateModel(model.getId(), tenant, writer, Role.USER, unlock))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.softDeleteModel(model.getId(), tenant, writer, Role.USER))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        assertThat(models.findByIdAndTenantId(model.getId(), tenant).orElseThrow().isLocked()).isTrue();
+        assertThat(modelService.updateModel(model.getId(), tenant, owner, Role.ADMIN, unlock).isLocked()).isFalse();
+    }
+
+    @Test
+    void aliasAndRestorableDependenciesSurviveCatalogueChanges() {
+        String tenant = tenant();
+        String owner = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
+        var named = new ProviderConnectionRequest(ProviderType.LOCAL, "http://localhost:8001",
+                null, AuthStrategy.NONE, true, null, null, null, null, false, "Office");
+        editor.create(named, owner);
+        editor.create(request(8002), owner);
+        editor.update(0, request(8001), owner);
+        assertThat(catalogue.getCatalogue().getFirst().connectionName()).isEqualTo("Office");
+        var model = new RegisteredModel(tenant, owner, "Writer", "base");
+        model.setProviderConnectionId("0");
+        models.save(model);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> editor.delete(0, owner))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        model.setDeleted(true);
+        models.save(model);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> editor.delete(0, owner))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        modelService.reassign(tenant, owner, model.getId(), "0", 1);
+        assertThat(editor.delete(0, owner)).isTrue();
+        assertThat(modelService.restoreModel(model.getId(), tenant, owner, Role.ADMIN).getProviderConnectionId()).isEqualTo("1");
     }
 
     @Test

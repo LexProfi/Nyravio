@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Name provider connections, browse available models and preview the input budget before registration. [Connect Ollama](docs/OLLAMA.md) explains local setup.
+- Administrators can provision local accounts, search for group members, review configuration history and reassign dependent registrations.
+- Context telemetry distinguishes registrations sharing the same upstream model.
+
 - Choose among five editable model profiles, inspect inherited conversation instructions and review built-in background prompts. Response language preferences preserve regional and script variants.
 - Seven built-in Skills supply compact authoring guidance and load more detail on demand. Models can combine specialties during a turn.
 - Configure generation budgets independently of model ceilings and context reserves. Review protocol-specific request options and restore recommended defaults.
@@ -34,6 +38,16 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Model and permission forms reflect registry changes. Administrators can restore deleted models. Retired connection identifiers cannot silently bind existing models to another provider.
 
 ### Fixed
+
+- Changing the organization default model requires an administrator with model write permission. Concurrent changes keep a single default without changing personal preferences.
+- Administrative forms preserve inactive voice and federation settings when other fields change.
+- Delegated model writers cannot edit, unlock, delete or restore administrator-locked registrations.
+- New model registrations require an explicit context choice. Switching models refreshes suggested names and clears previously detected limits while retaining manual edits.
+- Model browsing preserves valid catalogue entries and reports incomplete running context information. Settings retain unsaved edits when another form saves successfully.
+
+- Hide unavailable SAML settings, keep existing federation protocols read-only and explain when shared tool credentials require operator setup.
+
+- Protect unsaved administrative edits, reject invalid numeric settings and preserve saved overrides when a reset is unsupported.
 
 - Connection tests reject incompatible metadata and distinguish authentication failures, restricted discovery and unavailable models. Late results cannot confirm edited settings.
 - Repeated Skill requests leave other specialties available. Rebuilding context avoids duplicate instructions and keeps temporary references out of later turns.

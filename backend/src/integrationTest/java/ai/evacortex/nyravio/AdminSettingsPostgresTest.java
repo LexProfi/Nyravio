@@ -1,0 +1,119 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+package ai.evacortex.nyravio;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import ai.evacortex.nyravio.admin.AdminConfigRequest;
+import ai.evacortex.nyravio.admin.AdminConfigService;
+import ai.evacortex.nyravio.admin.ConfigMutations;
+import ai.evacortex.nyravio.admin.ConfigValidationException;
+import ai.evacortex.nyravio.audit.AuditResourceType;
+import ai.evacortex.nyravio.audit.AuditService;
+import ai.evacortex.nyravio.error.ConflictException;
+import ai.evacortex.nyravio.tenant.Tenant;
+import ai.evacortex.nyravio.tenant.TenantContext;
+import ai.evacortex.nyravio.tenant.TenantRepository;
+import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import tools.jackson.databind.ObjectMapper;
+
+class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
+    @Autowired ConfigMutations service;
+    @Autowired AdminConfigService config;
+    @Autowired PlatformTransactionManager transactions;
+    @Autowired TenantRepository tenants;
+    @Autowired AuditService audit;
+    @Autowired ObjectMapper mapper;
+
+    private String tenant() {
+        String id = UUID.randomUUID().toString();
+        tenants.save(new Tenant(id, "Settings test"));
+        TenantContext.set(id);
+        return id;
+    }
+
+    @AfterEach
+    void clear() {
+        TenantContext.clear();
+    }
+
+    @Test
+    void resetAndMandatoryHistoryShareRollbackAndTenantScope() {
+        String tenant = tenant();
+        var request = new AdminConfigRequest(mapper.createObjectNode().put("resultCount", 4), null, "absent");
+        service.update("unknown", request, "owner");
+        assertThat(service.reset("unknown", "owner", null)).isEmpty();
+        assertThat(config.read("unknown")).isPresent();
+        service.update("web_search", request, "owner");
+        new TransactionTemplate(transactions).executeWithoutResult(tx -> {
+            service.reset("web_search", "owner", null);
+            tx.setRollbackOnly();
+        });
+        assertThat(config.read("web_search")).isPresent();
+        assertThat(audit.recentHistory(tenant, AuditResourceType.SETTING, "web_search")).hasSize(1);
+        tenant();
+        assertThat(config.read("web_search")).isEmpty();
+        TenantContext.set(tenant);
+        for (int i = 0; i < 2; ++i) {
+            assertThat(service.reset("web_search", "owner", null).orElseThrow().value()
+                    .path("resultCount").asInt()).isEqualTo(5);
+        }
+        assertThat(config.read("web_search")).isEmpty();
+        assertThat(audit.recentHistory(tenant, AuditResourceType.SETTING, "web_search")).hasSize(2);
+    }
+
+    @Test
+    void oneWriterCanConsumeEachRevision() throws Exception {
+        String tenant = tenant();
+        var request = new AdminConfigRequest(mapper.createObjectNode().put("resultCount", 4), null, "absent");
+        var entry = service.update("web_search", request, "owner");
+        String version = entry.updatedAt().toString();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var results = java.util.stream.IntStream.range(0, 2).mapToObj(i -> pool.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    if (i == 0) service.reset("web_search", "owner", version);
+                    else service.update("web_search", new AdminConfigRequest(request.value(), null, version), "owner");
+                    return true;
+                } catch (ConflictException stale) {
+                    return false;
+                } finally {
+                    TenantContext.clear();
+                }
+            })).toList();
+            assertThat(results.getFirst().get(10, TimeUnit.SECONDS))
+                    .isNotEqualTo(results.getLast().get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void rejectsInvalidNumbersBeforePersistence() {
+        tenant();
+        for (String invalid : java.util.List.of("0", "21", "1.5", "null", "2147483648", "\"7abc\"")) {
+            var body = mapper.readTree("{\"resultCount\":" + invalid + "}");
+            assertThatThrownBy(() -> service.update("web_search", new AdminConfigRequest(body, null, null), "owner"))
+                    .isInstanceOf(ConfigValidationException.class);
+        }
+        assertThat(config.read("web_search")).isEmpty();
+    }
+}

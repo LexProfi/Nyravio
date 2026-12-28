@@ -29,6 +29,17 @@
 		onchange: (tabId: string) => void;
 	} = $props();
 
+	let viewport = $state(0);
+	$effect(() => {
+		const id = activeTab;
+		if (!viewport) return;
+		const frame = requestAnimationFrame(() =>
+			document
+				.getElementById('tab-' + id)
+				?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+		);
+		return () => cancelAnimationFrame(frame);
+	});
 	function handleKeydown(e: KeyboardEvent) {
 		const enabledTabs = tabs.filter((t) => !t.disabled);
 		const currentIndex = enabledTabs.findIndex((t) => t.id === activeTab);
@@ -57,6 +68,8 @@
 		}
 	}
 </script>
+
+<svelte:window bind:innerWidth={viewport} />
 
 <div
 	class="settings-tabs"

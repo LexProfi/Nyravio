@@ -13,9 +13,32 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { ModelSource } from './model-source.svelte.ts';
+	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
+	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
+	import { bindingLabel, connectionLabel } from '#lib/admin/connection-name.ts';
+	import Reassign from './Reassign.svelte';
+
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([draft, [...formCapabilities].sort(), source?.inherit ?? false]);
+	}
+	const protect = registerDraft(
+		() => showForm && baseline !== snapshot(),
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
 	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
+	import { authService } from '#lib/auth/service.svelte.ts';
+	import { groupApi } from '#lib/admin/groupApi.ts';
+	import { HttpError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type { AdminModelResponse, ModelVisibility, ModelOrigin } from '#lib/admin/types.ts';
@@ -80,6 +103,7 @@
 	let showDeleted = $state(false);
 
 	let draft = $state(modelDraft());
+	let source = $state<ModelSource>();
 	const formCapabilities = new SvelteSet<string>();
 	const selectedProvider = $derived(
 		providers.find((p) => String(p.connectionIndex) === draft.providerConnectionId)
@@ -105,6 +129,12 @@
 
 	let deleteTargetId = $state<string | null>(null);
 	let deleteTargetName = $state('');
+	let permittedUser = $state<string>();
+	const canSetDefault = $derived(
+		!!permittedUser &&
+			authService.user?.id === permittedUser &&
+			(authService.user.role === 'ADMIN' || authService.user.role === 'SYSTEM_ADMIN')
+	);
 	let settingDefaultId = $state<string | null>(null);
 
 	const displayModels = $derived.by(() => {
@@ -133,6 +163,14 @@
 			.promptDefaults?.()
 			.then((v) => (builtins = v))
 			.catch(() => toast.error('Cannot load prompt defaults'));
+		void groupApi
+			.getEffectivePerms('me')
+			.then(({ userId, permissions }) => {
+				if (catalogs.valid() && permissions.includes('WRITE_MODELS')) permittedUser = userId;
+			})
+			.catch(() => {
+				permittedUser = undefined;
+			});
 		void catalogs.models.ensure();
 		void catalogs.providers.ensure();
 	});
@@ -144,17 +182,20 @@
 
 	function openAdd() {
 		draft = modelDraft();
+		source = new ModelSource(draft);
 		formCapabilities.clear();
 		editingId = null;
 		expandedGroups.clear();
 		expandedGroups.add('capabilities');
 		expandedGroups.add('provider');
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function openEdit(model: AdminModelResponse) {
 		editingId = model.id;
 		draft = modelDraft(model);
+		source = new ModelSource(draft, true);
 		formCapabilities.clear();
 		for (const cap of parseCapabilities(model.capabilities)) formCapabilities.add(cap);
 
@@ -175,10 +216,12 @@
 		)
 			expandedGroups.add('advanced');
 
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
+		baseline = '';
 		showForm = false;
 		editingId = null;
 	}
@@ -206,7 +249,9 @@
 		);
 	}
 	const canSave = $derived(
-		validTokenLimit(draft.contextWindow) &&
+		source?.ready &&
+			!incompatible.length &&
+			validTokenLimit(draft.contextWindow) &&
 			validTokenLimit(draft.maxOutputTokens) &&
 			[draft.pricingInputPerM, draft.pricingOutputPerM].every(
 				(raw) => !raw.trim() || (/^\d+(?:\.\d+)?$/.test(raw.trim()) && Number.isFinite(Number(raw)))
@@ -265,6 +310,7 @@
 	}
 
 	async function handleSetDefault(model: AdminModelResponse) {
+		if (!canSetDefault || settingDefaultId) return;
 		settingDefaultId = model.id;
 		try {
 			const updated = await adminApi.setDefaultModel(model.id);
@@ -273,6 +319,7 @@
 			toast.success(`${model.displayName} set as default`);
 		} catch (err) {
 			if (!catalogs.valid()) return;
+			if (err instanceof HttpError && err.status === 403) permittedUser = undefined;
 			toast.error(err instanceof Error ? err.message : 'Failed to set default model');
 		} finally {
 			settingDefaultId = null;
@@ -426,7 +473,12 @@
 						</div>
 
 						<div class="model-meta">
-							<span class="model-base-id">{model.baseModelId}</span>
+							<span class="model-base-id"
+								>{model.baseModelId} · {bindingLabel(model.providerConnectionId, providers)}</span
+							>
+							{#if model.deleted && model.providerConnectionId}<details>
+									<summary>Change connection</summary><Reassign {model} {catalogs} />
+								</details>{/if}
 							<span class="badge badge-origin">{ORIGIN_LABELS[model.origin]}</span>
 							{#if model.deleted}
 								<span class="badge badge-deleted">Deleted</span>
@@ -470,7 +522,7 @@
 									class="action-link"
 									onclick={() => openEdit(model)}>Edit</button
 								>{/if}
-							{#if !model.defaultModel && !model.deleted}
+							{#if canSetDefault && !model.defaultModel && !model.deleted}
 								<button
 									type="button"
 									class="action-link"
@@ -496,6 +548,7 @@
 								<button
 									type="button"
 									class="action-link destructive"
+									disabled={model.defaultModel && !canSetDefault}
 									onclick={() => confirmDelete(model)}>Delete</button
 								>
 							{/if}
@@ -512,7 +565,7 @@
 				aria-modal="true"
 				aria-label={editingId ? 'Edit model' : 'Add model'}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit model' : 'Add model'}</h3>
@@ -521,6 +574,7 @@
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
 						class="form-body"
 						novalidate
 					>
@@ -530,6 +584,11 @@
 								id="m-name"
 								type="text"
 								class="form-input"
+								oninput={(event) => {
+									if (source) {
+										source.name = event.currentTarget.value.trim() ? 'Custom' : 'Detected';
+									}
+								}}
 								bind:value={draft.displayName}
 								required
 							/>
@@ -540,6 +599,11 @@
 								id="m-base"
 								type="text"
 								class="form-input form-input-mono"
+								oninput={() => {
+									if (source) {
+										source.editId();
+									}
+								}}
 								bind:value={draft.baseModelId}
 								placeholder="gpt-4o, claude-sonnet-4-6, etc."
 								required
@@ -555,7 +619,7 @@
 							/>
 						</div>
 						<div class="form-row">
-							<label class="form-label" for="m-icon">Icon badge</label>
+							<label class="form-label" for="m-icon">Icon badge (metadata only)</label>
 							<input
 								id="m-icon"
 								type="text"
@@ -605,14 +669,16 @@
 											<button
 												type="button"
 												class="cap-action"
-												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c))}
-												>Select all</button
+												onclick={() => {
+													ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c));
+												}}>Select all</button
 											>
 											<button
 												type="button"
 												class="cap-action"
-												onclick={() => ALL_CAPABILITIES.forEach((c) => formCapabilities.delete(c))}
-												>Clear</button
+												onclick={() => {
+													formCapabilities.clear();
+												}}>Clear</button
 											>
 										</div>
 										<div class="capability-grid">
@@ -638,11 +704,17 @@
 												inputmode="numeric"
 												class="form-input"
 												aria-invalid={!validTokenLimit(draft.contextWindow)}
+												oninput={() => {
+													if (source) {
+														source.window = 'Custom';
+														source.inherit = false;
+													}
+												}}
 												bind:value={draft.contextWindow}
-												placeholder="128000"
+												placeholder="Enter tokens"
 											/>
 											{#if !validTokenLimit(draft.contextWindow)}<span class="form-error"
-													>Enter a positive whole number or leave blank.</span
+													>Enter a positive whole number.</span
 												>{/if}
 											<span class="form-hint"
 												>Total tokens for input and generation. The server context budget can lower
@@ -657,11 +729,16 @@
 												inputmode="numeric"
 												class="form-input"
 												aria-invalid={!validTokenLimit(draft.maxOutputTokens)}
+												oninput={() => {
+													if (source) {
+														source.output = 'Custom';
+													}
+												}}
 												bind:value={draft.maxOutputTokens}
 												placeholder="Provider ceiling"
 											/>
 											{#if !validTokenLimit(draft.maxOutputTokens)}<span class="form-error"
-													>Enter a positive whole number or leave blank.</span
+													>Enter a positive whole number.</span
 												>{/if}
 											<span class="form-hint"
 												>Maximum generation per request. Leave blank if unknown. Set the automatic
@@ -720,20 +797,34 @@
 											disabled={!catalogs.providers.loaded}
 											id="m-provider"
 											class="form-input"
+											onchange={() => source?.changeConnection()}
 											bind:value={draft.providerConnectionId}
 										>
 											<option value="">None (use default routing)</option>
 											{#if missingProvider}<option disabled value={draft.providerConnectionId}
-													>Unavailable #{draft.providerConnectionId}</option
+													>{bindingLabel(draft.providerConnectionId, providers)}</option
 												>{/if}
 											{#each providers.filter((p) => p.enabled) as p (p.connectionIndex)}
 												<option value={String(p.connectionIndex)}>
-													{p.providerType} #{p.connectionIndex}{p.credentialHint
-														? ` — ${p.credentialHint}`
-														: ''}
+													{connectionLabel(p, providers)}
 												</option>
 											{/each}
 										</select>
+										{#if selectedProvider?.enabled}{#key selectedProvider.connectionIndex}
+												<ModelBrowser
+													index={selectedProvider.connectionIndex}
+													local={selectedProvider.providerType === 'LOCAL'}
+													selected={draft.baseModelId}
+													oninvalidate={() => source?.invalidateDiscovery()}
+													onpick={(id, name) => source?.pick(id, name)}
+													onlimit={(v, kind) => source?.setLimit(v, kind)}
+												/>
+											{/key}{/if}
+										{#if source}<CapacityPreview
+												{source}
+												context={draft.contextWindow}
+												output={draft.maxOutputTokens}
+											/>{/if}
 										{#if !legacy}
 											{#if editingId}
 												<span class="form-hint"
@@ -873,7 +964,7 @@
 								onclick={() => toggleGroup('pricing')}
 								aria-expanded={expandedGroups.has('pricing')}
 							>
-								<span class="form-group-label">Pricing</span>
+								<span class="form-group-label">Pricing (reference only)</span>
 								<svg
 									width="12"
 									height="12"
@@ -967,7 +1058,7 @@
 										<div class="form-row form-row-check">
 											<label class="form-label">
 												<input type="checkbox" bind:checked={draft.locked} />
-												Locked (prevents modifications)
+												Locked (only administrators can edit)
 											</label>
 										</div>
 										<div class="form-row">
@@ -1048,8 +1139,9 @@
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
-										<label class="form-label" for="m-params">Parameter overrides</label><span
-											class="form-hint"
+										<label class="form-label" for="m-params"
+											>Legacy parameters (metadata only)</label
+										><span class="form-hint"
 											>Stored as metadata. These values are not applied during generation.</span
 										>
 										<textarea
@@ -1073,7 +1165,7 @@
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
-										<label class="form-label" for="m-tags">Tags</label>
+										<label class="form-label" for="m-tags">Tags (metadata only)</label>
 										<input
 											id="m-tags"
 											type="text"
@@ -1102,8 +1194,7 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"
@@ -1247,9 +1338,7 @@
 		font-size: var(--font-size-sm);
 		font-weight: var(--font-weight-medium);
 		color: var(--color-text-primary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.model-deleted .model-name {
@@ -1292,9 +1381,7 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-tertiary);
 		font-family: var(--font-mono);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
+		overflow-wrap: anywhere;
 	}
 
 	.model-desc {

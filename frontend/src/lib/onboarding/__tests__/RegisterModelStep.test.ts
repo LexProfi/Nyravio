@@ -17,6 +17,21 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/svelte';
 
+vi.mock('#lib/api/client.ts', () => ({
+	api: {
+		get: vi.fn(async (url: string) =>
+			url.includes('capacity')
+				? { global: 128000, effective: 4096, reserve: 512, input: 3584 }
+				: {
+						status: 'OK',
+						items: [
+							{ id: 'gpt-4o', name: 'GPT-4o' },
+							{ id: 'gpt-4o-mini', name: 'GPT-4o Mini' }
+						]
+					}
+		)
+	}
+}));
 vi.mock('#lib/admin/api.ts', () => ({
 	adminApi: {
 		listLlmProviders: vi.fn(),
@@ -86,30 +101,57 @@ describe('RegisterModelStep', () => {
 		expect(toast.info).toHaveBeenCalled();
 	});
 
-	it('shows suggestion chips after loading provider', async () => {
+	it('loads the actual catalogue only on request', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
 		render(RegisterModelStep, { props: { oncontinue: vi.fn() } });
 
-		await waitFor(() => {
-			expect(screen.getByText('GPT-4o')).toBeTruthy();
-		});
-		expect(screen.getByText('GPT-4o Mini')).toBeTruthy();
+		expect(screen.queryByText(/GPT-4o/)).toBeNull();
+		const browse = await screen.findByRole('button', { name: 'Browse models' });
+		expect(browse.getAttribute('type')).toBe('button');
+		await fireEvent.click(browse);
+		await screen.findByText('gpt-4o · GPT-4o');
+		expect(screen.getByText('gpt-4o-mini · GPT-4o Mini')).toBeTruthy();
 	});
 
 	it('selecting suggestion fills display name and model ID', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
 		render(RegisterModelStep, { props: { oncontinue: vi.fn() } });
 
-		await waitFor(() => {
-			expect(screen.getByText('GPT-4o')).toBeTruthy();
-		});
+		expect(screen.queryByText(/GPT-4o/)).toBeNull();
+		const browse = await screen.findByRole('button', { name: 'Browse models' });
+		expect(browse.getAttribute('type')).toBe('button');
+		await fireEvent.click(browse);
+		await screen.findByText('gpt-4o · GPT-4o');
 
-		await fireEvent.click(screen.getByText('GPT-4o'));
+		await fireEvent.click(screen.getByText('gpt-4o · GPT-4o'));
 
 		const nameInput = screen.getByLabelText('Display name') as HTMLInputElement;
 		const idInput = screen.getByLabelText('Model ID') as HTMLInputElement;
 		expect(nameInput.value).toBe('GPT-4o');
 		expect(idInput.value).toBe('gpt-4o');
+	});
+
+	it('updates suggested names but preserves manual names and requires an explicit window choice', async () => {
+		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
+		render(RegisterModelStep, { props: { oncontinue: vi.fn() } });
+		await fireEvent.click(await screen.findByText('Browse models'));
+		const first = await screen.findByText('gpt-4o · GPT-4o');
+		const second = screen.getByText('gpt-4o-mini · GPT-4o Mini');
+		const name = screen.getByLabelText('Display name') as HTMLInputElement;
+		await fireEvent.click(first);
+		await fireEvent.click(second);
+		expect(name.value).toBe('GPT-4o Mini');
+		const submit = screen.getByText('Register model').closest('button')!;
+		expect(submit.disabled).toBe(true);
+		await fireEvent.click(screen.getByLabelText('Inherit global limit'));
+		expect(submit.disabled).toBe(false);
+		await fireEvent.input(name, { target: { value: 'gpt-4o-mini' } });
+		await fireEvent.click(first);
+		expect(name.value).toBe('gpt-4o-mini');
+		expect(submit.disabled).toBe(true);
+		await fireEvent.input(name, { target: { value: '' } });
+		await fireEvent.click(second);
+		expect(name.value).toBe('GPT-4o Mini');
 	});
 
 	it('calls adminApi.createModel on save', async () => {
@@ -123,11 +165,15 @@ describe('RegisterModelStep', () => {
 		const oncontinue = vi.fn();
 		render(RegisterModelStep, { props: { oncontinue } });
 
-		await waitFor(() => {
-			expect(screen.getByText('GPT-4o')).toBeTruthy();
-		});
+		expect(screen.queryByText(/GPT-4o/)).toBeNull();
+		const browse = await screen.findByRole('button', { name: 'Browse models' });
+		expect(browse.getAttribute('type')).toBe('button');
+		await fireEvent.click(browse);
+		await screen.findByText('gpt-4o · GPT-4o');
 
-		await fireEvent.click(screen.getByText('GPT-4o'));
+		await fireEvent.click(screen.getByText('gpt-4o · GPT-4o'));
+		expect(screen.getByText('Register model').closest('button')!.disabled).toBe(true);
+		await fireEvent.click(screen.getByLabelText('Inherit global limit'));
 		await fireEvent.click(screen.getByText('Register model').closest('button')!);
 
 		await waitFor(() => {
@@ -157,7 +203,7 @@ describe('RegisterModelStep', () => {
 		expect(oncontinue).toHaveBeenCalled();
 	});
 
-	it('shows provider selector when multiple providers', async () => {
+	it('clears the discovered ID on connection change but keeps manually entered IDs', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([
 			MOCK_PROVIDER,
 			{
@@ -172,5 +218,20 @@ describe('RegisterModelStep', () => {
 		await waitFor(() => {
 			expect(screen.getByLabelText('Provider')).toBeTruthy();
 		});
+		const select = screen.getByLabelText('Provider') as HTMLSelectElement;
+		const change = async (index: number) => {
+			select.selectedIndex = index;
+			await fireEvent.change(select);
+		};
+		await change(1);
+		await fireEvent.click(screen.getByText('Browse models'));
+		await fireEvent.click(await screen.findByText('gpt-4o · GPT-4o'));
+		const id = screen.getByLabelText('Model ID') as HTMLInputElement;
+		expect(id.value).toBe('gpt-4o');
+		await change(2);
+		expect(id.value).toBe('');
+		await fireEvent.input(id, { target: { value: 'manual' } });
+		await change(1);
+		expect(id.value).toBe('manual');
 	});
 });

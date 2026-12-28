@@ -137,6 +137,7 @@ describe('ImageGenerationConfig', () => {
 		await fireEvent.click(screen.getByText('Save changes').closest('button')!);
 		await waitFor(() => {
 			expect(adminApi.writeConfig).toHaveBeenCalledWith('image_generation', {
+				expectedVersion: 'absent',
 				value: expect.objectContaining({
 					enabled: false,
 					defaultProvider: 'openai',

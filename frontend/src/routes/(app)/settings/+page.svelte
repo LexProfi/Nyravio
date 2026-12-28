@@ -14,7 +14,9 @@
  -->
 <script lang="ts">
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { draftScope } from '#lib/admin/drafts.ts';
+	import Button from '#lib/components/Button.svelte';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import SettingsTabs from '#lib/components/SettingsTabs.svelte';
 	import SettingsProfileTab from '#lib/components/SettingsProfileTab.svelte';
@@ -71,8 +73,38 @@
 
 	const tabIds = $derived(tabs.map((t) => t.id));
 
-	function handleSearchNavigate(tab: string) {
-		activeTab = tab;
+	let dialog: HTMLDialogElement;
+	let decide: (value: 'save' | 'discard' | 'cancel') => void;
+	const drafts = draftScope(
+		() =>
+			new Promise((resolve) => {
+				decide = resolve;
+				dialog.showModal();
+			})
+	);
+	function answer(value: 'save' | 'discard' | 'cancel') {
+		dialog.close();
+		decide(value);
+	}
+	let approved = false;
+	beforeNavigate((nav) => {
+		if (approved || !drafts.dirty() || nav.willUnload) return;
+		nav.cancel();
+		const url = nav.to?.url;
+		if (url)
+			void drafts.leave().then(async (ok) => {
+				if (ok) {
+					approved = true;
+					try {
+						await goto(url);
+					} finally {
+						approved = false;
+					}
+				}
+			});
+	});
+	async function handleSearchNavigate(tab: string) {
+		if (activeTab !== tab && (await drafts.leave())) activeTab = tab;
 	}
 
 	function handleBack() {
@@ -139,6 +171,32 @@
 	}
 </script>
 
+<svelte:window
+	onbeforeunload={(e) => {
+		if (drafts.dirty()) {
+			e.preventDefault();
+			e.returnValue = true;
+		}
+	}}
+/>
+<dialog
+	bind:this={dialog}
+	aria-label="Unsaved changes"
+	oncancel={(e) => {
+		e.preventDefault();
+		answer('cancel');
+	}}
+>
+	<h2>Unsaved changes</h2>
+	<p>Save your changes before leaving?</p>
+	<div class="decisions">
+		<Button onclick={() => answer('cancel')}>Cancel</Button><Button
+			variant="secondary"
+			onclick={() => answer('discard')}>Discard changes</Button
+		><Button variant="primary" onclick={() => answer('save')}>Save changes</Button>
+	</div>
+</dialog>
+
 <div class="settings-page">
 	<div class="settings-container">
 		<header class="settings-header">
@@ -177,7 +235,7 @@
 
 		<SettingsSearch onNavigate={handleSearchNavigate} availableTabs={tabIds} />
 
-		<SettingsTabs {tabs} {activeTab} onchange={(id) => (activeTab = id)} />
+		<SettingsTabs {tabs} {activeTab} onchange={handleSearchNavigate} />
 
 		<div
 			id="tabpanel-{activeTab}"
@@ -231,6 +289,22 @@
 </div>
 
 <style>
+	dialog {
+		margin: auto;
+		max-width: min(94vw, 32rem);
+		padding: var(--space-5);
+		color: inherit;
+		background: var(--color-surface);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+	}
+	.decisions {
+		display: flex;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+		margin-top: var(--space-4);
+	}
+
 	.settings-page {
 		height: 100%;
 		min-width: 0;

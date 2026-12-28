@@ -28,13 +28,15 @@ public record CreateModelRequest(
         PromptProfile promptProfile,
         String parameterOverrides,
         String capabilities,
-        Integer contextWindow,
-        Integer maxOutputTokens,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
+        @jakarta.validation.constraints.Positive Integer contextWindow,
+        @tools.jackson.databind.annotation.JsonDeserialize(using = ai.evacortex.nyravio.common.StrictInteger.class)
+        @jakarta.validation.constraints.Positive Integer maxOutputTokens,
         ModelVisibility visibility,
         String accessGroupIds,
         String tags,
-        BigDecimal pricingInputPerM,
-        BigDecimal pricingOutputPerM,
+        @jakarta.validation.constraints.PositiveOrZero BigDecimal pricingInputPerM,
+        @jakarta.validation.constraints.PositiveOrZero BigDecimal pricingOutputPerM,
         String costTier,
         String iconBadge,
         String metadata

@@ -29,6 +29,23 @@ class TelemetryRingBufferTest {
     private static final int MAX_RECORDS = 5;
     private static final long MAX_AGE_MILLIS = 60_000L;
 
+    @Test
+    void scopesBeforeLimitingAndGrouping() {
+        var buffer = new TelemetryRingBuffer(MAX_RECORDS, MAX_AGE_MILLIS);
+        try {
+            ai.evacortex.nyravio.tenant.TenantContext.set("alpha");
+            var first = record("same");
+            buffer.add(first);
+            ai.evacortex.nyravio.tenant.TenantContext.set("beta");
+            buffer.add(record("second"));
+            ai.evacortex.nyravio.tenant.TenantContext.set("alpha");
+            assertThat(buffer.recent(1)).containsExactly(first);
+            assertThat(buffer.recentGroupedByModel(2)).containsOnlyKeys("same");
+        } finally {
+            ai.evacortex.nyravio.tenant.TenantContext.clear();
+        }
+    }
+
     private AssemblyTelemetryRecord record(String model, long ts) {
         return new AssemblyTelemetryRecord(
                 "corr-1", "conv-1", model,

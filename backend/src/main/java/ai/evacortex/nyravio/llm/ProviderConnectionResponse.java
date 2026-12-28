@@ -32,7 +32,8 @@ public record ProviderConnectionResponse(
         List<String> tags,
         Map<String, String> customHeaders,
         ConnectionTimeouts timeouts,
-        boolean managedCredential
+        boolean managedCredential,
+        String connectionName
 ) {
 
     @com.fasterxml.jackson.annotation.JsonProperty("protocolOptions")
@@ -51,7 +52,7 @@ public record ProviderConnectionResponse(
                 conn.allowedModels(),
                 conn.tags(),
                 redactHeaders(conn.customHeaders()),
-                conn.timeouts(), conn.managedCredential()
+                conn.timeouts(), conn.managedCredential(), conn.connectionName()
         );
     }
 

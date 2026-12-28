@@ -27,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface UserRepository extends JpaRepository<User, String> {
 
+    java.util.List<User> findAllByTenantIdAndIdIn(String tenantId, java.util.Collection<String> ids);
+
     Optional<User> findByTenantIdAndEmail(String tenantId, String email);
 
     // Issuance and confirmation serialize on the account, even before the first token exists.
@@ -51,6 +53,10 @@ public interface UserRepository extends JpaRepository<User, String> {
     boolean existsByTenantId(String tenantId);
 
     long countByTenantId(String tenantId);
+
+    @Query("select u from User u where u.tenantId = :tenant and (locate(:term, lower(u.email)) > 0 "
+            + "or locate(:term, lower(u.displayName)) > 0)")
+    Page<User> searchDirectory(@Param("tenant") String tenant, @Param("term") String term, Pageable pageable);
 
     Page<User> findAllByTenantId(String tenantId, Pageable pageable);
 

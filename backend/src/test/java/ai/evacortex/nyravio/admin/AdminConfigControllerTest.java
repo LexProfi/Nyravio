@@ -419,9 +419,14 @@ class AdminConfigControllerTest {
     void resetReturns404WhenNoDefaultsRegistered() throws Exception {
         String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
 
+        writeConfigEntry("no.defaults", "{\"mode\":\"custom\"}");
         mockMvc.perform(post("/api/admin/config/no.defaults/reset")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/admin/config/no.defaults")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.value.mode").value("custom"));
     }
 
     @Test

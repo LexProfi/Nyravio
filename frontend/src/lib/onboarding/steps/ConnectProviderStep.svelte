@@ -13,6 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { suggested } from '#lib/admin/connection-name.ts';
+	let alias = $state('');
+
 	import ConnectionEvidence from '#lib/components/admin/ConnectionEvidence.svelte';
 	import { toast } from 'svelte-sonner';
 	import { modelStore } from '#lib/model/store.svelte.ts';
@@ -73,6 +76,7 @@
 		const req: ProviderConnectionRequest = {
 			providerType: selectedProvider.type,
 			baseUrl: baseUrl.trim(),
+			connectionName: alias.trim(),
 			authStrategy: selectedProvider.authStrategy,
 			enabled: true
 		};
@@ -157,6 +161,18 @@
 		{#if selectedProvider}
 			<div class="provider-form">
 				<div class="form-field">
+					<label class="field-label" for="onb-name">Connection name</label><input
+						id="onb-name"
+						maxlength="100"
+						bind:value={alias}
+						placeholder="Office GPU Server"
+					/>
+					<small
+						>Used to identify this connection in model settings. {#if !alias.trim()}Automatic: {suggested(
+								selectedProvider.type,
+								baseUrl
+							)}{/if}</small
+					>
 					<label for="onb-base-url" class="field-label">Base URL</label>
 					<input
 						id="onb-base-url"
@@ -224,7 +240,7 @@
 				>
 					<path d="M20 6 9 17l-5-5" />
 				</svg>
-				<span>{selectedProvider?.label} settings saved</span>
+				<span>{alias.trim() || selectedProvider?.label} settings saved</span>
 			</div>
 
 			{#if testResult}

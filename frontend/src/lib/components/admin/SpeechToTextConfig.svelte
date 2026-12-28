@@ -13,6 +13,16 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import { sttStore } from '#lib/stt/store.svelte.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -73,10 +83,12 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<SpeechToTextConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -131,15 +143,19 @@
 				enabled,
 				defaultProvider: defaultProvider.trim() || DEFAULTS.defaultProvider,
 				defaultLanguage: defaultLanguage.trim() || DEFAULTS.defaultLanguage,
-				maxDurationSeconds: parsePositiveInt(maxDurationSeconds, DEFAULTS.maxDurationSeconds!),
-				maxFileSizeMb: parsePositiveInt(maxFileSizeMb, DEFAULTS.maxFileSizeMb!),
+				maxDurationSeconds: integer(maxDurationSeconds, 1, 600),
+				maxFileSizeMb: integer(maxFileSizeMb, 1, 100),
 				allowedFormats: formats.length > 0 ? formats : DEFAULTS.allowedFormats,
 				whisperModel: whisperModel.trim() || DEFAULTS.whisperModel,
 				whisperEndpoint: whisperEndpoint.trim(),
-				callTimeoutSeconds: parsePositiveInt(callTimeoutSeconds, DEFAULTS.callTimeoutSeconds!)
+				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300)
 			};
 
-			const entry = await adminApi.writeConfig<SpeechToTextConfig>(CONFIG_KEY, { value });
+			const entry = await adminApi.writeConfig<SpeechToTextConfig>(CONFIG_KEY, {
+				expectedVersion: version,
+				value
+			});
+			version = entry.updatedAt ?? 'absent';
 			void sttStore.refresh();
 			applyValues(entry.value);
 			toast.success('Speech-to-text configuration saved');
@@ -148,11 +164,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
 </script>
 
@@ -165,7 +176,8 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
 

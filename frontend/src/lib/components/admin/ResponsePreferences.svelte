@@ -1,4 +1,13 @@
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let baseline = $state('');
+	let version = $state('absent');
+	registerDraft(
+		() => !!saved && baseline !== JSON.stringify([enabled, values]),
+		save,
+		() => pending
+	);
+
 	import { adminApi } from '#lib/admin/api.ts';
 	import { HttpError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
@@ -33,6 +42,7 @@
 			values[path] = typeof item === 'string' ? item : (item?.[field] ?? '');
 		}
 		saved = settings;
+		baseline = JSON.stringify([enabled, values]);
 	}
 	async function load() {
 		if (saved || pending) return;
@@ -41,7 +51,9 @@
 		try {
 			defaults = (await adminApi.promptDefaults()).preferences;
 			if (!defaults?.language) throw new Error();
-			apply((await adminApi.getConfig<Settings>(key)).value);
+			const entry = await adminApi.getConfig<Settings>(key);
+			version = entry.updatedAt ?? 'absent';
+			apply(entry.value);
 		} catch (e) {
 			if (defaults?.language && e instanceof HttpError && e.status === 404) apply({});
 			else error = 'Could not load personalization settings.';
@@ -68,12 +80,14 @@
 		pending = true;
 		try {
 			const result = await adminApi.writeConfig<Settings>(key, {
+				expectedVersion: version,
 				value: { templates, customInstructionsEnabled: enabled }
 			});
+			version = result.updatedAt ?? 'absent';
 			apply(result.value);
 			toast.success('Personalization settings saved');
-		} catch {
-			toast.error('Could not save personalization settings');
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Could not save personalization settings');
 		} finally {
 			pending = false;
 		}

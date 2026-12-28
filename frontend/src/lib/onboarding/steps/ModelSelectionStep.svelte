@@ -46,7 +46,9 @@
 	{#if !modelStore.canGenerate}
 		<SetupNotice />
 	{:else}
-		<p class="step-description">You can change this at any time from the model picker.</p>
+		<p class="step-description">
+			This is your personal default for new chats. You can change it in the model picker.
+		</p>
 		<div class="model-grid" role="radiogroup" aria-label="Available models">
 			{#each modelStore.models as model (model.id)}
 				<button

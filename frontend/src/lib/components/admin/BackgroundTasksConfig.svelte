@@ -13,6 +13,30 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import { bindingLabel } from '#lib/admin/connection-name.ts';
+	let { catalogs }: { catalogs?: AdminCatalogs } = $props();
+	function modelLabel(id: string) {
+		const m = catalogs?.models.items.find((x) => x.id === id);
+		return m
+			? m.displayName +
+					' · ' +
+					bindingLabel(m.providerConnectionId, catalogs?.providers.items ?? []) +
+					' · ' +
+					m.baseModelId
+			: '';
+	}
+
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import PromptField from './PromptField.svelte';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -66,7 +90,7 @@
 	let emojiGenerationPrompt = $state('');
 	let autocompleteGenerationPrompt = $state('');
 	let imagePromptGenerationPrompt = $state('');
-	let voiceModePromptOverride = $state('');
+	let preservedVoicePrompt: BackgroundTasksConfig['voiceModePromptOverride'];
 	let autocompleteMaxOutputTokens = $state(String(DEFAULTS.autocompleteMaxOutputTokens));
 	let defaultMaxOutputTokens = $state(String(DEFAULTS.defaultMaxOutputTokens));
 
@@ -88,7 +112,6 @@
 			emojiGenerationPrompt,
 			autocompleteGenerationPrompt,
 			imagePromptGenerationPrompt,
-			voiceModePromptOverride,
 			autocompleteMaxOutputTokens,
 			defaultMaxOutputTokens
 		})
@@ -110,10 +133,12 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<BackgroundTasksConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -146,7 +171,7 @@
 		emojiGenerationPrompt = cfg.emojiGenerationPrompt ?? '';
 		autocompleteGenerationPrompt = cfg.autocompleteGenerationPrompt ?? '';
 		imagePromptGenerationPrompt = cfg.imagePromptGenerationPrompt ?? '';
-		voiceModePromptOverride = cfg.voiceModePromptOverride ?? '';
+		if (updateSnapshot) preservedVoicePrompt = cfg.voiceModePromptOverride;
 		autocompleteMaxOutputTokens = String(
 			cfg.autocompleteMaxOutputTokens ?? DEFAULTS.autocompleteMaxOutputTokens
 		);
@@ -167,7 +192,6 @@
 				emojiGenerationPrompt,
 				autocompleteGenerationPrompt,
 				imagePromptGenerationPrompt,
-				voiceModePromptOverride,
 				autocompleteMaxOutputTokens,
 				defaultMaxOutputTokens
 			});
@@ -186,24 +210,12 @@
 				autoTitlingEnabled,
 				followUpSuggestionsEnabled,
 				autocompleteEnabled,
-				syncTimeoutSeconds: parsePositiveInt(syncTimeoutSeconds, DEFAULTS.syncTimeoutSeconds!),
-				titleMaxOutputTokens: parsePositiveInt(
-					titleMaxOutputTokens,
-					DEFAULTS.titleMaxOutputTokens!
-				),
-				followUpSuggestionMaxOutputTokens: parsePositiveInt(
-					followUpSuggestionMaxOutputTokens,
-					DEFAULTS.followUpSuggestionMaxOutputTokens!
-				),
-				autocompleteMaxInputLength: parseInt(autocompleteMaxInputLength, 10) || -1,
-				autocompleteMaxOutputTokens: parsePositiveInt(
-					autocompleteMaxOutputTokens,
-					DEFAULTS.autocompleteMaxOutputTokens!
-				),
-				defaultMaxOutputTokens: parsePositiveInt(
-					defaultMaxOutputTokens,
-					DEFAULTS.defaultMaxOutputTokens!
-				)
+				syncTimeoutSeconds: integer(syncTimeoutSeconds, 1, 120),
+				titleMaxOutputTokens: integer(titleMaxOutputTokens, 1, 4096),
+				followUpSuggestionMaxOutputTokens: integer(followUpSuggestionMaxOutputTokens, 1, 4096),
+				autocompleteMaxInputLength: integer(autocompleteMaxInputLength, -1),
+				autocompleteMaxOutputTokens: integer(autocompleteMaxOutputTokens, 1, 4096),
+				defaultMaxOutputTokens: integer(defaultMaxOutputTokens, 1, 4096)
 			};
 			value.localTaskModel = localTaskModel.trim();
 			value.externalTaskModel = externalTaskModel.trim();
@@ -212,9 +224,13 @@
 			value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
 			value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
 			value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
-			value.voiceModePromptOverride = voiceModePromptOverride.trim();
+			if (preservedVoicePrompt !== undefined) value.voiceModePromptOverride = preservedVoicePrompt;
 
-			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, { value });
+			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, {
+				expectedVersion: version,
+				value
+			});
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 			autocompleteStore.refresh();
 			toast.success('Background tasks configuration saved');
@@ -223,11 +239,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
 </script>
 
@@ -240,7 +251,8 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">Model selection</h4>
 
@@ -268,15 +280,17 @@
 							<option value={localTaskModel}>{localTaskModel}</option>
 						{/if}
 						{#if unavailable(localTaskModel)}<option disabled value={localTaskModel}
-								>Unavailable model</option
+								>Unavailable model {modelLabel(localTaskModel)}</option
 							>{/if}
-						<option value="">System default</option>
+						<option value="">Inherit</option>
 						{#each modelStore.models as m (m.id)}
 							<option value={m.id}>
-								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
+								{modelLabel(m.id) || m.displayName}
 							</option>
 						{/each}
-					</select>
+					</select>{#if localTaskModel}<small style="overflow-wrap:anywhere"
+							>{modelLabel(localTaskModel)}</small
+						>{/if}
 					<p class="form-hint">
 						First choice for background tasks. Leave empty to use the external task model.
 					</p>
@@ -289,15 +303,17 @@
 							<option value={externalTaskModel}>{externalTaskModel}</option>
 						{/if}
 						{#if unavailable(externalTaskModel)}<option disabled value={externalTaskModel}
-								>Unavailable model</option
+								>Unavailable model {modelLabel(externalTaskModel)}</option
 							>{/if}
-						<option value="">System default</option>
+						<option value="">Inherit</option>
 						{#each modelStore.models as m (m.id)}
 							<option value={m.id}>
-								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
+								{modelLabel(m.id) || m.displayName}
 							</option>
 						{/each}
-					</select>
+					</select>{#if externalTaskModel}<small style="overflow-wrap:anywhere"
+							>{modelLabel(externalTaskModel)}</small
+						>{/if}
 					<p class="form-hint">
 						Used only when the local selection is empty. Leave both empty to use the originating
 						chat model when available.
@@ -399,14 +415,24 @@
 				<div class="form-row-pair">
 					<div class="form-row">
 						<label class="form-label" for="bt-autocomplete-max-input">Max input length</label>
+						<label
+							><input
+								type="checkbox"
+								checked={String(autocompleteMaxInputLength) === '-1' ||
+									String(autocompleteMaxInputLength) === '0'}
+								onchange={(e) => (autocompleteMaxInputLength = e.currentTarget.checked ? '-1' : '')}
+							/> Unlimited</label
+						>
 						<input
+							disabled={String(autocompleteMaxInputLength) === '-1' ||
+								String(autocompleteMaxInputLength) === '0'}
 							id="bt-autocomplete-max-input"
 							class="form-input form-input-narrow"
 							type="number"
-							min="-1"
+							min="1"
 							bind:value={autocompleteMaxInputLength}
 						/>
-						<p class="form-hint">Max characters sent to the model. -1 for unlimited.</p>
+						<p class="form-hint">Maximum characters sent to the model.</p>
 					</div>
 
 					<div class="form-row">
@@ -438,17 +464,6 @@
 					label="Image prompt generation prompt"
 					builtin={builtins?.background.imagePromptGenerationPrompt}
 					bind:value={imagePromptGenerationPrompt}
-				/>
-			</div>
-
-			<div class="form-section">
-				<h4 class="form-section-title">Voice mode</h4>
-
-				<PromptField
-					id="bt-voice-prompt"
-					label="Voice mode system prompt"
-					builtin={builtins?.background.voiceModePromptOverride}
-					bind:value={voiceModePromptOverride}
 				/>
 			</div>
 

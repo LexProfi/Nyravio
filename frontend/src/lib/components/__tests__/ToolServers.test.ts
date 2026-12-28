@@ -47,6 +47,13 @@ vi.mock('svelte-sonner', () => ({
 import { adminApi } from '#lib/admin/api.ts';
 import ToolServers from '../admin/ToolServers.svelte';
 
+function renderServers() {
+	return render(ToolServers, {
+		catalogs: {
+			groups: { items: [], ensure: vi.fn() }
+		} as unknown as import('#lib/admin/catalogs.ts').AdminCatalogs
+	});
+}
 const mockServer: ToolServerResponse = {
 	id: 'ts-1',
 	displayName: 'Test MCP Server',
@@ -92,13 +99,13 @@ afterEach(() => {
 describe('ToolServers', () => {
 	it('renders loading state initially', () => {
 		vi.mocked(adminApi.listToolServers).mockReturnValue(new Promise(() => {}));
-		const { container } = render(ToolServers);
+		const { container } = renderServers();
 		expect(container.querySelector('.loading-state')).toBeTruthy();
 	});
 
 	it('renders server list after load', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer, mockServer2]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 			expect(screen.getByText('Degraded Server')).toBeTruthy();
@@ -108,7 +115,7 @@ describe('ToolServers', () => {
 
 	it('renders empty state when no servers', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('No tool servers configured.')).toBeTruthy();
 		});
@@ -117,7 +124,7 @@ describe('ToolServers', () => {
 
 	it('renders error state on load failure', async () => {
 		vi.mocked(adminApi.listToolServers).mockRejectedValue(new Error('Network error'));
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Network error')).toBeTruthy();
 		});
@@ -130,7 +137,7 @@ describe('ToolServers', () => {
 			mockServer2,
 			mockServerUnreachable
 		]);
-		const { container } = render(ToolServers);
+		const { container } = renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -140,7 +147,7 @@ describe('ToolServers', () => {
 
 	it('shows protocol badge', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('STRUCTURED')).toBeTruthy();
 		});
@@ -148,7 +155,7 @@ describe('ToolServers', () => {
 
 	it('shows endpoint in meta', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('https://tools.example.com/mcp')).toBeTruthy();
 		});
@@ -156,7 +163,7 @@ describe('ToolServers', () => {
 
 	it('opens add form on button click', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Add server')).toBeTruthy();
 		});
@@ -170,7 +177,7 @@ describe('ToolServers', () => {
 
 	it('opens edit form with populated fields', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -184,7 +191,7 @@ describe('ToolServers', () => {
 
 	it('shows conditional auth fields for BEARER_TOKEN', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -201,7 +208,7 @@ describe('ToolServers', () => {
 			authHeaderName: 'X-API-Key'
 		};
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([customHeaderServer]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -212,7 +219,7 @@ describe('ToolServers', () => {
 
 	it('hides credential fields when auth is NONE', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Add server')).toBeTruthy();
 		});
@@ -223,7 +230,7 @@ describe('ToolServers', () => {
 	it('handles delete confirmation', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
 		vi.mocked(adminApi.deleteToolServer).mockResolvedValue(undefined);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -233,7 +240,7 @@ describe('ToolServers', () => {
 
 	it('shows enabled/disabled toggle', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer, mockServer2]);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -245,7 +252,7 @@ describe('ToolServers', () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([]);
 		const created = { ...mockServer, id: 'ts-new', displayName: 'New Server' };
 		vi.mocked(adminApi.createToolServer).mockResolvedValue(created);
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Add server')).toBeTruthy();
 		});
@@ -276,7 +283,7 @@ describe('ToolServers', () => {
 			errorMessage: null,
 			responseTimeMs: 42
 		});
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -291,7 +298,7 @@ describe('ToolServers', () => {
 	it('shows verify failure inline', async () => {
 		vi.mocked(adminApi.listToolServers).mockResolvedValue([mockServer]);
 		vi.mocked(adminApi.verifyToolServer).mockRejectedValue(new Error('Connection refused'));
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});
@@ -312,7 +319,7 @@ describe('ToolServers', () => {
 				{ name: 'calculate', description: null, inputSchema: null }
 			]
 		});
-		render(ToolServers);
+		renderServers();
 		await waitFor(() => {
 			expect(screen.getByText('Test MCP Server')).toBeTruthy();
 		});

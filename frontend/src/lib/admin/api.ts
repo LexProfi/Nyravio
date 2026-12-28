@@ -69,8 +69,10 @@ export const adminApi = {
 	promptDefaults(): Promise<PromptDefaults> {
 		return api.get<PromptDefaults>(`${CONFIG_BASE}/prompts/builtins`);
 	},
-	listFederationProviders(): Promise<FederationProviderResponse[]> {
-		return api.get<FederationProviderResponse[]>(FEDERATION_BASE);
+	async listFederationProviders() {
+		const { data, headers } =
+			await api.getWithHeaders<FederationProviderResponse[]>(FEDERATION_BASE);
+		return { providers: data, saml: headers.get('X-Saml-Enabled') === 'true' };
 	},
 
 	getFederationProvider(id: string): Promise<FederationProviderResponse> {
@@ -92,8 +94,17 @@ export const adminApi = {
 		return api.delete<void>(`${FEDERATION_BASE}/${encodeURIComponent(id)}`);
 	},
 
-	listUsers(params?: { page?: number; size?: number }): Promise<UserAdminPage> {
+	createUser(body: {
+		email: string;
+		password: string;
+		displayName: string;
+		role: UserAdminResponse['role'];
+	}) {
+		return api.post<UserAdminResponse>(USERS_BASE, body);
+	},
+	listUsers(params?: { page?: number; size?: number; query?: string }): Promise<UserAdminPage> {
 		const searchParams = new URLSearchParams();
+		if (params?.query) searchParams.set('query', params.query);
 		if (params?.page !== undefined) searchParams.set('page', String(params.page));
 		if (params?.size !== undefined) searchParams.set('size', String(params.size));
 		const query = searchParams.toString();
@@ -192,6 +203,12 @@ export const adminApi = {
 		return api.post<void>(`${MODELS_BASE}/${encodeURIComponent(id)}/delete`);
 	},
 
+	reassign(id: string, previous: string, target: number) {
+		return api.post<AdminModelResponse>(
+			MODELS_BASE + '/' + encodeURIComponent(id) + '/connection',
+			{ previous, target }
+		);
+	},
 	restoreModel(id: string): Promise<AdminModelResponse> {
 		return api.post<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}/restore`);
 	},
@@ -200,6 +217,9 @@ export const adminApi = {
 		return api.post<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}/default`);
 	},
 
+	providerLimits() {
+		return api.get<{ connect: number; read: number }>(LLM_PROVIDERS_BASE + '/limits');
+	},
 	listLlmProviders(): Promise<ProviderConnectionResponse[]> {
 		return api.get<ProviderConnectionResponse[]>(LLM_PROVIDERS_BASE);
 	},
@@ -236,6 +256,30 @@ export const adminApi = {
 		return api.put<AdminConfigEntry<T>>(`${CONFIG_BASE}/${encodeURIComponent(key)}`, req);
 	},
 
+	personalStats() {
+		return api.get<{ totalServers: number; totalTrustPreferences: number }>(
+			'/api/admin/personal-tool-servers/stats'
+		);
+	},
+	personalServers(id: string) {
+		return api.get<{ displayName: string; enabled: boolean }[]>(
+			'/api/admin/personal-tool-servers/users/' + encodeURIComponent(id)
+		);
+	},
+	history(key: string) {
+		return api.get<
+			Array<{ action: string; actorId: string; actorName?: string; timestamp: string }>
+		>(CONFIG_BASE + '/' + encodeURIComponent(key) + '/history');
+	},
+	resetConfig(key: string, version: string) {
+		return api.post(
+			CONFIG_BASE +
+				'/' +
+				encodeURIComponent(key) +
+				'/reset?expectedVersion=' +
+				encodeURIComponent(version)
+		);
+	},
 	deleteConfig(key: string): Promise<void> {
 		return api.delete<void>(`${CONFIG_BASE}/${encodeURIComponent(key)}`);
 	}

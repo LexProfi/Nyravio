@@ -13,6 +13,15 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -55,10 +64,12 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<SystemPromptCascadeConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -94,7 +105,11 @@
 			{
 				value.default = defaultPrompt.trim();
 			}
-			const entry = await adminApi.writeConfig<SystemPromptCascadeConfig>(CONFIG_KEY, { value });
+			const entry = await adminApi.writeConfig<SystemPromptCascadeConfig>(CONFIG_KEY, {
+				expectedVersion: version,
+				value
+			});
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 			toast.success('System prompt configuration saved');
 		} catch (err) {
@@ -114,7 +129,8 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">Organization instructions</h4>
 

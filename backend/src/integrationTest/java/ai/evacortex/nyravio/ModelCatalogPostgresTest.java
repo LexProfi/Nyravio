@@ -130,6 +130,12 @@ class ModelCatalogPostgresTest extends PostgresIntegrationTestBase {
                     .andExpect(jsonPath("$[0].id").value(second.getId()));
             mvc.perform(get(path).param("includeDeleted", "true").param("after", foreign.getId())
                             .header("Authorization", auth)).andExpect(status().isNotFound());
+            mvc.perform(post(restore).header("Authorization", auth)).andExpect(status().isConflict());
+            var unavailable = models.findById(first.getId()).orElseThrow();
+            assertThat(unavailable.isDeleted()).isTrue();
+            assertThat(unavailable.getProviderConnectionId()).isEqualTo("7654321");
+            unavailable.setProviderConnectionId(null);
+            models.save(unavailable);
             mvc.perform(post(restore).header("Authorization", auth))
                     .andExpect(status().isOk()).andExpect(jsonPath("$.deleted").value(false));
             mvc.perform(post(restore).header("Authorization", auth)).andExpect(status().isNotFound());

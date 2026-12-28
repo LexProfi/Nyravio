@@ -40,9 +40,17 @@ public record ProviderConnectionRequest(
         List<String> allowedModels,
         List<String> tags,
         Map<String, String> customHeaders,
-        ConnectionTimeouts timeouts,
-        Boolean managedCredential
+        @jakarta.validation.Valid ConnectionTimeouts timeouts,
+        Boolean managedCredential,
+        @jakarta.validation.constraints.Size(max = 100) String connectionName
 ) {
+    public ProviderConnectionRequest(ProviderType providerType, String baseUrl,
+            String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
+            List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts, Boolean managedCredential) {
+        this(providerType, baseUrl, credential, authStrategy, enabled, allowedModels,
+                tags, customHeaders, timeouts, managedCredential, null);
+    }
+
     public ProviderConnectionRequest(ProviderType providerType, String baseUrl,
             String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
             List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts) {

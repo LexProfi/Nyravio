@@ -228,6 +228,35 @@ to language model connections. Use separate connections for image and speech ser
 
 Set `NYRAVIO_PROVIDER_SECRETS_ALLOW_NEW_LITERALS=false` to prohibit supplying new literal provider keys and custom header values. Existing keys survive unrelated edits. Configure the matching operator binding before switching to managed credentials. A managed chat credential does not authorize other services.
 
+### Registering models and managing access
+
+See [Connect Ollama](OLLAMA.md) for a local setup. Give each connection a
+recognizable name. Existing connections keep their identifiers and model
+bindings. Administrators can distinguish unnamed connections by protocol
+and host. Disable a connection to suspend routing. Reassign its active and
+deleted registrations explicitly before removing it.
+
+In **Settings → Admin → Model Management**, **Set default** changes the
+organization default. Only administrators with **Write Models** permission
+can change it or remove the current default model. Personal defaults and
+model selections in existing conversations are independent.
+
+**Browse models** fetches a bounded page on demand. Cloud and compatible
+endpoints may restrict catalogue access or omit limits. Use manual entry
+when needed. Choose **Get model details** if a compatible catalogue omits
+limits. Enter a window, apply a detected limit or explicitly select
+**Inherit global limit**. Check the model's actual context before inheriting the global
+limit. The catalogue and connection check have separate response limits.
+
+In **Settings → Admin → User Management**, choose **Create user** to add
+a local account when local authentication is permitted. Use a unique initial
+password and deliver it over a secure channel. Search by name or email to
+add group members. A mandatory SSO policy prevents local provisioning.
+
+In supported settings sections, **Reset to defaults** changes the draft.
+**Reset saved settings** removes the stored override after confirmation.
+Review **Change history** for the time, action and responsible account.
+
 ### Checking provider metadata
 
 **Test connection** in setup and administration requests the model catalogue.

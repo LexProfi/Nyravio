@@ -13,6 +13,37 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([
+			formName,
+			formProtocol,
+			formEnabled,
+			formIssuerUrl,
+			formClientId,
+			formClientSecret,
+			formScopes,
+			formIdpEntityId,
+			formIdpSsoUrl,
+			formSpEntityId,
+			formIdpCertificates,
+			formEmailAttr,
+			formDisplayNameAttr,
+			formRoleAttr,
+			formDefaultRole,
+			formJitProvisioning
+		]);
+	}
+	const protect = registerDraft(
+		() => showForm && baseline !== snapshot(),
+		handleSave,
+		() => saving
+	);
+	function dismiss() {
+		void protect(closeForm);
+	}
+
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -27,6 +58,7 @@
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 
 	let providers = $state<FederationProviderResponse[]>([]);
+	let saml = $state(false);
 	let loading = $state(true);
 	let error = $state('');
 
@@ -64,7 +96,9 @@
 		loading = true;
 		error = '';
 		try {
-			providers = await adminApi.listFederationProviders();
+			const directory = await adminApi.listFederationProviders();
+			saml = directory.saml;
+			providers = directory.providers.filter((p) => saml || p.protocol === 'OIDC');
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load providers';
 		} finally {
@@ -94,6 +128,7 @@
 	function openAdd() {
 		resetForm();
 		editingId = null;
+		baseline = snapshot();
 		showForm = true;
 	}
 
@@ -115,10 +150,12 @@
 		formRoleAttr = provider.roleAttribute ?? '';
 		formDefaultRole = provider.defaultRole ?? '';
 		formJitProvisioning = provider.jitProvisioning;
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
+		baseline = '';
 		showForm = false;
 		editingId = null;
 	}
@@ -139,7 +176,6 @@
 		if (formIdpCertificates) req.idpCertificates = formIdpCertificates;
 		if (formEmailAttr) req.emailAttribute = formEmailAttr;
 		if (formDisplayNameAttr) req.displayNameAttribute = formDisplayNameAttr;
-		if (formRoleAttr) req.roleAttribute = formRoleAttr;
 		if (formDefaultRole) req.defaultRole = formDefaultRole;
 		req.jitProvisioning = formJitProvisioning;
 		return req;
@@ -201,7 +237,6 @@
 			if (provider.spEntityId) req.spEntityId = provider.spEntityId;
 			if (provider.emailAttribute) req.emailAttribute = provider.emailAttribute;
 			if (provider.displayNameAttribute) req.displayNameAttribute = provider.displayNameAttribute;
-			if (provider.roleAttribute) req.roleAttribute = provider.roleAttribute;
 			if (provider.defaultRole) req.defaultRole = provider.defaultRole;
 			const updated = await adminApi.updateFederationProvider(provider.id, req);
 			providers = providers.map((p) => (p.id === provider.id ? updated : p));
@@ -277,7 +312,7 @@
 				aria-modal="true"
 				aria-label={editingId ? 'Edit provider' : 'Add provider'}
 				tabindex="-1"
-				use:modalOverlay={closeForm}
+				use:modalOverlay={dismiss}
 			>
 				<div class="form-card">
 					<h3 class="form-title">{editingId ? 'Edit provider' : 'Add provider'}</h3>
@@ -286,6 +321,7 @@
 							e.preventDefault();
 							handleSave();
 						}}
+						inert={saving}
 						class="form-body"
 						novalidate
 					>
@@ -295,9 +331,14 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-protocol">Protocol *</label>
-							<select id="fed-protocol" class="form-input" bind:value={formProtocol}>
+							<select
+								id="fed-protocol"
+								disabled={!!editingId}
+								class="form-input"
+								bind:value={formProtocol}
+							>
 								<option value="OIDC">OIDC</option>
-								<option value="SAML">SAML</option>
+								{#if saml}<option value="SAML">SAML</option>{/if}
 							</select>
 						</div>
 						<div class="form-row form-row-check">
@@ -402,8 +443,17 @@
 							/>
 						</div>
 						<div class="form-row">
-							<label class="form-label" for="fed-role-attr">Role attribute</label>
-							<input id="fed-role-attr" type="text" class="form-input" bind:value={formRoleAttr} />
+							<label class="form-label" for="fed-role-attr">Role attribute (stored only)</label>
+							<input
+								id="fed-role-attr"
+								type="text"
+								class="form-input"
+								disabled
+								value={formRoleAttr}
+							/>
+							<small
+								>New accounts use the default role. Identity provider claims do not assign roles.</small
+							>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-default-role">Default role</label>
@@ -423,8 +473,7 @@
 						</div>
 
 						<div class="form-actions">
-							<Button variant="secondary" size="sm" type="button" onclick={closeForm}>Cancel</Button
-							>
+							<Button variant="secondary" size="sm" type="button" onclick={dismiss}>Cancel</Button>
 							<Button
 								variant="primary"
 								size="sm"

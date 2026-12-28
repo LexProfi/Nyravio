@@ -28,11 +28,19 @@ public record ProviderConnection(
         List<String> tags,
         Map<String, String> customHeaders,
         ConnectionTimeouts timeouts,
-        Boolean managedCredential
+        Boolean managedCredential,
+        @jakarta.validation.constraints.Size(max = 100) String connectionName
 ) {
     public ProviderConnection {
         // Catalogues written before managed bindings contain only encrypted literals.
         managedCredential = Boolean.TRUE.equals(managedCredential);
+    }
+
+    public ProviderConnection(ProviderType providerType, int connectionIndex, String baseUrl,
+            String credential, AuthStrategy authStrategy, boolean enabled, List<String> allowedModels,
+            List<String> tags, Map<String, String> customHeaders, ConnectionTimeouts timeouts, Boolean managedCredential) {
+        this(providerType, connectionIndex, baseUrl, credential, authStrategy, enabled, allowedModels,
+                tags, customHeaders, timeouts, managedCredential, null);
     }
 
     public ProviderConnection(ProviderType providerType, int connectionIndex, String baseUrl,
@@ -71,7 +79,7 @@ public record ProviderConnection(
         return new ProviderConnection(
                 providerType, connectionIndex, baseUrl, newCredential,
                 authStrategy, enabled, allowedModels, tags,
-                customHeaders, timeouts, managedCredential);
+                customHeaders, timeouts, managedCredential, connectionName);
     }
 
     /**
@@ -81,7 +89,7 @@ public record ProviderConnection(
         return new ProviderConnection(
                 providerType, connectionIndex, baseUrl, credential,
                 authStrategy, enabled, allowedModels, tags,
-                newCustomHeaders, timeouts, managedCredential);
+                newCustomHeaders, timeouts, managedCredential, connectionName);
     }
 
     @Override

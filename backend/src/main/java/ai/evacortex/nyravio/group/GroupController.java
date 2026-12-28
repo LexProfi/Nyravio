@@ -145,11 +145,12 @@ public class GroupController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        if (claims.role() == ai.evacortex.nyravio.identity.Role.USER) {
+            return ResponseEntity.ok(groupService.listMembers(id, claims.tenantId()).stream()
+                    .map(GroupMemberResponse::from).toList());
+        }
         List<GroupMemberResponse> responses = groupService
-                .listMembers(id, claims.tenantId())
-                .stream()
-                .map(GroupMemberResponse::from)
-                .toList();
+                .directory(id, claims.tenantId());
         return ResponseEntity.ok(responses);
     }
 

@@ -918,7 +918,7 @@ public class ContextAssembler {
                 plan.pressureMode(),
                 durationMillis,
                 System.currentTimeMillis(),
-                decisions);
+                decisions, context.resolvedModelId(), context.tenantId());
 
         telemetryBuffer.add(record);
     }

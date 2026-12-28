@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { connectionLabel } from '#lib/admin/connection-name.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -24,45 +25,35 @@
 
 	let { oncontinue }: { oncontinue: () => void } = $props();
 
-	type ModelSuggestion = { id: string; label: string };
-
-	const MODEL_SUGGESTIONS: Record<string, ModelSuggestion[]> = {
-		OPENAI_COMPATIBLE: [
-			{ id: 'gpt-4o', label: 'GPT-4o' },
-			{ id: 'gpt-4o-mini', label: 'GPT-4o Mini' },
-			{ id: 'o3-mini', label: 'o3-mini' }
-		],
-		ANTHROPIC: [
-			{ id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6' },
-			{ id: 'claude-haiku-4-5-20251001', label: 'Claude Haiku 4.5' }
-		],
-		GOOGLE: [
-			{ id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash' },
-			{ id: 'gemini-2.5-pro-preview-05-06', label: 'Gemini 2.5 Pro' }
-		],
-		LOCAL: [
-			{ id: 'llama3.1', label: 'Llama 3.1' },
-			{ id: 'mistral', label: 'Mistral' }
-		]
-	};
-
+	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
+	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
+	import { ModelSource } from '#lib/components/admin/model-source.svelte.ts';
+	const draft = $state({
+		contextWindow: '',
+		maxOutputTokens: '',
+		displayName: '',
+		baseModelId: ''
+	});
+	const source = new ModelSource(draft);
+	function valid(raw: string) {
+		return !raw || (/^[1-9][0-9]*$/.test(raw) && Number(raw) <= 2147483647);
+	}
 	let providers: ProviderConnectionResponse[] = $state([]);
 	let isLoadingProviders = $state(true);
 	let selectedProviderIndex: number | null = $state(null);
-	let displayName = $state('');
-	let baseModelId = $state('');
+
 	let isSaving = $state(false);
 	let error = $state('');
 
 	const currentProvider = $derived(
 		providers.find((p) => p.connectionIndex === selectedProviderIndex) ?? null
 	);
-	const suggestions = $derived(
-		currentProvider ? (MODEL_SUGGESTIONS[currentProvider.providerType] ?? []) : []
-	);
 	const canSave = $derived(
-		displayName.trim().length > 0 &&
-			baseModelId.trim().length > 0 &&
+		source.ready &&
+			valid(draft.contextWindow) &&
+			valid(draft.maxOutputTokens) &&
+			draft.displayName.trim().length > 0 &&
+			draft.baseModelId.trim().length > 0 &&
 			selectedProviderIndex !== null &&
 			!isSaving
 	);
@@ -95,20 +86,17 @@
 		}
 	}
 
-	function selectSuggestion(suggestion: ModelSuggestion) {
-		baseModelId = suggestion.id;
-		displayName = suggestion.label;
-	}
-
 	async function handleSave() {
 		if (!canSave) return;
 		isSaving = true;
 		error = '';
 
 		const req: AdminCreateModelRequest = {
-			displayName: displayName.trim(),
-			baseModelId: baseModelId.trim(),
+			displayName: draft.displayName.trim(),
+			baseModelId: draft.baseModelId.trim(),
 			providerConnectionId: String(selectedProviderIndex),
+			contextWindow: draft.contextWindow ? Number(draft.contextWindow) : undefined,
+			maxOutputTokens: draft.maxOutputTokens ? Number(draft.maxOutputTokens) : undefined,
 			visibility: 'TENANT_WIDE',
 			promptProfile: 'GENERAL',
 			capabilities: 'TEXT_INPUT,TEXT_OUTPUT,STREAMING'
@@ -152,36 +140,30 @@
 				<select
 					id="onb-provider"
 					class="field-select"
+					onchange={() => source.changeConnection()}
 					bind:value={selectedProviderIndex}
 					disabled={isSaving}
 				>
 					<option value={null}>Select a provider</option>
 					{#each providers as prov (prov.connectionIndex)}
 						<option value={prov.connectionIndex}>
-							{prov.providerType} ({prov.baseUrl})
+							{connectionLabel(prov, providers)}
 						</option>
 					{/each}
 				</select>
 			</div>
 		{/if}
 
-		{#if suggestions.length > 0}
-			<div class="suggestions">
-				<span class="suggestions-label">Quick pick:</span>
-				<div class="suggestion-chips">
-					{#each suggestions as suggestion (suggestion.id)}
-						<button
-							class="suggestion-chip"
-							class:active={baseModelId === suggestion.id}
-							onclick={() => selectSuggestion(suggestion)}
-							disabled={isSaving}
-						>
-							{suggestion.label}
-						</button>
-					{/each}
-				</div>
-			</div>
-		{/if}
+		{#if currentProvider}{#key currentProvider.connectionIndex}
+				<ModelBrowser
+					index={currentProvider.connectionIndex}
+					local={currentProvider.providerType === 'LOCAL'}
+					selected={draft.baseModelId}
+					oninvalidate={() => source.invalidateDiscovery()}
+					onpick={(id, name) => source.pick(id, name)}
+					onlimit={(v, kind) => source.setLimit(v, kind)}
+				/>
+			{/key}{/if}
 
 		<div class="form-field">
 			<label for="onb-display-name" class="field-label">Display name</label>
@@ -189,8 +171,13 @@
 				id="onb-display-name"
 				type="text"
 				class="field-input"
-				placeholder="e.g. GPT-4o"
-				bind:value={displayName}
+				placeholder="Technical Writing"
+				oninput={(event) => {
+					if (source) {
+						source.name = event.currentTarget.value.trim() ? 'Custom' : 'Detected';
+					}
+				}}
+				bind:value={draft.displayName}
 				disabled={isSaving}
 			/>
 		</div>
@@ -201,11 +188,46 @@
 				id="onb-model-id"
 				type="text"
 				class="field-input"
-				placeholder="e.g. gpt-4o"
-				bind:value={baseModelId}
+				placeholder="Enter model ID manually"
+				oninput={() => {
+					if (source) {
+						source.editId();
+					}
+				}}
+				bind:value={draft.baseModelId}
 				disabled={isSaving}
 			/>
 			<span class="field-hint">The identifier your provider uses for this model.</span>
+			<label class="field-label"
+				>Context window<input
+					class="field-input"
+					inputmode="numeric"
+					placeholder="Enter tokens"
+					oninput={() => {
+						if (source) {
+							source.window = 'Custom';
+							source.inherit = false;
+						}
+					}}
+					bind:value={draft.contextWindow}
+					aria-invalid={!valid(draft.contextWindow)}
+				/></label
+			>
+			<label class="field-label"
+				>Maximum output<input
+					class="field-input"
+					inputmode="numeric"
+					placeholder="Automatic"
+					oninput={() => {
+						if (source) {
+							source.output = 'Custom';
+						}
+					}}
+					bind:value={draft.maxOutputTokens}
+					aria-invalid={!valid(draft.maxOutputTokens)}
+				/></label
+			>
+			<CapacityPreview {source} context={draft.contextWindow} output={draft.maxOutputTokens} />
 		</div>
 
 		{#if error}
@@ -289,54 +311,6 @@
 		color: var(--color-text-tertiary);
 	}
 
-	.suggestions {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-	}
-
-	.suggestions-label {
-		font-size: var(--font-size-xs);
-		font-weight: var(--font-weight-medium);
-		color: var(--color-text-tertiary);
-	}
-
-	.suggestion-chips {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1_5);
-	}
-
-	.suggestion-chip {
-		padding: var(--space-1) var(--space-3);
-		border: 1px solid var(--color-border-subtle);
-		border-radius: var(--radius-full);
-		background: var(--color-surface);
-		font-size: var(--font-size-xs);
-		font-family: var(--font-sans);
-		color: var(--color-text-secondary);
-		cursor: pointer;
-		transition:
-			border-color var(--duration-fast) var(--ease-out),
-			background-color var(--duration-fast) var(--ease-out);
-	}
-
-	.suggestion-chip:hover {
-		border-color: var(--color-border-default);
-		background: var(--color-state-hover-bg);
-	}
-
-	.suggestion-chip.active {
-		border-color: var(--color-accent);
-		background: var(--color-accent-subtle-bg);
-		color: var(--color-accent-emphasis);
-	}
-
-	.suggestion-chip:focus-visible {
-		outline: 2px solid var(--color-border-focus);
-		outline-offset: 1px;
-	}
-
 	.form-error {
 		padding: var(--space-2_5) var(--space-3);
 		border-radius: var(--radius-md);
@@ -351,11 +325,5 @@
 		gap: var(--space-2);
 		justify-content: center;
 		margin-top: auto;
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.suggestion-chip {
-			transition: none;
-		}
 	}
 </style>

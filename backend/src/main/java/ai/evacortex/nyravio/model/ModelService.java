@@ -84,6 +84,10 @@ public class ModelService {
         model.setShortDescription(request.shortDescription());
         model.setLongDescription(request.longDescription());
         String binding = request.providerConnectionId();
+        if (binding != null && !binding.isBlank()) {
+            advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
+            requireBinding(binding, request.baseModelId());
+        }
         model.setProviderConnectionId(binding == null || binding.isBlank() ? null : binding);
         model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         model.setParameterOverrides(request.parameterOverrides());
@@ -185,14 +189,16 @@ public class ModelService {
     }
 
     @Transactional
-    public RegisteredModel updateModel(String id, String tenantId, String actorId,
+    public RegisteredModel updateModel(String id, String tenantId, String actorId, Role role,
                                        UpdateModelRequest request) {
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
         if (model.isDeleted()) {
             throw new ModelNotFoundException();
         }
+        checkLock(model, role, request.locked());
 
         if (request.displayName() != null) {
             if (request.displayName().isBlank()) {
@@ -206,6 +212,7 @@ public class ModelService {
             }
             model.setDisplayName(request.displayName());
         }
+        String originalBase = model.getBaseModelId();
         if (request.baseModelId() != null) {
             if (request.baseModelId().isBlank()) {
                 throw new IllegalArgumentException("Base model ID must not be blank");
@@ -228,6 +235,10 @@ public class ModelService {
         }
         if (request.parameterOverrides() != null || request.clears("parameterOverrides")) {
             model.setParameterOverrides(request.parameterOverrides());
+        }
+        if (!java.util.Objects.equals(previousBinding, model.getProviderConnectionId())
+                || request.baseModelId() != null && !request.baseModelId().equals(originalBase)) {
+            requireBinding(model.getProviderConnectionId(), model.getBaseModelId());
         }
         if (request.capabilities() != null || !java.util.Objects.equals(previousBinding, model.getProviderConnectionId())) {
             var flags = java.util.EnumSet.noneOf(ModelCapability.class);
@@ -296,14 +307,17 @@ public class ModelService {
     }
 
     @Transactional
-    public void softDeleteModel(String id, String tenantId, String actorId) {
+    public void softDeleteModel(String id, String tenantId, String actorId, Role role) {
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
         if (model.isDeleted()) {
             throw new ModelNotFoundException();
         }
+        checkLock(model, role, null);
 
+        if (model.isDefaultModel()) requireDefaultAdministrator(role);
         model.setDeleted(true);
         model.setDeletedAt(Instant.now());
         model.setUpdatedBy(actorId);
@@ -324,15 +338,19 @@ public class ModelService {
     }
 
     @Transactional
-    public RegisteredModel restoreModel(String id, String tenantId, String actorId) {
+    public RegisteredModel restoreModel(String id, String tenantId, String actorId, Role role) {
+        advisoryLockService.acquireLock("model_quota", tenantId);
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
         if (!model.isDeleted()) {
             throw new ModelNotFoundException();
         }
+        checkLock(model, role, null);
 
-        advisoryLockService.acquireLock("model_quota", tenantId);
+        requireBinding(model.getProviderConnectionId(), model.getBaseModelId());
+        connections.validateCapabilities(model.getProviderConnectionId(), ModelCapability.parse(model.getCapabilities()));
         long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);
         if (count >= maxModelsPerTenant) {
             throw new ConflictException(
@@ -363,7 +381,10 @@ public class ModelService {
     }
 
     @Transactional
-    public RegisteredModel setDefaultModel(String id, String tenantId, String actorId) {
+    public RegisteredModel setDefaultModel(String id, String tenantId, String actorId, Role role) {
+        requireDefaultAdministrator(role);
+        // Serialize with edits and deletion, including the first assignment when no default row exists.
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
@@ -371,12 +392,13 @@ public class ModelService {
             throw new ModelNotFoundException();
         }
 
-        modelRepository.clearDefaultForTenant(tenantId);
+        int cleared = modelRepository.clearOtherDefaults(tenantId, id);
+        if (model.isDefaultModel() && cleared == 0) return model;
         model.setDefaultModel(true);
         model.setUpdatedBy(actorId);
         RegisteredModel saved = modelRepository.save(model);
 
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED,
+        auditService.recordRequired(AuditEntry.builder(tenantId, AuditAction.UPDATED,
                         AuditResourceType.MODEL)
                 .actorId(actorId)
                 .resourceId(id)
@@ -422,6 +444,43 @@ public class ModelService {
             }
             case OPERATOR_ONLY -> false;
         };
+    }
+
+    private static void requireDefaultAdministrator(Role role) {
+        if (role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
+            throw new AccessDeniedException("Only administrators can change the organization default");
+        }
+    }
+
+    private static void checkLock(RegisteredModel model, Role role, Boolean requestedLock) {
+        if ((model.isLocked() || Boolean.TRUE.equals(requestedLock))
+                && role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
+            throw new AccessDeniedException("Only administrators can manage locked models");
+        }
+    }
+
+    private void requireBinding(String binding, String model) {
+        if (binding != null && !connections.availableBindings().test(binding, model)) {
+            throw new ConflictException("Select an enabled connection that allows this model");
+        }
+    }
+
+    @Transactional
+    public RegisteredModel reassign(String tenant, String actor, String id, String expected, int target) {
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenant);
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenant)
+                .orElseThrow(ModelNotFoundException::new);
+        if (!expected.equals(model.getProviderConnectionId())) {
+            throw new ConflictException("Connection changed. Reload the model list.");
+        }
+        String binding = Integer.toString(target);
+        requireBinding(binding, model.getBaseModelId());
+        connections.validateCapabilities(binding, ModelCapability.parse(model.getCapabilities()));
+        model.setProviderConnectionId(binding);
+        auditService.recordRequired(ai.evacortex.nyravio.audit.AuditEntry.builder(tenant,
+                ai.evacortex.nyravio.audit.AuditAction.UPDATED, ai.evacortex.nyravio.audit.AuditResourceType.MODEL)
+                .actorId(actor).resourceId(id).build());
+        return modelRepository.save(model);
     }
 
     private String validateGroups(String tenantId, String value) {

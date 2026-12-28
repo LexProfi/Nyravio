@@ -13,6 +13,16 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -78,10 +88,12 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<WebSearchConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -135,17 +147,21 @@
 			const value: WebSearchConfig = {
 				enabled,
 				provider: provider.trim() || DEFAULTS.provider,
-				resultCount: parsePositiveInt(resultCount, DEFAULTS.resultCount!),
+				resultCount: integer(resultCount, 1, 20),
 				credential: credTrimmed.length > 0 ? credTrimmed : undefined,
 				selfHostedUrl: urlTrimmed,
-				timeoutSeconds: parsePositiveInt(timeoutSeconds, DEFAULTS.timeoutSeconds!),
-				maxQueryLength: parsePositiveInt(maxQueryLength, DEFAULTS.maxQueryLength!),
-				maxContentLength: parsePositiveInt(maxContentLength, DEFAULTS.maxContentLength!),
+				timeoutSeconds: integer(timeoutSeconds, 1, 60),
+				maxQueryLength: integer(maxQueryLength, 1, 1000),
+				maxContentLength: integer(maxContentLength, 1, 5000),
 				toolModeEnabled,
 				pipelineModeEnabled
 			};
 
-			const entry = await adminApi.writeConfig<WebSearchConfig>(CONFIG_KEY, { value });
+			const entry = await adminApi.writeConfig<WebSearchConfig>(CONFIG_KEY, {
+				expectedVersion: version,
+				value
+			});
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value);
 			toast.success('Web search configuration saved');
 		} catch (err) {
@@ -153,11 +169,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
 </script>
 
@@ -170,7 +181,8 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form">
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
 

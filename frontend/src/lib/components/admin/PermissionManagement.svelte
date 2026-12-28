@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import UserPicker from './UserPicker.svelte';
 	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
@@ -278,23 +279,8 @@
 		</div>
 
 		<div class="selector-row">
-			<label class="selector-label" for="perm-grantee-id">
-				{granteeType === 'USER' ? 'User ID' : 'Group ID'}
-			</label>
+			{#if granteeType === 'USER'}<UserPicker onselect={selectTarget} />{/if}
 			<div class="id-input-group">
-				<input
-					id="perm-grantee-id"
-					type="text"
-					class="form-input"
-					value={granteeId}
-					oninput={(e) => selectTarget(e.currentTarget.value)}
-					placeholder={granteeType === 'USER'
-						? 'Enter user ID\u2026'
-						: 'Enter group ID or select below\u2026'}
-					onkeydown={(e) => {
-						if (e.key === 'Enter' && canLoad) loadGrants();
-					}}
-				/>
 				<Button variant="primary" size="sm" disabled={!canLoad} {loading} onclick={loadGrants}>
 					Load
 				</Button>
@@ -319,9 +305,9 @@
 						value={granteeId}
 						onchange={(e) => selectTarget(e.currentTarget.value)}
 					>
-						<option value="">Choose a group\u2026</option>
+						<option value="">Choose a group…</option>
 						{#each groups as group (group.id)}
-							<option value={group.id}>{group.name} ({group.id})</option>
+							<option value={group.id}>{group.name}</option>
 						{/each}
 					</select>
 				{:else}
@@ -538,10 +524,6 @@
 		display: flex;
 		gap: var(--space-2);
 		align-items: center;
-	}
-
-	.id-input-group .form-input {
-		flex: 1;
 	}
 
 	/* --- Toggle group (radio-style buttons) --- */

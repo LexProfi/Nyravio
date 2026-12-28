@@ -25,6 +25,9 @@
 	import Spinner from '../Spinner.svelte';
 	import Button from '../Button.svelte';
 
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	let { catalogs }: { catalogs?: AdminCatalogs } = $props();
+	const names = $derived(new Map(catalogs?.models.items.map((m) => [m.id, m.displayName])));
 	const FETCH_LIMIT = 20;
 
 	const CLASS_LABELS: Record<string, string> = {
@@ -69,6 +72,7 @@
 	});
 
 	onMount(() => {
+		void catalogs?.models.ensure();
 		loadTelemetry();
 	});
 
@@ -239,7 +243,12 @@
 							<polyline points="9 18 15 12 9 6" />
 						</svg>
 					</td>
-					<td class="cell-time">{formatTime(record.timestampEpochMillis)}</td>
+					<td class="cell-time"
+						>{formatTime(record.timestampEpochMillis)}
+						<br />{record.registrationId
+							? (names.get(record.registrationId) ?? 'Unavailable registration')
+							: 'Registration unknown'}</td
+					>
 					{#if !hideModel}
 						<td class="cell-model">{record.normalizedModelId}</td>
 					{/if}
@@ -261,7 +270,10 @@
 									<span class="detail-item"
 										>Reserved output: {formatTokens(record.reservedOutputTokens)}</span
 									>
-									<span class="detail-item">Conversation: <code>{record.conversationId}</code></span
+									<span class="detail-item"
+										>Registration: <code>{record.registrationId ?? 'Unknown'}</code></span
+									><span class="detail-item"
+										>Conversation: <code>{record.conversationId}</code></span
 									>
 								</div>
 

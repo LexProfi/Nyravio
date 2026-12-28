@@ -13,6 +13,36 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import UserPicker from './UserPicker.svelte';
+	let stats = $state<Awaited<ReturnType<typeof adminApi.personalStats>>>();
+	let records = $state<Awaited<ReturnType<typeof adminApi.personalServers>>>();
+	let subject = $state(''),
+		generation = 0;
+	async function inspect(id?: string) {
+		const request = ++generation;
+		try {
+			if (id) {
+				const result = await adminApi.personalServers(id);
+				if (request === generation) records = result;
+			} else {
+				const result = await adminApi.personalStats();
+				if (request === generation) stats = result;
+			}
+		} catch {
+			toast.error('This view is unavailable under the current policy.');
+		}
+	}
+
+	import ConfigHistory from './ConfigHistory.svelte';
+	import { registerDraft } from '#lib/admin/drafts.ts';
+	let version = $state('absent');
+	registerDraft(
+		() => !loading && !loadError && isDirty,
+		handleSave,
+		() => saving
+	);
+
+	import { integer } from '#lib/admin/numbers.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -57,6 +87,7 @@
 	});
 
 	async function loadConfig() {
+		version = 'absent';
 		loading = true;
 		loadError = '';
 		try {
@@ -70,6 +101,7 @@
 		}
 		try {
 			const entry = await adminApi.getConfig<PersonalToolServersConfig>(CONFIG_KEY);
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value ?? {});
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -115,7 +147,7 @@
 		try {
 			const value: PersonalToolServersConfig = {
 				enabled,
-				maxServersPerUser: parsePositiveInt(maxServersPerUser, DEFAULTS.maxServersPerUser!),
+				maxServersPerUser: integer(maxServersPerUser, 1, 100),
 				blanketApprovalRequired,
 				trustLevelsEnabled,
 				adminAuditVisible,
@@ -127,8 +159,10 @@
 				Object.entries(value).filter(([key, item]) => String(item) !== String(baseline[key]))
 			);
 			const entry = await adminApi.writeConfig<PersonalToolServersConfig>(CONFIG_KEY, {
+				expectedVersion: version,
 				value: changes
 			});
+			version = entry.updatedAt ?? 'absent';
 			applyValues(entry.value ?? {});
 			toast.success('Personal tool servers configuration saved');
 		} catch (err) {
@@ -136,11 +170,6 @@
 		} finally {
 			saving = false;
 		}
-	}
-
-	function parsePositiveInt(raw: string, fallback: number): number {
-		const n = parseInt(raw, 10);
-		return Number.isFinite(n) && n > 0 ? n : fallback;
 	}
 </script>
 
@@ -153,7 +182,29 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<div class="config-form" bind:this={form}>
+		{#if !isDirty && adminAuditVisible}
+			<Button size="sm" onclick={() => inspect()}>View statistics</Button>
+			{#if stats}<p>
+					{stats.totalServers} personal servers · {stats.totalTrustPreferences} trust preferences
+				</p>{/if}
+		{/if}
+		{#if !isDirty && complianceVisible}
+			<UserPicker
+				onselect={(id) => {
+					subject = id;
+					generation++;
+					records = undefined;
+				}}
+			/>
+			<Button size="sm" disabled={!subject} onclick={() => inspect(subject)}
+				>View personal servers</Button
+			>
+			{#if records}{#each records as server (server)}<p>
+						{server.displayName} · {server.enabled ? 'Enabled' : 'Disabled'}
+					</p>{:else}<p>No servers</p>{/each}{/if}
+		{/if}
+		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<div inert={saving} class="config-form" bind:this={form}>
 			<div class="form-section">
 				<h4 class="form-section-title">Feature access</h4>
 

@@ -86,6 +86,7 @@ export interface TelemetryRecord {
 	correlationId: string;
 	conversationId: string;
 	normalizedModelId: string;
+	registrationId?: string | null;
 	totalPromptTokens: number;
 	reservedOutputTokens: number;
 	totalAvailableBudget: number;
@@ -306,6 +307,7 @@ export interface ConnectionTimeouts {
 }
 
 export interface ProviderConnectionRequest {
+	connectionName?: string | null;
 	providerType: LlmProviderType;
 	baseUrl: string;
 	credential?: string;
@@ -328,6 +330,7 @@ export interface ProtocolOption {
 
 export interface ProviderConnectionResponse {
 	protocolOptions?: ProtocolOption[];
+	connectionName?: string | null;
 	providerType: LlmProviderType;
 	connectionIndex: number;
 	baseUrl: string;
@@ -369,6 +372,7 @@ export interface AdminConfigEntry<T = unknown> {
 }
 
 export interface AdminConfigWriteRequest<T = unknown> {
+	expectedVersion?: string;
 	value: T;
 	description?: string;
 }

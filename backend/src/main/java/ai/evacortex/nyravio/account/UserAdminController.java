@@ -40,13 +40,21 @@ public class UserAdminController {
         this.userAdminService = userAdminService;
     }
 
+    @PostMapping
+    public ResponseEntity<UserAdminResponse> create(@Valid @RequestBody CreateLocalUser body,
+                                                      Authentication authentication) {
+        return ResponseEntity.status(201).body(userAdminService.create(
+                TenantContext.require(), authentication.getName(), body));
+    }
+
     @GetMapping
     public Page<UserAdminResponse> listUsers(
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "50") int size) {
+            @RequestParam(defaultValue = "50") int size,
+            @RequestParam(defaultValue = "") String query) {
         String tenantId = TenantContext.require();
         int clampedSize = Math.min(Math.max(size, 1), 200);
-        return userAdminService.listUsers(tenantId, page, clampedSize);
+        return userAdminService.listUsers(tenantId, Math.max(0, page), clampedSize, query);
     }
 
     @GetMapping("/{userId}")

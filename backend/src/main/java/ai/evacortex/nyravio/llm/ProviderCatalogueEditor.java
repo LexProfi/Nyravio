@@ -108,7 +108,7 @@ public class ProviderCatalogueEditor {
                 body.allowedModels(),
                 body.tags(),
                 customHeaders,
-                body.timeouts(), managed
+                body.timeouts(), managed, body.connectionName() == null ? existing.connectionName() : body.connectionName().strip()
         );
 
         enforceSupply(updated, existing);
@@ -121,6 +121,14 @@ public class ProviderCatalogueEditor {
         var catalogue = lockCatalogue();
         int pos = findPositionByIndex(catalogue, index);
         if (pos < 0) return false;
+        if (!em.createNativeQuery("""
+                SELECT id FROM registered_models
+                WHERE tenant_id = :tenant AND provider_connection_id = :binding
+                """).setParameter("tenant", TenantContext.require()).setParameter("binding", Integer.toString(index))
+                .setMaxResults(1).getResultList().isEmpty()) {
+            throw new ai.evacortex.nyravio.error.ConflictException(
+                    "Reassign all active and deleted models or disable this connection.");
+        }
         // Reserve legacy IDs before removing the last durable copy of a connection.
         config.write(HIGH_WATER, IntNode.valueOf(highWater(catalogue)), actor);
         catalogue.remove(pos);
@@ -181,7 +189,8 @@ public class ProviderCatalogueEditor {
                 body.allowedModels(),
                 body.tags(),
                 body.customHeaders(),
-                body.timeouts(), Boolean.TRUE.equals(body.managedCredential())
+                body.timeouts(), Boolean.TRUE.equals(body.managedCredential()),
+                body.connectionName() == null ? null : body.connectionName().strip()
         );
     }
 

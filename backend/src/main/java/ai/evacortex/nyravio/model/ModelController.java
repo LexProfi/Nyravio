@@ -139,7 +139,7 @@ public class ModelController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         RegisteredModel model = modelService.updateModel(
-                id, claims.tenantId(), claims.subject(), body);
+                id, claims.tenantId(), claims.subject(), claims.role(), body);
         return ResponseEntity.ok(visible(model, claims));
     }
 
@@ -151,8 +151,21 @@ public class ModelController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
-        modelService.softDeleteModel(id, claims.tenantId(), claims.subject());
+        modelService.softDeleteModel(id, claims.tenantId(), claims.subject(), claims.role());
         return ResponseEntity.noContent().build();
+    }
+
+    public record Reassignment(@jakarta.validation.constraints.NotBlank String previous,
+                               @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.PositiveOrZero Integer target) {}
+
+    @PostMapping("/{id}/connection")
+    @PreAuthorize("hasAnyRole('ADMIN','SYSTEM_ADMIN') and @perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<ModelResponse> reassign(@PathVariable String id, @Valid @RequestBody Reassignment body,
+                                                   HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(visible(modelService.reassign(claims.tenantId(), claims.subject(), id,
+                body.previous(), body.target()), claims));
     }
 
     @PostMapping("/{id}/restore")
@@ -164,12 +177,12 @@ public class ModelController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         RegisteredModel model = modelService.restoreModel(
-                id, claims.tenantId(), claims.subject());
+                id, claims.tenantId(), claims.subject(), claims.role());
         return ResponseEntity.ok(visible(model, claims));
     }
 
     @PostMapping("/{id}/default")
-    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    @PreAuthorize("hasAnyRole('ADMIN','SYSTEM_ADMIN') and @perm.has(authentication, 'WRITE_MODELS')")
     public ResponseEntity<ModelResponse> setDefault(
             @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
@@ -177,7 +190,7 @@ public class ModelController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         RegisteredModel model = modelService.setDefaultModel(
-                id, claims.tenantId(), claims.subject());
+                id, claims.tenantId(), claims.subject(), claims.role());
         return ResponseEntity.ok(visible(model, claims));
     }
 
