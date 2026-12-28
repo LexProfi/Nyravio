@@ -38,7 +38,7 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
     private static final int ROW_LIMIT = 500;
     private static final Duration LIMIT = Duration.ofSeconds(10);
 
-    record Item(String id, String name, Integer reported, Integer running, Integer output, boolean embeddingOnly) {}
+    record Item(String id, String name, Integer reported, Integer running, Integer output, boolean embeddingOnly, List<String> capabilities) {}
     record Result(String status, List<Item> items, String cursor, boolean partial) {
         static Result error(String status) {
             return new Result(status, List.of(), null, false);
@@ -75,16 +75,23 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
                     }
                     partial = !loaded.isArray() || count > ROW_LIMIT;
                 } catch (Failure failed) {
-                    if (!"UNSUPPORTED".equals(failed.getMessage())) throw failed;
+                    if (!List.of("UNSUPPORTED", "RATE_LIMIT", "UNAVAILABLE", "INVALID").contains(failed.getMessage())) {
+                        throw failed;
+                    }
+                    partial = true;
+                } catch (IOException | tools.jackson.core.JacksonException unavailable) {
                     partial = true;
                 }
                 boolean embedding = false;
                 boolean chat = false;
+                var capabilities = new ArrayList<String>();
                 for (var cap : caps) {
                     embedding |= "embedding".equals(cap.asString(""));
                     chat |= "completion".equals(cap.asString(""));
+                    if ("vision".equals(cap.asString("")) && !capabilities.contains("Vision")) capabilities.add("Vision");
+                    if ("tools".equals(cap.asString("")) && !capabilities.contains("Tools")) capabilities.add("Tools");
                 }
-                return new Result("OK", List.of(new Item(id, id, reported, running, null, embedding && !chat)), null, partial);
+                return new Result("OK", List.of(new Item(id, id, reported, running, null, embedding && !chat, capabilities)), null, partial);
             }
             boolean google = c.providerType() == ProviderType.GOOGLE;
             boolean anthropic = c.providerType() == ProviderType.ANTHROPIC;
@@ -100,14 +107,20 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
             if (!rows.isArray()) return Result.error("INVALID");
             var result = new ArrayList<Item>();
             int count = 0;
+            boolean skipped = false;
             for (var row : rows) {
                 if (++count > ROW_LIMIT) break;
-                Item item = item(row, google, ollama);
-                if (c.allowsModel(item.id())) result.add(item);
+                try {
+                    Item item = item(row, google, ollama);
+                    if (c.allowsModel(item.id())) result.add(item);
+                } catch (Failure malformed) {
+                    skipped = true;
+                }
             }
             boolean more = root.path("has_more").asBoolean(false);
             String next = google ? text(root, "nextPageToken") : anthropic && more ? text(root, "last_id") : null;
-            boolean partial = count > ROW_LIMIT || more && next == null;
+            if (skipped && result.isEmpty()) return Result.error("INVALID");
+            boolean partial = skipped || count > ROW_LIMIT || more && next == null;
             if (next != null && (next.length() > 1024 || next.equals(cursor))) {
                 next = null;
                 partial = true;
@@ -158,7 +171,7 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
             }
         }
         return new Item(id, name, limit(row.path(google ? "inputTokenLimit" : "max_input_tokens")), null,
-                limit(row.path(google ? "outputTokenLimit" : "max_tokens")), embedding && !chat);
+                limit(row.path(google ? "outputTokenLimit" : "max_tokens")), embedding && !chat, List.of());
     }
 
     private JsonNode exchange(ProviderConnection c, String tenant, String path, String model, String cursor,
@@ -178,14 +191,12 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
         }
         if (c.providerType() == ProviderType.ANTHROPIC) AnthropicAdapter.HEADERS.forEach(builder::header);
         var request = authenticate(builder.copy(), c, tenant);
-        var response = transport.sendBoundedUntil(request, deadline, PAGE_BYTES, local, scheduler, ignored -> {});
-        if (!current.getAsBoolean()) throw new Failure("CHANGED");
-        if (c.managedCredential()) {
-            try {
-                if (!authenticate(builder, c, tenant).headers().equals(request.headers())) throw new Failure("CHANGED");
-            } catch (Failure revoked) {
-                throw new Failure("CHANGED");
-            }
+        java.net.http.HttpResponse<String> response;
+        try {
+            response = transport.sendBoundedUntil(request, deadline, PAGE_BYTES, local, scheduler, ignored -> {});
+        } finally {
+            // A failed optional lookup may still return earlier metadata, so recheck on every exit.
+            verifyAccess(c, tenant, current, builder, request);
         }
         if (response.statusCode() != 200) {
             throw new Failure(switch (response.statusCode()) {
@@ -197,6 +208,18 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
             });
         }
         return mapper.readTree(response.body());
+    }
+
+    private void verifyAccess(ProviderConnection c, String tenant, BooleanSupplier current,
+                              HttpRequest.Builder builder, HttpRequest request) {
+        if (!current.getAsBoolean()) throw new Failure("CHANGED");
+        if (c.managedCredential()) {
+            try {
+                if (!authenticate(builder, c, tenant).headers().equals(request.headers())) throw new Failure("CHANGED");
+            } catch (Failure revoked) {
+                throw new Failure("CHANGED");
+            }
+        }
     }
 
     // The authority and API root come exclusively from the validated registration.

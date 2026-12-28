@@ -14,7 +14,7 @@
  -->
 <script lang="ts">
 	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { api } from '#lib/api/client.ts';
 	import Button from '../Button.svelte';
 	type Item = {
@@ -24,6 +24,7 @@
 		running?: number;
 		output?: number;
 		embeddingOnly: boolean;
+		capabilities?: string[];
 	};
 	type Page = { items: Item[]; status: string; partial: boolean; cursor?: string };
 	let {
@@ -37,7 +38,7 @@
 		local: boolean;
 		selected: string;
 		onpick: (id: string, name: string) => void;
-		onlimit: (value: string) => void;
+		onlimit: (value: string, kind?: 'context' | 'output') => void;
 	} = $props();
 	let ollama = $state(false),
 		query = $state(''),
@@ -51,10 +52,25 @@
 		busy = false;
 	}
 	onDestroy(cancel);
+	let incomplete = $state(false);
+	let attempted = $state('');
+	$effect(() => {
+		const id = selected;
+		untrack(() => {
+			if (detail && detail.id !== id) {
+				detail = undefined;
+				incomplete = false;
+				attempted = '';
+			}
+			if (busy) cancel();
+		});
+	});
 	function clear() {
 		cancel();
 		page = undefined;
 		detail = undefined;
+		incomplete = false;
+		attempted = '';
 		error = '';
 		query = '';
 	}
@@ -88,11 +104,29 @@
 			);
 			if (request.signal.aborted || (item && initial !== selected)) return;
 			if (data.status !== 'OK') {
+				if (
+					['CHANGED', 'CREDENTIAL', 'UNAUTHORIZED', 'FORBIDDEN', 'RESTRICTED'].includes(data.status)
+				)
+					clear();
 				error = messages[data.status] ?? 'Catalogue unavailable.';
 				return;
 			}
 			if (item) {
-				pick(data.items[0]);
+				const row = data.items[0];
+				if (!row || row.id !== item.id) {
+					error = messages.INVALID;
+					return;
+				}
+				attempted = row.id;
+				pick(
+					{
+						...row,
+						name: row.name === row.id ? item.name : row.name,
+						reported: row.reported ?? item.reported,
+						output: row.output ?? item.output
+					},
+					data.partial
+				);
 				return;
 			}
 			const merged = new SvelteMap((cursor ? page?.items : [])?.map((i) => [i.id, i]));
@@ -108,11 +142,13 @@
 			if (!request.signal.aborted) busy = false;
 		}
 	}
-	function pick(item: Item) {
+	function pick(item: Item, partial = false) {
+		incomplete = partial;
 		if (item.embeddingOnly) {
 			error = 'Embedding models cannot be used for chat.';
 			return;
 		}
+		if (detail?.id !== item.id && !partial && attempted !== item.id) attempted = '';
 		detail = item;
 		onpick(item.id, item.name);
 	}
@@ -120,7 +156,12 @@
 
 <div class="browser">
 	{#if local}<label
-			><input type="checkbox" bind:checked={ollama} onchange={clear} /> Ollama API (server root)</label
+			><input type="checkbox" bind:checked={ollama} onchange={clear} /> Ollama native API</label
+		>
+		<small
+			>{ollama
+				? 'Use the Ollama server root for model details and running context.'
+				: 'Using OpenAI-compatible API. Select Ollama native API for an Ollama server root.'}</small
 		>{/if}
 	<div>
 		<Button type="button" size="sm" variant="secondary" onclick={() => load()} disabled={busy}
@@ -166,11 +207,40 @@
 	{/if}
 	{#if detail && detail.id === selected}
 		<span role="status"
-			>Detected {ollama ? 'model' : 'input'} limit · {detail.reported ?? 'Unknown'}{ollama
+			>Detected {ollama ? 'architecture' : 'provider input'} limit · {detail.reported ??
+				'Unknown'}{ollama
 				? ' · Running context ' + (detail.running ?? 'Unknown')
-				: ''}{detail.output ? ' · Output ' + detail.output : ''}</span
+				: ''}{detail.output ? ' · Provider output limit ' + detail.output : ''}{detail.capabilities
+				?.length
+				? ' · Reported: ' + detail.capabilities.join(', ')
+				: ''}{incomplete ? ' · Partial metadata' : ''}</span
 		>
+		{#if !ollama && attempted !== detail.id && (!detail.reported || !detail.output)}
+			<Button
+				type="button"
+				size="sm"
+				variant="secondary"
+				disabled={busy}
+				onclick={() => load(detail)}>Get model details</Button
+			>
+		{/if}
+		{#if detail.output}<Button
+				type="button"
+				size="sm"
+				variant="secondary"
+				disabled={busy}
+				onclick={() => onlimit(String(detail?.output), 'output')}>Use output limit</Button
+			>{/if}
+		{#if detail.reported}<Button
+				type="button"
+				size="sm"
+				variant="secondary"
+				disabled={busy}
+				onclick={() => onlimit(String(detail?.reported))}
+				>{ollama ? 'Use architecture limit' : 'Use input limit as window cap'}</Button
+			>{/if}
 		{#if detail.running}<Button
+				disabled={busy}
 				type="button"
 				size="sm"
 				variant="secondary"

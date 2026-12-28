@@ -19,7 +19,7 @@ trusted clients. Do not expose an unauthenticated Ollama port to the Internet.
 ## Register a chat model
 
 1. In the wizard or **Model Management → Add model**, select the connection.
-   Check **Ollama API (server root)** and choose **Browse models**. Select an
+   Check **Ollama native API** and choose **Browse models**. Select an
    installed model including its tag. Discovery does not pull or run models.
    Leave the checkbox clear for an OpenAI-compatible gateway serving
    `/v1/models`. If browsing is unavailable, enter the exact model ID manually.
@@ -27,7 +27,9 @@ trusted clients. Do not expose an unauthenticated Ollama port to the Internet.
    32,768 tokens while running with only 4,096. If the server reports a
    running context, **Use running context** copies that snapshot into the
    draft. Otherwise check the server configuration and enter a conservative
-   value. An inherited global limit may exceed the model's capacity.
+   value. Select **Inherit global limit** only if you have verified that the
+   global limit fits. When you switch models, check any manually entered
+   limits again. Detected limits are cleared on a change of model or connection.
 3. Choose an output limit and review the input budget. A 4,096-token effective
    window with a 512-token reserve leaves 3,584 tokens for instructions,
    tools, history and new input. Check capabilities independently before

@@ -131,6 +131,29 @@ describe('RegisterModelStep', () => {
 		expect(idInput.value).toBe('gpt-4o');
 	});
 
+	it('updates suggested names but preserves manual names and requires an explicit window choice', async () => {
+		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
+		render(RegisterModelStep, { props: { oncontinue: vi.fn() } });
+		await fireEvent.click(await screen.findByText('Browse models'));
+		const first = await screen.findByText('gpt-4o · GPT-4o');
+		const second = screen.getByText('gpt-4o-mini · GPT-4o Mini');
+		const name = screen.getByLabelText('Display name') as HTMLInputElement;
+		await fireEvent.click(first);
+		await fireEvent.click(second);
+		expect(name.value).toBe('GPT-4o Mini');
+		const submit = screen.getByText('Register model').closest('button')!;
+		expect(submit.disabled).toBe(true);
+		await fireEvent.click(screen.getByLabelText('Inherit global limit'));
+		expect(submit.disabled).toBe(false);
+		await fireEvent.input(name, { target: { value: 'gpt-4o-mini' } });
+		await fireEvent.click(first);
+		expect(name.value).toBe('gpt-4o-mini');
+		expect(submit.disabled).toBe(true);
+		await fireEvent.input(name, { target: { value: '' } });
+		await fireEvent.click(second);
+		expect(name.value).toBe('GPT-4o Mini');
+	});
+
 	it('calls adminApi.createModel on save', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([MOCK_PROVIDER]);
 		vi.mocked(adminApi.createModel).mockResolvedValue({
@@ -149,6 +172,8 @@ describe('RegisterModelStep', () => {
 		await screen.findByText('gpt-4o · GPT-4o');
 
 		await fireEvent.click(screen.getByText('gpt-4o · GPT-4o'));
+		expect(screen.getByText('Register model').closest('button')!.disabled).toBe(true);
+		await fireEvent.click(screen.getByLabelText('Inherit global limit'));
 		await fireEvent.click(screen.getByText('Register model').closest('button')!);
 
 		await waitFor(() => {

@@ -44,6 +44,29 @@ class ModelDiscoveryTest {
     private final SsrfSafeTransport transport = mock(SsrfSafeTransport.class);
     private final List<HttpRequest> sent = new ArrayList<>();
     private int status = 200;
+    private int psStatus = 200;
+
+    @org.junit.jupiter.api.Test
+    void preservesValidRowsAndOptionalDetailsWithoutAcceptingRevokedAccess() throws Exception {
+        var service = fixture(mock(ProviderAuthenticator.class));
+        var c = new ProviderConnection(ProviderType.LOCAL, 1, "http://localhost", null, AuthStrategy.NONE,
+                true, null, null, null, null, false);
+        body = """
+                {"models":[{"name":"chat"},null,{"name":"../bad"},{"name":"compact"}]}
+                """;
+        var result = service.discover(c, "tenant", true, null, null, () -> true);
+        assertEquals(List.of("chat", "compact"), result.items().stream().map(ModelDiscovery.Item::id).toList());
+        assertTrue(result.partial());
+        psStatus = 503;
+        var details = service.discover(c, "tenant", true, "chat", null, () -> true);
+        assertTrue(details.partial());
+        assertEquals(32768, details.items().getFirst().reported());
+        assertNull(details.items().getFirst().running());
+        psStatus = 403;
+        assertEquals("FORBIDDEN", service.discover(c, "tenant", true, "chat", null, () -> true).status());
+        assertTrue(service.discover(c, "tenant", true, "chat", null, () -> false).items().isEmpty());
+    }
+
     private String body = "{\"object\":\"list\",\"data\":[]}";
 
     @SuppressWarnings("unchecked")
@@ -65,7 +88,7 @@ class ModelDiscoveryTest {
                 assertTrue(req.bodyPublisher().isEmpty());
             }
             HttpResponse<String> response = mock(HttpResponse.class);
-            when(response.statusCode()).thenReturn(status);
+            when(response.statusCode()).thenReturn(req.uri().getPath().equals("/api/ps") ? psStatus : status);
             when(response.body()).thenReturn(payload);
             return response;
         });

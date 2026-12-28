@@ -27,16 +27,21 @@
 
 	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
 	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
-	let context = $state(''),
-		output = $state('');
+	import { ModelSource } from '#lib/components/admin/model-source.svelte.ts';
+	const draft = $state({
+		contextWindow: '',
+		maxOutputTokens: '',
+		displayName: '',
+		baseModelId: ''
+	});
+	const source = new ModelSource(draft);
 	function valid(raw: string) {
 		return !raw || (/^[1-9][0-9]*$/.test(raw) && Number(raw) <= 2147483647);
 	}
 	let providers: ProviderConnectionResponse[] = $state([]);
 	let isLoadingProviders = $state(true);
 	let selectedProviderIndex: number | null = $state(null);
-	let displayName = $state('');
-	let baseModelId = $state('');
+
 	let isSaving = $state(false);
 	let error = $state('');
 
@@ -44,10 +49,11 @@
 		providers.find((p) => p.connectionIndex === selectedProviderIndex) ?? null
 	);
 	const canSave = $derived(
-		valid(context) &&
-			valid(output) &&
-			displayName.trim().length > 0 &&
-			baseModelId.trim().length > 0 &&
+		source.ready &&
+			valid(draft.contextWindow) &&
+			valid(draft.maxOutputTokens) &&
+			draft.displayName.trim().length > 0 &&
+			draft.baseModelId.trim().length > 0 &&
 			selectedProviderIndex !== null &&
 			!isSaving
 	);
@@ -86,11 +92,11 @@
 		error = '';
 
 		const req: AdminCreateModelRequest = {
-			displayName: displayName.trim(),
-			baseModelId: baseModelId.trim(),
+			displayName: draft.displayName.trim(),
+			baseModelId: draft.baseModelId.trim(),
 			providerConnectionId: String(selectedProviderIndex),
-			contextWindow: context ? Number(context) : undefined,
-			maxOutputTokens: output ? Number(output) : undefined,
+			contextWindow: draft.contextWindow ? Number(draft.contextWindow) : undefined,
+			maxOutputTokens: draft.maxOutputTokens ? Number(draft.maxOutputTokens) : undefined,
 			visibility: 'TENANT_WIDE',
 			promptProfile: 'GENERAL',
 			capabilities: 'TEXT_INPUT,TEXT_OUTPUT,STREAMING'
@@ -134,6 +140,7 @@
 				<select
 					id="onb-provider"
 					class="field-select"
+					onchange={() => source.changeSource()}
 					bind:value={selectedProviderIndex}
 					disabled={isSaving}
 				>
@@ -151,12 +158,9 @@
 				<ModelBrowser
 					index={currentProvider.connectionIndex}
 					local={currentProvider.providerType === 'LOCAL'}
-					selected={baseModelId}
-					onpick={(id, name) => {
-						if (!displayName || displayName === baseModelId) displayName = name;
-						baseModelId = id;
-					}}
-					onlimit={(v) => (context = v)}
+					selected={draft.baseModelId}
+					onpick={(id, name) => source.pick(id, name)}
+					onlimit={(v, kind) => source.setLimit(v, kind)}
 				/>
 			{/key}{/if}
 
@@ -167,7 +171,12 @@
 				type="text"
 				class="field-input"
 				placeholder="Technical Writing"
-				bind:value={displayName}
+				oninput={(event) => {
+					if (source) {
+						source.name = event.currentTarget.value.trim() ? 'Custom' : 'Detected';
+					}
+				}}
+				bind:value={draft.displayName}
 				disabled={isSaving}
 			/>
 		</div>
@@ -179,7 +188,12 @@
 				type="text"
 				class="field-input"
 				placeholder="Enter model ID manually"
-				bind:value={baseModelId}
+				oninput={() => {
+					if (source) {
+						source.changeSource();
+					}
+				}}
+				bind:value={draft.baseModelId}
 				disabled={isSaving}
 			/>
 			<span class="field-hint">The identifier your provider uses for this model.</span>
@@ -187,9 +201,15 @@
 				>Context window<input
 					class="field-input"
 					inputmode="numeric"
-					placeholder="Inherited"
-					bind:value={context}
-					aria-invalid={!valid(context)}
+					placeholder="Enter tokens"
+					oninput={() => {
+						if (source) {
+							source.window = 'Custom';
+							source.inherit = false;
+						}
+					}}
+					bind:value={draft.contextWindow}
+					aria-invalid={!valid(draft.contextWindow)}
 				/></label
 			>
 			<label class="field-label"
@@ -197,11 +217,16 @@
 					class="field-input"
 					inputmode="numeric"
 					placeholder="Automatic"
-					bind:value={output}
-					aria-invalid={!valid(output)}
+					oninput={() => {
+						if (source) {
+							source.output = 'Custom';
+						}
+					}}
+					bind:value={draft.maxOutputTokens}
+					aria-invalid={!valid(draft.maxOutputTokens)}
 				/></label
 			>
-			<CapacityPreview {context} {output} />
+			<CapacityPreview {source} context={draft.contextWindow} output={draft.maxOutputTokens} />
 		</div>
 
 		{#if error}

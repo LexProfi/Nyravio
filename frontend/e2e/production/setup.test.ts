@@ -74,6 +74,7 @@ test('first administrator configures a streaming model in one document', async (
 	const select = page.locator('#m-provider');
 	await expect(select.locator('option[value="0"]')).toHaveText('Local · provider:11434');
 	await select.selectOption('0');
+	await page.getByLabel('Inherit global limit').check();
 	await button('Create').click();
 	await button('Set default').click();
 	await expect(page.locator('.model-card')).toContainText('Default');

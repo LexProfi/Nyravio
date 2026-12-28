@@ -238,7 +238,9 @@ deleted registrations explicitly before removing it.
 
 **Browse models** fetches a bounded page on demand. Cloud and compatible
 endpoints may restrict catalogue access or omit limits. Use manual entry
-when needed. Check the model's actual context before inheriting the global
+when needed. Choose **Get model details** if a compatible catalogue omits
+limits. Enter a window, apply a detected limit or explicitly select
+**Inherit global limit**. Check the model's actual context before inheriting the global
 limit. The catalogue and connection check have separate response limits.
 
 In **Settings → Admin → User Management**, choose **Create user** to add

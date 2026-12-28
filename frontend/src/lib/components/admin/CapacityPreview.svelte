@@ -13,8 +13,10 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { ModelSource } from './model-source.svelte.ts';
 	import { api } from '#lib/api/client.ts';
-	let { context, output }: { context: string; output: string } = $props();
+	let { context, output, source }: { context: string; output: string; source: ModelSource } =
+		$props();
 	type Budget = { global: number; effective: number; reserve: number; input: number };
 	let budget = $state<Budget>(),
 		error = $state(false);
@@ -46,8 +48,21 @@
 	});
 </script>
 
+{#if !source.existing && !context.trim()}
+	<label><input type="checkbox" bind:checked={source.inherit} /> Inherit global limit</label>
+{/if}
 <small aria-live="polite">
-	{#if !Number(context)}Inherited window. The global limit may exceed the model’s capacity.{/if}
+	{#if source.review}<strong
+			>Source changed. Review retained settings and capabilities before saving.</strong
+		>
+	{/if}
+	{#if context.trim()}Configured context · {context} ({source.window}).
+	{:else if !source.ready}Enter a context window or explicitly choose inheritance.
+	{/if}
+	{#if output.trim()}Maximum output · {output} ({source.output}).
+	{/if}
+	{#if !context.trim() && source.ready}Inherited window. The global limit may exceed the model’s
+		capacity.{/if}
 	{#if budget}
 		Global {budget.global} · Effective {budget.effective} · Response reserve {budget.reserve} · Input
 		budget {budget.input} tokens before instructions and tools.{:else if error}Budget unavailable.{/if}

@@ -13,15 +13,19 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { ModelSource } from './model-source.svelte.ts';
 	import ModelBrowser from '#lib/components/admin/ModelBrowser.svelte';
 	import CapacityPreview from '#lib/components/admin/CapacityPreview.svelte';
 	import { bindingLabel, connectionLabel } from '#lib/admin/connection-name.ts';
 	import Reassign from './Reassign.svelte';
 
 	import { registerDraft } from '#lib/admin/drafts.ts';
-	let changed = $state(false);
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([draft, [...formCapabilities].sort(), source?.inherit ?? false]);
+	}
 	const protect = registerDraft(
-		() => showForm && changed,
+		() => showForm && baseline !== snapshot(),
 		handleSave,
 		() => saving
 	);
@@ -96,6 +100,7 @@
 	let showDeleted = $state(false);
 
 	let draft = $state(modelDraft());
+	let source = $state<ModelSource>();
 	const formCapabilities = new SvelteSet<string>();
 	const selectedProvider = $derived(
 		providers.find((p) => String(p.connectionIndex) === draft.providerConnectionId)
@@ -160,17 +165,20 @@
 
 	function openAdd() {
 		draft = modelDraft();
+		source = new ModelSource(draft);
 		formCapabilities.clear();
 		editingId = null;
 		expandedGroups.clear();
 		expandedGroups.add('capabilities');
 		expandedGroups.add('provider');
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function openEdit(model: AdminModelResponse) {
 		editingId = model.id;
 		draft = modelDraft(model);
+		source = new ModelSource(draft, true);
 		formCapabilities.clear();
 		for (const cap of parseCapabilities(model.capabilities)) formCapabilities.add(cap);
 
@@ -191,11 +199,12 @@
 		)
 			expandedGroups.add('advanced');
 
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
-		changed = false;
+		baseline = '';
 		showForm = false;
 		editingId = null;
 	}
@@ -223,7 +232,9 @@
 		);
 	}
 	const canSave = $derived(
-		validTokenLimit(draft.contextWindow) &&
+		source?.ready &&
+			!incompatible.length &&
+			validTokenLimit(draft.contextWindow) &&
 			validTokenLimit(draft.maxOutputTokens) &&
 			[draft.pricingInputPerM, draft.pricingOutputPerM].every(
 				(raw) => !raw.trim() || (/^\d+(?:\.\d+)?$/.test(raw.trim()) && Number.isFinite(Number(raw)))
@@ -331,7 +342,6 @@
 	}
 
 	function toggleCapability(cap: string) {
-		changed = true;
 		if (formCapabilities.has(cap)) {
 			formCapabilities.delete(cap);
 		} else {
@@ -545,8 +555,6 @@
 							handleSave();
 						}}
 						inert={saving}
-						oninput={() => (changed = true)}
-						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>
@@ -556,6 +564,11 @@
 								id="m-name"
 								type="text"
 								class="form-input"
+								oninput={(event) => {
+									if (source) {
+										source.name = event.currentTarget.value.trim() ? 'Custom' : 'Detected';
+									}
+								}}
 								bind:value={draft.displayName}
 								required
 							/>
@@ -566,6 +579,11 @@
 								id="m-base"
 								type="text"
 								class="form-input form-input-mono"
+								oninput={() => {
+									if (source) {
+										source.changeSource();
+									}
+								}}
 								bind:value={draft.baseModelId}
 								placeholder="gpt-4o, claude-sonnet-4-6, etc."
 								required
@@ -632,7 +650,6 @@
 												type="button"
 												class="cap-action"
 												onclick={() => {
-													changed = true;
 													ALL_CAPABILITIES.forEach((c) => formCapabilities.add(c));
 												}}>Select all</button
 											>
@@ -640,7 +657,6 @@
 												type="button"
 												class="cap-action"
 												onclick={() => {
-													changed = true;
 													formCapabilities.clear();
 												}}>Clear</button
 											>
@@ -668,11 +684,17 @@
 												inputmode="numeric"
 												class="form-input"
 												aria-invalid={!validTokenLimit(draft.contextWindow)}
+												oninput={() => {
+													if (source) {
+														source.window = 'Custom';
+														source.inherit = false;
+													}
+												}}
 												bind:value={draft.contextWindow}
-												placeholder="Inherited"
+												placeholder="Enter tokens"
 											/>
 											{#if !validTokenLimit(draft.contextWindow)}<span class="form-error"
-													>Enter a positive whole number or leave blank.</span
+													>Enter a positive whole number.</span
 												>{/if}
 											<span class="form-hint"
 												>Total tokens for input and generation. The server context budget can lower
@@ -687,11 +709,16 @@
 												inputmode="numeric"
 												class="form-input"
 												aria-invalid={!validTokenLimit(draft.maxOutputTokens)}
+												oninput={() => {
+													if (source) {
+														source.output = 'Custom';
+													}
+												}}
 												bind:value={draft.maxOutputTokens}
 												placeholder="Provider ceiling"
 											/>
 											{#if !validTokenLimit(draft.maxOutputTokens)}<span class="form-error"
-													>Enter a positive whole number or leave blank.</span
+													>Enter a positive whole number.</span
 												>{/if}
 											<span class="form-hint"
 												>Maximum generation per request. Leave blank if unknown. Set the automatic
@@ -750,6 +777,7 @@
 											disabled={!catalogs.providers.loaded}
 											id="m-provider"
 											class="form-input"
+											onchange={() => source?.changeSource()}
 											bind:value={draft.providerConnectionId}
 										>
 											<option value="">None (use default routing)</option>
@@ -767,19 +795,15 @@
 													index={selectedProvider.connectionIndex}
 													local={selectedProvider.providerType === 'LOCAL'}
 													selected={draft.baseModelId}
-													onpick={(id, name) => {
-														changed = true;
-														if (!draft.displayName || draft.displayName === draft.baseModelId)
-															draft.displayName = name;
-														draft.baseModelId = id;
-													}}
-													onlimit={(v) => {
-														changed = true;
-														draft.contextWindow = v;
-													}}
+													onpick={(id, name) => source?.pick(id, name)}
+													onlimit={(v, kind) => source?.setLimit(v, kind)}
 												/>
 											{/key}{/if}
-										<CapacityPreview context={draft.contextWindow} output={draft.maxOutputTokens} />
+										{#if source}<CapacityPreview
+												{source}
+												context={draft.contextWindow}
+												output={draft.maxOutputTokens}
+											/>{/if}
 										{#if !legacy}
 											{#if editingId}
 												<span class="form-hint"
@@ -919,7 +943,7 @@
 								onclick={() => toggleGroup('pricing')}
 								aria-expanded={expandedGroups.has('pricing')}
 							>
-								<span class="form-group-label">Pricing</span>
+								<span class="form-group-label">Pricing (reference only)</span>
 								<svg
 									width="12"
 									height="12"
@@ -1013,7 +1037,7 @@
 										<div class="form-row form-row-check">
 											<label class="form-label">
 												<input type="checkbox" bind:checked={draft.locked} />
-												Locked (prevents modifications)
+												Locked (only administrators can edit)
 											</label>
 										</div>
 										<div class="form-row">

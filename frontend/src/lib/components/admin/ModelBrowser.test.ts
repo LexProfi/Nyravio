@@ -37,7 +37,7 @@ it('never submits a model form when browsing or using the running window', async
 		target: form,
 		props: { index: 2, local: true, selected: 'studio', onpick: vi.fn(), onlimit }
 	});
-	await fireEvent.click(screen.getByLabelText(/Ollama API/));
+	await fireEvent.click(screen.getByLabelText(/Ollama native API/));
 	await fireEvent.click(screen.getByText('Browse models'));
 	await fireEvent.click(await screen.findByText('studio · Studio'));
 	await fireEvent.click(await screen.findByText('Use running context'));
@@ -56,4 +56,24 @@ it('aborts discovery on unmount', async () => {
 	const signal = vi.mocked(api.get).mock.calls[0][2];
 	unmount();
 	expect(signal?.aborted).toBe(true);
+});
+it('requests missing limits only for the selected item and drops superseded details', async () => {
+	const get = vi
+		.mocked(api.get)
+		.mockResolvedValueOnce(page)
+		.mockResolvedValueOnce({ ...page, partial: true, items: [{ ...chat, output: 512 }] });
+	const onlimit = vi.fn();
+	const props = { index: 2, local: false, selected: 'studio', onpick: vi.fn(), onlimit };
+	const { rerender } = render(ModelBrowser, { props });
+	await fireEvent.click(screen.getByText('Browse models'));
+	await fireEvent.click(await screen.findByText('studio · Studio'));
+	expect(get).toHaveBeenCalledTimes(1);
+	await fireEvent.click(screen.getByText('Get model details'));
+	await fireEvent.click(await screen.findByText('Use output limit'));
+	expect(onlimit).toHaveBeenCalledWith('512', 'output');
+	expect(screen.getByText(/Partial metadata/)).toBeTruthy();
+	expect(screen.queryByText('Get model details')).toBeNull();
+	await rerender({ ...props, selected: 'other' });
+	expect(screen.queryByText('Use output limit')).toBeNull();
+	expect(get).toHaveBeenCalledTimes(2);
 });
