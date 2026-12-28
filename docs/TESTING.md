@@ -65,3 +65,18 @@ Prefer extending a related test. Drive the action through the UI, assert visible
 The required `docker-smoke` job runs the setup, restart, security and session checks first. It then stops that installation and runs the initial configuration and conversation suites on separate databases using the same built images. All three suites run Chromium with one worker, no retries and no video. Pull requests targeting main, main pushes and callers of the shared CI workflow use the same job.
 
 Check the failed step and the production summary artifact for the test name, source line and elapsed time. CI excludes traces, browser state, raw errors and network bodies from uploads because these may contain cookies or share links. Rerun locally without `CI` and use `--grep` to see the assertion details. For startup failures check image tags, Docker memory and service readiness. For a cancelled run interrupted by a host crash, identify its unique network and containers with `docker network ls` and `docker ps -a` before removing only that run's resources. Never publish raw session data.
+
+## Focused workspace regressions
+
+From `frontend/` with dependencies and Playwright Chromium installed, run
+
+```bash
+npm run test:unit -- ConnectProviderStep ContextUsageIndicator ImageArtifactRenderer diagram-service
+npm run test:e2e -- chat-editing.test.ts conversation-lifecycle.test.ts
+```
+
+These checks cover the connection result UI, usage display, image viewer,
+diagram handling and conversation navigation. The browser tests use API
+fixtures. Run the production journeys separately to exercise persistence
+through the packaged server. A metadata probe alone cannot establish model
+generation, streaming or tool compatibility.

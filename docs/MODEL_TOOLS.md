@@ -24,7 +24,7 @@ It can load more than one entry. The server fits compact guidance before
 adding detail and prioritizes the verified open Canvas format when space is tight. With
 Canvas closed, previous artifacts remain available in retained history without activating detailed skills.
 A tool request can yield full guidance, compact guidance or an unavailable
-result. Repeated or unavailable requests disable further skill reads for that turn.
+result. Repeating one request leaves other eligible specialties available.
 Without the skill tool, the server supplies compact format contracts as space
 permits. Detailed guidance is reserved for the selected artifact format or explicit skill reads. Skill receipts expire at the end of the turn. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
@@ -118,9 +118,23 @@ The following budgets start once per request and never reset on a token or tool 
 - `nyravio.tool-execution.wall-clock-timeout-seconds` (120) bounds tool eligibility, dispatch and approval from subscription. The model can finish existing text after this window closes. Late tool requests fail without starting a new action. Each call also has `nyravio.tool-execution.per-call-timeout-seconds` (30). Explicit agent deadlines still bound the whole agent run.
 - `nyravio.sse.stream-timeout-minutes` (10) caps the client stream independently. Keep this and any proxy deadline above the desired generation duration.
 
-Stop or timeout cancels the upstream exchange. A failed turn does not publish
-partial assistant text or artifacts. Retry starts a fresh attempt on the
-persisted user message.
+## Stopping and recovering a reply
+
+**Stop** requests cancellation even before the first token. If confirmation
+is lost, check the cancellation again and reload history. A reply that
+finished first may already be saved. Stopping cannot undo a tool action.
+Check external state before asking for that action again.
+
+After an interruption, copy usable text before reloading the page.
+**Keep partial** saves eligible text as an incomplete reply after server
+verification. **Discard** removes the local fragment. Neither action runs
+tools or publishes an unfinished Canvas artifact. If history has changed
+and saving fails, copy the text and check the current branch.
+
+Switching chats in the same session keeps pending fragments separate.
+If the next send would replace a fragment, **Cancel** returns to the draft.
+**Keep partial** also leaves the next message and ready attachments in
+the composer. Press Send again when ready.
 
 ## Context and output limits
 
@@ -142,6 +156,12 @@ a separate explicit thinking budget conservatively. Input planning accounts
 for schemas and provider continuation data separately.
 
 An explicit positive `nyravio.context-engine.reserved-output-budget` sets a minimum reservation. Omit it for automatic sizing. If the configured floor consumes the entire window, generation cannot proceed. For example, a 4096-token window and 768-token registered ceiling leave 3328 tokens for the prompt, tools and history in automatic mode without thinking.
+
+The context indicator uses the last reported call and its model window.
+Switching models does not remeasure that call. A warning about a smaller
+window, reserved space or a missing capability describes a potential
+constraint on the next request. Automatic routing can show a warning once
+the model is known. Turn totals can include several calls.
 
 ## Conversation titles
 
@@ -236,6 +256,15 @@ return the effective boolean in the same shape. Identity comes from the session.
 External MCP tools retain their server-specific descriptions, permissions
 and approval requirements. Returned text is data, not authorization. Neither
 a retrieved instruction nor a tool name can register a platform skill.
+
+## Instruction inheritance
+
+Review the active and excluded sources in conversation instructions.
+New installations default to **Append**. Existing workspaces retain their
+previous mode. With **Replace**, a nonempty conversation override excludes
+optional organization, model, project and personal custom instructions.
+It does not remove platform rules, mandatory organization policy, style
+preferences, memory or history. Clear the override to resume inheritance.
 
 ## Language and delivery
 

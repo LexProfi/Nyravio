@@ -428,6 +428,21 @@ A tenant with only deleted registrations still enforces model resolution.
 Missing explicit connections fail closed. Reassign a model with
 `PATCH /api/models/{id}` and a string `providerConnectionId`.
 
+### Dispatch boundaries
+
+The server refreshes mandatory organization policy before dispatch,
+including tool continuations and background requests. A changed policy
+must fit the request budget. User preferences and retrieved facts cannot
+replace mandatory instructions. A valid disabled automatic memory injection
+setting leaves separately authorized operations available. A malformed
+safety setting suspends model access, new facts and imports while retaining
+owner access to inspect, edit, forget and export existing facts.
+
+Operator-managed model credentials are resolved for each exchange against
+the tenant, connection index, protocol, destination and authentication
+strategy. A missing binding or unavailable source blocks the request.
+See [operator-managed credentials](INSTALL.md#operator-managed-model-credentials).
+
 ### Native completion protocols
 
 Model Management stores protocol capabilities with each registration. Use the
@@ -668,3 +683,13 @@ Migration V97 permits inactive failed turn records without a thread. These
 records reserve the request ID when cancellation wins the race with creation
 of the first chat. They contain no prompt or attachment data. Deploy the
 backend before switching clients to the new cancellation preference.
+
+### Keeping an interrupted answer
+
+For eligible managed text streams, the server issues receipts for the
+accumulated text. The client can submit `threadId`, `text` and `receipt` to
+`POST /api/chat/turns/{requestId}/partial`. The server authenticates the
+prefix and checks ownership and the current history before appending an
+incomplete reply. A successful repeat returns 204 without adding a second
+message. A conflict returns 409. This path neither dispatches a model nor
+commits tool exchanges, reasoning or executable artifacts.

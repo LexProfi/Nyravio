@@ -198,13 +198,68 @@ on model name detection. Select the intended provider connection, then
 open **Advanced request options**. Check the required instruction role,
 token limit field and sampling controls with the endpoint operator.
 Use **Restore recommended options** to clear protocol overrides without
-changing functional capabilities. Save and try a short request before
-enabling tools. A successful connection test only checks reachability.
+changing functional capabilities. Review the [metadata check](#checking-provider-metadata)
+and test generation separately before enabling tools.
 
-No data migration is needed for these settings. Existing aliases, custom
+These model options require no manual data conversion. Existing aliases, custom
 prompts and capability strings remain in place. When changing protocols,
 remove incompatible overrides explicitly. Legacy structured configuration
 is preserved and is not edited as a list of flags.
+
+### Operator-managed model credentials
+
+Existing provider keys remain literal, including values that resemble references.
+For managed credentials, register a disabled connection first and note its index.
+Configure one deployment binding under `nyravio.provider-secrets.bindings` per
+tenant and index. Each entry requires `tenant-id`, `connection-index`,
+`provider-type`, the exact `base-url`, `auth-strategy` and `reference`
+(`file:/absolute/path` or `env:VARIABLE_NAME`). Use a dedicated trusted HTTPS
+endpoint. Only LOCAL permits HTTP. Restrict filesystem permissions and ensure
+tenants cannot modify the file or its parent directories.
+
+After loading the operator configuration, edit the provider, remove custom
+headers, select **Use operator-managed credential**, save, enable the connection and test it.
+The API uses `managedCredential: true` with no credential value. Switching removes
+the stored key. The application reads the binding's source for each model request,
+including each continuation after a tool call, and for each connection test. Replace the mounted file atomically to rotate without
+restarting. Environment variables and binding changes generally require process
+replacement. Removing the file blocks subsequent calls. Managed keys are scoped
+to language model connections. Use separate connections for image and speech services.
+
+Set `NYRAVIO_PROVIDER_SECRETS_ALLOW_NEW_LITERALS=false` to prohibit supplying new literal provider keys and custom header values. Existing keys survive unrelated edits. Configure the matching operator binding before switching to managed credentials. A managed chat credential does not authorize other services.
+
+### Checking provider metadata
+
+**Test connection** in setup and administration requests the model catalogue.
+In administration, enter a model ID to check that model's metadata instead.
+The read-only check has a ten-second deadline and inspects up to 8 KiB of
+response data. Enable the connection first. Retest after editing the
+connection or rotating a credential.
+
+| Result | What to do |
+| --- | --- |
+| Valid metadata | Check the authentication result separately. A gateway may expose public metadata. Authentication can be inapplicable for an anonymous local endpoint. |
+| HTTP 401 | Check the credential and authentication method. |
+| HTTP 403 | Check permission for the metadata operation. Generation may use different permissions. |
+| HTTP 404 | Verify the requested model ID or check whether the gateway supports discovery. |
+| HTTP 429 or service error | Check rate limits or service availability before testing again. |
+| Incompatible response, including HTML with HTTP 200 | Check the API base URL and selected protocol. |
+| Timeout or connection failure | Check the server, network policy and TLS configuration. |
+
+A catalogue check does not verify an individual model. Neither check runs
+generation. To confirm generation, explicitly send a short request to the
+registered model. Provider charges may apply.
+
+### Database changes
+
+Back up the database, configuration and uploads together before upgrading.
+Allow Flyway to apply pending migrations on startup. Depending on the
+starting version, these include artifact identifiers, conversation search
+consent, title and read state, memory indexing and scoped preferences,
+instruction inheritance, turn cancellation, agent usage coverage and
+partial answer receipts. Preserve the migration history. Deploy the backend
+before using new client actions. For a downgrade across schema changes,
+follow the [rollback procedure](#rollback) with the matching backup.
 
 ### Upgrade from source
 
@@ -857,29 +912,3 @@ The image carries the run ID, so a new independent run cannot adopt an orphaned 
 Conflicting or unknown remote state blocks the workflow. If the approved
 artifact has expired or an external writer changed a tag, investigate
 manually and resolve the conflict before another release attempt.
-
-### Operator-managed model credentials
-
-Existing provider keys remain literal, including values that resemble references.
-For managed credentials, register a disabled connection first and note its index.
-Configure one deployment binding under `nyravio.provider-secrets.bindings` per
-tenant and index. Each entry requires `tenant-id`, `connection-index`,
-`provider-type`, the exact `base-url`, `auth-strategy` and `reference`
-(`file:/absolute/path` or `env:VARIABLE_NAME`). Use a dedicated trusted HTTPS
-endpoint. Only LOCAL permits HTTP. Restrict filesystem permissions and ensure
-tenants cannot modify the file or its parent directories.
-
-After loading the operator configuration, edit the provider, remove custom
-headers, select **Use operator-managed credential**, save and test the connection.
-The API uses `managedCredential: true` with no credential value. Switching removes
-the stored key. The application reads the binding's source for each model request
-and connection test. Replace the mounted file atomically to rotate without
-restarting. Environment variables and binding changes generally require process
-replacement. Removing the file blocks subsequent calls. Managed keys are scoped
-to language model connections. Use separate connections for image and speech services.
-
-### Checking provider metadata
-
-Test connection issues a bounded, read-only model catalogue request. In administration, enter a model ID to check its metadata instead. A provider may restrict discovery separately from generation. A compatible gateway can expose public metadata, leaving authentication unverified. No check runs a completion. Retest after changing the provider or rotating a key.
-
-Set `NYRAVIO_PROVIDER_SECRETS_ALLOW_NEW_LITERALS=false` to prohibit supplying new literal provider keys and custom header values. Existing keys survive unrelated edits. Configure the matching operator binding before switching to managed credentials. A managed chat credential does not authorize other services.
