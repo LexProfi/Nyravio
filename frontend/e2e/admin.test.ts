@@ -16,6 +16,9 @@ import { expect, test } from '@playwright/test';
 import { mockAuthenticatedApi, navigateTo } from './helpers';
 
 async function mockAdminEndpoints(page: import('@playwright/test').Page) {
+	await page.route('**/api/permissions/effective/me', (r) =>
+		r.fulfill({ json: { userId: 'e2e-user', permissions: ['WRITE_MODELS'] } })
+	);
 	// Admin config — return 404 so config components apply safe defaults.
 	// Without this, the base catch-all returns `[]` for /api/admin/config/*
 	// and components crash reading .value on an array.
@@ -888,7 +891,11 @@ test.describe('Related admin catalogs', () => {
 			origin: 'MANUAL'
 		}));
 		await page.route(/\/api\/models(\?|$)/, (route) => route.fulfill({ json: models }));
-		let value = { localTaskModel: 'shared', externalTaskModel: '' };
+		let value = {
+			localTaskModel: 'shared',
+			externalTaskModel: '',
+			voiceModePromptOverride: '  legacy voice  '
+		};
 		await page.route('**/api/admin/config/background-tasks**', (route) => {
 			if (route.request().method() === 'PUT') value = route.request().postDataJSON().value;
 			return route.fulfill({ json: { value } });
@@ -896,6 +903,7 @@ test.describe('Related admin catalogs', () => {
 		await goToAdminAndExpand(page, 'Background Tasks');
 		const local = page.locator('#bt-local-model');
 		await expect(local).toHaveValue('shared');
+		await expect(page.locator('#bt-voice-prompt')).toHaveCount(0);
 		const save = page
 			.locator('.config-panel')
 			.filter({ has: local })
@@ -904,6 +912,7 @@ test.describe('Related admin catalogs', () => {
 			await local.selectOption(id);
 			await save.click();
 			await expect.poll(() => value.localTaskModel).toBe(id);
+			expect(value.voiceModePromptOverride).toBe('  legacy voice  ');
 			// The mock receives the PUT before the form applies its response.
 			await expect(
 				page
@@ -1179,3 +1188,59 @@ for (const saml of [false, true]) {
 		}
 	});
 }
+
+for (const allowed of [true, false]) {
+	test('organization default follows effective model permission ' + allowed, async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+		await page.route('**/api/permissions/effective/me', (r) =>
+			r.fulfill({ json: { userId: 'e2e-user', permissions: allowed ? ['WRITE_MODELS'] : [] } })
+		);
+		await page.route(/\/api\/models(\?|$)/, (r) =>
+			r.fulfill({
+				json: [
+					{
+						id: 'alpha',
+						displayName: 'Alpha',
+						baseModelId: 'model',
+						visibility: 'TENANT_WIDE',
+						capabilities: 'TEXT_INPUT',
+						defaultModel: false
+					}
+				]
+			})
+		);
+		const checked = page.waitForResponse('**/api/permissions/effective/me');
+		await goToAdminAndExpand(page, 'Model Management');
+		await checked;
+		await expect(page.locator('.model-card')).toContainText('Alpha');
+		await expect(page.getByRole('button', { name: 'Set default', exact: true })).toHaveCount(
+			allowed ? 1 : 0
+		);
+	});
+}
+test('editing a federation provider preserves its inactive role attribute', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await mockAdminEndpoints(page);
+	const provider = {
+		id: 'one',
+		providerName: 'Office',
+		enabled: false,
+		protocol: 'OIDC',
+		roleAttribute: 'legacy_role',
+		jitProvisioning: false
+	};
+	await page.route('**/api/admin/federation/providers', (r) => r.fulfill({ json: [provider] }));
+	await page.route('**/api/admin/federation/providers/one', (r) => {
+		expect(r.request().postDataJSON()).not.toHaveProperty('roleAttribute');
+		Object.assign(provider, r.request().postDataJSON());
+		return r.fulfill({ json: provider });
+	});
+	await goToAdminAndExpand(page, 'Federation Providers');
+	await page.locator('.provider-card').getByText('Edit', { exact: true }).click();
+	await expect(page.locator('#fed-role-attr')).toBeDisabled();
+	await page.locator('#fed-name').fill('Office renamed');
+	await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
+	await expect(page.locator('.provider-card')).toContainText('Office renamed');
+	expect(provider.roleAttribute).toBe('legacy_role');
+});

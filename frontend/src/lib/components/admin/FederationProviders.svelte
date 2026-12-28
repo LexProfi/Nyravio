@@ -176,7 +176,6 @@
 		if (formIdpCertificates) req.idpCertificates = formIdpCertificates;
 		if (formEmailAttr) req.emailAttribute = formEmailAttr;
 		if (formDisplayNameAttr) req.displayNameAttribute = formDisplayNameAttr;
-		if (formRoleAttr) req.roleAttribute = formRoleAttr;
 		if (formDefaultRole) req.defaultRole = formDefaultRole;
 		req.jitProvisioning = formJitProvisioning;
 		return req;
@@ -238,7 +237,6 @@
 			if (provider.spEntityId) req.spEntityId = provider.spEntityId;
 			if (provider.emailAttribute) req.emailAttribute = provider.emailAttribute;
 			if (provider.displayNameAttribute) req.displayNameAttribute = provider.displayNameAttribute;
-			if (provider.roleAttribute) req.roleAttribute = provider.roleAttribute;
 			if (provider.defaultRole) req.defaultRole = provider.defaultRole;
 			const updated = await adminApi.updateFederationProvider(provider.id, req);
 			providers = providers.map((p) => (p.id === provider.id ? updated : p));
@@ -446,7 +444,13 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-role-attr">Role attribute (stored only)</label>
-							<input id="fed-role-attr" type="text" class="form-input" bind:value={formRoleAttr} />
+							<input
+								id="fed-role-attr"
+								type="text"
+								class="form-input"
+								disabled
+								value={formRoleAttr}
+							/>
 							<small
 								>New accounts use the default role. Identity provider claims do not assign roles.</small
 							>

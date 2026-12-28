@@ -90,7 +90,7 @@
 	let emojiGenerationPrompt = $state('');
 	let autocompleteGenerationPrompt = $state('');
 	let imagePromptGenerationPrompt = $state('');
-	let voiceModePromptOverride = $state('');
+	let preservedVoicePrompt: BackgroundTasksConfig['voiceModePromptOverride'];
 	let autocompleteMaxOutputTokens = $state(String(DEFAULTS.autocompleteMaxOutputTokens));
 	let defaultMaxOutputTokens = $state(String(DEFAULTS.defaultMaxOutputTokens));
 
@@ -112,7 +112,6 @@
 			emojiGenerationPrompt,
 			autocompleteGenerationPrompt,
 			imagePromptGenerationPrompt,
-			voiceModePromptOverride,
 			autocompleteMaxOutputTokens,
 			defaultMaxOutputTokens
 		})
@@ -172,7 +171,7 @@
 		emojiGenerationPrompt = cfg.emojiGenerationPrompt ?? '';
 		autocompleteGenerationPrompt = cfg.autocompleteGenerationPrompt ?? '';
 		imagePromptGenerationPrompt = cfg.imagePromptGenerationPrompt ?? '';
-		voiceModePromptOverride = cfg.voiceModePromptOverride ?? '';
+		if (updateSnapshot) preservedVoicePrompt = cfg.voiceModePromptOverride;
 		autocompleteMaxOutputTokens = String(
 			cfg.autocompleteMaxOutputTokens ?? DEFAULTS.autocompleteMaxOutputTokens
 		);
@@ -193,7 +192,6 @@
 				emojiGenerationPrompt,
 				autocompleteGenerationPrompt,
 				imagePromptGenerationPrompt,
-				voiceModePromptOverride,
 				autocompleteMaxOutputTokens,
 				defaultMaxOutputTokens
 			});
@@ -226,7 +224,7 @@
 			value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
 			value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
 			value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
-			value.voiceModePromptOverride = voiceModePromptOverride.trim();
+			if (preservedVoicePrompt !== undefined) value.voiceModePromptOverride = preservedVoicePrompt;
 
 			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, {
 				expectedVersion: version,
@@ -466,17 +464,6 @@
 					label="Image prompt generation prompt"
 					builtin={builtins?.background.imagePromptGenerationPrompt}
 					bind:value={imagePromptGenerationPrompt}
-				/>
-			</div>
-
-			<div class="form-section">
-				<h4 class="form-section-title">Voice mode</h4>
-
-				<PromptField
-					id="bt-voice-prompt"
-					label="Voice mode system prompt (stored only, currently inactive)"
-					builtin={builtins?.background.voiceModePromptOverride}
-					bind:value={voiceModePromptOverride}
 				/>
 			</div>
 

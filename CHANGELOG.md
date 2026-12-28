@@ -39,6 +39,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Changing the organization default model requires an administrator with model write permission. Concurrent changes keep a single default without changing personal preferences.
+- Administrative forms preserve inactive voice and federation settings when other fields change.
 - Delegated model writers cannot edit, unlock, delete or restore administrator-locked registrations.
 - New model registrations require an explicit context choice. Switching models refreshes suggested names and clears previously detected limits while retaining manual edits.
 - Model browsing preserves valid catalogue entries and reports incomplete running context information. Settings retain unsaved edits when another form saves successfully.
