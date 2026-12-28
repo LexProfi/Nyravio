@@ -15,7 +15,6 @@
 package ai.evacortex.nyravio.llm;
 
 import java.util.Locale;
-import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ArrayNode;
@@ -30,12 +29,9 @@ public class SseEventSerializer {
      * Allowlist for locally generated error details that are safe to expose
      * over SSE. Arbitrary provider diagnostic strings must never match.
      */
-    private static final Pattern SAFE_ERROR_DETAIL = Pattern.compile(
-            "Authentication failed \\S.*|Insufficient credits.*|Access denied.*"
-                    + "|Model or endpoint not found.*|Rate limit exceeded.*"
-                    + "|Model provider is temporarily unavailable"
-                    + "|Model provider is currently unavailable"
-                    + "|Model provider returned HTTP \\d{3}");
+    private static final java.util.Set<String> SAFE_ERROR_DETAIL = java.util.Set.of(
+            "Model provider is currently unavailable",
+            "Provider endpoint is not reachable", "A required pipeline stage failed");
 
     private final ObjectMapper objectMapper;
 
@@ -266,7 +262,7 @@ public class SseEventSerializer {
                                    long createdAt) {
         if (finish.reason() == FinishReason.ERROR) {
             // Provider exceptions can contain internal URLs, tokens and credentials.
-            // Only locally generated, bounded messages from extractProviderErrorDetail()
+            // Only locally generated, bounded messages from ProviderDiagnostics
             // are safe to expose. Arbitrary provider diagnostic strings must never
             // be reflected to the client.
             if (finish.failure() != null) {
@@ -289,7 +285,10 @@ public class SseEventSerializer {
             if ("Provider stream idle timeout".equals(detail)) {
                 return serializeError("The model stopped sending data and the response timed out");
             }
-            if (detail != null && SAFE_ERROR_DETAIL.matcher(detail).matches()) {
+            if ("Invalid provider tool-call response".equals(detail)) {
+                return serializeError("The model returned invalid tool instructions. Check any previous actions before continuing.");
+            }
+            if (detail != null && (SAFE_ERROR_DETAIL.contains(detail) || ProviderDiagnostics.isHttpMessage(detail))) {
                 return serializeError(detail);
             }
             return serializeError("Model provider response failed");

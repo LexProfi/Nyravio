@@ -61,6 +61,7 @@ public final class SkillDisclosure implements PipelineStage {
         var skills = registry.available(scope).stream().filter(e -> e.trust() == SkillRegistry.Trust.PLATFORM)
                 .map(SkillRegistry.Entry::skill).toList();
         var messages = new ArrayList<MessageEntry>();
+        boolean stable = route.requiresStablePrefix();
         var active = new LinkedHashSet<String>();
         var unavailable = new LinkedHashSet<String>();
         LlmRole role = LlmRole.SYSTEM;
@@ -72,7 +73,7 @@ public final class SkillDisclosure implements PipelineStage {
             }
             String name = activation(message);
             if (name != null) {
-                active.add(name);
+                if (!stable) active.add(name);
                 // Reserve the longest outcome before deciding which guidance fits.
                 if (UNAVAILABLE.equals(message.content())) unavailable.add(name);
                 if (budget > 0) message = receipt(message, UNAVAILABLE);
@@ -103,7 +104,7 @@ public final class SkillDisclosure implements PipelineStage {
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
             discovery = false;
         }
-        boolean inline = !discovery && active.isEmpty();
+        boolean inline = !discovery && active.isEmpty() && !(stable && messages.stream().anyMatch(m -> activation(m) != null));
 
         var delivered = new HashMap<String, String>();
         var candidates = skills.stream()
@@ -132,11 +133,47 @@ public final class SkillDisclosure implements PipelineStage {
                 delivered.put(skill.name(), "Loaded.");
             }
         }
+        if (stable) {
+            if (discovery && budget > 0) {
+                int remaining = room - TokenEstimator.estimateMessage(new MessageEntry(
+                        LlmRole.SYSTEM, instructions.toString(), null, null));
+                discloseInResults(messages, skills, unavailable, remaining);
+            }
+            return withBlock(request, role, messages, instructions, tools);
+        }
         messages.replaceAll(message -> {
             String name = activation(message);
             return name != null && delivered.containsKey(name) ? receipt(message, delivered.get(name)) : message;
         });
         return withBlock(request, role, messages, instructions, tools);
+    }
+
+    // Keep the discovery catalogue stable. Only server-tagged results can receive platform
+    // guidance, in call order. Rebuild them from the current registry at every dispatch.
+    private static void discloseInResults(List<MessageEntry> messages, List<SkillSource.Skill> skills,
+                                          java.util.Set<String> unavailable, int remaining) {
+        var loaded = new java.util.HashSet<String>();
+        for (int i = 0; i < messages.size(); i++) {
+            var message = messages.get(i);
+            String name = activation(message);
+            if (name == null || unavailable.contains(name)) continue;
+            var skill = skills.stream().filter(s -> s.name().equals(name)).findFirst().orElse(null);
+            if (skill == null) continue;
+            if (loaded.contains(name)) {
+                messages.set(i, receipt(message, "Already loaded."));
+                continue;
+            }
+            for (String text : List.of(skill.compact() + "\n\n" + skill.instructions(), skill.compact())) {
+                var result = receipt(message, text);
+                int cost = TokenEstimator.estimateMessage(result) - TokenEstimator.estimateMessage(message);
+                if (cost <= remaining) {
+                    messages.set(i, result);
+                    remaining -= cost;
+                    loaded.add(name);
+                    break;
+                }
+            }
+        }
     }
 
     private static List<ToolDefinition> withoutDiscovery(List<ToolDefinition> tools) {

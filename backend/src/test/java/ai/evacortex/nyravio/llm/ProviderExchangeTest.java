@@ -165,6 +165,9 @@ class ProviderExchangeTest {
                         java.net.http.HttpRequest.newBuilder(java.net.URI.create(connection.baseUrl())),
                         connection, "tenant", "trace")).hasMessage("Managed provider credential unavailable").hasNoCause();
             }
+            if (protocol == ProviderType.ANTHROPIC) {
+                assertThat(requests.get(1)).contains("tool_result", "tool_use").doesNotContain("opaque", "sealed");
+            }
             for (int i = 0; i < requests.size(); i++) {
                 assertThat(requests.get(i)).containsOnlyOnce("Rule-").contains("Rule-" + (i + 1))
                         .containsOnlyOnce("You assist in Nyravio.");
@@ -432,4 +435,91 @@ class ProviderExchangeTest {
                     """) + "data: [DONE]\n\n";
         };
     }
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void revealsSkillsWithoutRewritingNativeTurns(boolean thinking) throws Exception {
+        var requests = new CopyOnWriteArrayList<JsonNode>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                requests.add(json.readTree(exchange.getRequestBody()));
+                int turn = requests.size();
+                String frames = stream(ProviderType.ANTHROPIC, 3);
+                if (turn <= 2) {
+                    var events = new StringBuilder();
+                    int index = 0;
+                    if (thinking) {
+                        events.append("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"opaque\"}}\n")
+                                .append("data: {\"type\":\"content_block_stop\",\"index\":0}\n");
+                        index++;
+                    }
+                    var names = turn == 1 ? List.of("frontend-design") : List.of("data-visualization", "document-authoring");
+                    for (String name : names) {
+                        events.append("""
+                                data: {"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","name":"read_skill","id":"%s","input":{"name":"%s"}}}
+                                data: {"type":"content_block_stop","index":%d}
+                                """.formatted(index, name, name, index));
+                        index++;
+                    }
+                    frames = events + """
+                            data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+                            data: {"type":"message_stop"}
+                            """;
+                }
+                byte[] body = frames.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        TenantContext.set("tenant");
+        try {
+            var disclosure = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+            var pipeline = new PromptPipeline(List.of(new PipelineStage() {
+                public int priority() { return 1; }
+                public ChatCompletionRequest preDispatch(ChatCompletionRequest r, ProviderRoute route) { return r; }
+                public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest r, ProviderRoute route) {
+                    return disclosure.render(r, route, 8192);
+                }
+            }));
+            var adapter = new AnthropicAdapter(json);
+            var connection = new ProviderConnection(ProviderType.ANTHROPIC, 0, "http://127.0.0.1:" + server.getAddress().getPort(),
+                    null, AuthStrategy.NONE, true, null, null, null, null);
+            var loop = new ToolLoopOrchestrator((call, context) -> CompletableFuture.completedFuture(
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "Pending", null, null,
+                            "nyravio.skill." + call.toolCallId())), new ToolExecutionProperties(4, 5, 10, 60));
+            var service = new CompletionService(null, null, List.of(adapter), mock(ProviderAuthenticator.class),
+                    pipeline, loop, null, null, null);
+            var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.USER, "Question", null, null)),
+                    true, null, 1200, List.of(new ToolDefinition("read_skill", "Read", "{\"type\":\"object\"}")),
+                    null, null, null, new RequestMetadata("user", null, "trace"),
+                    java.util.Map.of("chat_id", "chat", PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+            loop.execute(request, new ProviderRoute(connection, "tenant", "trace"), adapter,
+                    new ToolDispatchContext("tenant", "user", null, "trace", "chat"), service::dispatch)
+                    .blockLast(Duration.ofSeconds(15));
+            assertThat(requests).hasSize(3);
+            for (int i = 1; i <= 2; i++) {
+                var previous = requests.get(i - 1);
+                var next = requests.get(i);
+                for (String field : List.of("system", "tools", "model", "max_tokens")) {
+                    assertThat(next.path(field)).isEqualTo(previous.path(field));
+                }
+                for (int j = 0; j < previous.path("messages").size(); j++) {
+                    assertThat(next.at("/messages/" + j)).isEqualTo(previous.at("/messages/" + j));
+                }
+                var blocks = next.at("/messages/" + (2 * i - 1) + "/content");
+                var results = next.at("/messages/" + (2 * i) + "/content");
+                if (thinking) assertThat(blocks.at("/0/signature").asString()).isEqualTo("opaque");
+                assertThat(results.size()).isEqualTo(i);
+                for (int j = 0; j < i; j++) {
+                    assertThat(results.get(j).path("tool_use_id")).isEqualTo(blocks.get(j + (thinking ? 1 : 0)).path("id"));
+                    assertThat(results.get(j).path("content").asString()).hasSizeGreaterThan(60);
+                }
+            }
+        } finally {
+            TenantContext.clear();
+            server.stop(0);
+        }
+    }
+
 }

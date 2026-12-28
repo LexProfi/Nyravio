@@ -92,6 +92,9 @@ public class AnthropicAdapter implements LlmAdapter {
             applyThinking(root, request.thinkingBudget());
         }
 
+        if (state != null && (state.round() > 0 || request.tools() != null && !request.tools().isEmpty())) {
+            state.reconcilePrefix(root);
+        }
         return root.toString();
     }
 

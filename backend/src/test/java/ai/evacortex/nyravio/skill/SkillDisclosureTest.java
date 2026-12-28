@@ -237,4 +237,30 @@ class SkillDisclosureTest {
                 .hasSize(7).allMatch(m -> m.content().equals("Loaded."));
         assertThat(stage.render(result, route, 8192)).isEqualTo(result);
     }
+
+    @Test
+    void boundPrefixesStayStableAcrossMultipleDisclosuresAndRefreshTrustedText() {
+        var connection = new ProviderConnection(ProviderType.ANTHROPIC, 0, "https://example.test",
+                null, AuthStrategy.NONE, true, null, null, null, null);
+        var bound = new ProviderRoute(connection, "tenant", "request");
+        var initial = stage.render(request(true, List.of(question)), bound, 8192);
+        var previous = initial;
+        for (String name : List.of("frontend-design", "document-authoring")) {
+            var input = new java.util.ArrayList<>(previous.messages());
+            input.add(new MessageEntry(LlmRole.TOOL, "obsolete guidance", name, null, null,
+                    ReadSkillTool.ACTIVATION + name));
+            var next = stage.render(request(true, input), bound, 8192);
+            assertThat(next.tools()).isEqualTo(initial.tools());
+            assertThat(next.messages().subList(0, previous.messages().size())).isEqualTo(previous.messages());
+            assertThat(next.messages().getLast().content()).doesNotContain("obsolete guidance")
+                    .contains(registry.resolve(null, name).orElseThrow().instructions());
+            assertThat(stage.render(next, bound, 8192)).isEqualTo(next);
+            previous = next;
+        }
+        var unknown = new MessageEntry(LlmRole.TOOL, "obsolete guidance", "x", null, null,
+                ReadSkillTool.ACTIVATION + "withdrawn");
+        assertThat(stage.render(request(true, List.of(question, unknown)), bound, 8192)
+                .messages().getLast().content()).contains("Unavailable");
+        assertThat(stage.render(previous, bound, 10).messages().getLast().content()).contains("Unavailable");
+    }
 }

@@ -34,6 +34,8 @@ final class ProviderContinuation {
     private ArrayNode pending;
     private int remaining = MAX_BYTES;
     private boolean closed;
+    private byte[] prefix;
+    private int prefixLength;
 
     ProviderContinuation(ProviderRoute owner, String model) {
         this.owner = owner;
@@ -75,6 +77,55 @@ final class ProviderContinuation {
         pending = null;
     }
 
+    synchronized int round() { return turns.size(); }
+
+    synchronized boolean hasThinking() {
+        for (var turn : turns.values()) {
+            for (var block : turn) {
+                if ("thinking".equals(block.path("type").asString(""))
+                        || "redacted_thinking".equals(block.path("type").asString(""))) return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Compare only the previously submitted prefix. A policy change, removal of sensitive
+     * evidence or a refreshed result takes precedence over replaying now-invalid reasoning.
+     * Arrays are the same subscription-local nodes used by the outbound assistant messages.
+     */
+    synchronized void reconcilePrefix(tools.jackson.databind.node.ObjectNode request) {
+        var messages = request.path("messages");
+        if (prefix != null && (messages.size() < prefixLength
+                || !java.util.Arrays.equals(prefix, fingerprint(request, prefixLength)))) {
+            for (var turn : turns.values()) {
+                for (int i = turn.size() - 1; i >= 0; i--) {
+                    String type = turn.get(i).path("type").asString("");
+                    if ("thinking".equals(type) || "redacted_thinking".equals(type)) turn.remove(i);
+                }
+            }
+        }
+        prefixLength = messages.size();
+        prefix = fingerprint(request, prefixLength);
+    }
+
+    private static byte[] fingerprint(tools.jackson.databind.node.ObjectNode request, int count) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            for (String field : List.of("system", "tools")) {
+                digest.update(request.path(field).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                digest.update((byte) 0);
+            }
+            var messages = request.path("messages");
+            for (int i = 0; i < count; i++) {
+                digest.update(messages.get(i).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            return digest.digest();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     synchronized boolean failed(MessageEntry entry) {
         return errors.contains(entry);
     }
@@ -95,6 +146,7 @@ final class ProviderContinuation {
     synchronized void close() {
         closed = true;
         pending = null;
+        prefix = null;
         turns.clear();
         errors.clear();
     }
