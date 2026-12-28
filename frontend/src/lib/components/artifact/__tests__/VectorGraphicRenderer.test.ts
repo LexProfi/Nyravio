@@ -49,6 +49,17 @@ describe('VectorGraphicRenderer', () => {
 		expect(svg).toBeTruthy();
 	});
 
+	it('keeps the illustration but strips native animation from static previews', () => {
+		const { container } = render(VectorGraphicRenderer, {
+			content:
+				'<svg><circle r="6"><animate attributeName="r" values="6;8;6" dur="1s"/></circle></svg>',
+			isStreaming: false
+		});
+		const shape = container.querySelector('.vector-viewport svg circle');
+		expect(shape).toBeTruthy();
+		expect(shape?.querySelector('animate')).toBeNull();
+	});
+
 	it('strips script tags for security', () => {
 		const { container } = render(VectorGraphicRenderer, {
 			content: SVG_WITH_SCRIPT,

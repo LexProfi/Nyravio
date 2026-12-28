@@ -185,6 +185,16 @@ class SkillDisclosureTest {
     }
 
     @Test
+    void motionGuidanceMatchesTheSandboxAndTheStaticVectorPreview() {
+        var catalog = stage.render(request(true, List.of(question)), route, 8192).messages().getFirst().content();
+        assertThat(catalog).contains("static SVG", "animation", "interactive_component");
+        assertThat(registry.resolve(null, "visual-design").orElseThrow().compact())
+                .contains("static", "interactive_component");
+        assertThat(registry.resolve(null, "frontend-design").orElseThrow().compact())
+                .contains("animation", "No imports");
+    }
+
+    @Test
     void everyCatalogEntryDeliversItsOwnGuidanceAcrossRepeatedDispatches() {
         for (var skill : builtIns.available(null)) {
             var receipt = new MessageEntry(LlmRole.TOOL, "Requested.", "c", null, null,
