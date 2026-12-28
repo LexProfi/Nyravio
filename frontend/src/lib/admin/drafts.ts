@@ -23,18 +23,20 @@ export function draftScope(ask: () => Promise<Decision>) {
 	let deciding = false;
 	async function leave(only?: Draft) {
 		const items = only ? (only.dirty() ? [only] : []) : pending();
-		if (!items.length) return true;
 		if (deciding || items.some((d) => d.busy())) return false;
+		if (!items.length) return true;
 		deciding = true;
 		try {
 			const choice = await ask();
 			if (choice === 'save') {
 				for (const item of items) {
+					if (!drafts.has(item) || item.busy()) return false;
+					if (!item.dirty()) continue;
 					await item.save();
 					await tick();
 					if (item.dirty()) return false;
 				}
-				return true;
+				return only ? !only.dirty() : pending().length === 0;
 			}
 			return choice === 'discard';
 		} finally {
@@ -42,7 +44,7 @@ export function draftScope(ask: () => Promise<Decision>) {
 		}
 	}
 	setContext(scope, { drafts, leave });
-	return { dirty: () => pending().length > 0, leave };
+	return { dirty: () => deciding || pending().length > 0, leave };
 }
 export function registerDraft(
 	dirty: () => boolean,

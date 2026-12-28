@@ -14,9 +14,12 @@
  -->
 <script lang="ts">
 	import { registerDraft } from '#lib/admin/drafts.ts';
-	let changed = $state(false);
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([formName, formDescription]);
+	}
 	const protect = registerDraft(
-		() => showForm && changed,
+		() => showForm && baseline !== snapshot(),
 		handleSave,
 		() => saving
 	);
@@ -89,6 +92,7 @@
 		editingGroup = null;
 		formName = '';
 		formDescription = '';
+		baseline = snapshot();
 		showForm = true;
 	}
 
@@ -96,11 +100,12 @@
 		editingGroup = group;
 		formName = group.name;
 		formDescription = group.description ?? '';
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
-		changed = false;
+		baseline = '';
 		showForm = false;
 		editingGroup = null;
 	}
@@ -427,8 +432,6 @@
 							handleSave();
 						}}
 						inert={saving}
-						oninput={() => (changed = true)}
-						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>

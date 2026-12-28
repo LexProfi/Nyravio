@@ -14,9 +14,12 @@
  -->
 <script lang="ts">
 	import { registerDraft } from '#lib/admin/drafts.ts';
-	let changed = $state(false);
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([formDisplayName, formRole, email, password]);
+	}
 	const protect = registerDraft(
-		() => showForm && changed,
+		() => showForm && baseline !== snapshot(),
 		handleSave,
 		() => saving
 	);
@@ -104,13 +107,14 @@
 		editingUser = user;
 		formDisplayName = user.displayName;
 		formRole = user.role;
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
 		password = '';
 		email = '';
-		changed = false;
+		baseline = '';
 		showForm = false;
 		editingUser = null;
 	}
@@ -267,6 +271,7 @@
 				onclick={() => {
 					formRole = 'USER';
 					formDisplayName = '';
+					baseline = snapshot();
 					showForm = true;
 				}}>Create user</Button
 			>
@@ -426,8 +431,6 @@
 							handleSave();
 						}}
 						inert={saving}
-						oninput={() => (changed = true)}
-						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>

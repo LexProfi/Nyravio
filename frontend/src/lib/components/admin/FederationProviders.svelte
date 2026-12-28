@@ -14,9 +14,29 @@
  -->
 <script lang="ts">
 	import { registerDraft } from '#lib/admin/drafts.ts';
-	let changed = $state(false);
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([
+			formName,
+			formProtocol,
+			formEnabled,
+			formIssuerUrl,
+			formClientId,
+			formClientSecret,
+			formScopes,
+			formIdpEntityId,
+			formIdpSsoUrl,
+			formSpEntityId,
+			formIdpCertificates,
+			formEmailAttr,
+			formDisplayNameAttr,
+			formRoleAttr,
+			formDefaultRole,
+			formJitProvisioning
+		]);
+	}
 	const protect = registerDraft(
-		() => showForm && changed,
+		() => showForm && baseline !== snapshot(),
 		handleSave,
 		() => saving
 	);
@@ -108,6 +128,7 @@
 	function openAdd() {
 		resetForm();
 		editingId = null;
+		baseline = snapshot();
 		showForm = true;
 	}
 
@@ -129,11 +150,12 @@
 		formRoleAttr = provider.roleAttribute ?? '';
 		formDefaultRole = provider.defaultRole ?? '';
 		formJitProvisioning = provider.jitProvisioning;
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
-		changed = false;
+		baseline = '';
 		showForm = false;
 		editingId = null;
 	}
@@ -302,8 +324,6 @@
 							handleSave();
 						}}
 						inert={saving}
-						oninput={() => (changed = true)}
-						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>

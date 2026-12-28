@@ -331,6 +331,8 @@ test.describe('Admin settings — Model Management', () => {
 		await expect(add.locator('#m-ctx')).toHaveValue('');
 		await add.locator('#m-name').fill('New');
 		await add.locator('#m-base').fill('base');
+		await expect(add.getByRole('button', { name: 'Create', exact: true })).toBeDisabled();
+		await add.getByLabel('Inherit global limit').check();
 		const post = page.waitForRequest(
 			(r) => r.method() === 'POST' && r.url().endsWith('/api/models')
 		);
@@ -561,6 +563,42 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await limit.fill('11');
 		await page.locator('.config-panel').getByRole('button', { name: /save/i }).click();
 		await expect.poll(() => saved).toEqual({ maxServersPerUser: 11 });
+	});
+	test('retains a conflicting second draft and retries only outstanding edits', async ({
+		page
+	}) => {
+		let prompts = 0,
+			preferences = 0;
+		for (const section of ['llm.system-prompt', 'user-preferences']) {
+			await page.route('**/api/admin/config/' + section, (r) => {
+				const put = r.request().method() === 'PUT';
+				if (put) {
+					if (section === 'llm.system-prompt') prompts++;
+					else if (++preferences === 1)
+						return r.fulfill({ status: 409, json: { message: 'Configuration changed' } });
+				}
+				return r.fulfill({ json: { value: put ? r.request().postDataJSON().value : {} } });
+			});
+		}
+		await goToAdminAndExpand(page, 'System Prompt');
+		await page.locator('#sp-default-prompt').fill('Example draft');
+		await page.getByText('Personalization templates', { exact: true }).click();
+		const field = page.getByLabel('Concise answers');
+		await expect(field).toHaveValue('Use few words.');
+		await field.fill('Short answers.');
+		const leave = async () => {
+			await page.getByRole('tab', { name: 'Display' }).click();
+			await page
+				.getByRole('dialog', { name: 'Unsaved changes' })
+				.getByRole('button', { name: 'Save changes' })
+				.click();
+		};
+		await leave();
+		await expect.poll(() => [prompts, preferences]).toEqual([1, 1]);
+		await expect(field).toHaveValue('Short answers.');
+		await leave();
+		await expect.poll(() => [prompts, preferences]).toEqual([1, 2]);
+		await expect(field).toBeHidden();
 	});
 	test('personalization displays a default, saves a custom template and restores inheritance', async ({
 		page
@@ -1072,6 +1110,7 @@ test.describe('Related admin catalogs', () => {
 		await page.getByRole('button', { name: 'Add model' }).click();
 		await page.locator('#m-name').fill('Draft');
 		await page.locator('#m-base').fill('base');
+		await page.getByLabel('Inherit global limit').check();
 		await page.getByRole('dialog').getByText('Create', { exact: true }).click();
 		await expect(page.locator('.model-card')).toContainText('Canonical');
 		release();

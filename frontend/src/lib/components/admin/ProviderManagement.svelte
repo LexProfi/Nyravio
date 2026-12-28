@@ -19,9 +19,26 @@
 	let dependency = $state<ProviderConnectionResponse>();
 
 	import { registerDraft } from '#lib/admin/drafts.ts';
-	let changed = $state(false);
+	let baseline = $state('');
+	function snapshot() {
+		return JSON.stringify([
+			formProviderType,
+			formBaseUrl,
+			formCredential,
+			formAuthStrategy,
+			formEnabled,
+			formAllowedModels,
+			formTags,
+			formCustomHeaders,
+			formConnectSeconds,
+			formReadSeconds,
+			formStreamSeconds,
+			alias,
+			managed
+		]);
+	}
 	const protect = registerDraft(
-		() => showForm && changed,
+		() => showForm && baseline !== snapshot(),
 		handleSave,
 		() => saving
 	);
@@ -171,6 +188,7 @@
 		resetForm();
 		editingIndex = null;
 		expandedGroups.clear();
+		baseline = snapshot();
 		showForm = true;
 	}
 
@@ -198,13 +216,14 @@
 		expandedGroups.clear();
 		if (provider.customHeaders || provider.timeouts) expandedGroups.add('advanced');
 
+		baseline = snapshot();
 		showForm = true;
 	}
 
 	function closeForm() {
 		formCredential = '';
 		formCustomHeaders = '';
-		changed = false;
+		baseline = '';
 		showForm = false;
 		editingIndex = null;
 	}
@@ -552,8 +571,6 @@
 							handleSave();
 						}}
 						inert={saving}
-						oninput={() => (changed = true)}
-						onchange={() => (changed = true)}
 						class="form-body"
 						novalidate
 					>
