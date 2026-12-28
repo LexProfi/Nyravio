@@ -332,6 +332,16 @@ describe('Memory Page', () => {
 		);
 	});
 
+	it('distinguishes model wording from user confirmation', async () => {
+		mockFacts = [
+			makeFact({ id: 'f1', content: 'Project', source: 'ai', provenance: 'inferred, unconfirmed' })
+		];
+		const Page = (await importPage()).default;
+		const { container } = render(Page);
+		expect(container.querySelector('.memory-card-source')?.textContent).toContain(
+			'Summarized by AI · Not confirmed by you'
+		);
+	});
 	it('shows source indicator on facts', async () => {
 		mockFacts = [
 			makeFact({ id: 'f1', content: 'AI fact', source: 'ai' }),

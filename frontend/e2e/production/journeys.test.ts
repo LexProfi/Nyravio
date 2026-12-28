@@ -1530,3 +1530,34 @@ base('local provisioning protects private history across suspension and reactiva
 	expect(restored.status).toBe(200);
 	expect((await restored.json()).title).toBe(title);
 });
+
+test('Currency survives streaming and reload next to equations and localized diagrams', async ({
+	page
+}) => {
+	const prices = 'От $100 до $200, ещё $ 200. Выручка 120 тыс. $, прирост 25 тыс. $.';
+	const reply = await plan({
+		first: prices,
+		hold: 'stream',
+		text:
+			'\n\nИтого $2 + 2 = 4$\n\n' +
+			fence('mermaid', 'flowchart LR\nA["Заказ"] --> B["Доставка"]') +
+			'\n\n' +
+			fence('mermaid', 'flowchart LR\nA["Заказ<br/>товара"] --> B')
+	});
+	await send(page, reply.id);
+	const body = page.locator('.chat-message.assistant .message-content');
+	await expect(body).toContainText(prices);
+	await reply.release();
+	const url = await answered(page, 'Итого');
+	for (const reload of [false, true]) {
+		if (reload) {
+			await fresh(page);
+			await page.goto(url);
+		}
+		await expect(body).toContainText(prices);
+		await expect(body.locator('.katex')).toHaveCount(1);
+		await expect(body.locator('.inline-visual img')).toBeVisible({ timeout: 20000 });
+		await expect(body.locator('figcaption')).toContainText('HTML tags are not supported');
+		await expect(body.locator('pre')).toContainText('Заказ<br/>товара');
+	}
+});

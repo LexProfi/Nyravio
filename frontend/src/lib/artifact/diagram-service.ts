@@ -176,6 +176,8 @@ function hasParallelEdges(source: string) {
 }
 
 export async function renderDiagram(source: string, id?: string): Promise<DiagramRenderResult> {
+	if (/<\/?[a-z][\w:-]*(?:\s[^<>\n]*)?\/?>/i.test(source))
+		return { svg: null, error: 'HTML tags are not supported. Use plain, single-line labels.' };
 	// Bound work before loading the synchronous parser/layout engine. Directives
 	// could change the rendering policy. Reject multiplicative flow edges as well.
 	if (
@@ -183,9 +185,7 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 		source.length > strictConfig.maxTextSize ||
 		source.split(/[\n;]/).length > 300 ||
 		hasParallelEdges(source) ||
-		/%%\s*\{|^\s*---|^\s*(?:click|linkStyle|style|classDef|cssClass)\s|<\/?[a-z][\w:-]*(?:\s[^<>\n]*)?\/?>|@\{/im.test(
-			source
-		) ||
+		/%%\s*\{|^\s*---|^\s*(?:click|linkStyle|style|classDef|cssClass)\s|@\{/im.test(source) ||
 		(source.match(/--|==|->|\b(?:subgraph|loop|state|alt|opt|par)\b/g)?.length ?? 0) > 400
 	)
 		return { svg: null, error: 'Unsupported markup or diagram too complex' };
@@ -230,7 +230,11 @@ export async function renderDiagram(source: string, id?: string): Promise<Diagra
 		const width = Number(box?.[2]);
 		return { svg, width: Number.isFinite(width) && width > 0 ? width : undefined, error: null };
 	} catch (e) {
-		return { svg: null, error: e instanceof Error ? e.message : 'Failed to render diagram' };
+		return {
+			svg: null,
+			error:
+				e instanceof Error && e.message === 'Diagram render timed out' ? e.message : 'Parse error'
+		};
 	}
 }
 

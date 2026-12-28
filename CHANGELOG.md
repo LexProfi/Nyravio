@@ -39,6 +39,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Anthropic tool continuations can load Skills without invalidating signed thinking blocks. Provider errors use safe categories and distinguish rejected requests from temporary failures.
+- Chat keeps dollar amounts readable alongside formulas. Charts show named series even for a single series, and unsupported diagram markup falls back to source with guidance.
+- Memory cards distinguish AI-generated summaries from confirmation by the user.
+
 - Changing the organization default model requires an administrator with model write permission. Concurrent changes keep a single default without changing personal preferences.
 - Administrative forms preserve inactive voice and federation settings when other fields change.
 - Delegated model writers cannot edit, unlock, delete or restore administrator-locked registrations.

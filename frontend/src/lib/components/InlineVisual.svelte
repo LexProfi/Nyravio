@@ -77,7 +77,11 @@
 				await updateMermaidTheme(theme);
 				if (controller.signal.aborted) return;
 				const result = await renderDiagram(text);
-				if (!result.svg) throw new Error('Diagram unavailable');
+				if (!result.svg) {
+					if (!controller.signal.aborted)
+						error = result.error ?? 'Diagram unavailable. Check the source.';
+					return;
+				}
 				if (!controller.signal.aborted) {
 					diagramWidth = result.width;
 					svg = result.svg;

@@ -119,9 +119,9 @@ public class SystemPromptProvider implements PipelineStage {
         if (!request.isBackgroundTask() && request.responseFormat() == null
                 && "true".equals(aux.get("inline_visualizations"))) {
             messages.add(1, new MessageEntry(LlmRole.DEVELOPER,
-                    "For supporting visuals in chat, use closed mermaid fences for diagrams or chart fences for known data "
+                    "For supporting visuals in chat, use closed mermaid fences with plain, single-line labels (no HTML, links or directives) or chart fences for known data "
                     + "with JSON such as {\"kind\":\"line\",\"labels\":[\"A\",\"B\"],\"series\":[{\"name\":\"Units\",\"values\":[2,3]}]}. "
-                    + "Use text or json fences for source-only requests.", null, null));
+                    + "Include known units and scale in series names. Use text or json fences for source-only requests.", null, null));
         }
         if (request.messages() != null) {
             messages.addAll(request.messages());

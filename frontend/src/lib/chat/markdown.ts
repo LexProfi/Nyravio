@@ -142,35 +142,46 @@ function renderInline(text: string, citations?: CitationLookup): string {
 	// odd preceding backslashes = escaped $, even = literal backslash(es) + math.
 	const mathTokens: StructToken[] = [];
 	{
-		const re = /(?<!\$)\$(?!\$)([^\n$]+?)\$(?!\d)/g;
-		let m: RegExpExecArray | null;
-		while ((m = re.exec(text)) !== null) {
-			const start = m.index;
-			// Count preceding backslashes — odd count means $ is escaped
-			let bs = 0;
-			let bp = start - 1;
-			while (bp >= 0 && text[bp] === '\\') {
-				bs++;
-				bp--;
-			}
-			if (bs % 2 === 1) {
-				// Reset lastIndex so the regex re-scans from just after the
-				// escaped $. Without this, the engine resumes past the full
-				// (rejected) match span, potentially skipping a valid token
-				// that starts within that span (e.g. `\$5 and $x$`).
-				re.lastIndex = m.index + 1;
+		// Examine adjacent delimiters once. A rejected closing delimiter can
+		// still start the next formula, as in "$5 and $x$".
+		let start = -1;
+		const lastCodeEnd = codeTokens.at(-1)?.end ?? 0;
+		const pendingCode = text.indexOf('`', lastCodeEnd);
+		for (let pos = 0; pos < text.length; pos++) {
+			if (pos === pendingCode) break;
+			if (text[pos] !== '$') continue;
+			let slash = pos;
+			while (slash > 0 && text[slash - 1] === '\\') slash--;
+			if (
+				(pos - slash) % 2 ||
+				text[pos - 1] === '$' ||
+				text[pos + 1] === '$' ||
+				overlapsAny(pos, pos + 1, codeTokens)
+			) {
+				start = -1;
 				continue;
 			}
-			const end = start + m[0].length;
-			if (overlapsAny(start, end, codeTokens)) continue;
-			const latex = m[1];
-			if (!latex.trim()) continue;
+			const opens = /[^\s,;:!?)\]]/.test(text[pos + 1] ?? '');
+			const latex = start < 0 ? '' : text.slice(start + 1, pos);
+			if (
+				!latex ||
+				overlapsAny(start, pos + 1, codeTokens) ||
+				/\s$/.test(latex) ||
+				(/^\d/.test(latex) && /\*\*|__/.test(latex)) ||
+				/\d/.test(text[pos + 1] ?? '') ||
+				(/^\d/.test(latex) && !/[+*/^_=<>\\]|-\s*\d/.test(latex) && /[\s–—-]/.test(latex))
+			) {
+				start = opens ? pos : -1;
+				continue;
+			}
+			const end = pos + 1;
 			const rendered = renderKatexSync(latex, false);
 			mathTokens.push({
 				start,
 				end,
 				html: rendered || `<code class="math-fallback">${escapeHtml(latex)}</code>`
 			});
+			start = -1;
 		}
 	}
 
