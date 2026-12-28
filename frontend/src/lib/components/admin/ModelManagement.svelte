@@ -36,6 +36,9 @@
 	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
 	import { modalOverlay } from '#lib/components/modal-focus.ts';
 	import { onMount } from 'svelte';
+	import { authService } from '#lib/auth/service.svelte.ts';
+	import { groupApi } from '#lib/admin/groupApi.ts';
+	import { HttpError } from '#lib/api/types.ts';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
 	import type { AdminModelResponse, ModelVisibility, ModelOrigin } from '#lib/admin/types.ts';
@@ -126,6 +129,12 @@
 
 	let deleteTargetId = $state<string | null>(null);
 	let deleteTargetName = $state('');
+	let permittedUser = $state<string>();
+	const canSetDefault = $derived(
+		!!permittedUser &&
+			authService.user?.id === permittedUser &&
+			(authService.user.role === 'ADMIN' || authService.user.role === 'SYSTEM_ADMIN')
+	);
 	let settingDefaultId = $state<string | null>(null);
 
 	const displayModels = $derived.by(() => {
@@ -154,6 +163,14 @@
 			.promptDefaults?.()
 			.then((v) => (builtins = v))
 			.catch(() => toast.error('Cannot load prompt defaults'));
+		void groupApi
+			.getEffectivePerms('me')
+			.then(({ userId, permissions }) => {
+				if (catalogs.valid() && permissions.includes('WRITE_MODELS')) permittedUser = userId;
+			})
+			.catch(() => {
+				permittedUser = undefined;
+			});
 		void catalogs.models.ensure();
 		void catalogs.providers.ensure();
 	});
@@ -293,6 +310,7 @@
 	}
 
 	async function handleSetDefault(model: AdminModelResponse) {
+		if (!canSetDefault || settingDefaultId) return;
 		settingDefaultId = model.id;
 		try {
 			const updated = await adminApi.setDefaultModel(model.id);
@@ -301,6 +319,7 @@
 			toast.success(`${model.displayName} set as default`);
 		} catch (err) {
 			if (!catalogs.valid()) return;
+			if (err instanceof HttpError && err.status === 403) permittedUser = undefined;
 			toast.error(err instanceof Error ? err.message : 'Failed to set default model');
 		} finally {
 			settingDefaultId = null;
@@ -503,7 +522,7 @@
 									class="action-link"
 									onclick={() => openEdit(model)}>Edit</button
 								>{/if}
-							{#if !model.defaultModel && !model.deleted}
+							{#if canSetDefault && !model.defaultModel && !model.deleted}
 								<button
 									type="button"
 									class="action-link"
@@ -529,6 +548,7 @@
 								<button
 									type="button"
 									class="action-link destructive"
+									disabled={model.defaultModel && !canSetDefault}
 									onclick={() => confirmDelete(model)}>Delete</button
 								>
 							{/if}

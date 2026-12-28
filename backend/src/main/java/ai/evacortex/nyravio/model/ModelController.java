@@ -182,7 +182,7 @@ public class ModelController {
     }
 
     @PostMapping("/{id}/default")
-    @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
+    @PreAuthorize("hasAnyRole('ADMIN','SYSTEM_ADMIN') and @perm.has(authentication, 'WRITE_MODELS')")
     public ResponseEntity<ModelResponse> setDefault(
             @PathVariable String id, HttpServletRequest request) {
         TokenClaims claims = requireClaims(request);
@@ -190,7 +190,7 @@ public class ModelController {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
         RegisteredModel model = modelService.setDefaultModel(
-                id, claims.tenantId(), claims.subject());
+                id, claims.tenantId(), claims.subject(), claims.role());
         return ResponseEntity.ok(visible(model, claims));
     }
 

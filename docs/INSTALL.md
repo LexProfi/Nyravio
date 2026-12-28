@@ -236,6 +236,11 @@ bindings. Administrators can distinguish unnamed connections by protocol
 and host. Disable a connection to suspend routing. Reassign its active and
 deleted registrations explicitly before removing it.
 
+In **Settings → Admin → Model Management**, **Set default** changes the
+organization default. Only administrators with **Write Models** permission
+can change it or remove the current default model. Personal defaults and
+model selections in existing conversations are independent.
+
 **Browse models** fetches a bounded page on demand. Cloud and compatible
 endpoints may restrict catalogue access or omit limits. Use manual entry
 when needed. Choose **Get model details** if a compatible catalogue omits

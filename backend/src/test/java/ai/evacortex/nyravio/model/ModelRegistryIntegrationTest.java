@@ -32,6 +32,11 @@ import ai.evacortex.nyravio.group.GroupMemberRepository;
 import ai.evacortex.nyravio.group.GroupRepository;
 import ai.evacortex.nyravio.identity.PasswordService;
 import ai.evacortex.nyravio.identity.Role;
+import ai.evacortex.nyravio.permission.GrantType;
+import ai.evacortex.nyravio.permission.GranteeType;
+import ai.evacortex.nyravio.permission.Permission;
+import ai.evacortex.nyravio.permission.PermissionAdminService;
+import ai.evacortex.nyravio.permission.PermissionGrantRepository;
 import ai.evacortex.nyravio.identity.User;
 import ai.evacortex.nyravio.identity.UserRepository;
 import java.util.List;
@@ -123,8 +128,12 @@ class ModelRegistryIntegrationTest {
                 userLogin.getResponse().getContentAsString()).get("accessToken").stringValue();
     }
 
+    @Autowired PermissionAdminService grants;
+    @Autowired PermissionGrantRepository grantRepository;
+
     @AfterEach
     void tearDown() {
+        grantRepository.deleteAll();
         auditRepository.deleteAll();
         modelRepository.deleteAll();
         groupMemberRepository.deleteAll();
@@ -404,6 +413,66 @@ class ModelRegistryIntegrationTest {
     }
 
     // --- Default model tests ---
+
+    @Test
+    void delegatedWriterCannotChooseLockedModel() throws Exception {
+        String id = createTestModel("Target", "first");
+        lockModel(id);
+        String url = "/api/models/" + id + "/default";
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + userToken)).andExpect(status().isForbidden());
+        delegateModelWrites();
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + userToken)).andExpect(status().isForbidden());
+        assertThat(modelRepository.findById(id).orElseThrow().isDefaultModel()).isFalse();
+    }
+
+    private void delegateModelWrites() {
+        grants.grantPermission("test-tenant", GranteeType.USER, regularUserId,
+                Permission.WRITE_MODELS, GrantType.GRANT, adminId);
+        assertThat(grants.getEffective("test-tenant", regularUserId)).contains(Permission.WRITE_MODELS);
+    }
+
+    private void lockModel(String id) throws Exception {
+        mockMvc.perform(patch("/api/models/" + id).header("Authorization", "Bearer " + adminToken)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"locked\":true}")).andExpect(status().isOk());
+    }
+
+    @Test
+    void delegatedWriterCannotDisplaceLockedDefault() throws Exception {
+        String locked = createTestModel("Locked", "first");
+        String other = createTestModel("Alternative", "second");
+        lockModel(locked);
+        delegateModelWrites();
+        String url = "/api/models/" + locked + "/default";
+        mockMvc.perform(post(url).header("Authorization", "Bearer " + adminToken)).andExpect(status().isOk());
+        String replacement = "/api/models/" + other + "/default";
+        mockMvc.perform(post(replacement).header("Authorization", "Bearer " + userToken)).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/models/" + locked + "/delete").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        grants.grantPermission("test-tenant", GranteeType.USER, adminId, Permission.WRITE_MODELS, GrantType.DENY, adminId);
+        mockMvc.perform(post(replacement).header("Authorization", "Bearer " + adminToken)).andExpect(status().isForbidden());
+        assertThat(modelRepository.findById(locked).orElseThrow().isDefaultModel()).isTrue();
+        assertThat(modelRepository.findById(other).orElseThrow().isDefaultModel()).isFalse();
+    }
+
+    @Test
+    void systemAdministratorCanSetButDelegatedWriterCannotDeleteUnlockedDefault() throws Exception {
+        String id = createTestModel("Ordinary", "model");
+        User system = userRepository.findById(adminId).orElseThrow();
+        system.setRole(Role.SYSTEM_ADMIN);
+        userRepository.save(system);
+        var login = mockMvc.perform(post("/api/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email":"modeladmin@example.com","password":"securePass123"}
+                        """)).andExpect(status().isOk()).andReturn();
+        String token = objectMapper.readTree(login.getResponse().getContentAsString()).get("accessToken").stringValue();
+        mockMvc.perform(post("/api/models/" + id + "/default").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.defaultModel").value(true));
+        delegateModelWrites();
+        mockMvc.perform(post("/api/models/" + id + "/delete").header("Authorization", "Bearer " + userToken))
+                .andExpect(status().isForbidden());
+        assertThat(modelRepository.findById(id).orElseThrow().isDefaultModel()).isTrue();
+    }
 
     @Test
     void setDefaultModelReturns200() throws Exception {

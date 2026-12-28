@@ -317,6 +317,7 @@ public class ModelService {
         }
         checkLock(model, role, null);
 
+        if (model.isDefaultModel()) requireDefaultAdministrator(role);
         model.setDeleted(true);
         model.setDeletedAt(Instant.now());
         model.setUpdatedBy(actorId);
@@ -380,7 +381,10 @@ public class ModelService {
     }
 
     @Transactional
-    public RegisteredModel setDefaultModel(String id, String tenantId, String actorId) {
+    public RegisteredModel setDefaultModel(String id, String tenantId, String actorId, Role role) {
+        requireDefaultAdministrator(role);
+        // Serialize with edits and deletion, including the first assignment when no default row exists.
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
@@ -388,12 +392,13 @@ public class ModelService {
             throw new ModelNotFoundException();
         }
 
-        modelRepository.clearDefaultForTenant(tenantId);
+        int cleared = modelRepository.clearOtherDefaults(tenantId, id);
+        if (model.isDefaultModel() && cleared == 0) return model;
         model.setDefaultModel(true);
         model.setUpdatedBy(actorId);
         RegisteredModel saved = modelRepository.save(model);
 
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.UPDATED,
+        auditService.recordRequired(AuditEntry.builder(tenantId, AuditAction.UPDATED,
                         AuditResourceType.MODEL)
                 .actorId(actorId)
                 .resourceId(id)
@@ -439,6 +444,12 @@ public class ModelService {
             }
             case OPERATOR_ONLY -> false;
         };
+    }
+
+    private static void requireDefaultAdministrator(Role role) {
+        if (role != Role.ADMIN && role != Role.SYSTEM_ADMIN) {
+            throw new AccessDeniedException("Only administrators can change the organization default");
+        }
     }
 
     private static void checkLock(RegisteredModel model, Role role, Boolean requestedLock) {

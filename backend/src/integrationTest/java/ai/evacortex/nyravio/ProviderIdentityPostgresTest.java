@@ -27,6 +27,8 @@ import ai.evacortex.nyravio.llm.ProviderConnectionRequest;
 import ai.evacortex.nyravio.llm.ProviderType;
 import ai.evacortex.nyravio.model.ModelRepository;
 import ai.evacortex.nyravio.model.RegisteredModel;
+import ai.evacortex.nyravio.preferences.UserPreferences;
+import ai.evacortex.nyravio.preferences.UserPreferencesRepository;
 import ai.evacortex.nyravio.tenant.Tenant;
 import ai.evacortex.nyravio.tenant.TenantContext;
 import ai.evacortex.nyravio.tenant.TenantRepository;
@@ -45,6 +47,67 @@ class ProviderIdentityPostgresTest extends PostgresIntegrationTestBase {
     @Autowired ModelRepository models;
     @Autowired TenantRepository tenants;
     @Autowired UserRepository users;
+    @Autowired UserPreferencesRepository preferences;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired org.springframework.transaction.support.TransactionTemplate transaction;
+
+    private List<String> defaults(String tenant) {
+        return jdbc.queryForList("select id from registered_models where tenant_id = ? and default_model",
+                String.class, tenant);
+    }
+
+    @Test
+    void tenantDefaultIsExclusiveTransactionalAndIndependentOfPersonalChoice() throws Exception {
+        String other = tenant();
+        String outsider = users.save(new User(other, other + "@example.test", "Other", "hash", Role.ADMIN)).getId();
+        String foreign = models.save(new RegisteredModel(other, outsider, "Other", "other")).getId();
+        modelService.setDefaultModel(foreign, other, outsider, Role.ADMIN);
+        TenantContext.clear();
+        String tenant = tenant();
+        String actor = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
+        var first = new RegisteredModel(tenant, actor, "First", "first");
+        first.setLocked(true);
+        String firstId = models.save(first).getId();
+        String next = models.save(new RegisteredModel(tenant, actor, "Next", "next")).getId();
+        String third = models.save(new RegisteredModel(tenant, actor, "Third", "third")).getId();
+        var personal = new UserPreferences(tenant, actor);
+        personal.setPersonalDefaultModelId(next);
+        preferences.save(personal);
+        modelService.setDefaultModel(firstId, tenant, actor, Role.ADMIN);
+        modelService.setDefaultModel(firstId, tenant, actor, Role.ADMIN);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.setDefaultModel(next, tenant, actor, Role.USER))
+                .isInstanceOf(org.springframework.security.access.AccessDeniedException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> modelService.setDefaultModel(foreign, tenant, actor, Role.ADMIN))
+                .isInstanceOf(ai.evacortex.nyravio.model.ModelNotFoundException.class);
+        transaction.executeWithoutResult(status -> {
+            modelService.setDefaultModel(next, tenant, actor, Role.ADMIN);
+            models.flush();
+            assertThat(defaults(tenant)).containsExactly(next);
+            status.setRollbackOnly();
+        });
+        assertThat(defaults(tenant)).containsExactly(firstId);
+        assertThat(jdbc.queryForList("select resource_id from audit_log where tenant_id = ?", String.class, tenant))
+                .containsExactly(firstId);
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writes = List.of(third, next).stream().map(id -> pool.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    return modelService.setDefaultModel(id, tenant, actor, Role.ADMIN).isDefaultModel();
+                } finally {
+                    TenantContext.clear();
+                }
+            })).toList();
+            for (var write : writes) assertThat(write.get(15, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(defaults(tenant)).singleElement().isIn(third, next);
+        assertThat(defaults(other)).containsExactly(foreign);
+        assertThat(preferences.findByTenantIdAndUserId(tenant, actor).orElseThrow()
+                .getPersonalDefaultModelId()).isEqualTo(next);
+    }
 
     private String tenant() {
         String id = UUID.randomUUID().toString();
