@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { SvelteMap, SvelteURLSearchParams } from 'svelte/reactivity';
 	import { onDestroy } from 'svelte';
 	import { api } from '#lib/api/client.ts';
 	import Button from '../Button.svelte';
@@ -75,7 +76,7 @@
 		pending = request;
 		busy = true;
 		error = '';
-		const params = new URLSearchParams({ ollama: String(ollama) });
+		const params = new SvelteURLSearchParams({ ollama: String(ollama) });
 		if (cursor) params.set('cursor', cursor);
 		if (item) params.set('id', item.id);
 		const initial = selected;
@@ -94,7 +95,7 @@
 				pick(data.items[0]);
 				return;
 			}
-			const merged = new Map((cursor ? page?.items : [])?.map((i) => [i.id, i]));
+			const merged = new SvelteMap((cursor ? page?.items : [])?.map((i) => [i.id, i]));
 			for (const row of data.items) merged.set(row.id, row);
 			page = {
 				...data,

@@ -57,7 +57,7 @@
 		>
 	{/if}
 	{#if entries}
-		{#each entries as item}<p>
+		{#each entries as item (item)}<p>
 				{new Date(item.timestamp).toLocaleString()} · {item.action} · {item.actorName ??
 					'Former or system account'}
 			</p>{:else}<p>No recorded changes</p>{/each}

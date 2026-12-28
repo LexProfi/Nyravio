@@ -199,7 +199,7 @@
 			<Button size="sm" disabled={!subject} onclick={() => inspect(subject)}
 				>View personal servers</Button
 			>
-			{#if records}{#each records as server}<p>
+			{#if records}{#each records as server (server)}<p>
 						{server.displayName} · {server.enabled ? 'Enabled' : 'Disabled'}
 					</p>{:else}<p>No servers</p>{/each}{/if}
 		{/if}

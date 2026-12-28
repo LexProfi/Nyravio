@@ -625,7 +625,7 @@
 								{#each catalogs.groups.items as group (group.id)}<option value={group.id}
 										>{group.name}</option
 									>{/each}
-								{#each formAccessGroups.filter((id) => !catalogs.groups.items.some((g) => g.id === id)) as id}<option
+								{#each formAccessGroups.filter((id) => !catalogs.groups.items.some((g) => g.id === id)) as id (id)}<option
 										value={id}>Unavailable group</option
 									>{/each}
 							</select>

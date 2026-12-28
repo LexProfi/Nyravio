@@ -14,8 +14,8 @@
  */
 
 // @vitest-environment jsdom
-import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/svelte';
+import { it, expect, vi, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
 
 import ModelBrowser from './ModelBrowser.svelte';
 import { api } from '#lib/api/client.ts';
