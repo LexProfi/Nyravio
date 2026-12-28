@@ -38,6 +38,7 @@
 	import ConfirmDialog from '../ConfirmDialog.svelte';
 
 	let providers = $state<FederationProviderResponse[]>([]);
+	let saml = $state(false);
 	let loading = $state(true);
 	let error = $state('');
 
@@ -75,7 +76,9 @@
 		loading = true;
 		error = '';
 		try {
-			providers = await adminApi.listFederationProviders();
+			const directory = await adminApi.listFederationProviders();
+			saml = directory.saml;
+			providers = directory.providers.filter((p) => saml || p.protocol === 'OIDC');
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Failed to load providers';
 		} finally {
@@ -310,9 +313,14 @@
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-protocol">Protocol *</label>
-							<select id="fed-protocol" class="form-input" bind:value={formProtocol}>
+							<select
+								id="fed-protocol"
+								disabled={!!editingId}
+								class="form-input"
+								bind:value={formProtocol}
+							>
 								<option value="OIDC">OIDC</option>
-								<option value="SAML">SAML</option>
+								{#if saml}<option value="SAML">SAML</option>{/if}
 							</select>
 						</div>
 						<div class="form-row form-row-check">

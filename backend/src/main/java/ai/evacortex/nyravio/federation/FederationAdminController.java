@@ -54,12 +54,14 @@ public class FederationAdminController {
         if (claims == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
         }
+        boolean saml = providerService.isEnterpriseEnabled(claims.tenantId());
         List<FederationProviderResponse> responses = providerService
                 .listProviders(claims.tenantId())
                 .stream()
+                .filter(p -> saml || p.getProtocol() == FederationProtocol.OIDC)
                 .map(FederationProviderResponse::from)
                 .toList();
-        return ResponseEntity.ok(responses);
+        return ResponseEntity.ok().header("X-Saml-Enabled", Boolean.toString(saml)).body(responses);
     }
 
     @GetMapping("/{id}")

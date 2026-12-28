@@ -39,6 +39,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Hide unavailable SAML settings, keep existing federation protocols read-only and explain when shared tool credentials require operator setup.
+
 - Protect unsaved administrative edits, reject invalid numeric settings and preserve saved overrides when a reset is unsupported.
 
 - Connection tests reject incompatible metadata and distinguish authentication failures, restricted discovery and unavailable models. Late results cannot confirm edited settings.

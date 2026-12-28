@@ -69,8 +69,10 @@ export const adminApi = {
 	promptDefaults(): Promise<PromptDefaults> {
 		return api.get<PromptDefaults>(`${CONFIG_BASE}/prompts/builtins`);
 	},
-	listFederationProviders(): Promise<FederationProviderResponse[]> {
-		return api.get<FederationProviderResponse[]>(FEDERATION_BASE);
+	async listFederationProviders() {
+		const { data, headers } =
+			await api.getWithHeaders<FederationProviderResponse[]>(FEDERATION_BASE);
+		return { providers: data, saml: headers.get('X-Saml-Enabled') === 'true' };
 	},
 
 	getFederationProvider(id: string): Promise<FederationProviderResponse> {

@@ -1120,3 +1120,23 @@ test.describe('Related admin catalogs', () => {
 		expect(pages).toBe(2);
 	});
 });
+
+for (const saml of [false, true]) {
+	test(`federation form follows SAML access (${saml})`, async ({ page }) => {
+		await mockAuthenticatedApi(page);
+		await mockAdminEndpoints(page);
+		await page.route('**/api/admin/federation/providers', (route) =>
+			route.fulfill({ json: [], headers: { 'X-Saml-Enabled': String(saml) } })
+		);
+		await goToAdminAndExpand(page, 'Federation Providers');
+		const section = page.locator('.admin-section').filter({ hasText: 'Federation Providers' });
+		await section.getByRole('button', { name: 'Add provider' }).click();
+		const protocol = page.locator('#fed-protocol');
+		await expect(protocol).toHaveValue('OIDC');
+		await expect(protocol.locator('option[value=SAML]')).toHaveCount(saml ? 1 : 0);
+		if (saml) {
+			await protocol.selectOption('SAML');
+			await expect(page.locator('#fed-idp-entity')).toBeVisible();
+		}
+	});
+}

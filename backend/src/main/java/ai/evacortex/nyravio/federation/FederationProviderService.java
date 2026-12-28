@@ -110,7 +110,7 @@ public class FederationProviderService {
         log.info("Federation provider deleted (id={}, tenant={})", id, tenantId);
     }
 
-    private boolean isEnterpriseEnabled(String tenantId) {
+    boolean isEnterpriseEnabled(String tenantId) {
         boolean defaultEnabled = !tenantProperties.singleTenant();
         return adminConfigRepository.findByTenantIdAndConfigKey(tenantId, ENTERPRISE_GATE_KEY)
                 .map(entry -> "true".equalsIgnoreCase(entry.getConfigValue()))

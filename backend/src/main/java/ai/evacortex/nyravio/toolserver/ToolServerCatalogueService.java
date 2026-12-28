@@ -106,6 +106,10 @@ public class ToolServerCatalogueService {
                 stored.add(connection);
                 continue;
             }
+            if (!credentialCipher.configured()) {
+                throw new ai.evacortex.nyravio.error.ConflictException(
+                        "Ask the operator to configure MCP credential protection before saving credentials.");
+            }
             String encrypted = credentialCipher.encrypt(auth.credential(),
                     tenant, "SHARED", tenant, connection.id());
             stored.add(withAuth(connection,

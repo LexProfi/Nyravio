@@ -90,6 +90,25 @@ class ToolServerCatalogueServiceTest {
     }
 
     @Test
+    void missingCredentialProtectionRejectsTheWriteWithoutStoringSecrets() {
+        var catalogue = new ToolServerCatalogueService(adminConfigService, objectMapper, properties,
+                new McpCredentialCipher(""));
+        var auth = new ToolServerAuth(ai.evacortex.nyravio.llm.AuthStrategy.BEARER_TOKEN, "sensitive", null);
+        var connection = new ToolServerConnection("id", "Test", ToolServerProtocol.STRUCTURED,
+                "https://example.org", auth, false, null, null, null, null, null, null, null, null);
+        ai.evacortex.nyravio.tenant.TenantContext.set("tenant");
+        try {
+            assertThatThrownBy(() -> catalogue.saveCatalogue(List.of(connection), "admin"))
+                    .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class)
+                    .hasMessageContaining("credential protection")
+                    .hasMessageNotContaining("sensitive");
+            org.mockito.Mockito.verifyNoInteractions(adminConfigService);
+        } finally {
+            ai.evacortex.nyravio.tenant.TenantContext.clear();
+        }
+    }
+
+    @Test
     void saveCatalogueWritesToAdminConfig() {
         ObjectMapper realMapper = new ObjectMapper();
         ArrayNode mockArray = realMapper.createArrayNode();
