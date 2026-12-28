@@ -17,9 +17,10 @@ package ai.evacortex.nyravio.llm;
 import ai.evacortex.nyravio.net.OutboundEndpointValidator;
 import ai.evacortex.nyravio.net.SsrfSafeTransport;
 import java.io.IOException;
-import java.net.URLEncoder;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.http.HttpRequest;
-import java.nio.charset.StandardCharsets;
+import org.apache.hc.core5.net.URIBuilder;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -58,7 +59,7 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
         long deadline = System.nanoTime() + LIMIT.toNanos();
         try {
             if (ollama && id != null) {
-                JsonNode details = exchange(c, tenant, "/api/show", id, current, deadline);
+                JsonNode details = exchange(c, tenant, "/api/show", id, null, current, deadline);
                 var caps = details.path("capabilities");
                 var info = details.path("model_info");
                 if (!info.isObject() && !caps.isArray()) return Result.error("INVALID");
@@ -66,7 +67,7 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
                 Integer running = null;
                 boolean partial = false;
                 try {
-                    var loaded = exchange(c, tenant, "/api/ps", null, current, deadline).path("models");
+                    var loaded = exchange(c, tenant, "/api/ps", null, null, current, deadline).path("models");
                     int count = 0;
                     for (var row : loaded) {
                         if (++count > ROW_LIMIT) break;
@@ -88,13 +89,8 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
             boolean google = c.providerType() == ProviderType.GOOGLE;
             boolean anthropic = c.providerType() == ProviderType.ANTHROPIC;
             String path = ollama ? "/api/tags" : google ? "/v1beta/models" : "/v1/models";
-            if (id != null) path += "/" + id;
-            else if (google || anthropic) {
-                path += google ? "?pageSize=100" : "?limit=100";
-                if (cursor != null) path += (google ? "&pageToken=" : "&after_id=")
-                        + URLEncoder.encode(cursor, StandardCharsets.UTF_8);
-            } else if (cursor != null) return Result.error("UNSUPPORTED");
-            JsonNode root = exchange(c, tenant, path, null, current, deadline);
+            if (cursor != null && !google && !anthropic) return Result.error("UNSUPPORTED");
+            JsonNode root = exchange(c, tenant, path, id, cursor, current, deadline);
             if (id != null) {
                 Item item = item(root, google, false);
                 if (!id.equals(item.id())) return Result.error("INVALID");
@@ -165,14 +161,18 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
                 limit(row.path(google ? "outputTokenLimit" : "max_tokens")), embedding && !chat);
     }
 
-    private JsonNode exchange(ProviderConnection c, String tenant, String path, String model,
+    private JsonNode exchange(ProviderConnection c, String tenant, String path, String model, String cursor,
                               BooleanSupplier current, long deadline) throws IOException {
         boolean local = c.providerType() == ProviderType.LOCAL;
-        var uri = validator.validate(c.endpoint(path), local);
+        URI uri = validator.validate(c.endpoint(path), local);
         if (uri.getRawUserInfo() != null || !uri.normalize().equals(uri)
                 || !local && !"https".equals(uri.getScheme())) throw new Failure("UNAVAILABLE");
+        boolean show = path.equals("/api/show");
+        if (!show && !path.startsWith("/api/")) {
+            uri = metadataUri(uri, c.providerType(), model, cursor);
+        }
         var builder = HttpRequest.newBuilder(uri).timeout(LIMIT).header("Accept", "application/json");
-        if (model != null) {
+        if (show) {
             String body = mapper.writeValueAsString(java.util.Map.of("model", model));
             builder.header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body));
         }
@@ -197,6 +197,27 @@ record ModelDiscovery(ProviderAuthenticator auth, OutboundEndpointValidator vali
             });
         }
         return mapper.readTree(response.body());
+    }
+
+    // The authority and API root come exclusively from the validated registration.
+    private static URI metadataUri(URI endpoint, ProviderType type, String id, String cursor) {
+        URIBuilder builder = new URIBuilder(endpoint);
+        if (id != null) {
+            builder.appendPathSegments(id.split("/"));
+        } else if (type == ProviderType.GOOGLE || type == ProviderType.ANTHROPIC) {
+            boolean google = type == ProviderType.GOOGLE;
+            builder.addParameter(google ? "pageSize" : "limit", "100");
+            if (cursor != null) builder.addParameter(google ? "pageToken" : "after_id", cursor);
+        }
+        try {
+            URI target = builder.build();
+            if (!endpoint.getScheme().equals(target.getScheme())
+                    || !endpoint.getRawAuthority().equals(target.getRawAuthority())
+                    || !target.normalize().equals(target)) throw new Failure("INVALID");
+            return target;
+        } catch (URISyntaxException invalid) {
+            throw new Failure("INVALID");
+        }
     }
 
     private HttpRequest authenticate(HttpRequest.Builder builder, ProviderConnection c, String tenant) {
