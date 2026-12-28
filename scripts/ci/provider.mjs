@@ -20,6 +20,7 @@ function complete(res, body) {
   const step = plan?.steps.shift();
   if (!step) return res.writeHead(400).end();
   const call = { model, messages, tools: (body.tools ?? []).map((t) => t.function.name), state: "open" };
+  call.hasLegacyMetadata = JSON.stringify(body).includes("legacy_metadata_sentinel");
   plan.calls.push(call);
   const timer = setTimeout(() => {
     call.state = "expired";

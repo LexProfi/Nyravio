@@ -37,6 +37,7 @@ type Step = {
 	disconnect?: boolean;
 };
 export type Call = {
+	hasLegacyMetadata: boolean;
 	tools: string[];
 	model: string;
 	state: string;

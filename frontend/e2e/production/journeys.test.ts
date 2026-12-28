@@ -811,9 +811,14 @@ base(
 				).json()
 			).connectionIndex as number;
 		const a = await create('provider');
+		const parameterOverrides = JSON.stringify({ legacy_metadata_sentinel: true });
 		const model = await (
-			await api('models', 'POST', registration('Bound model', 'test-model', a))
+			await api('models', 'POST', {
+				...registration('Bound model', 'test-model', a),
+				parameterOverrides
+			})
 		).json();
+		expect(model.parameterOverrides).toBe(parameterOverrides);
 		const sibling = await (
 			await api('models', 'POST', registration('Restorable model', 'test-model', a))
 		).json();
@@ -828,6 +833,7 @@ base(
 		const first = await plan({ text: 'Source response' });
 		expect(await generate(model.id, first.id)).toContain('Source response');
 		expect(await first.calls()).toHaveLength(1);
+		expect((await first.calls())[0].hasLegacyMetadata).toBe(false);
 		await api('models/' + sibling.id + '/delete', 'POST');
 		const route = 'admin/llm-providers/' + a;
 		await expect(api(route, 'DELETE')).rejects.toThrow(route + ' returned 409');
@@ -887,10 +893,13 @@ base(
 			(r) => r.url().endsWith('/models/' + model.id) && r.request().method() === 'PATCH'
 		);
 		await page.getByRole('dialog').getByText('Save changes').click();
-		expect((await saved).ok()).toBe(true);
+		const updated = await saved;
+		expect(updated.ok()).toBe(true);
+		expect((await updated.json()).parameterOverrides).toBe(parameterOverrides);
 		const next = await planAt(secondary, { text: 'Destination response' });
 		expect(await generate(model.id, next.id)).toContain('Destination response');
 		expect((await next.calls()).map((c) => c.model)).toEqual(['test-model']);
+		expect((await next.calls())[0].hasLegacyMetadata).toBe(false);
 		expect(await generate(sibling.id, marker())).toContain('No configured model provider');
 		expect(await (await fetch(secondary + '/attempts')).json()).toBe(1);
 	}
