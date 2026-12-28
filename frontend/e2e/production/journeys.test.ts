@@ -829,10 +829,17 @@ base(
 		expect(await generate(model.id, first.id)).toContain('Source response');
 		expect(await first.calls()).toHaveLength(1);
 		await api('models/' + sibling.id + '/delete', 'POST');
-		await api('admin/llm-providers/' + a, 'DELETE');
+		const route = 'admin/llm-providers/' + a;
+		await expect(api(route, 'DELETE')).rejects.toThrow(route + ' returned 409');
+		await api('models/' + sibling.id + '/restore', 'POST');
+		await api(route, 'PUT', {
+			providerType: 'LOCAL',
+			baseUrl: 'http://provider:11434',
+			authStrategy: 'NONE',
+			enabled: false
+		});
 		const beforeRestart = await create('alternate');
 		expect(beforeRestart).toBeGreaterThan(a);
-		await api('models/' + sibling.id + '/restore', 'POST');
 		const denied = async () => {
 			for (const id of [model.id, sibling.id]) {
 				expect(await generate(id, marker())).toContain('No configured model provider');
