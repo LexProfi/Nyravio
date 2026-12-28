@@ -46,6 +46,8 @@ it('preserves zero prices, group restrictions and ordered capabilities on edit',
 	draft.contextWindow = '8192';
 	draft.locked = true;
 	draft.displayOrder = 'invalid';
+	expect(() => buildUpdateRequest(draft, new Set())).toThrow();
+	draft.displayOrder = '0';
 	const selected = new Set(parseCapabilities(' VISION_INPUT,,TEXT_OUTPUT, VISION_INPUT'));
 	expect(buildUpdateRequest(draft, selected)).toMatchObject({
 		visibility: 'GROUP_RESTRICTED',

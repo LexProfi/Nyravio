@@ -13,6 +13,11 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { connectionLabel, suggested } from '#lib/admin/connection-name.ts';
+	import Reassign from './Reassign.svelte';
+	let alias = $state('');
+	let dependency = $state<ProviderConnectionResponse>();
+
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let changed = $state(false);
 	const protect = registerDraft(
@@ -74,6 +79,11 @@
 			formCustomHeaders = '';
 		}
 	}
+	const bound = $derived(
+		catalogs.models.items.filter(
+			(m) => m.providerConnectionId === String(dependency?.connectionIndex)
+		)
+	);
 	const providers = $derived(catalogs.providers.items);
 	const loading = $derived(catalogs.providers.loading);
 	const error = $derived(catalogs.providers.error);
@@ -142,6 +152,7 @@
 	function resetForm() {
 		formProviderType = 'OPENAI_COMPATIBLE';
 		formBaseUrl = '';
+		alias = '';
 		formCredential = '';
 		managed = false;
 		formAuthStrategy = 'BEARER_TOKEN';
@@ -168,6 +179,7 @@
 		editingIndex = provider.connectionIndex;
 		formProviderType = provider.providerType;
 		formBaseUrl = provider.baseUrl;
+		alias = provider.connectionName ?? '';
 		formCredential = '';
 		managed = !!provider.managedCredential;
 		formAuthStrategy = provider.authStrategy;
@@ -251,6 +263,7 @@
 		const req: ProviderConnectionRequest = {
 			providerType: formProviderType,
 			baseUrl: formBaseUrl.trim(),
+			connectionName: alias.trim(),
 			authStrategy: formAuthStrategy,
 			managedCredential: managed && formAuthStrategy !== 'NONE',
 			enabled: formEnabled
@@ -290,9 +303,21 @@
 		}
 	}
 
-	function confirmDelete(provider: ProviderConnectionResponse) {
+	async function confirmDelete(provider: ProviderConnectionResponse) {
+		await catalogs.models.load();
+		if (!catalogs.valid() || catalogs.models.error) {
+			toast.error('Unable to verify model dependencies');
+			return;
+		}
+		if (
+			catalogs.models.items.some((m) => m.providerConnectionId === String(provider.connectionIndex))
+		) {
+			dependency = provider;
+			return;
+		}
+		dependency = undefined;
 		deleteTargetIndex = provider.connectionIndex;
-		deleteTargetName = `${PROVIDER_LABELS[provider.providerType]} (${provider.baseUrl})`;
+		deleteTargetName = connectionLabel(provider, providers);
 	}
 
 	async function handleDelete() {
@@ -399,7 +424,7 @@
 						<div class="provider-header">
 							<div class="provider-info">
 								<span class="provider-type">{PROVIDER_LABELS[provider.providerType]}</span>
-								<span class="provider-url">{provider.baseUrl}</span>
+								<span class="provider-url">{connectionLabel(provider, providers)}</span>
 							</div>
 							<label class="toggle-label">
 								<input
@@ -535,6 +560,22 @@
 								<option value="GOOGLE">Google</option>
 								<option value="LOCAL">Local</option>
 							</select>
+						</div>
+						<div class="form-row">
+							<label class="form-label" for="p-name">Connection name</label>
+							<input
+								id="p-name"
+								class="form-input"
+								maxlength="100"
+								bind:value={alias}
+								placeholder="Office GPU Server"
+							/>
+							<span class="form-hint"
+								>Used to identify this connection in model settings. {#if !alias.trim()}Automatic: {suggested(
+										formProviderType,
+										formBaseUrl
+									)}{/if}</span
+							>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="p-url">Base URL *</label>
@@ -722,6 +763,35 @@
 	{/if}
 </div>
 
+{#if dependency}
+	<div
+		class="dependency"
+		role="dialog"
+		aria-modal="true"
+		aria-label="Connection dependencies"
+		use:modalOverlay={() => (dependency = undefined)}
+		tabindex="-1"
+	>
+		<div class="form-card">
+			<h3>{connectionLabel(dependency, providers)}</h3>
+			<p>
+				Active and deleted registrations keep their connections. Reassign these models before
+				deleting the connection. Disabling it makes them unavailable.
+			</p>
+			{#each bound as model (model.id)}<Reassign {model} {catalogs} />{/each}
+			<Button size="sm" onclick={() => (dependency = undefined)}>Cancel</Button>
+			{#if dependency.enabled}<Button
+					size="sm"
+					onclick={() => {
+						if (dependency) void toggleEnabled(dependency);
+						dependency = undefined;
+					}}>Disable connection</Button
+				>{/if}
+			{#if !bound.length}<Button size="sm" onclick={() => dependency && confirmDelete(dependency)}
+					>Delete provider</Button
+				>{/if}
+		</div>
+	</div>{/if}
 <ConfirmDialog
 	open={deleteTargetIndex !== null}
 	title="Delete provider"
@@ -733,6 +803,20 @@
 />
 
 <style>
+	.dependency {
+		position: fixed;
+		inset: 0;
+		display: grid;
+		place-items: center;
+		background: var(--overlay-bg, rgba(0, 0, 0, 0.45));
+		z-index: var(--z-modal, 1000);
+	}
+	.dependency .form-card {
+		padding: var(--space-4);
+		max-height: 85vh;
+		overflow: auto;
+	}
+
 	.probe-target {
 		font-size: var(--font-size-sm);
 		color: var(--color-text-secondary);

@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { connectionLabel } from '#lib/admin/connection-name.ts';
 	import { onMount } from 'svelte';
 	import { toast } from 'svelte-sonner';
 	import { adminApi } from '#lib/admin/api.ts';
@@ -158,7 +159,7 @@
 					<option value={null}>Select a provider</option>
 					{#each providers as prov (prov.connectionIndex)}
 						<option value={prov.connectionIndex}>
-							{prov.providerType} ({prov.baseUrl})
+							{connectionLabel(prov, providers)}
 						</option>
 					{/each}
 				</select>

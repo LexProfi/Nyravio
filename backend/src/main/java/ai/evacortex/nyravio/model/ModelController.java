@@ -155,6 +155,19 @@ public class ModelController {
         return ResponseEntity.noContent().build();
     }
 
+    public record Reassignment(@jakarta.validation.constraints.NotBlank String previous,
+                               @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.PositiveOrZero Integer target) {}
+
+    @PostMapping("/{id}/connection")
+    @PreAuthorize("hasAnyRole('ADMIN','SYSTEM_ADMIN') and @perm.has(authentication, 'WRITE_MODELS')")
+    public ResponseEntity<ModelResponse> reassign(@PathVariable String id, @Valid @RequestBody Reassignment body,
+                                                   HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(visible(modelService.reassign(claims.tenantId(), claims.subject(), id,
+                body.previous(), body.target()), claims));
+    }
+
     @PostMapping("/{id}/restore")
     @PreAuthorize("@perm.has(authentication, 'WRITE_MODELS')")
     public ResponseEntity<ModelResponse> restore(

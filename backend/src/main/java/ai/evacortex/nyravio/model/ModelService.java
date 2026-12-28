@@ -84,6 +84,10 @@ public class ModelService {
         model.setShortDescription(request.shortDescription());
         model.setLongDescription(request.longDescription());
         String binding = request.providerConnectionId();
+        if (binding != null && !binding.isBlank()) {
+            advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
+            requireBinding(binding, request.baseModelId());
+        }
         model.setProviderConnectionId(binding == null || binding.isBlank() ? null : binding);
         model.configurePrompt(request.promptProfile(), request.customSystemPrompt());
         model.setParameterOverrides(request.parameterOverrides());
@@ -187,6 +191,7 @@ public class ModelService {
     @Transactional
     public RegisteredModel updateModel(String id, String tenantId, String actorId,
                                        UpdateModelRequest request) {
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
         RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenantId)
                 .orElseThrow(ModelNotFoundException::new);
 
@@ -206,6 +211,7 @@ public class ModelService {
             }
             model.setDisplayName(request.displayName());
         }
+        String originalBase = model.getBaseModelId();
         if (request.baseModelId() != null) {
             if (request.baseModelId().isBlank()) {
                 throw new IllegalArgumentException("Base model ID must not be blank");
@@ -228,6 +234,10 @@ public class ModelService {
         }
         if (request.parameterOverrides() != null || request.clears("parameterOverrides")) {
             model.setParameterOverrides(request.parameterOverrides());
+        }
+        if (!java.util.Objects.equals(previousBinding, model.getProviderConnectionId())
+                || request.baseModelId() != null && !request.baseModelId().equals(originalBase)) {
+            requireBinding(model.getProviderConnectionId(), model.getBaseModelId());
         }
         if (request.capabilities() != null || !java.util.Objects.equals(previousBinding, model.getProviderConnectionId())) {
             var flags = java.util.EnumSet.noneOf(ModelCapability.class);
@@ -333,6 +343,9 @@ public class ModelService {
         }
 
         advisoryLockService.acquireLock("model_quota", tenantId);
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenantId);
+        requireBinding(model.getProviderConnectionId(), model.getBaseModelId());
+        connections.validateCapabilities(model.getProviderConnectionId(), ModelCapability.parse(model.getCapabilities()));
         long count = modelRepository.countByTenantIdAndDeletedFalse(tenantId);
         if (count >= maxModelsPerTenant) {
             throw new ConflictException(
@@ -422,6 +435,30 @@ public class ModelService {
             }
             case OPERATOR_ONLY -> false;
         };
+    }
+
+    private void requireBinding(String binding, String model) {
+        if (binding != null && !connections.availableBindings().test(binding, model)) {
+            throw new ConflictException("Select an enabled connection that allows this model");
+        }
+    }
+
+    @Transactional
+    public RegisteredModel reassign(String tenant, String actor, String id, String expected, int target) {
+        advisoryLockService.acquireLock("llm.provider.catalogue", tenant);
+        RegisteredModel model = modelRepository.findByIdAndTenantId(id, tenant)
+                .orElseThrow(ModelNotFoundException::new);
+        if (!expected.equals(model.getProviderConnectionId())) {
+            throw new ConflictException("Connection changed. Reload the model list.");
+        }
+        String binding = Integer.toString(target);
+        requireBinding(binding, model.getBaseModelId());
+        connections.validateCapabilities(binding, ModelCapability.parse(model.getCapabilities()));
+        model.setProviderConnectionId(binding);
+        auditService.recordRequired(ai.evacortex.nyravio.audit.AuditEntry.builder(tenant,
+                ai.evacortex.nyravio.audit.AuditAction.UPDATED, ai.evacortex.nyravio.audit.AuditResourceType.MODEL)
+                .actorId(actor).resourceId(id).build());
+        return modelRepository.save(model);
     }
 
     private String validateGroups(String tenantId, String value) {

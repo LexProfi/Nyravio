@@ -306,6 +306,7 @@ export interface ConnectionTimeouts {
 }
 
 export interface ProviderConnectionRequest {
+	connectionName?: string | null;
 	providerType: LlmProviderType;
 	baseUrl: string;
 	credential?: string;
@@ -328,6 +329,7 @@ export interface ProtocolOption {
 
 export interface ProviderConnectionResponse {
 	protocolOptions?: ProtocolOption[];
+	connectionName?: string | null;
 	providerType: LlmProviderType;
 	connectionIndex: number;
 	baseUrl: string;

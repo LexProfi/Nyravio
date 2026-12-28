@@ -13,6 +13,9 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { bindingLabel, connectionLabel } from '#lib/admin/connection-name.ts';
+	import Reassign from './Reassign.svelte';
+
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let changed = $state(false);
 	const protect = registerDraft(
@@ -438,7 +441,12 @@
 						</div>
 
 						<div class="model-meta">
-							<span class="model-base-id">{model.baseModelId}</span>
+							<span class="model-base-id"
+								>{model.baseModelId} · {bindingLabel(model.providerConnectionId, providers)}</span
+							>
+							{#if model.deleted && model.providerConnectionId}<details>
+									<summary>Change connection</summary><Reassign {model} {catalogs} />
+								</details>{/if}
 							<span class="badge badge-origin">{ORIGIN_LABELS[model.origin]}</span>
 							{#if model.deleted}
 								<span class="badge badge-deleted">Deleted</span>
@@ -739,13 +747,11 @@
 										>
 											<option value="">None (use default routing)</option>
 											{#if missingProvider}<option disabled value={draft.providerConnectionId}
-													>Unavailable #{draft.providerConnectionId}</option
+													>{bindingLabel(draft.providerConnectionId, providers)}</option
 												>{/if}
 											{#each providers.filter((p) => p.enabled) as p (p.connectionIndex)}
 												<option value={String(p.connectionIndex)}>
-													{p.providerType} #{p.connectionIndex}{p.credentialHint
-														? ` — ${p.credentialHint}`
-														: ''}
+													{connectionLabel(p, providers)}
 												</option>
 											{/each}
 										</select>
@@ -1063,8 +1069,9 @@
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
-										<label class="form-label" for="m-params">Parameter overrides</label><span
-											class="form-hint"
+										<label class="form-label" for="m-params"
+											>Legacy parameters (metadata only)</label
+										><span class="form-hint"
 											>Stored as metadata. These values are not applied during generation.</span
 										>
 										<textarea

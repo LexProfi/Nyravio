@@ -201,6 +201,12 @@ export const adminApi = {
 		return api.post<void>(`${MODELS_BASE}/${encodeURIComponent(id)}/delete`);
 	},
 
+	reassign(id: string, previous: string, target: number) {
+		return api.post<AdminModelResponse>(
+			MODELS_BASE + '/' + encodeURIComponent(id) + '/connection',
+			{ previous, target }
+		);
+	},
 	restoreModel(id: string): Promise<AdminModelResponse> {
 		return api.post<AdminModelResponse>(`${MODELS_BASE}/${encodeURIComponent(id)}/restore`);
 	},

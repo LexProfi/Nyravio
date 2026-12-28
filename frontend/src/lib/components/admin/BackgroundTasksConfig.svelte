@@ -13,6 +13,20 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import type { AdminCatalogs } from '#lib/admin/catalogs.ts';
+	import { bindingLabel } from '#lib/admin/connection-name.ts';
+	let { catalogs }: { catalogs?: AdminCatalogs } = $props();
+	function modelLabel(id: string) {
+		const m = catalogs?.models.items.find((x) => x.id === id);
+		return m
+			? m.displayName +
+					' · ' +
+					bindingLabel(m.providerConnectionId, catalogs?.providers.items ?? []) +
+					' · ' +
+					m.baseModelId
+			: '';
+	}
+
 	import ConfigHistory from './ConfigHistory.svelte';
 	import { registerDraft } from '#lib/admin/drafts.ts';
 	let version = $state('absent');
@@ -268,15 +282,17 @@
 							<option value={localTaskModel}>{localTaskModel}</option>
 						{/if}
 						{#if unavailable(localTaskModel)}<option disabled value={localTaskModel}
-								>Unavailable model</option
+								>Unavailable model {modelLabel(localTaskModel)}</option
 							>{/if}
-						<option value="">System default</option>
+						<option value="">Inherit</option>
 						{#each modelStore.models as m (m.id)}
 							<option value={m.id}>
-								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
+								{modelLabel(m.id) || m.displayName}
 							</option>
 						{/each}
-					</select>
+					</select>{#if localTaskModel}<small style="overflow-wrap:anywhere"
+							>{modelLabel(localTaskModel)}</small
+						>{/if}
 					<p class="form-hint">
 						First choice for background tasks. Leave empty to use the external task model.
 					</p>
@@ -289,15 +305,17 @@
 							<option value={externalTaskModel}>{externalTaskModel}</option>
 						{/if}
 						{#if unavailable(externalTaskModel)}<option disabled value={externalTaskModel}
-								>Unavailable model</option
+								>Unavailable model {modelLabel(externalTaskModel)}</option
 							>{/if}
-						<option value="">System default</option>
+						<option value="">Inherit</option>
 						{#each modelStore.models as m (m.id)}
 							<option value={m.id}>
-								{m.displayName}{m.baseModelId ? ` (${m.baseModelId})` : ''}
+								{modelLabel(m.id) || m.displayName}
 							</option>
 						{/each}
-					</select>
+					</select>{#if externalTaskModel}<small style="overflow-wrap:anywhere"
+							>{modelLabel(externalTaskModel)}</small
+						>{/if}
 					<p class="form-hint">
 						Used only when the local selection is empty. Leave both empty to use the originating
 						chat model when available.

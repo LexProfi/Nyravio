@@ -63,6 +63,32 @@ class ProviderIdentityPostgresTest extends PostgresIntegrationTestBase {
                 null, AuthStrategy.NONE, true, null, null, null, null);
     }
 
+    @Autowired ai.evacortex.nyravio.model.ModelService modelService;
+
+    @Test
+    void aliasAndRestorableDependenciesSurviveCatalogueChanges() {
+        String tenant = tenant();
+        String owner = users.save(new User(tenant, tenant + "@example.test", "Owner", "hash", Role.ADMIN)).getId();
+        var named = new ProviderConnectionRequest(ProviderType.LOCAL, "http://localhost:8001",
+                null, AuthStrategy.NONE, true, null, null, null, null, false, "Office");
+        editor.create(named, owner);
+        editor.create(request(8002), owner);
+        editor.update(0, request(8001), owner);
+        assertThat(catalogue.getCatalogue().getFirst().connectionName()).isEqualTo("Office");
+        var model = new RegisteredModel(tenant, owner, "Writer", "base");
+        model.setProviderConnectionId("0");
+        models.save(model);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> editor.delete(0, owner))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        model.setDeleted(true);
+        models.save(model);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> editor.delete(0, owner))
+                .isInstanceOf(ai.evacortex.nyravio.error.ConflictException.class);
+        modelService.reassign(tenant, owner, model.getId(), "0", 1);
+        assertThat(editor.delete(0, owner)).isTrue();
+        assertThat(modelService.restoreModel(model.getId(), tenant, owner).getProviderConnectionId()).isEqualTo("1");
+    }
+
     @Test
     void legacyCatalogueReservesDeletedModelReferencesEvenWhenEmptied() {
         String tenant = tenant();

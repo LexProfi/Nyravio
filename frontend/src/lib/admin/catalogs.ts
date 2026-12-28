@@ -23,6 +23,8 @@ import type { AdminModelResponse, ProviderConnectionResponse } from './types.ts'
 function providerRow(p: ProviderConnectionResponse): ProviderConnectionResponse {
 	return {
 		connectionIndex: p.connectionIndex,
+		connectionName: p.connectionName,
+		managedCredential: p.managedCredential,
 		providerType: p.providerType,
 		protocolOptions: p.protocolOptions,
 		baseUrl: p.baseUrl,

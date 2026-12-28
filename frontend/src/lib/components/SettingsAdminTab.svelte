@@ -365,7 +365,7 @@
 				class="section-body"
 				hidden={!expandedSections.has('background-tasks')}
 			>
-				<BackgroundTasksConfig />
+				<BackgroundTasksConfig {catalogs} />
 			</div>
 		{/if}
 	</div>
