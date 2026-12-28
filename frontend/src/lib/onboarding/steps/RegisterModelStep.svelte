@@ -140,7 +140,7 @@
 				<select
 					id="onb-provider"
 					class="field-select"
-					onchange={() => source.changeSource()}
+					onchange={() => source.changeConnection()}
 					bind:value={selectedProviderIndex}
 					disabled={isSaving}
 				>
@@ -159,6 +159,7 @@
 					index={currentProvider.connectionIndex}
 					local={currentProvider.providerType === 'LOCAL'}
 					selected={draft.baseModelId}
+					oninvalidate={() => source.invalidateDiscovery()}
 					onpick={(id, name) => source.pick(id, name)}
 					onlimit={(v, kind) => source.setLimit(v, kind)}
 				/>
@@ -190,7 +191,7 @@
 				placeholder="Enter model ID manually"
 				oninput={() => {
 					if (source) {
-						source.changeSource();
+						source.editId();
 					}
 				}}
 				bind:value={draft.baseModelId}

@@ -203,7 +203,7 @@ describe('RegisterModelStep', () => {
 		expect(oncontinue).toHaveBeenCalled();
 	});
 
-	it('shows provider selector when multiple providers', async () => {
+	it('clears the discovered ID on connection change but keeps manually entered IDs', async () => {
 		vi.mocked(adminApi.listLlmProviders).mockResolvedValue([
 			MOCK_PROVIDER,
 			{
@@ -218,5 +218,20 @@ describe('RegisterModelStep', () => {
 		await waitFor(() => {
 			expect(screen.getByLabelText('Provider')).toBeTruthy();
 		});
+		const select = screen.getByLabelText('Provider') as HTMLSelectElement;
+		const change = async (index: number) => {
+			select.selectedIndex = index;
+			await fireEvent.change(select);
+		};
+		await change(1);
+		await fireEvent.click(screen.getByText('Browse models'));
+		await fireEvent.click(await screen.findByText('gpt-4o · GPT-4o'));
+		const id = screen.getByLabelText('Model ID') as HTMLInputElement;
+		expect(id.value).toBe('gpt-4o');
+		await change(2);
+		expect(id.value).toBe('');
+		await fireEvent.input(id, { target: { value: 'manual' } });
+		await change(1);
+		expect(id.value).toBe('manual');
 	});
 });

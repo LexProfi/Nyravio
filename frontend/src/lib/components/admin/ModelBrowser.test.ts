@@ -77,3 +77,17 @@ it('requests missing limits only for the selected item and drops superseded deta
 	expect(screen.queryByText('Use output limit')).toBeNull();
 	expect(get).toHaveBeenCalledTimes(2);
 });
+it('ignores late native metadata after manual selection changes', async () => {
+	const late = Promise.withResolvers<typeof page>();
+	const get = vi.mocked(api.get).mockResolvedValueOnce(page).mockReturnValueOnce(late.promise);
+	const props = { index: 2, local: true, selected: 'studio', onpick: vi.fn(), onlimit: vi.fn() };
+	const { rerender } = render(ModelBrowser, { props });
+	await fireEvent.click(screen.getByLabelText(/Ollama native API/));
+	await fireEvent.click(screen.getByText('Browse models'));
+	await fireEvent.click(await screen.findByText('studio · Studio'));
+	await rerender({ ...props, selected: 'manual' });
+	expect(get.mock.calls[1][2]?.aborted).toBe(true);
+	late.resolve(page);
+	await late.promise;
+	expect(props.onpick).not.toHaveBeenCalled();
+});

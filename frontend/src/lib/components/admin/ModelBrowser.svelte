@@ -32,12 +32,14 @@
 		local,
 		selected,
 		onpick,
+		oninvalidate,
 		onlimit
 	}: {
 		index: number;
 		local: boolean;
 		selected: string;
 		onpick: (id: string, name: string) => void;
+		oninvalidate?: () => void;
 		onlimit: (value: string, kind?: 'context' | 'output') => void;
 	} = $props();
 	let ollama = $state(false),
@@ -66,6 +68,7 @@
 		});
 	});
 	function clear() {
+		oninvalidate?.();
 		cancel();
 		page = undefined;
 		detail = undefined;
@@ -148,7 +151,7 @@
 			error = 'Embedding models cannot be used for chat.';
 			return;
 		}
-		if (detail?.id !== item.id && !partial && attempted !== item.id) attempted = '';
+		if (attempted !== item.id) attempted = '';
 		detail = item;
 		onpick(item.id, item.name);
 	}
@@ -189,7 +192,11 @@
 				<button
 					type="button"
 					disabled={busy || item.embeddingOnly}
-					onclick={() => (ollama ? load(item) : pick(item))}
+					onclick={() => {
+						if (ollama) return load(item);
+						if (detail?.id === item.id) pick(detail, incomplete);
+						else pick(item);
+					}}
 					>{item.id}{item.name !== item.id ? ' · ' + item.name : ''}{item.embeddingOnly
 						? ' (embeddings)'
 						: ''}</button

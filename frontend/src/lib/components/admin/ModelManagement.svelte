@@ -581,7 +581,7 @@
 								class="form-input form-input-mono"
 								oninput={() => {
 									if (source) {
-										source.changeSource();
+										source.editId();
 									}
 								}}
 								bind:value={draft.baseModelId}
@@ -599,7 +599,7 @@
 							/>
 						</div>
 						<div class="form-row">
-							<label class="form-label" for="m-icon">Icon badge</label>
+							<label class="form-label" for="m-icon">Icon badge (metadata only)</label>
 							<input
 								id="m-icon"
 								type="text"
@@ -777,7 +777,7 @@
 											disabled={!catalogs.providers.loaded}
 											id="m-provider"
 											class="form-input"
-											onchange={() => source?.changeSource()}
+											onchange={() => source?.changeConnection()}
 											bind:value={draft.providerConnectionId}
 										>
 											<option value="">None (use default routing)</option>
@@ -795,6 +795,7 @@
 													index={selectedProvider.connectionIndex}
 													local={selectedProvider.providerType === 'LOCAL'}
 													selected={draft.baseModelId}
+													oninvalidate={() => source?.invalidateDiscovery()}
 													onpick={(id, name) => source?.pick(id, name)}
 													onlimit={(v, kind) => source?.setLimit(v, kind)}
 												/>
@@ -1144,7 +1145,7 @@
 											rows={3}></textarea>
 									</div>
 									<div class="form-row">
-										<label class="form-label" for="m-tags">Tags</label>
+										<label class="form-label" for="m-tags">Tags (metadata only)</label>
 										<input
 											id="m-tags"
 											type="text"

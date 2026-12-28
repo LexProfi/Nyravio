@@ -17,6 +17,7 @@ type Origin = 'Detected' | 'Custom' | 'Existing registration';
 type Fields = Record<'displayName' | 'baseModelId' | 'contextWindow' | 'maxOutputTokens', string>;
 
 export class ModelSource {
+	private discoveredId = false;
 	name = $state<Origin>('Detected');
 	window = $state<Origin>('Custom');
 	output = $state<Origin>('Custom');
@@ -31,9 +32,21 @@ export class ModelSource {
 	get ready() {
 		return !!this.fields.contextWindow.trim() || this.inherit || this.existing;
 	}
-	changeSource() {
+	invalidateDiscovery() {
+		if (this.discoveredId) this.changeConnection();
+	}
+	changeConnection() {
+		this.changeSource();
+		if (this.discoveredId) this.fields.baseModelId = '';
+		this.discoveredId = false;
+	}
+	editId() {
+		this.discoveredId = false;
+		this.changeSource();
+	}
+	private changeSource() {
 		const d = this.fields;
-		if (d.baseModelId || d.contextWindow || d.maxOutputTokens) this.review = true;
+		this.review = !!(d.baseModelId || d.contextWindow || d.maxOutputTokens || this.inherit);
 		if (this.name === 'Detected') d.displayName = '';
 		if (this.window === 'Detected') d.contextWindow = '';
 		if (this.output === 'Detected') d.maxOutputTokens = '';
@@ -42,6 +55,7 @@ export class ModelSource {
 	pick(id: string, label: string) {
 		const d = this.fields;
 		if (d.baseModelId !== id) this.changeSource();
+		this.discoveredId = true;
 		d.baseModelId = id;
 		if (this.name === 'Detected' || !d.displayName.trim()) {
 			this.name = 'Detected';

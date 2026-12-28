@@ -445,8 +445,11 @@
 							/>
 						</div>
 						<div class="form-row">
-							<label class="form-label" for="fed-role-attr">Role attribute</label>
+							<label class="form-label" for="fed-role-attr">Role attribute (stored only)</label>
 							<input id="fed-role-attr" type="text" class="form-input" bind:value={formRoleAttr} />
+							<small
+								>New accounts use the default role. Identity provider claims do not assign roles.</small
+							>
 						</div>
 						<div class="form-row">
 							<label class="form-label" for="fed-default-role">Default role</label>
