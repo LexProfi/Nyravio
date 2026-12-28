@@ -84,10 +84,13 @@ describe('onboardingStore', () => {
 				onboardingStore.skipStep();
 			}
 			expect(onboardingStore.currentStep).toBe('theme');
-			const position = onboardingStore.progress.current;
+			expect(onboardingStore.progress).toEqual({ current: 5, total: 7 });
 			onboardingStore.previousStep();
 			expect(onboardingStore.currentStep).not.toBe('model-selection');
-			expect(onboardingStore.progress.current).toBe(position - 1);
+			expect(onboardingStore.progress).toEqual({
+				current: ['register', 'unroutable'].includes(state) ? 3 : 2,
+				total: 7
+			});
 			readiness = 'ready';
 			if (onboardingStore.currentStep === 'connect-provider') onboardingStore.nextStep();
 			onboardingStore.nextStep();
@@ -115,7 +118,7 @@ describe('onboardingStore', () => {
 		expect(onboardingStore.currentStep).toBe('model-selection');
 		readiness = 'access';
 		expect(onboardingStore.currentStep).toBe('theme');
-		expect(onboardingStore.progress).toMatchObject({ current: 2, total: 4 });
+		expect(onboardingStore.progress).toMatchObject({ current: 3, total: 5 });
 		onboardingStore.nextStep();
 		expect(onboardingStore.currentStep).toBe('key-concepts');
 		onboardingStore.previousStep();

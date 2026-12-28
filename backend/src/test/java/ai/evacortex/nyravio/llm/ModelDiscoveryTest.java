@@ -53,9 +53,10 @@ class ModelDiscoveryTest {
         when(transport.sendBoundedUntil(any(), anyLong(), eq(524288), anyBoolean(), any(), any())).thenAnswer(i -> {
             HttpRequest req = i.getArgument(0);
             sent.add(req);
+            String payload = body;
             if (req.uri().getPath().equals("/api/show")) {
                 assertEquals("POST", req.method());
-                body = """
+                payload = """
                         {"model_info":{"general.architecture":"test","test.context_length":32768},
                          "capabilities":["completion"]}
                         """;
@@ -65,7 +66,7 @@ class ModelDiscoveryTest {
             }
             HttpResponse<String> response = mock(HttpResponse.class);
             when(response.statusCode()).thenReturn(status);
-            when(response.body()).thenReturn(body);
+            when(response.body()).thenReturn(payload);
             return response;
         });
         return new ModelDiscovery(auth, validator, transport, mock(ScheduledExecutorService.class), new ObjectMapper());
