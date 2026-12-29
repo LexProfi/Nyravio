@@ -1248,8 +1248,12 @@ test('Inline incomplete and malformed blocks use safe source fallback', async ({
 		}
 	);
 	await send(page, reply.id);
-	await expect(page.locator('.visual-pending')).toBeVisible();
-	await expect(page.locator('.inline-visual')).toHaveCount(0);
+	const mask = page.locator('.inline-visual .preview[aria-busy="true"] .generation .glass');
+	await expect(mask).toBeVisible();
+	await expect(page.locator('.inline-visual :is(img, canvas, pre), .streaming-cursor')).toHaveCount(
+		0
+	);
+	await expect(page.locator('.inline-visual')).not.toContainText('graph LR; A-->B');
 	await expect(page.locator('.conv-title').filter({ hasText: reply.id })).toHaveCount(1);
 	const cancellation = /\/turns\/[^/]+\/cancel/;
 	let resume!: () => void;
@@ -1274,7 +1278,7 @@ test('Inline incomplete and malformed blocks use safe source fallback', async ({
 	}
 	expect((await ack).status()).toBe(204);
 	await expect.poll(async () => (await reply.calls())[0].state).toBe('disconnected');
-	await expect(page.locator('.visual-pending')).toHaveCount(0);
+	await expect(mask).toHaveCount(0);
 	await expect(input(page)).toBeEditable();
 	const draft = page.getByRole('region', { name: 'Unsaved response' });
 	await expect(draft).toContainText('graph LR; A-->B');
