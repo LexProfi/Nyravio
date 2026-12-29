@@ -46,7 +46,7 @@ public class ResponseContextService {
         this.json = json;
     }
 
-    public record Conversation(String threadId, String messageId, List<Integer> rounds) {}
+    public record Conversation(String threadId, String messageId, String title, String projectId, List<Integer> rounds) {}
     public record Context(List<DocumentCitationService.Source> documents, List<Conversation> conversations) {}
 
     Context resolve(String tenant, String user, String threadId, String messageId) {
@@ -67,11 +67,12 @@ public class ResponseContextService {
         List<Conversation> conversations = List.of();
         if (!refs.conversations().isEmpty() && consent.allowed(tenant, user)) {
             var scope = new WorkspaceReads.Scope(tenant, user, project, threadId);
-            var found = refs.conversations().stream().collect(Collectors.toMap(
+            var found = refs.conversations().stream()
+                    .filter(ref -> !ref.rounds().isEmpty()).collect(Collectors.toMap(
                     ResponseProvenance.Conversation::message, ref -> ref));
             conversations = reads.anchors(scope, List.copyOf(found.keySet())).stream()
                     .filter(a -> found.get(a.messageId()).revision() == a.revision())
-                    .map(a -> new Conversation(a.threadId(), a.messageId(), found.get(a.messageId()).rounds())).toList();
+                    .map(a -> new Conversation(a.threadId(), a.messageId(), a.title(), project, found.get(a.messageId()).rounds())).toList();
         }
         return new Context(documents.sources(tenant, user, project, refs.documents()), conversations);
     }

@@ -149,10 +149,12 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         var other = threads.save(new ChatThread(tenant, owner, "Origin", null, null, null));
         var source = messages.createMessage(other.getId(), tenant, owner, MessageRole.USER, "Private fact",
                 null, null, null, null, null, null, null, null);
+        var excluded = messages.createMessage(other.getId(), tenant, owner, MessageRole.USER, "Excluded",
+                null, null, null, source.getId(), null, null, null, null);
         String refs = """
                 {"privateReferences":{"project":null,"documents":[],"conversations":[
-                  {"message":"%s","revision":0,"rounds":[1]}]}}
-                """.formatted(source.getId());
+                  {"message":"%s","revision":0,"rounds":[1]}, {"message":"%s","revision":0,"rounds":[]}]}}
+                """.formatted(source.getId(), excluded.getId());
         var answer = messages.createMessage(thread, tenant, owner, MessageRole.ASSISTANT, "Result",
                 null, null, null, question().getId(), null, null, "stop", refs);
         assertThat(contexts.inspect(thread, answer.getId(), request).getStatusCode().value()).isEqualTo(401);
@@ -163,6 +165,7 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         assertThat(context.conversations()).singleElement().satisfies(c -> {
             assertThat(c.messageId()).isEqualTo(source.getId());
             assertThat(c.threadId()).isEqualTo(other.getId());
+            assertThat(c.title()).isEqualTo("Origin");
         });
         assertThat(mapper.writeValueAsString(context)).doesNotContain("Private fact");
         consent.update(tenant, owner, false);

@@ -96,4 +96,30 @@ class ResponseProvenanceTest {
         assertThat(activity.getLast().durationMs()).isNotNegative();
         assertThat(activity.toString()).doesNotContain("private", "secret");
     }
+
+    @Test
+    void excludedWorkspaceMatchesNeverBecomeContext() {
+        trace.workspace(java.util.Map.of("excluded", 1));
+        assertThat(trace.snapshot()).isNull();
+        trace.activity("search_conversations", "completed", 7L, 1);
+        trace.accepted(request(document("file")), 0);
+        assertThat(trace.snapshot().references().conversations()).isEmpty();
+    }
+
+    @Test
+    void boundedRoundsKeepOnlyValidMembershipAndSuppressIdenticalEvents() {
+        var filter = ResponseProvenance.changedEvidence();
+        trace.activity("personal::Library::read_notes", "completed", 3L, 0);
+        for (int i = 1; i <= 35; i++) trace.accepted(request(document("file")), 0);
+        var snapshot = trace.snapshot();
+        assertThat(snapshot.summary().limited()).isTrue();
+        assertThat(snapshot.summary().activity().getFirst().operation()).isEqualTo("server:Library");
+        var rounds = snapshot.summary().rounds().stream().map(ResponseProvenance.Round::number).toList();
+        assertThat(rounds).hasSize(32).endsWith(31, 35);
+        assertThat(snapshot.references().documents().getFirst().rounds()).isEqualTo(rounds);
+        assertThat(filter.test(new StreamEvent.ProvenanceEvent(snapshot))).isTrue();
+        assertThat(filter.test(new StreamEvent.ProvenanceEvent(trace.snapshot()))).isFalse();
+        trace.cite("file");
+        assertThat(filter.test(new StreamEvent.ProvenanceEvent(trace.snapshot()))).isTrue();
+    }
 }

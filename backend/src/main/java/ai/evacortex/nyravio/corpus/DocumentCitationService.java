@@ -60,7 +60,7 @@ public class DocumentCitationService {
         return signedPath(locator);
     }
 
-    public record Source(String fileName, String fileId, String version, String path,
+    public record Source(String fileName, String fileId, String version, String path, int start, int end,
                          java.util.List<Integer> rounds, boolean cited) {}
 
     /** Resolve all retained references in one authorization pass, without loading excerpts into history. */
@@ -80,7 +80,7 @@ public class DocumentCitationService {
             int start = chunk.getSourceCodePointOffset();
             var path = signedPath(new DocumentCitationLocator(tenant, user, project, chunk.getCorpusId(),
                     chunk.getFileId(), ref.version(), start, start + ref.length()));
-            result.add(new Source(chunk.getFileName(), chunk.getFileId(), ref.version(), path, ref.rounds(), ref.cited()));
+            result.add(new Source(chunk.getFileName(), chunk.getFileId(), ref.version(), path, start, start + ref.length(), ref.rounds(), ref.cited()));
         }
         return result;
     }

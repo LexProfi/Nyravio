@@ -51,13 +51,13 @@ class WorkspaceReads {
                 .addValue("project", s.project(), java.sql.Types.VARCHAR).addValue("chat", s.chat());
     }
 
-    record Anchor(String threadId, String messageId, int revision) {}
+    record Anchor(String threadId, String messageId, int revision, String title) {}
 
     List<Anchor> anchors(Scope scope, List<String> ids) {
         if (ids.isEmpty()) return List.of();
-        return jdbc.query("select t.id, m.id, m.edit_count " + VISIBLE + " and m.id in (:ids)",
+        return jdbc.query("select t.id, m.id, m.edit_count, substring(t.title,1,120) " + VISIBLE + " and m.id in (:ids)",
                 params(scope).addValue("ids", ids),
-                (rs, i) -> new Anchor(rs.getString(1), rs.getString(2), rs.getInt(3)));
+                (rs, i) -> new Anchor(rs.getString(1), rs.getString(2), rs.getInt(3), rs.getString(4)));
     }
 
     List<Fragment> hits(Scope scope, List<String> ids) {

@@ -39,6 +39,17 @@ public final class ResponseProvenance {
     private static final Set<String> OPERATIONS = Set.of("read_skill", "read_artifact", "search_conversations",
             "read_conversation", "search_memory", "remember", "forget", "web_search", "generate_image",
             "file_search", "code_execution", "retrieval");
+    private static final java.util.regex.Pattern SERVER = java.util.regex.Pattern.compile(
+            "personal::([\\p{L}][\\p{L} .-]{0,31})::[\\w-]+");
+
+    private static String operation(String name) {
+        if (name == null) return "action";
+        if (OPERATIONS.contains(name)) return name;
+        var server = SERVER.matcher(name);
+        return server.matches() && !"personal".equals(server.group(1))
+                ? "server:" + server.group(1).strip() : "action";
+    }
+
     private final Map<String, Web> sources = new LinkedHashMap<>();
     private final Map<String, List<Integer>> searches = new LinkedHashMap<>();
     private final Map<String, SearchFailure.Kind> searchFailures = new LinkedHashMap<>();
@@ -93,7 +104,7 @@ public final class ResponseProvenance {
             limited = true;
             return;
         }
-        operations.add(new Activity(OPERATIONS.contains(name) ? name : "action", outcome, number, duration, found));
+        operations.add(new Activity(operation(name), outcome, number, duration, found));
     }
 
     public synchronized void searchFailed(String key, SearchFailure.Kind kind) {
@@ -136,6 +147,12 @@ public final class ResponseProvenance {
     synchronized void accepted(ChatCompletionRequest request, int memory) {
         if (request.messages() == null) return;
         number++;
+        if (rounds.size() >= 32) {
+            limited = true;
+            Integer evicted = rounds.removeLast().number();
+            documents.values().forEach(d -> d.rounds().remove(evicted));
+            conversations.values().forEach(c -> c.rounds().remove(evicted));
+        }
         project = request.metadata() == null ? null : request.metadata().projectId();
         var delivered = new java.util.LinkedHashSet<Integer>();
         var recalled = new java.util.HashSet<String>();
@@ -173,17 +190,12 @@ public final class ResponseProvenance {
                 mark(ref.rounds());
             }
         }
-        if (rounds.size() >= 32) {
-            limited = true;
-            rounds.removeLast();
-        }
         rounds.add(new Round(number, List.copyOf(delivered), memory, recalled.size(),
                 (int) conversations.values().stream().filter(c -> c.rounds().contains(number)).count(),
                 (int) documents.values().stream().filter(d -> d.rounds().contains(number)).count()));
     }
 
     private void mark(List<Integer> seen) {
-        if (seen.size() >= 32) seen.removeLast();
         if (!seen.contains(number)) seen.add(number);
     }
 
@@ -192,14 +204,29 @@ public final class ResponseProvenance {
     }
 
     synchronized Snapshot snapshot() {
-        if (operations.isEmpty() && documents.isEmpty() && conversations.isEmpty() && sources.isEmpty()
+        if (operations.isEmpty() && documents.isEmpty() && sources.isEmpty()
+                && conversations.values().stream().noneMatch(c -> !c.rounds().isEmpty())
                 && rounds.stream().noneMatch(r -> r.memory() > 0 || r.recalled() > 0)) return null;
-        var docs = documents.values().stream().map(d -> new Document(d.chunk(), d.version(), d.length(),
+        var docs = documents.values().stream().filter(d -> !d.rounds().isEmpty() || d.cited()).map(d -> new Document(d.chunk(), d.version(), d.length(),
                 List.copyOf(d.rounds()), d.cited())).toList();
-        var chats = conversations.values().stream().map(c -> new Conversation(c.message(), c.revision(),
+        var chats = conversations.values().stream().filter(c -> !c.rounds().isEmpty()).map(c -> new Conversation(c.message(), c.revision(),
                 List.copyOf(c.rounds()))).toList();
         return new Snapshot(new Summary(List.copyOf(sources.values()), List.copyOf(rounds), List.copyOf(operations), limited),
                 new References(project, docs, chats));
+    }
+
+    // Compare the full snapshot so citation-only changes still reach persistence.
+    static java.util.function.Predicate<StreamEvent> changedEvidence() {
+        return new java.util.function.Predicate<>() {
+            private Snapshot previous;
+
+            public boolean test(StreamEvent event) {
+                if (!(event instanceof StreamEvent.ProvenanceEvent proof)) return true;
+                if (proof.snapshot().equals(previous)) return false;
+                previous = proof.snapshot();
+                return true;
+            }
+        };
     }
 
     static String store(String existing, Snapshot snapshot) {
