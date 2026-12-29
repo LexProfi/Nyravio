@@ -1,0 +1,123 @@
+/*
+ * Nyravio — Open-Source AI Workspace
+ *
+ * Copyright (c) 2026 Aleksandr Listopad.
+ * Developed by EvaCortex Lab.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * You may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at:
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+import type { ResponseProvenance, WebSource } from './types.ts';
+
+export interface Passage {
+	fileId: string;
+	fileName: string;
+	version: string;
+	path: string;
+	start: number;
+	end: number;
+	rounds: number[];
+	cited: boolean;
+}
+export interface ConversationAnchor {
+	threadId: string;
+	messageId: string;
+	title: string;
+	projectId: string | null;
+	rounds: number[];
+}
+export interface AnswerContext {
+	documents: Passage[];
+	conversations: ConversationAnchor[];
+}
+export function count(n: number, unit: string) {
+	return n + ' ' + unit + (n === 1 ? '' : 's');
+}
+
+export function groupContext(context: AnswerContext, final: number) {
+	const documents = new Map<string, Passage[]>();
+	const conversations = new Map<string, ConversationAnchor[]>();
+	for (const d of context.documents) {
+		if (!d.rounds.length) continue;
+		const key = JSON.stringify([d.fileId, d.version]);
+		const entries = documents.get(key) ?? [];
+		if (!entries.some((e) => e.path === d.path)) entries.push(d);
+		documents.set(key, entries);
+	}
+	for (const c of context.conversations) {
+		if (!c.rounds.length) continue;
+		const entries = conversations.get(c.threadId) ?? [];
+		if (!entries.some((e) => e.messageId === c.messageId)) entries.push(c);
+		conversations.set(c.threadId, entries);
+	}
+	return {
+		documents: [...documents.values()],
+		conversations: [...conversations.values()],
+		finalDocuments: [...documents.values()].filter((group) =>
+			group.some((d) => d.rounds.includes(final))
+		).length
+	};
+}
+
+export function webEvidence(web: WebSource[], html: string, proof?: ResponseProvenance) {
+	const markers = new Set(Array.from(html.matchAll(/data-citation="(\d+)"/g), (m) => Number(m[1])));
+	const final = new Set(proof?.rounds.at(-1)?.web);
+	return {
+		cited: web.filter((s) => markers.has(s.index)),
+		other: web.filter((s) => !markers.has(s.index)),
+		final,
+		found: new Set(proof?.web.map((s) => s.url)).size
+	};
+}
+const labels = new Map(
+	Object.entries({
+		read_skill: 'Loaded guidance',
+		read_artifact: 'Read document',
+		search_conversations: 'Searched conversations',
+		read_conversation: 'Read conversation',
+		search_memory: 'Searched memory',
+		remember: 'Saved to memory',
+		forget: 'Updated memory',
+		web_search: 'Searched the web',
+		generate_image: 'Generated image',
+		file_search: 'Searched files',
+		code_execution: 'Ran code',
+		retrieval: 'Searched project knowledge'
+	})
+);
+const outcomes = new Map(
+	Object.entries({
+		completed: 'Completed',
+		empty: 'No matches',
+		declined: 'Declined',
+		cancelled: 'Cancelled',
+		denied: 'Not permitted',
+		policy: 'Blocked by policy',
+		failed: 'Failed',
+		authorization: 'Authentication failed',
+		timeout: 'Timed out',
+		rate_limit: 'Rate limited',
+		invalid_response: 'Invalid response',
+		unavailable: 'Unavailable'
+	})
+);
+export function describeAction(a: ResponseProvenance['activity'][number]) {
+	const server = /^server:([\p{L}][\p{L} .-]{0,31})$/u.exec(a.operation);
+	const label = labels.get(a.operation) ?? (server ? 'Used ' + server[1] : 'External action');
+	const ms = a.durationMs;
+	return {
+		label,
+		outcome: outcomes.get(a.outcome) ?? 'Outcome unknown',
+		duration:
+			ms == null || !Number.isFinite(ms) || ms < 0
+				? ''
+				: ms < 100
+					? '<0.1s'
+					: (ms / 1000).toFixed(1) + 's'
+	};
+}

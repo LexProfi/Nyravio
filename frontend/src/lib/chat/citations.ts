@@ -113,8 +113,18 @@ export function searchNotice(proof?: import('./types.ts').ResponseProvenance) {
 		unavailable: 'Web search is unavailable.',
 		failed: 'Web search failed.'
 	};
-	const issue = proof?.activity.findLast(
-		(a) => a.operation === 'web_search' && Object.hasOwn(outcomes, a.outcome)
+	const searches = proof?.activity.filter((a) => a.operation === 'web_search') ?? [];
+	const issues = searches.filter((a) => Object.hasOwn(outcomes, a.outcome));
+	if (!issues.length) return null;
+	if (searches.length === 1) return outcomes[issues[0].outcome];
+	const failed = issues.filter((a) => a.outcome !== 'empty').length;
+	const successful = searches.filter((a) => a.outcome === 'completed').length;
+	if (!failed) return successful ? null : 'Web searches found no matches.';
+	return (
+		failed +
+		' of ' +
+		searches.length +
+		' web searches failed.' +
+		(successful ? ' Other searches returned results.' : '')
 	);
-	return issue ? outcomes[issue.outcome] : null;
 }

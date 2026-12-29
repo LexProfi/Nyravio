@@ -14,6 +14,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Expand a completed answer to inspect its citations, supplied context and action outcomes. Document excerpts and conversation links are checked against current access. Mixed web search outcomes are reported separately.
+
 - Answers can retain search evidence, memory counts and operation outcomes. Owners can inspect which document excerpts and conversation messages were supplied in each accepted model request.
 - Web results use consistent citation numbers across searches and distinguish cited sources from returned results. Search failures are reported separately from empty searches.
 - Streaming answers show one timed activity line. Approvals, failures, citations, memory updates and generated images remain available without routine tool cards. Inline charts and diagrams share the Canvas animation until the preview is ready.

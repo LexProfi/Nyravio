@@ -44,7 +44,10 @@
 	.citation-tooltip {
 		position: fixed;
 		z-index: var(--z-tooltip, 50);
-		max-width: 240px;
+		max-width: min(240px, calc(100vw - 8px));
+		overflow-wrap: anywhere;
+		max-height: calc(100vh - 8px);
+		overflow: hidden;
 		padding: var(--space-2) var(--space-3);
 		background: var(--color-surface-elevated);
 		border: 1px solid var(--color-border-default);

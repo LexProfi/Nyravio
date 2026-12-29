@@ -219,7 +219,7 @@
 			}
 		});
 	}
-	const memoryRecalledCount = $derived(proof?.rounds.at(-1)?.memory ?? liveMemory);
+	const memoryRecalledCount = $derived(isStreaming ? liveMemory : 0);
 	const notice = $derived(searchNotice(proof));
 	const webSources = $derived(
 		isUser || message?.edited ? [] : proof ? suppliedSources(proof) : extractWebSources(toolCalls)
@@ -237,8 +237,7 @@
 		y: number;
 	} | null>(null);
 	let tooltipTimer = $state<ReturnType<typeof setTimeout> | null>(null);
-	let highlightCitationIndex = $state(-1);
-	let sourcePanelExpanded = $state(false);
+	let panel = $state<SourcePanel>();
 	let documentSource = $state<
 		{ fileName: string; text: string } | 'loading' | 'unavailable' | null
 	>(null);
@@ -415,6 +414,10 @@
 		const href = link?.getAttribute('href');
 		if (href && DOCUMENT_CITATION_URL.test(href)) {
 			e.preventDefault();
+			if (panel && proof?.rounds.some((r) => r.documents > 0)) {
+				panel.reveal(href);
+				return;
+			}
 			const requestId = ++documentSourceRequest;
 			documentSource = 'loading';
 			void api.get<{ fileName: string; text: string }>(href).then(
@@ -431,19 +434,21 @@
 		if (idx === null || !webSourceMap.has(idx)) return;
 		clearTooltipTimer();
 		tooltipSource = null;
-		highlightCitationIndex = idx;
-		sourcePanelExpanded = true;
-		requestAnimationFrame(() => {
-			const msgId = message?.id;
-			const anchor = document.getElementById(msgId ? `source-${msgId}-${idx}` : `source-${idx}`);
-			if (anchor) {
-				anchor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-			}
-			setTimeout(() => {
-				highlightCitationIndex = -1;
-			}, 2000);
-		});
+		panel?.reveal(idx);
 	}
+
+	$effect(() => {
+		if (!tooltipSource) return;
+		function dismiss() {
+			tooltipSource = null;
+		}
+		window.addEventListener('scroll', dismiss, true);
+		window.addEventListener('resize', dismiss);
+		return () => {
+			window.removeEventListener('scroll', dismiss, true);
+			window.removeEventListener('resize', dismiss);
+		};
+	});
 
 	function clearTooltipTimer() {
 		if (tooltipTimer) {
@@ -592,16 +597,6 @@
 	{/if}
 
 	{#if notice}<small role="status">{notice}</small>{/if}
-	{#if webSources.length > 0 && !isUser}
-		<SourcePanel
-			sources={webSources}
-			cited={new Set(Array.from(parsed.html.matchAll(/data-citation="(\d+)"/g), (m) => m[1])).size}
-			messageId={message?.id ?? ''}
-			highlightIndex={highlightCitationIndex}
-			bind:expanded={sourcePanelExpanded}
-		/>
-	{/if}
-
 	{#if documentSource}
 		<div class="document-source" aria-live="polite">
 			<button
@@ -652,6 +647,18 @@
 		</div>
 	{/if}
 
+	{#if message && !isUser && !readonly && !isStreaming && !message.edited && (webSources.length || proof)}
+		{#key message.id}
+			<SourcePanel
+				bind:this={panel}
+				sources={webSources}
+				html={parsed.html}
+				{proof}
+				messageId={message.id}
+				threadId={message.threadId}
+			/>
+		{/key}
+	{/if}
 	{#if (displayContent || artifacts.length) && !isStreaming && message && !readonly}
 		<MessageActions
 			content={displayContent}

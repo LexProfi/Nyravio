@@ -67,10 +67,10 @@
 
 <style>
 	.source-card {
-		padding: var(--space-3);
-		border: 1px solid var(--color-border-default);
+		padding: var(--space-2) 0;
+		overflow-wrap: anywhere;
 		border-radius: var(--radius-md);
-		background: var(--color-bg-secondary);
+
 		transition: border-color var(--duration-fast) var(--ease-out);
 	}
 
@@ -139,9 +139,7 @@
 		font-weight: var(--font-weight-medium);
 		color: var(--color-accent-default);
 		text-decoration: none;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		overflow-wrap: anywhere;
 	}
 
 	.source-title:hover {

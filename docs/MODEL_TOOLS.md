@@ -353,7 +353,7 @@ The authenticated owner can inspect a single answer with
 contains currently accessible document references with extraction versions,
 fragment paths, round membership and citation flags. Conversation anchors
 require current consent, matching ownership, project scope and revision.
-An empty round list denotes a match that was not dispatched. The server
+Matches without a confirmed dispatch are omitted. The server
 resolves references in batches when requested. Private references do not
 travel in history pages. Opening a document excerpt checks access again.
 
@@ -366,3 +366,26 @@ Shared views omit provenance, internal document locators, tool arguments and
 tool results. Sharing still publishes the visible text of the answer, including
 any facts repeated in it. Inspect the text before sharing. Web cards use a local
 icon. Following a link deliberately contacts its destination.
+
+### Inspecting an answer
+
+Expand the line below a completed assistant answer to inspect its details.
+Only sections with evidence appear. The line is absent on ordinary replies
+without related activity or context.
+
+- **Sources** lists distinct cited web pages and confirmed document passages.
+  Select an inline marker to locate a source. Character ranges refer to the
+  extracted text. They do not describe page numbers.
+- **Context** separates the final accepted request from earlier requests.
+  Web counts distinguish distinct URLs found, supplied, present in the last
+  request and cited. Documents group excerpts by file and extraction version.
+  Each conversation groups links to accessible messages. Automatic memory
+  and search counts describe each request separately and can overlap.
+- **Activity** lists individual outcomes in completion order. Concurrent
+  operations can overlap. An absent time means no measurement is available.
+
+The application loads protected references on expansion and discards them
+on collapse. Follow a conversation link to locate its message in the active
+branch. Permission changes can make a reference unavailable. A partial
+history indicator means bounded tracking omitted some details. Older answers
+may only have web results and in-text links.
