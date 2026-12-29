@@ -26,10 +26,12 @@ final class BuiltInSkills implements SkillSource {
     private final List<Skill> skills;
     final String canvas;
     final String discovery;
+    final String formats;
 
     BuiltInSkills() throws IOException {
         canvas = resource("canvas.txt");
         discovery = resource("discovery.txt");
+        formats = resource("formats.txt");
         var entries = new ArrayList<Skill>();
         for (String name : List.of("artifact-authoring", "frontend-design", "document-authoring",
                 "data-visualization", "spreadsheet-authoring", "visual-design", "code-authoring")) {

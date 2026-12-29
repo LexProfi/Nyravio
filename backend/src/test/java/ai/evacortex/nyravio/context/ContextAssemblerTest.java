@@ -2949,6 +2949,10 @@ class ContextAssemblerTest {
         var mapper = new tools.jackson.databind.ObjectMapper();
         for (int[] row : List.of(
                 // window, target, registered ceiling, explicit request, expected wire limit
+                new int[]{4096, 0, 1024, 0, 1024},
+                new int[]{4096, 0, 256, 0, 256},
+                new int[]{8192, 0, 4096, 0, 2048},
+                new int[]{16384, 0, 8192, 0, 4096},
                 new int[]{128000, 0, 64000, 0, 4096},
                 new int[]{128000, 32768, 16384, 0, 16384},
                 new int[]{128000, 32768, 0, 0, 32768},

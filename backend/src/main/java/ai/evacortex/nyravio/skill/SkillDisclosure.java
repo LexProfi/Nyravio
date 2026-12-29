@@ -104,13 +104,20 @@ public final class SkillDisclosure implements PipelineStage {
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
             discovery = false;
         }
-        boolean inline = !discovery && active.isEmpty() && !(stable && messages.stream().anyMatch(m -> activation(m) != null));
+        boolean fallback = !discovery && active.isEmpty()
+                && !(stable && messages.stream().anyMatch(m -> activation(m) != null));
+        boolean inlineVisuals = "true".equals(request.auxiliaryFields().get("inline_visualizations"));
+        // The inline examples already define chart data and Mermaid. Reserve the selected
+        // artifact's own contract for edits and spend only remaining space on new formats.
+        if (fallback && inlineVisuals && selection.isEmpty()) {
+            append(instructions, builtIns.formats, room);
+        }
 
         var delivered = new HashMap<String, String>();
         var candidates = skills.stream()
                 .filter(s -> !unavailable.contains(s.name()))
                 .filter(s -> active.contains(s.name()) || matchesArtifact(s, selection)
-                        || inline && !s.name().equals("artifact-authoring"))
+                        || fallback && !inlineVisuals && !s.name().equals("artifact-authoring"))
                 .sorted(Comparator.comparing((SkillSource.Skill s) -> !active.contains(s.name()))
                         .thenComparing(s -> !matchesArtifact(s, selection)))
                 .toList();

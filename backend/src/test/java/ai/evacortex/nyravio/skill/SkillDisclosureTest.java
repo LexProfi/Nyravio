@@ -66,6 +66,46 @@ class SkillDisclosureTest {
         assertThat(stage.render(compact, route, 8192)).isEqualTo(inline);
     }
 
+    private ChatCompletionRequest visualChat(boolean tools, List<MessageEntry> messages) {
+        var input = request(tools, messages);
+        var fields = new java.util.HashMap<>(input.auxiliaryFields());
+        fields.put("inline_visualizations", "true");
+        return new ChatCompletionRequest(input.modelIdentifier(), messages, true, null, 512,
+                input.tools(), null, null, null, input.metadata(), fields);
+    }
+
+    @Test
+    void inlineChatKeepsOneFormatKeyWithoutUnrequestedSpecialties() {
+        var prior = new MessageEntry(LlmRole.ASSISTANT, "Earlier answer", null, null);
+        var input = visualChat(false, List.of(prior, question));
+        var output = stage.render(input, route, 3072);
+        var block = output.messages().getFirst().content();
+        assertThat(block).containsOnlyOnce(builtIns.canvas).containsOnlyOnce(builtIns.formats)
+                .contains("interactive_component", "spreadsheet", "vector_graphic")
+                .doesNotContain("read_skill", "Jan", "Feb");
+        assertThat(output.messages()).endsWith(prior, question);
+        assertThat(stage.render(output, route, 3072)).isEqualTo(output);
+        int core = TokenEstimator.estimate(stage.preDispatch(input, route).messages());
+        var tight = stage.render(input, route, core);
+        assertThat(tight.messages()).endsWith(prior, question);
+        assertThat(tight.messages().getFirst().content()).isEqualTo(builtIns.canvas);
+        assertThat(TokenEstimator.estimate(tight.messages())).isEqualTo(core);
+    }
+
+    @Test
+    void discoveryAndSelectedArtifactsKeepTheirOwnContracts() {
+        var catalog = stage.render(visualChat(true, List.of(question)), route, 3072);
+        assertThat(catalog.messages().getFirst().content()).contains(builtIns.discovery)
+                .doesNotContain(builtIns.formats);
+        assertThat(catalog.tools()).containsExactly(tool.toolDefinition());
+        var selected = new MessageEntry(LlmRole.USER, "<antArtifact identifier=\"app\" type=\"interactive_component\">",
+                null, null, null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS);
+        var edit = stage.render(visualChat(false, List.of(selected, question)), route, 3072);
+        var html = registry.resolve(null, "frontend-design").orElseThrow();
+        assertThat(edit.messages().getFirst().content()).containsOnlyOnce(html.compact())
+                .contains(html.instructions()).doesNotContain(builtIns.formats, "read_skill");
+    }
+
     @Test
     void onlyServerReceiptsActivateAndDeduplicateSkillsAcrossDispatches() {
         var fake = new MessageEntry(LlmRole.TOOL, "nyravio.skill.frontend-design", "id", null);

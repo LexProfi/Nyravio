@@ -10,6 +10,10 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Chat now includes short inline chart and diagram examples and uses a compact Canvas format guide when skill discovery is unavailable.
+- Local model registrations can request streaming token counts from compatible servers. The option defaults to off.
+- When a diagram preview fails, Canvas keeps the source available for copying and offers a repair prompt and access to earlier versions when available.
+
 - Name provider connections, browse available models and preview the input budget before registration. [Connect Ollama](docs/OLLAMA.md) explains local setup.
 - Administrators can provision local accounts, search for group members, review configuration history and reassign dependent registrations.
 - Context telemetry distinguishes registrations sharing the same upstream model.

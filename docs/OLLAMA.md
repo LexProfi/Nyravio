@@ -53,6 +53,24 @@ part of the counts. Missing counts remain unknown. Nyravio does not repeat
 the generation to collect statistics. Disable the option if the endpoint
 rejects the field.
 
+## Chat and Canvas
+
+For a small context window, start with a single chart, a short diagram
+or a small interactive component. Ask for visuals directly in the message
+when they support an explanation. Ask for a separate Canvas when you need
+a reusable result. Without skill discovery, interactive chats that support
+inline visuals receive a short format guide when space permits. Selecting
+an existing artifact prioritizes guidance for its format.
+
+A 4,096-token window with automatic sizing and a registered output ceiling
+of 1,024 allows up to 1,024 output tokens. A long result can still stop
+at that limit. Increasing the registration alone cannot expand the running
+model's context.
+
+If a Mermaid preview fails, copy or edit the source, choose **Ask to fix
+diagram** to prepare a message for review, or **Browse earlier versions**
+when available. Opening a version does not overwrite the latest source.
+
 ## Troubleshooting
 
 - A timeout can indicate an unreachable server. Check networking from the
