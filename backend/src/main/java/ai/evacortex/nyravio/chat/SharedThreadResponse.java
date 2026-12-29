@@ -35,8 +35,8 @@ public record SharedThreadResponse(
     public static SharedThreadResponse from(ChatThread thread) {
         return new SharedThreadResponse(
                 thread.getId(),
-                thread.getProjectId(),
-                thread.getTitle(),
+                null,
+                SharedMessageResponse.publicText(thread.getTitle()),
                 thread.isPinned(),
                 thread.isArchived(),
                 thread.getShareId(),

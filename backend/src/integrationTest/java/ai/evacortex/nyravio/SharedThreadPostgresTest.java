@@ -84,6 +84,9 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
     @Test
     void anonymousPagesUsePublishedTenantAndExcludeExecutionDetailsAndInactiveMessages() {
         var first = question();
+        var empty = new ChatMessage(thread, tenant, MessageRole.ASSISTANT, null, "text");
+        empty.setToolCalls("[]");
+        records.save(empty);
         var hidden = question();
         hidden.setTruncated(true);
         records.save(hidden);

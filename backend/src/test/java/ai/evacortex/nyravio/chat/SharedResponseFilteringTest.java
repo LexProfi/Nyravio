@@ -29,6 +29,18 @@ import org.junit.jupiter.api.Test;
  */
 class SharedResponseFilteringTest {
 
+    @Test
+    void projectsLegacyDocumentLinksWithoutChangingTheOwnerCopy() {
+        var message = new ChatMessage();
+        String path = "/api/corpora/citations/privateLocator.signature";
+        String original = "Plan [Document source](" + path + ") and " + path + " costs 18.";
+        message.setContent(original);
+        assertThat(SharedMessageResponse.from(message, List.of(), List.of()).content())
+                .contains("Plan", "costs 18").doesNotContain("privateLocator", "citations/");
+        assertThat(message.getContent()).isEqualTo(original);
+    }
+
+
     /** Fields that MUST NOT appear in the public shared thread response. */
     private static final Set<String> FORBIDDEN_THREAD_FIELDS = Set.of(
             "ownerId", "modelId", "systemPromptOverride", "memoryExtractionEnabled");

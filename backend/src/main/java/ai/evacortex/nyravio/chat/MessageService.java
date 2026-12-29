@@ -439,11 +439,10 @@ public class MessageService {
         List<MessageRole> publicRoles = List.of(MessageRole.USER, MessageRole.ASSISTANT);
         boolean newestFirst = pageable.getSort().getOrderFor("createdAt") != null
                 && pageable.getSort().getOrderFor("createdAt").isDescending();
-        return newestFirst
-                ? messageRepository.findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtDescIdDesc(
-                        threadId, publicRoles, capped)
-                : messageRepository.findAllByThreadIdAndTruncatedFalseAndRoleInOrderByCreatedAtAscIdAsc(
-                        threadId, publicRoles, capped);
+        var direction = newestFirst ? org.springframework.data.domain.Sort.Direction.DESC
+                : org.springframework.data.domain.Sort.Direction.ASC;
+        return messageRepository.sharedMessages(threadId, tenantId, publicRoles,
+                PageRequest.of(capped.getPageNumber(), capped.getPageSize(), direction, "createdAt", "id"));
     }
 
     /**

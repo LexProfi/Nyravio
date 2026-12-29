@@ -22,26 +22,27 @@
 	const snippet = $derived(
 		source.content.length > 200 && !expanded ? source.content.slice(0, 200) + '...' : source.content
 	);
-
-	const faviconUrl = $derived(
-		`https://www.google.com/s2/favicons?domain=${encodeURIComponent(source.domain)}&sz=16`
-	);
 </script>
 
 <div class="source-card">
 	<div class="source-header">
 		<span class="source-index">{source.index}</span>
-		<img
-			class="source-favicon"
-			src={faviconUrl}
-			alt=""
+		<svg
+			class="source-icon"
 			width="16"
 			height="16"
-			loading="lazy"
-			onerror={(e) => {
-				(e.currentTarget as HTMLImageElement).style.display = 'none';
-			}}
-		/>
+			viewBox="0 0 24 24"
+			fill="none"
+			stroke="currentColor"
+			stroke-width="2"
+			aria-hidden="true"
+		>
+			<circle cx="12" cy="12" r="10" />
+			<line x1="2" y1="12" x2="22" y2="12" />
+			<path
+				d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"
+			/>
+		</svg>
 		<div class="source-info">
 			<div class="source-title-row">
 				<!-- eslint-disable svelte/no-navigation-without-resolve -- External URL, not SvelteKit route -->
@@ -99,7 +100,7 @@
 		flex-shrink: 0;
 	}
 
-	.source-favicon {
+	.source-icon {
 		flex-shrink: 0;
 		margin-top: 2px;
 		border-radius: 2px;

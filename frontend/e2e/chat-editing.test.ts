@@ -453,7 +453,13 @@ test('source markers and document links stay attached to the matching answer aft
 	await page.route('**' + documentPath, (route) =>
 		route.fulfill({ json: { fileName: 'Gauge.txt', text: 'Depth 5 m' } })
 	);
-	await page.route('https://www.google.com/**', (route) => route.abort());
+	const outbound: string[] = [];
+	await page.route('https://**/*', (route) => {
+		if (new URL(route.request().url()).origin === new URL(page.url()).origin)
+			return route.fallback();
+		outbound.push(route.request().url());
+		return route.abort();
+	});
 	await navigateToThread(page, 't-edit');
 	for (const reload of [false, true]) {
 		if (reload) await page.reload();
@@ -468,6 +474,7 @@ test('source markers and document links stay attached to the matching answer aft
 		);
 		await page.getByRole('link', { name: 'Document source' }).click();
 		await expect(page.getByText('Depth 5 m')).toBeVisible();
+		expect(outbound).toEqual([]);
 	}
 });
 
