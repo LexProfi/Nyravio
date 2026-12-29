@@ -25,8 +25,6 @@ import ai.evacortex.nyravio.error.ForbiddenOperationException;
 import ai.evacortex.nyravio.event.EventPublisher;
 import ai.evacortex.nyravio.event.EventTarget;
 import java.util.Map;
-import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -50,6 +48,7 @@ public class ThreadService {
     private static final int MAX_PAGE_SIZE = 100;
 
     private final ThreadRepository threadRepository;
+    private final SharingService sharing;
     private final MessageRepository messageRepository;
     private final ArtifactRepository artifactRepository;
     private final ChatProperties chatProperties;
@@ -64,7 +63,8 @@ public class ThreadService {
                          ChatProperties chatProperties,
                          AuditService auditService, EventPublisher events,
                          ProjectAccessPolicy projectAccessPolicy,
-                         MemoryModuleConfigResolver memoryConfig) {
+                         MemoryModuleConfigResolver memoryConfig, SharingService sharing) {
+        this.sharing = sharing;
         this.threadRepository = threadRepository;
         this.messageRepository = messageRepository;
         this.artifactRepository = artifactRepository;
@@ -283,83 +283,6 @@ public class ThreadService {
                         tenantId, ownerId, capped);
     }
 
-    @Transactional
-    public String generateShareId(String tenantId, String ownerId, String threadId) {
-        return generateShareId(tenantId, ownerId, threadId, null);
-    }
-
-    @Transactional
-    public String generateShareId(String tenantId, String ownerId, String threadId,
-                                  Duration expiresIn) {
-        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
-                        threadId, tenantId, ownerId)
-                .orElseThrow(ThreadNotFoundException::new);
-
-        String shareId = UUID.randomUUID().toString();
-        thread.setShareId(shareId);
-        thread.setShareExpiresAt(expiresIn != null ? Instant.now().plus(expiresIn) : null);
-        threadRepository.save(thread);
-
-        auditService.record(AuditEntry.builder(tenantId, AuditAction.THREAD_SHARED,
-                        AuditResourceType.THREAD)
-                .actorId(ownerId)
-                .resourceId(threadId)
-                .details("{\"shareId\":\"" + shareId + "\"}")
-                .build());
-
-        log.info("Thread shared (id={}, shareId={}, tenant={})",
-                threadId, shareId, tenantId);
-        return shareId;
-    }
-
-    @Transactional
-    public void revokeShareId(String tenantId, String ownerId, String threadId) {
-        ChatThread thread = threadRepository.findByIdAndTenantIdAndOwnerId(
-                        threadId, tenantId, ownerId)
-                .orElseThrow(ThreadNotFoundException::new);
-
-        thread.setShareId(null);
-        thread.setShareExpiresAt(null);
-        threadRepository.save(thread);
-
-        auditService.record(AuditEntry.builder(tenantId,
-                        AuditAction.THREAD_SHARE_REVOKED,
-                        AuditResourceType.THREAD)
-                .actorId(ownerId)
-                .resourceId(threadId)
-                .build());
-
-        log.info("Thread share revoked (id={}, tenant={})", threadId, tenantId);
-    }
-
-    @Transactional(readOnly = true)
-    public ChatThread getThreadByShareId(String tenantId, String shareId) {
-        ChatThread thread = threadRepository.findByShareIdAndTenantId(shareId, tenantId)
-                .orElseThrow(ThreadNotFoundException::new);
-        if (thread.getShareExpiresAt() != null
-                && Instant.now().isAfter(thread.getShareExpiresAt())) {
-            throw new ThreadNotFoundException();
-        }
-        return thread;
-    }
-
-    /**
-     * Resolves a shared thread by its globally unique share token without
-     * requiring a client-supplied tenant hint.  The tenant identity is derived
-     * from the thread itself — safe for anonymous public access in multi-tenant
-     * deployments where the caller cannot provide {@code X-Tenant-Id}.
-     */
-    @Transactional(readOnly = true)
-    public ChatThread getThreadByShareIdPublic(String shareId) {
-        ChatThread thread = threadRepository.findByShareId(shareId)
-                .orElseThrow(ThreadNotFoundException::new);
-        if (thread.getShareExpiresAt() != null
-                && Instant.now().isAfter(thread.getShareExpiresAt())) {
-            throw new ThreadNotFoundException();
-        }
-        return thread;
-    }
-
     /**
      * Defense-in-depth check: verifies a thread belongs to the given tenant.
      * Throws ThreadNotFoundException if the thread does not exist or belongs
@@ -421,6 +344,7 @@ public class ThreadService {
                 .findAllByIdInAndTenantIdAndOwnerId(threadIds, tenantId, ownerId);
 
         List<String> ids = threads.stream().map(ChatThread::getId).toList();
+        sharing.revokeBatch(tenantId, ownerId, ids);
         artifactRepository.deleteAllByThreadIdInAndTenantId(ids, tenantId);
         messageRepository.deleteAllByThreadIdInAndTenantId(ids, tenantId);
         threadRepository.deleteAll(threads);
@@ -442,6 +366,7 @@ public class ThreadService {
                         threadId, tenantId, ownerId)
                 .orElseThrow(ThreadNotFoundException::new);
 
+        sharing.revoke(tenantId, ownerId, threadId);
         artifactRepository.deleteAllByThreadIdAndTenantId(threadId, tenantId);
         messageRepository.deleteAllByThreadIdAndTenantId(threadId, tenantId);
         threadRepository.delete(thread);

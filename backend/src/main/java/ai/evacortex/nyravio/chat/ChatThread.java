@@ -60,10 +60,7 @@ public class ChatThread {
     @Column(name = "model_id", length = 255)
     private String modelId;
 
-    @Column(name = "share_id", length = 255, unique = true)
-    private String shareId;
-
-    @Column(name = "share_expires_at")
+    @Column(name = "share_expires_at", insertable = false, updatable = false)
     private Instant shareExpiresAt;
 
     @Column(name = "system_prompt_override", columnDefinition = "TEXT")
@@ -188,11 +185,8 @@ public class ChatThread {
     public String getModelId() { return modelId; }
     public void setModelId(String modelId) { this.modelId = modelId; }
 
-    public String getShareId() { return shareId; }
-    public void setShareId(String shareId) { this.shareId = shareId; }
-
     public Instant getShareExpiresAt() { return shareExpiresAt; }
-    public void setShareExpiresAt(Instant shareExpiresAt) { this.shareExpiresAt = shareExpiresAt; }
+
 
     public String getSystemPromptOverride() { return systemPromptOverride; }
     public void setSystemPromptOverride(String systemPromptOverride) {

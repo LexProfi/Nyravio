@@ -23,24 +23,12 @@ import java.util.List;
  * through the unauthenticated share endpoint.
  */
 public record SharedMessageResponse(
-        String id,
-        String threadId,
-        MessageRole role,
-        String content,
-        String contentType,
-        String parentMessageId,
-        Integer tokenCount,
-        String finishReason,
-        boolean truncated,
-        boolean edited,
-        int editCount,
-        Instant createdAt,
-        List<AttachmentInfo> attachments,
-        List<SharedReactionResponse> reactions,
-        Void feedback
+        MessageRole role, String content, String finishReason, Instant createdAt,
+        List<SharedReactionResponse> reactions, List<Canvas> canvases
 ) {
     private static final java.util.regex.Pattern PRIVATE_CITATION = java.util.regex.Pattern.compile(
-            "(?i)(?:/|%2f)api(?:/|%2f)corpora(?:/|%2f)citations(?:/|%2f)[a-z0-9_.%-]*");
+            "(?i)(?:/|%2f)api(?:/|%2f)(?:corpora(?:/|%2f)citations(?:/|%2f)[a-z0-9_.%-]*"
+            + "|threads(?:/|%2f)[a-z0-9_%-]+(?:/|%2f)messages(?:/|%2f)[a-z0-9_%-]+(?:/|%2f)context)");
 
     static String publicText(String text) {
         if (text == null) return null;
@@ -48,24 +36,5 @@ public record SharedMessageResponse(
                 .replace("[Document source]()", "Document source");
     }
 
-    public static SharedMessageResponse from(ChatMessage message,
-                                              List<AttachmentInfo> attachmentList,
-                                              List<ReactionResponse> reactions) {
-        return new SharedMessageResponse(
-                message.getId(),
-                message.getThreadId(),
-                message.getRole(),
-                publicText(message.getContent()),
-                message.getContentType(),
-                message.getParentMessageId(),
-                message.getTokenCount(),
-                message.getFinishReason(),
-                message.isTruncated(),
-                message.isEdited(),
-                message.getEditCount(),
-                message.getCreatedAt(),
-                attachmentList != null ? attachmentList : List.of(),
-                reactions.stream().map(r -> new SharedReactionResponse(r.emoji())).toList(),
-                null);
-    }
+    public record Canvas(String title, int version, String content) {}
 }

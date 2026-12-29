@@ -433,4 +433,31 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
                 .as("Column '%s.%s.%s' should exist", schema, table, column)
                 .isEqualTo(1);
     }
+    @Test
+    void upgradingRevokesUnknownHistoricalCredentialsButPreservesTranscriptsAndAudit() {
+        String schema = "sharing_" + UUID.randomUUID().toString().replace("-", "");
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        try {
+            Flyway.configure().dataSource(dataSource).defaultSchema(schema).schemas(schema).target("100").load().migrate();
+            jdbc.execute("insert into " + schema + ".tenants(id,display_name) values('site','Example')");
+            jdbc.execute("insert into " + schema + ".users(id,tenant_id,email,display_name,password_hash,created_at,updated_at)"
+                    + " values('person','site','test@example.test','Test','unused',now(),now())");
+            jdbc.execute("insert into " + schema + ".chat_threads(id,tenant_id,owner_id,share_id,created_at,updated_at)"
+                    + " values('chat','site','person','invalid-historical-example',now(),now())");
+            jdbc.execute("insert into " + schema + ".chat_messages(id,thread_id,tenant_id,role,content,created_at)"
+                    + " values('message','chat','site','USER','Preserved',now())");
+            jdbc.execute("insert into " + schema + ".audit_log(id,tenant_id,action,resource_type,details)"
+                    + " values(gen_random_uuid(),'site','THREAD_SHARED','THREAD','unchanged')");
+            var flyway = Flyway.configure().dataSource(dataSource).defaultSchema(schema).schemas(schema).load();
+            flyway.migrate();
+            assertThat(flyway.migrate().migrationsExecuted).isZero();
+            assertThat(jdbc.queryForObject("select count(*) from " + schema + ".chat_threads where share_id is null"
+                    + " and publication_id is null and share_ciphertext is null", Integer.class)).isOne();
+            assertThat(jdbc.queryForObject("select content from " + schema + ".chat_messages", String.class)).isEqualTo("Preserved");
+            assertThat(jdbc.queryForObject("select details from " + schema + ".audit_log", String.class)).isEqualTo("unchanged");
+        } finally {
+            jdbc.execute("drop schema if exists " + schema + " cascade");
+        }
+    }
+
 }

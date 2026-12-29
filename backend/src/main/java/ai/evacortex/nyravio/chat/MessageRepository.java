@@ -56,17 +56,6 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     Page<ChatMessage> findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
             String threadId, Pageable pageable);
 
-    @Query("""
-            SELECT m FROM ChatMessage m
-            WHERE m.threadId = :threadId AND m.tenantId = :tenantId AND m.truncated = false
-              AND m.role IN :roles
-              AND (m.toolCalls IS NULL OR length(trim(coalesce(m.content, ''))) > 0
-                   OR EXISTS (SELECT a.id FROM Artifact a WHERE a.messageId = m.id)
-                   OR EXISTS (SELECT t.id FROM MessageAttachment t WHERE t.id.messageId = m.id))
-            """)
-    Page<ChatMessage> sharedMessages(String threadId, String tenantId, Collection<MessageRole> roles,
-                                     Pageable pageable);
-
     /** Returns the most recent non-truncated message in the thread. */
     Optional<ChatMessage> findFirstByThreadIdAndTruncatedFalseOrderByCreatedAtDescIdDesc(
             String threadId);

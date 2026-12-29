@@ -208,6 +208,7 @@ public class ProjectService {
         ProjectMember member = memberRepository.findByProjectIdAndUserId(projectId, targetUserId)
                 .orElseThrow(ProjectNotFoundException::new);
         memberRepository.delete(member);
+        references.memberRemoved(project, targetUserId, actorId);
 
         log.info("Member removed from project: projectId={}, userId={}, tenant={}",
                 projectId, targetUserId, tenantId);
