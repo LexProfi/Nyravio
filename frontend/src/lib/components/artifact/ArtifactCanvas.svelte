@@ -945,6 +945,15 @@
 						/>
 					{:else if isDiagram}
 						<DiagramArtifactRenderer
+							onrepair={!isViewingHistory && canSendToChat
+								? () =>
+										composerBridge.prefill(
+											'Please fix the selected Mermaid diagram so it renders safely. Preserve its meaning and update the same artifact.'
+										)
+								: undefined}
+							onhistory={showVersionBtn && !isViewingHistory && !versionPanelOpen
+								? handleToggleVersionPanel
+								: undefined}
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}

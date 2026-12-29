@@ -22,12 +22,16 @@
 		content,
 		isStreaming,
 		isEditing = false,
+		onrepair,
+		onhistory,
 		onstartedit,
 		oncontentchange
 	}: {
 		content: string;
 		isStreaming: boolean;
 		isEditing?: boolean;
+		onrepair?: () => void;
+		onhistory?: () => void;
 		onstartedit?: () => void;
 		oncontentchange?: (content: string) => void;
 	} = $props();
@@ -90,11 +94,10 @@
 		const streaming = isStreaming;
 		let cancelled = false;
 
-		if (streaming || !source.trim()) {
-			svgHtml = null;
-			renderError = null;
-			return;
-		}
+		svgHtml = null;
+		renderError = null;
+		rendering = false;
+		if (streaming || !source.trim()) return;
 
 		rendering = true;
 		updateMermaidTheme(isDark)
@@ -419,7 +422,7 @@
 					</div>
 				{:else if renderError}
 					<div class="error-container">
-						<div class="error-message">
+						<div class="error-message" role="status">
 							<svg
 								width="14"
 								height="14"
@@ -483,7 +486,7 @@
 		</div>
 	{:else if renderError}
 		<div class="error-container">
-			<div class="error-message">
+			<div class="error-message" role="status">
 				<svg
 					width="14"
 					height="14"
@@ -501,6 +504,19 @@
 				</svg>
 				<span>Diagram render failed: {renderError}</span>
 			</div>
+			{#if renderError === 'Parse error'}
+				<p>Check the Mermaid arrows and quote node labels. The source is available below.</p>
+			{/if}
+			{#if onrepair}
+				<button type="button" class="header-action-btn" onclick={onrepair}
+					>Ask to fix diagram</button
+				>
+			{/if}
+			{#if onhistory}
+				<button type="button" class="header-action-btn" onclick={onhistory}
+					>Browse earlier versions</button
+				>
+			{/if}
 			<pre class="error-source"><code>{content}</code></pre>
 		</div>
 	{:else if svgHtml}

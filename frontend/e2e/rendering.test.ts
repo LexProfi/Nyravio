@@ -505,6 +505,34 @@ test.describe('Canvas previews', () => {
 	});
 });
 
+test('a failed diagram preview can be repaired or inspected at an earlier version', async ({
+	page
+}) => {
+	await setupArtifactThread(page, 'diagram', 'invalid graph text', undefined, 'Diagram update', 2);
+	const versions = [2, 1].map((version) => ({
+		id: 'v' + version,
+		artifactId: 'art-diagram-1',
+		version,
+		title: 'Flow',
+		createdAt: new Date().toISOString(),
+		createdBy: 'Ops'
+	}));
+	await page.route('**/api/artifacts/art-diagram-1/versions', (route) =>
+		route.fulfill({ json: versions })
+	);
+	await page.route('**/api/artifacts/art-diagram-1/versions/1', (route) =>
+		route.fulfill({ json: { content: 'flowchart LR\nA --> B' } })
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await page.getByRole('button', { name: 'Ask to fix diagram' }).click();
+	await expect(page.getByLabel('Message input')).toHaveValue(/fix the selected Mermaid diagram/);
+	await page.getByRole('button', { name: 'Browse earlier versions' }).click();
+	await page.locator('.version-item').filter({ hasText: 'v1' }).click();
+	await expect(page.locator('.diagram-svg-wrapper img')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Ask to fix diagram' })).toHaveCount(0);
+});
+
 test('a rejected save keeps the code draft editable', async ({ page }) => {
 	await setupArtifactThread(page, 'code', 'const a = 1;');
 	await page.route('**/api/artifacts/art-diagram-1/versions', (route) =>

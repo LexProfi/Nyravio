@@ -96,6 +96,31 @@ describe('DiagramArtifactRenderer', () => {
 		});
 	});
 
+	it('keeps rejected source inert and offers repair and history without reusing the previous SVG', async () => {
+		const onrepair = vi.fn();
+		const onhistory = vi.fn();
+		const source = '<img src=x onerror=alert(1)>';
+		mockRenderDiagram
+			.mockResolvedValueOnce({ svg: '<svg data-testid="old"></svg>', error: null })
+			.mockResolvedValue({ svg: null, error: 'Parse error' });
+		const { container, rerender } = render(DiagramArtifactRenderer, {
+			content: 'graph TD; A-->B',
+			isStreaming: false,
+			onrepair,
+			onhistory
+		});
+		await waitFor(() => expect(container.querySelector('.diagram-svg-wrapper img')).toBeTruthy());
+		await rerender({ content: source, isStreaming: false, onrepair, onhistory });
+		await screen.findByText(source);
+		expect(container.querySelector('img')).toBeNull();
+		await fireEvent.click(screen.getByLabelText('Copy source'));
+		expect(navigator.clipboard.writeText).toHaveBeenCalledWith(source);
+		await fireEvent.click(screen.getByText('Ask to fix diagram'));
+		await fireEvent.click(screen.getByText('Browse earlier versions'));
+		expect(onrepair).toHaveBeenCalledOnce();
+		expect(onhistory).toHaveBeenCalledOnce();
+	});
+
 	it('shows raw source in error fallback', async () => {
 		mockRenderDiagram.mockResolvedValue({ svg: null, error: 'Bad syntax' });
 		render(DiagramArtifactRenderer, { content: 'invalid mermaid code', isStreaming: false });
