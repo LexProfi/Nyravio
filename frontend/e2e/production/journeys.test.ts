@@ -1566,6 +1566,8 @@ test('Canvas keeps typed spreadsheet versions through save, reload and revision 
 	page,
 	email
 }) => {
+	page.setDefaultTimeout(15000);
+	await page.setViewportSize({ width: 1600, height: 1000 });
 	const original = JSON.stringify([
 		['Code', 'Price', 'Flag', 'Missing', 'Note'],
 		['001', -1.5, true, null, ''],
@@ -1579,14 +1581,23 @@ test('Canvas keeps typed spreadsheet versions through save, reload and revision 
 		{ text: 'Price reviewed.' }
 	);
 	await send(page, reply.id);
+	await expect.poll(() => revisions(email)).toBe(stored([original]));
+	await expect(button(page, 'Stop generating')).toBeHidden();
+	await expect(button(page, 'Add row')).toBeVisible();
 	const cell = page.locator('td.data-cell').filter({ hasText: '-1.5' });
+	await expect(cell).toBeVisible();
 	await cell.dblclick();
 	const input = page.locator('.cell-editor');
+	await expect(input).toBeEditable();
 	await input.fill('-2.75');
 	await input.press('Enter');
 	await button(page, 'Save changes').click();
 	await expect.poll(() => revisions(email)).toBe(stored([original, edited]));
+	await expect(button(page, 'Save changes')).toBeHidden();
+	await expect(button(page, 'Open version history')).toBeVisible();
+	await button(page, 'Close canvas').click();
 	await page.reload();
+	await expect(page.locator('.artifact-ref-card')).toHaveCount(1);
 	await page.locator('.artifact-ref-card').click();
 	await expect(page.locator('td.data-cell').filter({ hasText: '-2.75' })).toBeVisible();
 	await turn(page, reply.id + ' explain', 'Price reviewed.');
