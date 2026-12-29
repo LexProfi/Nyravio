@@ -930,3 +930,91 @@ test('answer context loads on demand, separates earlier evidence and forgets rev
 	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
 	expect(reads).toBe(2);
 });
+
+test('partial answer context keeps verified links and a single compact summary without running markup', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const path = '/api/corpora/citations/example.' + 'a'.repeat(43);
+	const web = Array.from({ length: 3 }, (_, i) => ({
+		index: i + 1,
+		title: 'Market',
+		url: 'https://market.example/' + i,
+		content: 'Report'
+	}));
+	const metadata = JSON.stringify({
+		provenance: {
+			limited: false,
+			web,
+			rounds: [
+				{ number: 1, web: [1, 2, 3], documents: 1, memory: 3, conversations: 1, recalled: 0 }
+			],
+			activity: [{ operation: 'remember', outcome: 'failed', round: 1, durationMs: null, found: 0 }]
+		}
+	});
+	const content = [
+		{
+			...THREAD_MESSAGES.content[1],
+			finishReason: 'partial',
+			metadata,
+			content:
+				'Evidence [1] [2] [3] [Document source](' +
+				path +
+				'). <img src="x"> [Document source](https://example.com)'
+		},
+		THREAD_MESSAGES.content[0]
+	];
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	let reads = 0;
+	await page.route('**/api/threads/t-edit/messages/m-asst/context', (r) => {
+		reads++;
+		return r.fulfill({
+			json: {
+				documents: [
+					{
+						fileName: 'Plan.txt',
+						fileId: 'file',
+						path,
+						start: 0,
+						end: 10,
+						version: 'v',
+						rounds: [1],
+						cited: true
+					}
+				],
+				conversations: []
+			}
+		});
+	});
+	await page.route('**' + path, (r) => r.fulfill({ json: { text: 'Verified budget' } }));
+	await navigateToThread(page, 't-edit');
+	const toggle = page.locator('.source-toggle');
+	await expect(toggle).toBeVisible();
+	for (const width of [1280, 360, 390]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect(toggle).toHaveAccessibleName(
+			width === 1280 ? '3 web sources · Context · 1 action' : 'Sources · Context · Activity'
+		);
+		expect(
+			await toggle.evaluate(
+				(el) =>
+					el.scrollWidth <= el.clientWidth &&
+					el.querySelectorAll('span').length > 0 &&
+					[...el.querySelectorAll('span')]
+						.filter((s) => s.offsetWidth)
+						.every((s) => s.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(s).lineHeight)))
+			)
+		).toBe(true);
+	}
+	expect(reads).toBe(0);
+	await expect(page.locator('.assistant .message-content img')).toHaveCount(0);
+	const link = page.getByRole('button', { name: 'Document source' });
+	await expect(link).toHaveCount(1);
+	await link.press('Enter');
+	await expect(page.getByText('Verified budget')).toBeVisible();
+	await expect(page.locator('.details li')).toContainText('Save to memory');
+	await expect(page.locator('.details li')).toContainText('Failed');
+	expect(reads).toBe(1);
+});

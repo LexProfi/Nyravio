@@ -96,3 +96,17 @@ it('preserves unknown times and hides technical labels', () => {
 		duration: '0.2s'
 	});
 });
+it.each([
+	['remember', 'failed', 'Save to memory', 'Failed'],
+	['generate_image', 'denied', 'Generate image', 'Not permitted'],
+	['forget', 'cancelled', 'Update memory', 'Cancelled'],
+	['web_search', 'timeout', 'Web search', 'Timed out'],
+	['remember', 'declined', 'Save to memory', 'Declined'],
+	['server:Atlas', 'unknown', 'Action on Atlas', 'Outcome unknown'],
+	['remember', 'completed', 'Saved to memory', 'Completed']
+])('describes %s with outcome %s without implying success', (operation, outcome, label, result) => {
+	expect(describeAction({ ...action, operation, outcome })).toMatchObject({
+		label,
+		outcome: result
+	});
+});

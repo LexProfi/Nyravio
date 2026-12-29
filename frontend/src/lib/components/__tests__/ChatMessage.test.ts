@@ -386,8 +386,10 @@ it('activates only attributed assistant markers when sources arrive after text',
 	});
 	expect(container.querySelector('.citation-marker')).toBeNull();
 	await rerender({ message, isStreaming: true, streamingContent: text, streamingToolCalls: calls });
-	expect(container.querySelectorAll('.citation-marker')).toHaveLength(1);
+	expect(container.querySelector('.citation-marker')).toBeNull();
+	expect(container.querySelector('.message-content')?.textContent).toContain(text);
 	await rerender({ isStreaming: false, message: { ...message, toolCalls: calls } });
+	expect(container.querySelectorAll('.citation-marker')).toHaveLength(1);
 	expect(container.querySelector('[data-citation="1"]')).toBeTruthy();
 	await rerender({ isStreaming: false, message: { ...message, role: 'user', toolCalls: calls } });
 	expect(container.querySelector('.citation-marker')).toBeNull();

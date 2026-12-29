@@ -74,22 +74,20 @@ export function webEvidence(web: WebSource[], html: string, proof?: ResponseProv
 		found: new Set(proof?.web.map((s) => s.url)).size
 	};
 }
-const labels = new Map(
-	Object.entries({
-		read_skill: 'Loaded guidance',
-		read_artifact: 'Read document',
-		search_conversations: 'Searched conversations',
-		read_conversation: 'Read conversation',
-		search_memory: 'Searched memory',
-		remember: 'Saved to memory',
-		forget: 'Updated memory',
-		web_search: 'Searched the web',
-		generate_image: 'Generated image',
-		file_search: 'Searched files',
-		code_execution: 'Ran code',
-		retrieval: 'Searched project knowledge'
-	})
-);
+const labels = new Map<string, [string, string]>([
+	['read_skill', ['Loaded guidance', 'Load guidance']],
+	['read_artifact', ['Read document', 'Read document']],
+	['search_conversations', ['Searched conversations', 'Search conversations']],
+	['read_conversation', ['Read conversation', 'Read conversation']],
+	['search_memory', ['Searched memory', 'Search memory']],
+	['remember', ['Saved to memory', 'Save to memory']],
+	['forget', ['Updated memory', 'Update memory']],
+	['web_search', ['Searched the web', 'Web search']],
+	['generate_image', ['Generated image', 'Generate image']],
+	['file_search', ['Searched files', 'Search files']],
+	['code_execution', ['Ran code', 'Run code']],
+	['retrieval', ['Searched project knowledge', 'Search project knowledge']]
+]);
 const outcomes = new Map(
 	Object.entries({
 		completed: 'Completed',
@@ -108,7 +106,10 @@ const outcomes = new Map(
 );
 export function describeAction(a: ResponseProvenance['activity'][number]) {
 	const server = /^server:([\p{L}][\p{L} .-]{0,31})$/u.exec(a.operation);
-	const label = labels.get(a.operation) ?? (server ? 'Used ' + server[1] : 'External action');
+	const done = a.outcome === 'completed';
+	const label =
+		labels.get(a.operation)?.[done ? 0 : 1] ??
+		(server ? (done ? 'Used ' : 'Action on ') + server[1] : 'External action');
 	const ms = a.durationMs;
 	return {
 		label,

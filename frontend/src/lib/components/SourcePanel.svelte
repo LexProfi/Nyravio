@@ -73,21 +73,34 @@
 		groupContext(details ?? { documents: [], conversations: [] }, last?.number ?? 0)
 	);
 	const cited = $derived(details?.documents.filter((d) => d.cited) ?? []);
-	const summary = $derived(
-		[
-			evidence.cited.length
-				? count(evidence.cited.length, hasDocs ? 'web source' : 'source')
-				: sources.length
-					? count(sources.length, 'web result')
-					: '',
+	const summary = $derived.by(() => {
+		const web = evidence.cited.length
+			? count(evidence.cited.length, hasDocs ? 'web source' : 'source')
+			: sources.length
+				? count(sources.length, 'web result')
+				: '';
+		const types = [
 			hasDocs ? 'Documents' : '',
 			hasChats ? 'Conversations' : '',
-			memories.length ? (last?.memory ? 'Memory · ' + count(last.memory, 'fact') : 'Memory') : '',
-			actions.length ? count(actions.length, 'action') : ''
+			memories.length ? 'Memory' : ''
+		].filter(Boolean);
+		const context = types.length > 1 ? 'Context' : types[0];
+		const parts = [web, context, actions.length ? count(actions.length, 'action') : ''].filter(
+			Boolean
+		);
+		if (context === 'Memory' && last?.memory && parts.length < 3)
+			parts.splice(web ? 2 : 1, 0, count(last.memory, 'fact'));
+		if (proof?.limited) return { full: 'Partial history', short: 'Partial history' };
+		const full = parts.join(' · ');
+		const short = [
+			web && (evidence.cited.length ? 'Sources' : 'Results'),
+			context && 'Context',
+			actions.length ? 'Activity' : ''
 		]
 			.filter(Boolean)
-			.join(' · ')
-	);
+			.join(' · ');
+		return { full, short: full.length > 28 ? short : full };
+	});
 
 	function clear() {
 		request?.abort();
@@ -212,7 +225,7 @@
 		<SourceCard {source} expanded={all} />
 	</div>
 {/snippet}
-{#if summary || proof?.limited}
+{#if summary.full}
 	<section class="source-panel" bind:this={root} aria-label="Answer details">
 		<button
 			type="button"
@@ -230,7 +243,7 @@
 				stroke-width="2"
 				aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg
 			>
-			<span>{summary || 'Answer details'}{proof?.limited ? ' · Partial' : ''}</span>
+			<span class="full">{summary.full}</span><span class="short">{summary.short}</span>
 		</button>
 		{#if expanded}
 			<div class="details" {id}>
@@ -360,6 +373,7 @@
 
 <style>
 	.source-panel {
+		container-type: inline-size;
 		color: var(--color-text-secondary);
 		font-size: var(--font-size-xs);
 		line-height: 1.55;
@@ -388,6 +402,17 @@
 		max-width: 100%;
 		border-radius: var(--radius-sm);
 		transition: color var(--duration-fast);
+	}
+	.short {
+		display: none;
+	}
+	@container (max-width: 22rem) {
+		.full {
+			display: none;
+		}
+		.short {
+			display: inline;
+		}
 	}
 	.source-toggle:hover,
 	.link:hover {

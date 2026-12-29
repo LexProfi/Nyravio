@@ -222,7 +222,11 @@
 	const memoryRecalledCount = $derived(isStreaming ? liveMemory : 0);
 	const notice = $derived(searchNotice(proof));
 	const webSources = $derived(
-		isUser || message?.edited ? [] : proof ? suppliedSources(proof) : extractWebSources(toolCalls)
+		isUser || isStreaming || readonly || !message || message.edited
+			? []
+			: proof
+				? suppliedSources(proof)
+				: extractWebSources(toolCalls)
 	);
 	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
@@ -409,25 +413,29 @@
 		}
 	}
 
+	function openDocument(href: string) {
+		if (panel && proof?.rounds.some((r) => r.documents > 0)) {
+			panel.reveal(href);
+			return;
+		}
+		const requestId = ++documentSourceRequest;
+		documentSource = 'loading';
+		void api.get<{ fileName: string; text: string }>(href).then(
+			(source) => {
+				if (documentSourceRequest === requestId) documentSource = source;
+			},
+			() => {
+				if (documentSourceRequest === requestId) documentSource = 'unavailable';
+			}
+		);
+	}
+
 	function handleContentClick(e: MouseEvent | KeyboardEvent) {
 		const link = (e.target as Element).closest('a');
 		const href = link?.getAttribute('href');
 		if (href && DOCUMENT_CITATION_URL.test(href)) {
 			e.preventDefault();
-			if (panel && proof?.rounds.some((r) => r.documents > 0)) {
-				panel.reveal(href);
-				return;
-			}
-			const requestId = ++documentSourceRequest;
-			documentSource = 'loading';
-			void api.get<{ fileName: string; text: string }>(href).then(
-				(source) => {
-					if (documentSourceRequest === requestId) documentSource = source;
-				},
-				() => {
-					if (documentSourceRequest === requestId) documentSource = 'unavailable';
-				}
-			);
+			openDocument(href);
 			return;
 		}
 		const idx = getCitationIndex(e.target as Element);
@@ -478,7 +486,14 @@
 	{:else if message?.finishReason === 'partial'}
 		<small>Partial response · Saved</small>
 		<div class="message-content" style="white-space: pre-wrap; overflow-wrap:anywhere">
-			{message.content}
+			{#each message.content.split(/(\[Document source\]\(\/api\/corpora\/citations\/[A-Za-z0-9_.-]+\))/) as part, i (i)}
+				{@const href = part.slice('[Document source]('.length, -1)}
+				{#if i % 2 && !readonly && !message.edited && DOCUMENT_CITATION_URL.test(href)}<button
+						type="button"
+						class="partial-citation"
+						onclick={() => openDocument(href)}>Document source</button
+					>{:else}{part}{/if}
+			{/each}
 		</div>
 	{:else if displayContent.trim()}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
@@ -679,6 +694,15 @@
 </div>
 
 <style>
+	.partial-citation {
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+		font: inherit;
+	}
 	.document-source {
 		margin-block: 0.75rem;
 	}

@@ -49,7 +49,7 @@ it('discards private context on collapse and checks access on every reopen', asy
 		})
 		.mockResolvedValueOnce({ documents: [], conversations: [] });
 	render(SourcePanel, { props: { ...props, proof } });
-	const toggle = screen.getByRole('button', { name: /Documents/ });
+	const toggle = screen.getByRole('button', { name: /Partial history/ });
 	expect(api.get).not.toHaveBeenCalled();
 	await fireEvent.click(toggle);
 	expect(await screen.findByText(/Plan.txt · Characters/)).toBeTruthy();

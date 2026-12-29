@@ -54,6 +54,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Keeping an interrupted answer retains verified document citations through reload. Web markers become interactive when the answer panel is available. Compact summaries and outcome-aware action labels distinguish attempted changes from confirmed ones.
+
 - Render Markdown saved as a Canvas page with its original structure and export it as Markdown. Use each revision's metadata, keep ambiguous source readable and block scripts in static page previews. Source downloads of JSON grids retain JSON instead of a CSV suffix.
 
 - Preserve spreadsheet cell types, record fields and original row order when editing filtered or sorted rows. Prevent partial grids from overwriting the full dataset.
