@@ -136,7 +136,7 @@ public final class SkillDisclosure implements PipelineStage {
         }
         if (!selection.isEmpty()) {
             append(instructions, "For a requested change to the selected current, complete version, "
-                    + "copy its opening <antArtifact> tag with the same identifier, type and language. "
+                    + "use <antArtifact> with the same identifier and type. Preserve the actual body format, using language=\"markdown\" even for legacy Markdown documents. "
                     + "Return the entire revised body including manual edits, then </antArtifact>. "
                     + "No code fence around a revision. Explain or show source in chat without revising. "
                     + "Use a new identifier for a separate alternative.", room);

@@ -45,6 +45,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Render Markdown saved as a Canvas page with its original structure and export it as Markdown. Use each revision's metadata, keep ambiguous source readable and block scripts in static page previews. Source downloads of JSON grids retain JSON instead of a CSV suffix.
+
 - Preserve spreadsheet cell types, record fields and original row order when editing filtered or sorted rows. Prevent partial grids from overwriting the full dataset.
 - Give models the selected Canvas version's escaped title and language with its source, and distinguish revision requests from explanations and separate alternatives.
 

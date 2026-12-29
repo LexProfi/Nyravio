@@ -2,9 +2,9 @@
 name: document-authoring
 title: Documents
 description: Reports and specifications (formatted_document), editable prose (rich_document).
-version: 9
+version: 10
 ---
-Use type="formatted_document" for a Markdown file or type="rich_document" for editable prose, language="markdown".
+Use type="formatted_document" for prose and Markdown files or type="rich_document" for editable prose, language="markdown".
 
 Start with the reader's decision or desired effect. Lead reports with findings, evidence, limitations and implications. Distinguish sources, assumptions and estimates. Reconcile dates, units, denominators and citations. For research, describe methods and competing explanations.
 

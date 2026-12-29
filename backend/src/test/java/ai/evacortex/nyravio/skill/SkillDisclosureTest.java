@@ -96,6 +96,7 @@ class SkillDisclosureTest {
     @Test
     void discoveryAndSelectedArtifactsKeepTheirOwnContracts() {
         var catalog = stage.render(visualChat(true, List.of(question)), route, 3072);
+        assertThat(builtIns.canvas).contains("technical format", "formatted_document", "markdown", "static HTML");
         assertThat(catalog.messages().getFirst().content()).contains(builtIns.discovery)
                 .doesNotContain(builtIns.formats);
         assertThat(catalog.tools()).containsExactly(tool.toolDefinition());

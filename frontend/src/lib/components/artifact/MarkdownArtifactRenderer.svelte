@@ -14,7 +14,7 @@
  -->
 <script lang="ts">
 	import { onDestroy } from 'svelte';
-	import { MAX_DISPLAY_SIZE } from './artifact-format';
+	import { downloadSource, MAX_DISPLAY_SIZE } from './artifact-format';
 	import type { Editor } from '@tiptap/core';
 	import { renderMarkdown } from '#lib/chat/markdown.ts';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
@@ -48,7 +48,13 @@
 	const isRichDocument = $derived(type === 'rich_document');
 	const isFormatted = $derived(type === 'formatted_document');
 	const label = $derived(
-		isRichDocument ? 'Rich Document' : isFormatted ? 'Formatted Document' : 'Document'
+		type === 'plain_document'
+			? 'Document source'
+			: isRichDocument
+				? 'Rich Document'
+				: isFormatted
+					? 'Formatted Document'
+					: 'Document'
 	);
 	const rendered = $derived(renderMarkdown(content));
 	const isDark = $derived(themeStore.resolved === 'dark');
@@ -125,14 +131,8 @@
 		}, 2000);
 	}
 
-	function downloadMarkdown() {
-		const blob = new Blob([localEditContent], { type: 'text/markdown;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = 'document.md';
-		a.click();
-		URL.revokeObjectURL(url);
+	function downloadDocument() {
+		downloadSource(localEditContent, 'document', type, null, isStreaming);
 	}
 </script>
 
@@ -182,11 +182,13 @@
 						Source
 					{/if}
 				</button>
+			{/if}
+			{#if isFormatted || isRichDocument || type === 'plain_document'}
 				<button
 					type="button"
 					class="header-action-btn"
-					onclick={downloadMarkdown}
-					aria-label="Download as markdown"
+					onclick={downloadDocument}
+					aria-label={type === 'plain_document' ? 'Download source' : 'Download as markdown'}
 				>
 					<svg
 						width="13"
@@ -210,7 +212,10 @@
 				<button
 					type="button"
 					class="header-action-btn edit-btn"
-					onclick={onstartedit}
+					onclick={() => {
+						if (isFormatted) showSource = true;
+						onstartedit?.();
+					}}
 					aria-label="Edit"
 					title="Edit"
 				>
@@ -338,7 +343,7 @@
 				/>
 			{/await}
 		{/if}
-	{:else if showSource && isFormatted}
+	{:else if type === 'plain_document' || (showSource && isFormatted)}
 		<div class="source-content">
 			<pre class="source-pre"><code>{content}</code>{#if isStreaming}<span
 						class="streaming-cursor"

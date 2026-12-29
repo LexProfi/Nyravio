@@ -811,3 +811,43 @@ test('saving a sorted spreadsheet preserves the original row order and scalar ty
 	]);
 	await expect(page.locator('td.data-cell').filter({ hasText: '-2.75' })).toBeVisible();
 });
+
+test('a page with Markdown keeps its source and exports the original text', async ({ page }) => {
+	const source = '# Plan\n\n1. **Review**';
+	await setupArtifactThread(page, 'document', source);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('h1')).toHaveText('Plan');
+	await expect(canvas.locator('strong')).toHaveText('Review');
+	await canvas.getByLabel('View source').click();
+	await expect(canvas.locator('pre code')).toHaveText(source);
+	const download = page.waitForEvent('download');
+	await canvas.getByLabel('Download as markdown').click();
+	const file = await download;
+	expect(file.suggestedFilename()).toMatch(/\.md$/);
+	expect(await readFile(await file.path(), 'utf8')).toBe(source);
+});
+
+test('static pages cannot run application scripts', async ({ page }) => {
+	await setupArtifactThread(
+		page,
+		'document',
+		'<main>Static</main><script>document.querySelector("main").textContent="Executed"</script><footer>End</footer>'
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const preview = page.frameLocator('.canvas-content iframe');
+	await expect(preview.locator('footer')).toHaveText('End');
+	await expect(preview.locator('main')).toHaveText('Static');
+});
+
+test('mixed page source stays inert even with an embedded script', async ({ page }) => {
+	const source = '# Title\n<script>document.body.replaceChildren()</script>';
+	await setupArtifactThread(page, 'document', source);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('pre code')).toHaveText(source);
+	await expect(canvas.locator('iframe,script')).toHaveCount(0);
+});

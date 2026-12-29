@@ -1614,3 +1614,30 @@ test('Canvas keeps typed spreadsheet versions through save, reload and revision 
 	expect(systemText(call)).not.toContain(edited);
 	expect(revisions(email)).toBe(stored([original, edited]));
 });
+
+test('Canvas reopens Markdown stored under a page type without running HTML', async ({
+	page,
+	email
+}) => {
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	const original = '# Checklist\n\n1. **Inspect**';
+	const edited = original + '\n2. Log';
+	const memo = (body: string) => ({
+		text: `<antArtifact identifier="memo" type="document" title="Memo" language="ru">${body}</antArtifact>`
+	});
+	const reply = await plan(memo(original), memo(edited));
+	await send(page, reply.id);
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('h1')).toHaveText('Checklist');
+	await expect(canvas.locator('strong')).toHaveText('Inspect');
+	await send(page, reply.id + ' add a step');
+	await expect.poll(() => revisions(email)).toBe(stored([original, edited]));
+	await expect(canvas.locator('li')).toHaveCount(2);
+	await button(page, 'Close canvas').click();
+	await page.reload();
+	await page.locator('.artifact-ref-card').last().click();
+	await expect(canvas.locator('li')).toHaveCount(2);
+	await expect(canvas.locator('iframe')).toHaveCount(0);
+	await canvas.getByLabel('View source').click();
+	await expect(canvas.locator('pre code')).toHaveText(edited);
+});

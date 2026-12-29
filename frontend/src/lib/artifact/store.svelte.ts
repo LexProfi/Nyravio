@@ -74,7 +74,7 @@ export function createArtifactStore() {
 	const artifactContents: SvelteMap<string, string> = new SvelteMap();
 	const artifactFiles: SvelteMap<string, ArtifactFile[]> = new SvelteMap();
 	const versionLists: SvelteMap<string, ArtifactVersionSummary[]> = new SvelteMap();
-	const versionContents: SvelteMap<string, string> = new SvelteMap();
+	const versionContents: SvelteMap<string, ArtifactFull> = new SvelteMap();
 	let activeArtifactId: string | null = $state(null);
 	let selectedVersion: number | null = $state(null);
 	let versionLoadFailed = $state(false);
@@ -338,7 +338,7 @@ export function createArtifactStore() {
 		const guard = authService.createSessionGuard();
 		const load = fetchArtifactVersion(artifactId, version)
 			.then((full) => {
-				if (epoch === generation && guard.isValid()) versionContents.set(key, full.content ?? '');
+				if (epoch === generation && guard.isValid()) versionContents.set(key, full);
 			})
 			.finally(() => {
 				if (pendingVersions.get(key) === load) pendingVersions.delete(key);
@@ -386,6 +386,11 @@ export function createArtifactStore() {
 	}
 
 	function getVersionContent(artifactId: string, version: number): string | null {
+		const entry = getVersion(artifactId, version);
+		return entry ? (entry.content ?? '') : null;
+	}
+
+	function getVersion(artifactId: string, version: number) {
 		return versionContents.get(`${artifactId}@${version}`) ?? null;
 	}
 
@@ -609,6 +614,7 @@ export function createArtifactStore() {
 		toggleVersionPanel,
 		getVersions,
 		getVersionContent,
+		getVersion,
 		startDiff,
 		stopDiff,
 		setDiffViewStyle,
