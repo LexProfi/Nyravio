@@ -31,8 +31,8 @@ public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest
     @org.springframework.data.jpa.repository.Modifying
     @org.springframework.data.jpa.repository.Query("""
             update ChatTurnRequest r set r.partialProvenance = :metadata
-            where r.id = :id and r.tenantId = :tenant and r.ownerId = :owner and r.status = 'FAILED'
-              and r.partialKey is not null and r.keptMessageId is null and r.partialProvenance is null
+            where r.id = :id and r.tenantId = :tenant and r.ownerId = :owner and r.status = 'IN_PROGRESS'
+              and r.partialKey is not null and r.keptMessageId is null
             """)
     int retainProvenance(String id, String tenant, String owner, String metadata);
 

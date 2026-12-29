@@ -214,6 +214,11 @@ final class DispatchedDocumentEvidence {
                     }
                     if (!plain.isEmpty()) {
                         output.addFirst(new StreamEvent.ContentDelta(plain.toString()));
+                        // The linked delta must never acquire a receipt before its evidence.
+                        if (output.size() > 1 && metadata.provenance() != null) {
+                            var proof = metadata.provenance().snapshot();
+                            if (proof != null) output.addFirst(new StreamEvent.ProvenanceEvent(proof));
+                        }
                     }
                     return output;
                 }).concatWith(Flux.defer(() -> pending.isEmpty()

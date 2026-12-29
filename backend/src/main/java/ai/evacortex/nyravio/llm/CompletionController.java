@@ -230,16 +230,18 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
                 if (finalized.compareAndSet(false, true)) {
                     finishContext.wrap(() -> {
                         managedHistory.finishTurn(managedRequestId, claims.tenantId(), claims.subject(), success);
-                        if (!success && receipt.get() != null && lastProof.get() != null) {
-                            managedHistory.retainProvenance(managedRequestId, claims.tenantId(), claims.subject(),
-                                    lastProof.get());
-                        }
                     }).run();
                 }
             };
             events = events
                     .doOnNext(e -> {
-                        if (e instanceof StreamEvent.ProvenanceEvent proof) lastProof.set(proof.snapshot());
+                        // Commit changed evidence before exposing its prefix. Both explicit Stop and
+                        // disconnect can then seal the same row without a post-FAILED write.
+                        if (e instanceof StreamEvent.ProvenanceEvent proof && receipt.get() != null
+                                && !proof.snapshot().equals(lastProof.getAndSet(proof.snapshot()))) {
+                            finishContext.wrap(() -> managedHistory.checkpointProvenance(managedRequestId,
+                                    claims.tenantId(), claims.subject(), receipt.get().checkpoint(proof.snapshot()))).run();
+                        }
                         if (e instanceof StreamEvent.FinishEvent finish) {
                             if (finish.reason() != FinishReason.TOOL_CALL) {
                                 terminalFinishReceived.set(true);

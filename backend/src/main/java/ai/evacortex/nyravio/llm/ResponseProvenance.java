@@ -229,9 +229,33 @@ public final class ResponseProvenance {
         };
     }
 
+    static String checkpoint(Snapshot snapshot, Map<String, Integer> starts) {
+        var root = JSON.createObjectNode();
+        root.set("citationStarts", JSON.valueToTree(starts));
+        return write(root, snapshot);
+    }
+
+    static String forPrefix(String metadata, int characters) {
+        if (metadata == null) return null;
+        var root = (tools.jackson.databind.node.ObjectNode) JSON.readTree(metadata);
+        var starts = root.get("citationStarts");
+        root.remove("citationStarts");
+        for (var doc : root.path("privateReferences").path("documents")) {
+            if (doc.path("cited").asBoolean() && (starts == null
+                    || starts.path(doc.path("chunk").asString()).asInt(Integer.MAX_VALUE) >= characters)) {
+                ((tools.jackson.databind.node.ObjectNode) doc).put("cited", false);
+            }
+        }
+        return JSON.writeValueAsString(root);
+    }
+
     static String store(String existing, Snapshot snapshot) {
         if (snapshot == null) return existing;
         var root = existing == null ? JSON.createObjectNode() : (tools.jackson.databind.node.ObjectNode) JSON.readTree(existing);
+        return write(root, snapshot);
+    }
+
+    private static String write(tools.jackson.databind.node.ObjectNode root, Snapshot snapshot) {
         root.set("provenance", JSON.valueToTree(snapshot.summary()));
         root.set("privateReferences", JSON.valueToTree(snapshot.references()));
         return JSON.writeValueAsString(root);

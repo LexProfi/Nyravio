@@ -25,6 +25,8 @@ import java.time.Instant;
 import java.util.List;
 
 /** Durable idempotency and lifecycle record for one managed LLM operation. */
+// Cancellation may have loaded the turn before a concurrent prefix checkpoint committed.
+@org.hibernate.annotations.DynamicUpdate
 @Entity
 @Table(name = "chat_turn_requests")
 public class ChatTurnRequest implements org.springframework.data.domain.Persistable<String> {
@@ -140,7 +142,10 @@ public class ChatTurnRequest implements org.springframework.data.domain.Persista
     }
 
     public void finish(boolean succeeded) {
-        if (succeeded) partialKey = null;
+        if (succeeded) {
+            partialKey = null;
+            partialProvenance = null;
+        }
         this.status = succeeded ? "COMPLETED" : "FAILED";
         this.activeThreadKey = null;
         this.updatedAt = Instant.now();
