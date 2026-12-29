@@ -361,7 +361,7 @@ test('deleting the active thread immediately allows a new first message', async 
 });
 
 test('public share exposes the conversation only until revocation', async ({ page, browser }) => {
-	const reply = await plan({ text: 'Public answer' });
+	const reply = await plan({ text: 'Public answer' }, { text: 'Private followup' });
 	await turn(page, reply.id, 'Public answer');
 	await actions(page, 'Share');
 	await page.getByText('Create share link').click();
@@ -373,6 +373,11 @@ test('public share exposes the conversation only until revocation', async ({ pag
 		await expect(guest.getByText(reply.id, { exact: true }).last()).toBeVisible();
 		await expect(guest.getByText('Public answer', { exact: true })).toBeVisible();
 		const previous = await link.inputValue();
+		await page.getByRole('button', { name: 'Done', exact: true }).click();
+		await turn(page, reply.id + ' later question', 'Private followup');
+		await actions(page, 'Share');
+		await expect(link).toBeVisible();
+		expect((await link.inputValue()) === previous).toBe(true);
 		expect(new URL(previous).pathname).toBe('/shared/view');
 		const renewal = page.waitForResponse((response) => response.url().includes('action=RENEW'));
 		await page.getByRole('button', { name: 'Extend link' }).click();
@@ -388,6 +393,13 @@ test('public share exposes the conversation only until revocation', async ({ pag
 		await expect(guest.getByText(/share link has been revoked/)).toBeVisible();
 		await guest.goto(await link.inputValue());
 		await expect(guest.getByText('Public answer', { exact: true })).toBeVisible();
+		await expect(guest.getByText('Private followup')).toHaveCount(0);
+		await expect(guest.getByText(/later question/)).toHaveCount(0);
+		const updated = page.waitForResponse((r) => r.url().includes('action=UPDATE'));
+		await page.getByRole('button', { name: 'Update snapshot' }).click();
+		expect((await updated).ok()).toBe(true);
+		await guest.reload();
+		await expect(guest.getByText('Private followup', { exact: true })).toBeVisible();
 		await page.getByText('Revoke link').click();
 		await expect(page.getByText(/Link revoked/)).toBeVisible();
 		await guest.reload();
