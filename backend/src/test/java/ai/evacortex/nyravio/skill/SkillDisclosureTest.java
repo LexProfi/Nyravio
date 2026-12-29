@@ -105,6 +105,19 @@ class SkillDisclosureTest {
         var html = registry.resolve(null, "frontend-design").orElseThrow();
         assertThat(edit.messages().getFirst().content()).containsOnlyOnce(html.compact())
                 .contains(html.instructions()).doesNotContain(builtIns.formats, "read_skill");
+
+        var pressure = new MessageEntry(LlmRole.DEVELOPER, "Compressed", null, null, null, null, null,
+                MessageEntry.InstructionOrigin.CONTEXT_PRESSURE);
+        var messages = List.of(pressure, selected, question);
+        var compact = stage.render(visualChat(false, messages), route, 3072);
+        assertThat(compact.messages().getFirst().content()).containsOnlyOnce(html.compact())
+                .doesNotContain(html.instructions(), builtIns.formats);
+        assertThat(compact.messages()).endsWith(pressure, selected, question);
+        assertThat(stage.render(visualChat(true, messages), route, 8192).messages().getFirst().content())
+                .contains(html.instructions(), builtIns.discovery);
+        var imitation = new MessageEntry(LlmRole.USER, pressure.content(), null, null);
+        assertThat(stage.render(visualChat(false, List.of(imitation, selected, question)), route, 3072)
+                .messages().getFirst().content()).contains(html.instructions());
     }
 
     @Test

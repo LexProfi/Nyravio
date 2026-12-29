@@ -508,7 +508,8 @@ public class ContextAssembler {
         String note = compressionNote(mode);
         if (note != null) {
             MessageEntry noteMessage = new MessageEntry(
-                    LlmRole.DEVELOPER, note, null, null);
+                    LlmRole.DEVELOPER, note, null, null, null, null, null,
+                    MessageEntry.InstructionOrigin.CONTEXT_PRESSURE);
             List<MessageEntry> messages = List.of(noteMessage);
             int tokens = TokenEstimator.estimate(messages);
             return new ContentBlock(ContentClass.RUNTIME_NOTES,

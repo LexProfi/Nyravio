@@ -60,7 +60,9 @@ or a small interactive component. Ask for visuals directly in the message
 when they support an explanation. Ask for a separate Canvas when you need
 a reusable result. Without skill discovery, interactive chats that support
 inline visuals receive a short format guide when space permits. Selecting
-an existing artifact prioritizes guidance for its format.
+an existing artifact prioritizes guidance for its format. Under hard
+compression without skill discovery, edits retain the compact format
+instructions and omit optional design details when no skill is active.
 
 A 4,096-token window with automatic sizing and a registered output ceiling
 of 1,024 allows up to 1,024 output tokens. A long result can still stop

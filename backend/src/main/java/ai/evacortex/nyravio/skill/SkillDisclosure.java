@@ -134,8 +134,12 @@ public final class SkillDisclosure implements PipelineStage {
             delivered.clear();
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         }
+        // Under hard compression keep the selected format, but leave optional design
+        // detail out of the fallback. Explicitly requested skills still take priority.
+        boolean compactSelection = fallback && messages.stream()
+                .anyMatch(m -> m.origin() == MessageEntry.InstructionOrigin.CONTEXT_PRESSURE);
         for (var skill : candidates) {
-            if ((active.contains(skill.name()) || matchesArtifact(skill, selection))
+            if ((active.contains(skill.name()) || !compactSelection && matchesArtifact(skill, selection))
                     && delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
                 delivered.put(skill.name(), "Loaded.");
             }

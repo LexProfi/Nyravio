@@ -380,6 +380,8 @@ class ContextAssemblerTest {
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
                 .contains(ContextAssembler.EMERGENCY_NOTE);
+        assertThat(result.messages()).anyMatch(m -> m.origin() == MessageEntry.InstructionOrigin.CONTEXT_PRESSURE
+                && ContextAssembler.EMERGENCY_NOTE.equals(m.content()));
         assertWirePreservesFormat(result, ContextAssembler.EMERGENCY_NOTE);
     }
 
