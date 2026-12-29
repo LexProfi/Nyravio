@@ -24,6 +24,17 @@ import javax.crypto.spec.SecretKeySpec;
 /** Per-admission key. Only the public answer prefix reaches this accumulator. */
 public final class PartialReceipt {
     private final Mac prefix;
+    private int characters;
+    private final java.util.Map<String, Integer> citationStarts = new java.util.HashMap<>();
+
+    // Receipts cover whole deltas. The first delta following a new citation
+    // checkpoint contains the complete verified link, never just its opening.
+    public String checkpoint(ResponseProvenance.Snapshot snapshot) {
+        for (var doc : snapshot.references().documents()) {
+            if (doc.cited()) citationStarts.putIfAbsent(doc.chunk(), characters);
+        }
+        return ResponseProvenance.checkpoint(snapshot, citationStarts);
+    }
 
     PartialReceipt(byte[] key, int parentRevision) {
         try {
@@ -36,6 +47,7 @@ public final class PartialReceipt {
     }
 
     public String append(String text) {
+        characters += text.length();
         prefix.update(text.getBytes(StandardCharsets.UTF_8));
         try {
             return Base64.getUrlEncoder().withoutPadding().encodeToString(((Mac) prefix.clone()).doFinal());

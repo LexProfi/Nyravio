@@ -22,7 +22,7 @@
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { renderMarkdown, ensureKatexLoaded, DOCUMENT_CITATION_URL } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
-	import { extractWebSources } from '#lib/chat/citations.ts';
+	import { extractWebSources, suppliedSources, searchNotice } from '#lib/chat/citations.ts';
 	import { api } from '#lib/api/client.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
@@ -70,7 +70,10 @@
 		siblingIndex = -1,
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
-		memoryRecalledCount = 0,
+		webRequested = false,
+		memoryRecalledCount: liveMemory = 0,
+		provenance: liveProof,
+		citations: liveCitations,
 		phaseStartedAt = Date.now(),
 		canvasGenerating = false,
 		responsePhase,
@@ -90,6 +93,8 @@
 			| 'attachments'
 			| 'thinkingContent'
 			| 'toolCalls'
+			| 'provenance'
+			| 'citations'
 			| 'feedback'
 		>;
 		isStreaming?: boolean;
@@ -113,7 +118,10 @@
 		siblingIndex?: number;
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
+		webRequested?: boolean;
 		memoryRecalledCount?: number;
+		provenance?: ChatMessageType['provenance'];
+		citations?: ChatMessageType['citations'];
 		phaseStartedAt?: number;
 		canvasGenerating?: boolean;
 		responsePhase?: ResponsePhase;
@@ -196,7 +204,30 @@
 		});
 	}
 
-	const webSources = $derived(isUser ? [] : extractWebSources(toolCalls));
+	const proof = $derived(
+		isStreaming ? liveProof : message?.edited ? undefined : message?.provenance
+	);
+	const citations = $derived(isStreaming ? liveCitations : message?.citations);
+	function annotateDocuments(node: HTMLElement) {
+		$effect(() => {
+			const known = new Set(citations?.map((c) => c.locator));
+			void parsed;
+			for (const link of node.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+				const href = link.getAttribute('href') ?? '';
+				if (DOCUMENT_CITATION_URL.test(href) && known.has(href))
+					link.setAttribute('aria-label', 'Open cited document excerpt');
+			}
+		});
+	}
+	const memoryRecalledCount = $derived(isStreaming ? liveMemory : 0);
+	const notice = $derived(searchNotice(proof));
+	const webSources = $derived(
+		isUser || isStreaming || readonly || !message || message.edited
+			? []
+			: proof
+				? suppliedSources(proof)
+				: extractWebSources(toolCalls)
+	);
 	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
@@ -210,8 +241,7 @@
 		y: number;
 	} | null>(null);
 	let tooltipTimer = $state<ReturnType<typeof setTimeout> | null>(null);
-	let highlightCitationIndex = $state(-1);
-	let sourcePanelExpanded = $state(false);
+	let panel = $state<SourcePanel>();
 	let documentSource = $state<
 		{ fileName: string; text: string } | 'loading' | 'unavailable' | null
 	>(null);
@@ -383,40 +413,50 @@
 		}
 	}
 
+	function openDocument(href: string) {
+		if (panel && proof?.rounds.some((r) => r.documents > 0)) {
+			panel.reveal(href);
+			return;
+		}
+		const requestId = ++documentSourceRequest;
+		documentSource = 'loading';
+		void api.get<{ fileName: string; text: string }>(href).then(
+			(source) => {
+				if (documentSourceRequest === requestId) documentSource = source;
+			},
+			() => {
+				if (documentSourceRequest === requestId) documentSource = 'unavailable';
+			}
+		);
+	}
+
 	function handleContentClick(e: MouseEvent | KeyboardEvent) {
 		const link = (e.target as Element).closest('a');
 		const href = link?.getAttribute('href');
 		if (href && DOCUMENT_CITATION_URL.test(href)) {
 			e.preventDefault();
-			const requestId = ++documentSourceRequest;
-			documentSource = 'loading';
-			void api.get<{ fileName: string; text: string }>(href).then(
-				(source) => {
-					if (documentSourceRequest === requestId) documentSource = source;
-				},
-				() => {
-					if (documentSourceRequest === requestId) documentSource = 'unavailable';
-				}
-			);
+			openDocument(href);
 			return;
 		}
 		const idx = getCitationIndex(e.target as Element);
 		if (idx === null || !webSourceMap.has(idx)) return;
 		clearTooltipTimer();
 		tooltipSource = null;
-		highlightCitationIndex = idx;
-		sourcePanelExpanded = true;
-		requestAnimationFrame(() => {
-			const msgId = message?.id;
-			const anchor = document.getElementById(msgId ? `source-${msgId}-${idx}` : `source-${idx}`);
-			if (anchor) {
-				anchor.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-			}
-			setTimeout(() => {
-				highlightCitationIndex = -1;
-			}, 2000);
-		});
+		panel?.reveal(idx);
 	}
+
+	$effect(() => {
+		if (!tooltipSource) return;
+		function dismiss() {
+			tooltipSource = null;
+		}
+		window.addEventListener('scroll', dismiss, true);
+		window.addEventListener('resize', dismiss);
+		return () => {
+			window.removeEventListener('scroll', dismiss, true);
+			window.removeEventListener('resize', dismiss);
+		};
+	});
 
 	function clearTooltipTimer() {
 		if (tooltipTimer) {
@@ -446,7 +486,14 @@
 	{:else if message?.finishReason === 'partial'}
 		<small>Partial response · Saved</small>
 		<div class="message-content" style="white-space: pre-wrap; overflow-wrap:anywhere">
-			{message.content}
+			{#each message.content.split(/(\[Document source\]\(\/api\/corpora\/citations\/[A-Za-z0-9_.-]+\))/) as part, i (i)}
+				{@const href = part.slice('[Document source]('.length, -1)}
+				{#if i % 2 && !readonly && !message.edited && DOCUMENT_CITATION_URL.test(href)}<button
+						type="button"
+						class="partial-citation"
+						onclick={() => openDocument(href)}>Document source</button
+					>{:else}{part}{/if}
+			{/each}
 		</div>
 	{:else if displayContent.trim()}
 		<!-- eslint-disable svelte/no-at-html-tags -- XSS-safe: all user input HTML-escaped in renderMarkdown -->
@@ -456,6 +503,7 @@
 			data-size={preferencesStore.preferences.messageFontSize}
 			class:typing={phase === 'text'}
 			{@attach cursor}
+			{@attach annotateDocuments}
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
 			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
 			onfocusin={webSources.length ? handleContentMouseover : undefined}
@@ -502,11 +550,11 @@
 	{/if}
 
 	{#if isStreaming && !(phase === 'artifact' && canvasGenerating)}
-		<StatusIndicator {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
+		<StatusIndicator {webRequested} {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
 	{/if}
 	{#if !isUser}
 		{#each toolCalls as tc, index (index + ':' + tc.id)}
-			{#if (isStreaming && tc.status === 'awaiting_approval') || tc.status === 'failed' || tc.name === GENERATE_IMAGE_TOOL || tc.name === 'remember' || tc.name === 'forget'}
+			{#if (isStreaming && tc.status === 'awaiting_approval') || (tc.status === 'failed' && !(tc.name === 'web_search' && notice)) || tc.name === GENERATE_IMAGE_TOOL || tc.name === 'remember' || tc.name === 'forget'}
 				<ToolCallBlock
 					toolCall={tc}
 					approval={pendingApprovals.find((a) =>
@@ -563,15 +611,7 @@
 		</div>
 	{/if}
 
-	{#if webSources.length > 0 && !isUser}
-		<SourcePanel
-			sources={webSources}
-			messageId={message?.id ?? ''}
-			highlightIndex={highlightCitationIndex}
-			bind:expanded={sourcePanelExpanded}
-		/>
-	{/if}
-
+	{#if notice}<small role="status">{notice}</small>{/if}
 	{#if documentSource}
 		<div class="document-source" aria-live="polite">
 			<button
@@ -622,6 +662,18 @@
 		</div>
 	{/if}
 
+	{#if message && !isUser && !readonly && !isStreaming && !message.edited && (webSources.length || proof)}
+		{#key message.id}
+			<SourcePanel
+				bind:this={panel}
+				sources={webSources}
+				html={parsed.html}
+				{proof}
+				messageId={message.id}
+				threadId={message.threadId}
+			/>
+		{/key}
+	{/if}
 	{#if (displayContent || artifacts.length) && !isStreaming && message && !readonly}
 		<MessageActions
 			content={displayContent}
@@ -642,6 +694,15 @@
 </div>
 
 <style>
+	.partial-citation {
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: inherit;
+		text-decoration: underline;
+		cursor: pointer;
+		font: inherit;
+	}
 	.document-source {
 		margin-block: 0.75rem;
 	}

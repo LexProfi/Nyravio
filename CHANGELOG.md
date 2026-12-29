@@ -8,8 +8,16 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Security
+
+- Shared chat responses omit private document locators and empty intermediate tool messages. Opening a web source panel no longer requests third-party icons.
+
 ### Added
 
+- Expand a completed answer to inspect its citations, supplied context and action outcomes. Document excerpts and conversation links are checked against current access. Mixed web search outcomes are reported separately.
+
+- Answers can retain search evidence, memory counts and operation outcomes. Owners can inspect which document excerpts and conversation messages were supplied in each accepted model request.
+- Web results use consistent citation numbers across searches and distinguish cited sources from returned results. Search failures are reported separately from empty searches.
 - Streaming answers show one timed activity line. Approvals, failures, citations, memory updates and generated images remain available without routine tool cards. Inline charts and diagrams share the Canvas animation until the preview is ready.
 - Chat now includes short inline chart and diagram examples and uses a compact Canvas format guide when skill discovery is unavailable. During hard compression, edits without discovery or an active skill keep the selected format and skip optional design details.
 - Local model registrations can request streaming token counts from compatible servers. The option defaults to off.
@@ -45,6 +53,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Model and permission forms reflect registry changes. Administrators can restore deleted models. Retired connection identifiers cannot silently bind existing models to another provider.
 
 ### Fixed
+
+- Keeping an interrupted answer retains verified document citations through reload. Web markers become interactive when the answer panel is available. Compact summaries and outcome-aware action labels distinguish attempted changes from confirmed ones.
 
 - Render Markdown saved as a Canvas page with its original structure and export it as Markdown. Use each revision's metadata, keep ambiguous source readable and block scripts in static page previews. Source downloads of JSON grids retain JSON instead of a CSV suffix.
 

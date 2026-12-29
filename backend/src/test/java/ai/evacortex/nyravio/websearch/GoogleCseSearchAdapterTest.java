@@ -131,7 +131,7 @@ class GoogleCseSearchAdapterTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void httpErrorReturnsEmptyList() throws Exception {
+    void httpErrorReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(400);
         when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
@@ -139,18 +139,16 @@ class GoogleCseSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key:cx", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
-    void invalidCredentialReturnsEmptyList() {
+    void invalidCredentialReportsFailure() {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "no-colon", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 }

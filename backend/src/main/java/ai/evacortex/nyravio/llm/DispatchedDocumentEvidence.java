@@ -207,12 +207,18 @@ final class DispatchedDocumentEvidence {
                             String link = citations.link(tenant, metadata.userId(), metadata.projectId(), hit);
                             plain.append("[Document source](").append(link).append(")");
                             if (cited.add(hit.chunkId())) {
+                                if (metadata.provenance() != null) metadata.provenance().cite(hit.chunkId());
                                 output.add(new StreamEvent.CitationEvent("document", hit.fileName(), link, null));
                             }
                         }
                     }
                     if (!plain.isEmpty()) {
                         output.addFirst(new StreamEvent.ContentDelta(plain.toString()));
+                        // The linked delta must never acquire a receipt before its evidence.
+                        if (output.size() > 1 && metadata.provenance() != null) {
+                            var proof = metadata.provenance().snapshot();
+                            if (proof != null) output.addFirst(new StreamEvent.ProvenanceEvent(proof));
+                        }
                     }
                     return output;
                 }).concatWith(Flux.defer(() -> pending.isEmpty()

@@ -18,6 +18,8 @@ import java.util.List;
 
 public sealed interface StreamEvent {
 
+    record ProvenanceEvent(ResponseProvenance.Snapshot snapshot) implements StreamEvent {}
+
     record ContentDelta(String text) implements StreamEvent {}
 
     /** Resets the idle watchdog without exposing private protocol data. */

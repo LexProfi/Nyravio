@@ -35,6 +35,14 @@ public record ToolDispatchContext(
 
     /** Per-execution, text-free proof from the most recent accepted provider request. */
     public static final class DispatchedFacts {
+        private final ResponseProvenance provenance;
+
+        public DispatchedFacts() { this(new ResponseProvenance()); }
+
+        DispatchedFacts(ResponseProvenance provenance) { this.provenance = provenance; }
+
+        public ResponseProvenance provenance() { return provenance; }
+
         private volatile MessageEntry.CanvasRange selection;
 
         public MessageEntry.CanvasRange selection() { return selection; }

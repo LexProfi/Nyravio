@@ -84,7 +84,7 @@ class TavilySearchAdapterTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void httpErrorReturnsEmptyList() throws Exception {
+    void httpErrorReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(429);
         doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
@@ -92,14 +92,13 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void malformedJsonReturnsEmptyList() throws Exception {
+    void malformedJsonReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{not valid json");
@@ -108,9 +107,8 @@ class TavilySearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
@@ -130,16 +128,32 @@ class TavilySearchAdapterTest {
     }
 
     @Test
-    void timeoutReturnsEmptyList() throws Exception {
-        doThrow(new java.io.IOException("timed out"))
+    void mapsHttpErrorsWithoutPassingProviderDiagnosticsToTheCaller() {
+        for (int status : new int[]{401, 403, 408, 429, 503}) {
+            var kind = switch (status) {
+                case 401, 403 -> SearchFailure.Kind.AUTHORIZATION;
+                case 408 -> SearchFailure.Kind.TIMEOUT;
+                case 429 -> SearchFailure.Kind.RATE_LIMIT;
+                default -> SearchFailure.Kind.UNAVAILABLE;
+            };
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> SearchFailure.checkStatus(status))
+                    .isInstanceOfSatisfying(SearchFailure.class, error -> assertThat(error.kind()).isEqualTo(kind));
+        }
+    }
+
+    @Test
+    void timeoutReportsFailure() throws Exception {
+        doThrow(new java.net.http.HttpTimeoutException("private url"))
                 .when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
 
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "key", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOfSatisfying(SearchFailure.class, failure -> {
+                    assertThat(failure.kind()).isEqualTo(SearchFailure.Kind.TIMEOUT);
+                    assertThat(failure.getMessage()).doesNotContain("private");
+                });
     }
 
     @Test
@@ -168,7 +182,8 @@ class TavilySearchAdapterTest {
     void prohibitedEndpointIsRejectedBeforeTransport() {
         var guarded = new TavilySearchAdapter(objectMapper, transport, new OutboundEndpointValidator());
         var request = new WebSearchRequest("test", 5, "key", "http://127.0.0.1", 10, 300);
-        assertThat(guarded.search(request)).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> guarded.search(request))
+                .isInstanceOf(SearchFailure.class);
         org.mockito.Mockito.verifyNoInteractions(transport);
     }
 

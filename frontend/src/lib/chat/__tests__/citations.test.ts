@@ -14,7 +14,12 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { parseWebSearchResults, extractWebSources } from '../citations.ts';
+import {
+	parseWebSearchResults,
+	extractWebSources,
+	suppliedSources,
+	searchNotice
+} from '../citations.ts';
 import type { ToolCallInfo } from '../types.ts';
 
 describe('parseWebSearchResults', () => {
@@ -134,4 +139,25 @@ describe('extractWebSources', () => {
 	it('returns empty for no tool calls', () => {
 		expect(extractWebSources([])).toEqual([]);
 	});
+});
+
+it('only offers dispatched web results and distinguishes an empty search from a timeout', () => {
+	const web = Array.from({ length: 6 }, (_, i) => ({
+		index: i + 1,
+		url: 'https://market.example/' + i,
+		title: 'Market',
+		content: 'price'
+	}));
+	const proof = {
+		web,
+		rounds: [
+			{ number: 1, web: [1, 2, 3, 4, 5], memory: 0, recalled: 0, documents: 0, conversations: 0 }
+		],
+		limited: false,
+		activity: [{ operation: 'web_search', round: 1, outcome: 'empty', durationMs: null, found: 0 }]
+	};
+	expect(suppliedSources(proof).map((s) => s.index)).toEqual([1, 2, 3, 4, 5]);
+	expect(searchNotice(proof)).toContain('no matches');
+	proof.activity[0].outcome = 'timeout';
+	expect(searchNotice(proof)).toContain('timed out');
 });

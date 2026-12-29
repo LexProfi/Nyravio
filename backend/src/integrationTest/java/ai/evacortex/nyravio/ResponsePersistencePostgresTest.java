@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio;
 
+import ai.evacortex.nyravio.llm.ResponseProvenance;
+
 import static org.assertj.core.api.Assertions.*;
 
 import ai.evacortex.nyravio.agent.*;
@@ -299,6 +301,10 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         String receipt = prepared.receipt().append("result ✓");
         prepared.receipt().append("late output");
         assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isFalse();
+        var summary = new ResponseProvenance.Summary(java.util.List.of(), java.util.List.of(),
+                java.util.List.of(new ResponseProvenance.Activity("read_skill", "completed", 1, 27L, 0)), false);
+        history.checkpointProvenance(id, tenant, owner, prepared.receipt().checkpoint(new ResponseProvenance.Snapshot(summary,
+                new ResponseProvenance.References(null, java.util.List.of(), java.util.List.of()))));
         assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
         assertThat(history.keepPartial(id, chat, tenant, "other", text, receipt)).isFalse();
         assertThat(history.keepPartial(id, chat, tenant, owner, text + " altered", receipt)).isFalse();
@@ -308,9 +314,73 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(threads.findById(chat).orElseThrow().getActiveHeadMessageId()).isEqualTo(head);
         var answer = messages.findById(head).orElseThrow();
         assertThat(answer.getFinishReason()).isEqualTo("partial");
+        assertThat(answer.getMetadata()).contains("read_skill", "durationMs", "27");
         assertThat(answer.getContent()).isEqualTo(text);
         assertThat(answer.getParentMessageId()).isEqualTo(prepared.userMessageId());
         assertThat(answer.getToolCalls()).isNull();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void cancellationWithStaleEntitySealsEvidenceBeforeImmediateKeep(boolean includeLink) throws Exception {
+        var thread = fixture();
+        String tenant = thread.getTenantId(), owner = thread.getOwnerId(), chat = thread.getId();
+        String id = UUID.randomUUID().toString();
+        var prefix = history.prepareTurn(chat, tenant, owner, "Question", id, null, null,
+                thread.getActiveHeadMessageId()).receipt();
+        String first = "Budget ✓ ", link = "[Document source](/verified)";
+        var early = prefix.append(first);
+        var proof = new ResponseProvenance.Snapshot(
+                new ResponseProvenance.Summary(java.util.List.of(), java.util.List.of(), java.util.List.of(), false),
+                new ResponseProvenance.References(null, java.util.List.of(
+                        new ResponseProvenance.Document("chunk", "v", 5, java.util.List.of(1), true)), java.util.List.of()));
+        String metadata = prefix.checkpoint(proof);
+        String receipt = includeLink ? prefix.append(link) : early;
+        String text = includeLink ? first + link : first;
+
+        var loaded = new CountDownLatch(1);
+        var committed = new CountDownLatch(1);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var cancellation = executor.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    transaction.executeWithoutResult(tx -> {
+                        assertThat(turns.findById(id).orElseThrow().partialProvenance()).isNull();
+                        loaded.countDown();
+                        try {
+                            assertThat(committed.await(15, TimeUnit.SECONDS)).isTrue();
+                        } catch (InterruptedException ex) {
+                            throw new IllegalStateException(ex);
+                        }
+                        if (includeLink) assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+                        else history.finishTurn(id, tenant, owner, false);
+                    });
+                    return history.keepPartial(id, chat, tenant, owner, text, receipt);
+                } finally {
+                    TenantContext.clear();
+                }
+            });
+            try {
+                assertThat(loaded.await(15, TimeUnit.SECONDS)).isTrue();
+                history.checkpointProvenance(id, tenant, owner, metadata);
+                transaction.executeWithoutResult(tx -> {
+                    history.finishTurn(id, tenant, owner, false);
+                    turns.flush();
+                    tx.setRollbackOnly();
+                });
+                assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isFalse();
+            } finally {
+                committed.countDown();
+            }
+            assertThat(cancellation.get(15, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isTrue();
+        var turn = turns.findById(id).orElseThrow();
+        assertThat(turn.partialProvenance()).isNull();
+        var saved = messages.findById(turn.keptMessageId()).orElseThrow();
+        assertThat(saved.getMetadata()).contains("\"cited\":" + includeLink).doesNotContain("citationStarts");
+        assertThat(saved.getContent()).isEqualTo(text);
     }
 
     @Test void anotherAdmissionInvalidatesAnEarlierDraft() {

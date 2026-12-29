@@ -224,15 +224,24 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
             AtomicBoolean providerFailed = new AtomicBoolean(false);
             AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
             var finishContext = ai.evacortex.nyravio.common.AsyncContextSnapshot.captureRequiringTenant();
+            var lastProof = new java.util.concurrent.atomic.AtomicReference<ResponseProvenance.Snapshot>();
             AtomicBoolean finalized = new AtomicBoolean();
             java.util.function.Consumer<Boolean> finalizeTurn = success -> {
                 if (finalized.compareAndSet(false, true)) {
-                    finishContext.wrap(() -> managedHistory.finishTurn(
-                            managedRequestId, claims.tenantId(), claims.subject(), success)).run();
+                    finishContext.wrap(() -> {
+                        managedHistory.finishTurn(managedRequestId, claims.tenantId(), claims.subject(), success);
+                    }).run();
                 }
             };
             events = events
                     .doOnNext(e -> {
+                        // Commit changed evidence before exposing its prefix. Both explicit Stop and
+                        // disconnect can then seal the same row without a post-FAILED write.
+                        if (e instanceof StreamEvent.ProvenanceEvent proof && receipt.get() != null
+                                && !proof.snapshot().equals(lastProof.getAndSet(proof.snapshot()))) {
+                            finishContext.wrap(() -> managedHistory.checkpointProvenance(managedRequestId,
+                                    claims.tenantId(), claims.subject(), receipt.get().checkpoint(proof.snapshot()))).run();
+                        }
                         if (e instanceof StreamEvent.FinishEvent finish) {
                             if (finish.reason() != FinishReason.TOOL_CALL) {
                                 terminalFinishReceived.set(true);
@@ -265,6 +274,7 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         // A provider STOP is provisional until the assistant transaction commits.
         var pendingStop = new java.util.concurrent.atomic.AtomicReference<StreamEvent.FinishEvent>();
         Flux<ServerSentEvent<String>> dataEvents = events
+                .filter(ResponseProvenance.changedSummary())
                 .filter(event -> {
                     if (event instanceof StreamEvent.FinishEvent finish && finish.reason() == FinishReason.STOP) {
                         pendingStop.set(finish);

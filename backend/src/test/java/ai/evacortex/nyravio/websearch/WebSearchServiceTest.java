@@ -74,13 +74,12 @@ class WebSearchServiceTest {
     }
 
     @Test
-    void disabledConfigReturnsEmptyList() {
+    void disabledConfigReportsFailure() {
         when(adminConfigService.read("web_search"))
                 .thenReturn(Optional.empty());
 
-        List<WebSearchResult> results = service.search("test", null);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+                .isInstanceOf(SearchFailure.class);
         verify(tavilyAdapter, never()).search(any());
     }
 
@@ -123,32 +122,26 @@ class WebSearchServiceTest {
     }
 
     @Test
-    void credentialResolutionFailureReturnsEmptyCredential() {
+    void credentialResolutionFailureStopsBeforeTransport() {
         setupConfig("""
                 {"enabled":true,"provider":"tavily",\
                 "credential":"env:MISSING"}""");
         when(secretResolutionService.resolve("env:MISSING"))
                 .thenThrow(new SecretResolutionException("not found"));
-        when(tavilyAdapter.search(any())).thenReturn(List.of());
-
-        service.search("test", null);
-
-        ArgumentCaptor<WebSearchRequest> captor =
-                ArgumentCaptor.forClass(WebSearchRequest.class);
-        verify(tavilyAdapter).search(captor.capture());
-        assertThat(captor.getValue().credential()).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+                .isInstanceOf(SearchFailure.class);
+        verify(tavilyAdapter, never()).search(any());
     }
 
     @Test
-    void adapterFailureReturnsEmptyList() {
+    void adapterFailureReportsFailure() {
         setupConfig("""
                 {"enabled":true,"provider":"tavily"}""");
         when(tavilyAdapter.search(any()))
                 .thenThrow(new RuntimeException("boom"));
 
-        List<WebSearchResult> results = service.search("test", null);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
@@ -189,13 +182,12 @@ class WebSearchServiceTest {
     }
 
     @Test
-    void unknownProviderReturnsEmptyList() {
+    void unknownProviderReportsFailure() {
         setupConfig("""
                 {"enabled":true,"provider":"bing"}""");
 
-        List<WebSearchResult> results = service.search("test", null);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.search("test", null))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test

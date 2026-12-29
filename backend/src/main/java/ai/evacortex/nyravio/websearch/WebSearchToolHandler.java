@@ -77,9 +77,12 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
+        var trace = context.dispatchedFacts() == null
+                ? new ai.evacortex.nyravio.llm.ResponseProvenance() : context.dispatchedFacts().provenance();
         try {
             WebSearchConfig config = webSearchService.resolveConfig();
             if (!config.enabled() || !config.toolModeEnabled()) {
+                trace.searchFailed(call.toolCallId(), SearchFailure.Kind.POLICY);
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
@@ -107,12 +110,16 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
                                 "No web search results found for the query."));
             }
 
-            String formatted = formatResults(results);
+            String formatted = trace.format(call.toolCallId(), results);
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Success(
                             call.toolCallId(), call.name(), formatted));
+        } catch (SearchFailure failure) {
+            trace.searchFailed(call.toolCallId(), failure.kind());
+            return CompletableFuture.completedFuture(new ToolCallResult.Failure(
+                    call.toolCallId(), call.name(), failure.getMessage()));
         } catch (Exception e) {
-            log.error("Failed to execute web_search tool", e);
+            log.warn("Web search could not complete");
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Failure(
                             call.toolCallId(), call.name(),
@@ -121,16 +128,6 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     }
 
     static String formatResults(List<WebSearchResult> results) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < results.size(); i++) {
-            WebSearchResult r = results.get(i);
-            sb.append('[').append(i + 1).append("] ").append(r.title());
-            sb.append("\nURL: ").append(r.url());
-            sb.append('\n').append(r.content());
-            if (i < results.size() - 1) {
-                sb.append("\n\n");
-            }
-        }
-        return sb.toString();
+        return new ai.evacortex.nyravio.llm.ResponseProvenance().format(null, results);
     }
 }

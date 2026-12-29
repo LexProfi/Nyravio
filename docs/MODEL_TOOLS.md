@@ -325,3 +325,67 @@ The streaming API emits one normalized `usage` object per provider call.
 A zero-based `usage_call` identifies the call within the stream. An empty
 object means usage was unavailable. A missing counter differs from zero.
 The live breakdown is session-only. Counts describe provider usage and do not calculate charges.
+
+## Answer evidence and privacy
+
+An authenticated chat can receive a `provenance` snapshot in the event stream.
+Each snapshot replaces the previous one for that generation. The final answer
+stores the same summary in its JSON metadata. Old answers may have no summary.
+
+- `web` lists bounded search results with an answer-local index, URL, title and
+  short snippet. A repeated URL keeps its number across search modes and rounds.
+  Only indices in `rounds[].web` were present in accepted requests. The client
+  counts distinct citation markers rendered in the answer against this set.
+  A search result alone does not establish support for a claim.
+- `rounds` records accepted requests in order. Each entry reports web indices,
+  counts of automatically supplied memory facts and tool recall, and counts of
+  conversation and document fragments. Inspect the last entry for the final
+  accepted request. Counts in successive rounds can overlap.
+- `activity` records safe operation names, outcomes, round and duration in
+  milliseconds when measured. Round zero covers pre-dispatch search. Durations
+  cover individual dispatches and may overlap. Approval waits have no duration.
+- `limited` flags bounded tracking. Limits include 40 distinct web URLs,
+  128 operations, 128 conversation anchors, 512 document fragments and 32
+  retained rounds including the last. Ambiguous legacy numbers stay plain text.
+
+The authenticated owner can inspect a single answer with
+`GET /api/threads/{threadId}/messages/{messageId}/context`. The response
+contains currently accessible document references with extraction versions,
+fragment paths, round membership and citation flags. Conversation anchors
+require current consent, matching ownership, project scope and revision.
+Matches without a confirmed dispatch are omitted. The server
+resolves references in batches when requested. Private references do not
+travel in history pages. Opening a document excerpt checks access again.
+
+The additive V100 migration provides temporary storage for evidence on failed
+turns. Keeping a signed partial answer transfers available metadata without
+repeating actions. Interrupted operations can have incomplete information.
+No new provider setting or additional model request is required.
+
+Shared views omit provenance, internal document locators, tool arguments and
+tool results. Sharing still publishes the visible text of the answer, including
+any facts repeated in it. Inspect the text before sharing. Web cards use a local
+icon. Following a link deliberately contacts its destination.
+
+### Inspecting an answer
+
+Expand the line below a completed assistant answer to inspect its details.
+Only sections with evidence appear. The line is absent on ordinary replies
+without related activity or context.
+
+- **Sources** lists distinct cited web pages and confirmed document passages.
+  Select an inline marker to locate a source. Character ranges refer to the
+  extracted text. They do not describe page numbers.
+- **Context** separates the final accepted request from earlier requests.
+  Web counts distinguish distinct URLs found, supplied, present in the last
+  request and cited. Documents group excerpts by file and extraction version.
+  Each conversation groups links to accessible messages. Automatic memory
+  and search counts describe each request separately and can overlap.
+- **Activity** lists individual outcomes in completion order. Concurrent
+  operations can overlap. An absent time means no measurement is available.
+
+The application loads protected references on expansion and discards them
+on collapse. Follow a conversation link to locate its message in the active
+branch. Permission changes can make a reference unavailable. A partial
+history indicator means bounded tracking omitted some details. Older answers
+may only have web results and in-text links.

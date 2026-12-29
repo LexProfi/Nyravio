@@ -417,7 +417,7 @@ public class ChatCompletionHandler {
                 accumulator.getFinishReason() != null
                         ? accumulator.getFinishReason().name()
                                 .toLowerCase(Locale.ROOT) : null,
-                metadata);
+                ResponseProvenance.store(metadata, accumulator.provenance()));
         if (message == null || message.getId() == null) {
             throw new IllegalStateException("Assistant response was not persisted");
         }

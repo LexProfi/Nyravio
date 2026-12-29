@@ -84,6 +84,7 @@ class StreamEventTest {
 
         for (StreamEvent event : events) {
             String type = switch (event) {
+                case StreamEvent.ProvenanceEvent ignored -> "provenance";
                 case StreamEvent.ContentDelta e -> "content";
                 case StreamEvent.ProviderProgress ignored -> "progress";
                 case StreamEvent.ThinkingDelta e -> "thinking";

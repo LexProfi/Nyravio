@@ -17,11 +17,13 @@
 	import type { ToolCallInfo, ResponsePhase } from '#lib/chat/types.ts';
 	let {
 		phase,
+		webRequested = false,
 		toolCalls,
 		startedAt,
 		oncancel
 	}: {
 		phase: ResponsePhase;
+		webRequested?: boolean;
 		toolCalls: ToolCallInfo[];
 		startedAt: number;
 		oncancel?: () => void;
@@ -53,7 +55,11 @@
 {#if current && visible}
 	<div class="status-indicator" class:streaming-wait={phase !== 'tools'}>
 		<span class="signal" aria-hidden="true"></span>
-		<span role="status" aria-atomic="true">{current.label}</span>
+		<span role="status" aria-atomic="true"
+			>{webRequested && (phase === 'waiting' || phase === 'slow')
+				? 'Requesting web search…'
+				: current.label}</span
+		>
 		<span class="elapsed-time" aria-live="off">{elapsedTime(clock - current.start)}</span>
 		{#if phase === 'slow'}<button type="button" onclick={oncancel}>Cancel</button>{/if}
 	</div>

@@ -39,6 +39,15 @@ public record SharedMessageResponse(
         List<SharedReactionResponse> reactions,
         Void feedback
 ) {
+    private static final java.util.regex.Pattern PRIVATE_CITATION = java.util.regex.Pattern.compile(
+            "(?i)(?:/|%2f)api(?:/|%2f)corpora(?:/|%2f)citations(?:/|%2f)[a-z0-9_.%-]*");
+
+    static String publicText(String text) {
+        if (text == null) return null;
+        return PRIVATE_CITATION.matcher(text).replaceAll("")
+                .replace("[Document source]()", "Document source");
+    }
+
     public static SharedMessageResponse from(ChatMessage message,
                                               List<AttachmentInfo> attachmentList,
                                               List<ReactionResponse> reactions) {
@@ -46,7 +55,7 @@ public record SharedMessageResponse(
                 message.getId(),
                 message.getThreadId(),
                 message.getRole(),
-                message.getContent(),
+                publicText(message.getContent()),
                 message.getContentType(),
                 message.getParentMessageId(),
                 message.getTokenCount(),

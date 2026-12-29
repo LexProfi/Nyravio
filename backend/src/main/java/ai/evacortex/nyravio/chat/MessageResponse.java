@@ -71,7 +71,7 @@ public record MessageResponse(
                 message.getTokenCount(),
                 message.getModelId(),
                 message.getFinishReason(),
-                message.getMetadata(),
+                ownerMetadata(message.getMetadata()),
                 message.isActiveGeneration(),
                 message.isTruncated(),
                 message.isEdited(),
@@ -81,5 +81,14 @@ public record MessageResponse(
                 reactions,
                 feedback,
                 siblingIds);
+    }
+
+    private static final tools.jackson.databind.ObjectMapper JSON = new tools.jackson.databind.ObjectMapper();
+
+    public static String ownerMetadata(String raw) {
+        if (raw == null || !raw.contains("\"privateReferences\"")) return raw;
+        var root = (tools.jackson.databind.node.ObjectNode) JSON.readTree(raw);
+        root.remove("privateReferences");
+        return JSON.writeValueAsString(root);
     }
 }

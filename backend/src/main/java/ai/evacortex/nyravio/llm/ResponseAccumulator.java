@@ -31,11 +31,15 @@ public final class ResponseAccumulator {
     private StreamEvent.UsageReport lastCall;
     private StreamEvent.FinishEvent finishEvent;
     private String agentTaskId;
+    private ResponseProvenance.Snapshot provenance;
+
+    ResponseProvenance.Snapshot provenance() { return provenance; }
     private String resolvedModelId;
     private volatile String agentLastParentId;
 
     public void observe(StreamEvent event) {
         switch (event) {
+            case StreamEvent.ProvenanceEvent proof -> provenance = proof.snapshot();
             case StreamEvent.ContentDelta delta -> {
                 if (delta.text() != null) {
                     requireCapacity(content.length(), delta.text().length());

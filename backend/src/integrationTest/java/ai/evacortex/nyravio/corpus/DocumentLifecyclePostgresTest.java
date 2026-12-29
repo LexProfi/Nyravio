@@ -256,6 +256,11 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         String token = citations.link(tenant, user, null, hit).substring(DocumentCitationService.PATH.length());
         assertThat(citations.open(token, tenant, user)).get()
                 .extracting(VectorSearchService.CitationExcerpt::text).isEqualTo("Example");
+        var refs = List.of(new ai.evacortex.nyravio.llm.ResponseProvenance.Document(
+                chunk.getId(), "extraction-version", 7, List.of(1, 2), true));
+        assertThat(citations.sources(tenant, user, null, refs)).singleElement()
+                .extracting(DocumentCitationService.Source::path).isEqualTo(DocumentCitationService.PATH + token);
+        assertThat(citations.sources(tenant, UUID.randomUUID().toString(), null, refs)).isEmpty();
         var wrongUser = new DocumentCitationLocator(tenant, UUID.randomUUID().toString(), null,
                 corpus.getId(), chunk.getFileId(), "extraction-version", 10, 17);
         assertThat(search.openCitation(wrongUser)).isEmpty();
@@ -265,6 +270,7 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         uploads.softDelete(chunk.getFileId(), tenant, user);
         assertThat(search.openCitation(locator)).isEmpty();
         assertThat(citations.open(token, tenant, user)).isEmpty();
+        assertThat(citations.sources(tenant, user, null, refs)).isEmpty();
     }
 
     @Test

@@ -59,7 +59,7 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
     public List<WebSearchResult> search(WebSearchRequest request) {
         if (request.credential() == null || request.credential().isBlank()) {
             log.warn("Brave API credential is not configured; skipping search");
-            return List.of();
+            throw new SearchFailure(SearchFailure.Kind.AUTHORIZATION);
         }
         try {
             String encoded = URLEncoder.encode(
@@ -80,28 +80,27 @@ public class BraveSearchAdapter implements WebSearchProviderAdapter {
                     httpRequest, Duration.ofSeconds(request.timeoutSeconds()),
                     MAX_RESPONSE_BYTES);
 
-            if (response.statusCode() >= 400) {
-                log.warn("Brave API returned HTTP {}", response.statusCode());
-                return List.of();
-            }
+            SearchFailure.checkStatus(response.statusCode());
 
             return parseResponse(response.body(), request.maxContentLength());
         } catch (Exception e) {
-            log.warn("Brave search failed: {}", e.getMessage());
-            return List.of();
+            throw SearchFailure.classify(e);
         }
     }
 
     private List<WebSearchResult> parseResponse(String responseBody,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
+        if (root == null || !root.isObject() || root.has("error")) {
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
+        }
         JsonNode web = root.get("web");
         if (web == null || !web.isObject()) {
-            return List.of();
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
         JsonNode results = web.get("results");
         if (results == null || !results.isArray()) {
-            return List.of();
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
         List<WebSearchResult> output = new ArrayList<>();

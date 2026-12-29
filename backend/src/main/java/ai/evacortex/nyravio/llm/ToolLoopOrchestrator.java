@@ -306,8 +306,10 @@ public class ToolLoopOrchestrator {
                     }
 
                     // The concurrency slot belongs to the operation, including approval and execution.
+                    var started = new java.util.concurrent.atomic.AtomicLong();
                     Mono<ToolCallResult> dispatch = Mono.fromCallable(snapshot.wrap(() -> {
                         if (!iterationContext.executionControl().isActive()) throw new ToolLoopDeadlineExceeded();
+                        started.set(System.nanoTime());
                         return dispatchWithTimeout(call, iterationContext, perCallTimeout);
                     })).flatMap(Mono::fromFuture).subscribeOn(Schedulers.boundedElastic());
 
@@ -315,6 +317,10 @@ public class ToolLoopOrchestrator {
                                     "Executing tool: " + call.name(), null, StatusPhase.STARTED)),
                             withinToolWindow(dispatch, deadline).flatMapMany(result ->
                                     resolve(result, deadline, terminal -> {
+                                        if (iterationContext.dispatchedFacts() != null) {
+                                            iterationContext.dispatchedFacts().provenance().tool(terminal,
+                                                    started.get(), result instanceof ToolCallResult.ApprovalPending);
+                                        }
                                         ordered[index] = terminal;
                                         if (terminal instanceof ToolCallResult.Denied
                                                 || terminal instanceof ToolCallResult.Failure) {

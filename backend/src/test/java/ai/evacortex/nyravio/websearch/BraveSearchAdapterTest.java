@@ -81,7 +81,7 @@ class BraveSearchAdapterTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void httpErrorReturnsEmptyList() throws Exception {
+    void httpErrorReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(403);
         when(transport.sendBounded(any(), any(), anyInt())).thenReturn(mockResponse);
@@ -89,9 +89,8 @@ class BraveSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "token", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
@@ -115,7 +114,7 @@ class BraveSearchAdapterTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void missingWebKeyReturnsEmptyList() throws Exception {
+    void missingWebKeyReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{}");
@@ -124,9 +123,8 @@ class BraveSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "token", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test

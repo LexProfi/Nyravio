@@ -707,3 +707,32 @@ describe('streamCompletion', () => {
 		expect(cb.errors[0].message).toBe('Provider error');
 	});
 });
+
+it('consumes structured document evidence independently of model text and web results', () => {
+	const cb = makeCallbacks();
+	const received: string[] = [];
+	const proof = { web: [], rounds: [], activity: [], limited: false };
+	dispatchChunk(
+		{
+			provenance: proof,
+			choices: [
+				{
+					index: 0,
+					delta: {
+						citations: [
+							{ source_type: 'document', locator: 'signed', label: 'Plan' },
+							{ source_type: 'web', locator: 'unverified', label: 'Other' }
+						]
+					}
+				}
+			]
+		},
+		{
+			...cb,
+			onCitation: (c) => received.push(c.locator),
+			onProvenance: (p) => expect(p).toEqual(proof)
+		}
+	);
+	expect(received).toEqual(['signed']);
+	expect(cb.contentParts).toEqual([]);
+});

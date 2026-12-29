@@ -72,7 +72,7 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
         try {
             if (request.baseUrl() == null || request.baseUrl().isBlank()) {
                 log.warn("SearXNG base URL not configured");
-                return List.of();
+                throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE);
             }
 
             endpointValidator.validate(request.baseUrl());
@@ -95,17 +95,13 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
                     Duration.ofSeconds(request.timeoutSeconds()),
                     2_097_152);
 
-            if (response.statusCode() >= 400) {
-                log.warn("SearXNG returned HTTP {}", response.statusCode());
-                return List.of();
-            }
+            SearchFailure.checkStatus(response.statusCode());
 
             return parseResponse(
                     response.body(), request.maxResults(),
                     request.maxContentLength());
         } catch (Exception e) {
-            log.warn("SearXNG search failed: {}", e.getMessage());
-            return List.of();
+            throw SearchFailure.classify(e);
         }
     }
 
@@ -113,9 +109,12 @@ public class SearxngSearchAdapter implements WebSearchProviderAdapter {
                                                  int maxResults,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
+        if (root == null || !root.isObject() || root.has("error")) {
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
+        }
         JsonNode results = root.get("results");
         if (results == null || !results.isArray()) {
-            return List.of();
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
         List<WebSearchResult> output = new ArrayList<>();

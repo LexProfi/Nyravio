@@ -197,8 +197,17 @@ public class CompletionService {
                     route.connection().providerType());
         }
 
+        ChatCompletionRequest tracked = resolved;
+        var trace = new ResponseProvenance();
+        var meta = resolved.metadata();
+        if (meta != null) {
+            tracked = new ChatCompletionRequest(resolved.modelIdentifier(), resolved.messages(), resolved.streaming(),
+                    resolved.samplingParameters(), resolved.maxOutputTokens(), resolved.tools(), resolved.responseFormat(),
+                    resolved.thinkingBudget(), resolved.routingHints(), new RequestMetadata(meta.userId(), meta.projectId(),
+                    meta.correlationId(), meta.role(), meta.capabilities(), trace), resolved.auxiliaryFields());
+        }
         ChatCompletionRequest prepared =
-                pipeline.applyPreDispatch(resolved, route);
+                pipeline.applyPreDispatch(tracked, route);
         if (prepared.responseFormat() != null) {
             prepared.responseFormat().requireSupport(prepared, adapter.providerType());
         }
@@ -220,7 +229,14 @@ public class CompletionService {
                 : orchestrator.execute(
                         prepared, route, adapter, toolContext, (next, nextRoute, nextAdapter) -> dispatch(next, nextRoute, nextAdapter, evidence, toolContext.dispatchedFacts()));
 
-        return pipeline.wrapStream(raw);
+        var provenance = toolContext.dispatchedFacts().provenance();
+        return pipeline.wrapStream(raw).concatMapIterable(event -> {
+            if (event instanceof StreamEvent.FinishEvent || event instanceof StreamEvent.ToolResultEvent) {
+                var snapshot = provenance.snapshot();
+                if (snapshot != null) return java.util.List.of(new StreamEvent.ProvenanceEvent(snapshot), event);
+            }
+            return java.util.List.of(event);
+        });
     }
 
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
@@ -349,6 +365,9 @@ public class CompletionService {
                 received.set(response);
                 evidence.record(validated);
                 facts.record(validated);
+                facts.provenance().accepted(validated, facts.versions().size());
+                var snapshotEvent = facts.provenance().snapshot();
+                if (snapshotEvent != null) preamble.add(new StreamEvent.ProvenanceEvent(snapshotEvent));
                 InputStream responseBody = BoundedBodyHandler.bounded(
                         response.body(), completionProperties.maxStreamingResponseBytes());
                 Flux<StreamEvent> stream = LlmAdapter.normalizeTurn(adapter.translateStream(route, responseBody));
@@ -577,7 +596,7 @@ public class CompletionService {
                 preparedMessageId,
                 preparedMessageRevision,
                 request.auxiliaryFields() == null ? null : request.auxiliaryFields().get(PipelineRequestKeys.RESOLVED_MODEL_ID),
-                new ToolDispatchContext.DispatchedFacts());
+                new ToolDispatchContext.DispatchedFacts(meta.provenance() == null ? new ResponseProvenance() : meta.provenance()));
     }
 
     /** Headers that custom provider configuration must never override. */

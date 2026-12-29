@@ -81,7 +81,7 @@ final class DispatchAuthorizationStage implements PipelineStage {
             if (role == null) {
                 throw new IllegalStateException("Model dispatch principal role is unavailable");
             }
-            metadata = new RequestMetadata(user, project, metadata.correlationId(), role);
+            metadata = new RequestMetadata(user, project, metadata.correlationId(), role, java.util.Set.of(), metadata.provenance());
         } else if (user != null || modelId != null || chatId != null || project != null) {
             throw new IllegalStateException("Model dispatch principal is unavailable");
         }

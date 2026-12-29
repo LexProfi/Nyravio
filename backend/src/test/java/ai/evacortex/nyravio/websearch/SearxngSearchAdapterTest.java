@@ -87,7 +87,7 @@ class SearxngSearchAdapterTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void httpErrorReturnsEmptyList() throws Exception {
+    void httpErrorReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(500);
         doReturn(mockResponse).when(transport).sendBounded(any(HttpRequest.class), any(Duration.class), anyInt());
@@ -95,14 +95,13 @@ class SearxngSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "", "http://searxng.local", 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void noResultsKeyReturnsEmptyList() throws Exception {
+    void noResultsKeyReportsFailure() throws Exception {
         HttpResponse<String> mockResponse = mock(HttpResponse.class);
         when(mockResponse.statusCode()).thenReturn(200);
         when(mockResponse.body()).thenReturn("{}");
@@ -111,19 +110,17 @@ class SearxngSearchAdapterTest {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "", "http://searxng.local", 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test
-    void missingBaseUrlReturnsEmptyList() {
+    void missingBaseUrlReportsFailure() {
         WebSearchRequest request = new WebSearchRequest(
                 "test", 5, "", null, 10, 300);
 
-        List<WebSearchResult> results = adapter.search(request);
-
-        assertThat(results).isEmpty();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> adapter.search(request))
+                .isInstanceOf(SearchFailure.class);
     }
 
     @Test

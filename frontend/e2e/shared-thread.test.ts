@@ -71,9 +71,15 @@ test.describe('Shared thread (public view)', () => {
 			})
 		);
 
+		const unsolicited: string[] = [];
+		await page.route('https://**/*', (route) => {
+			unsolicited.push(route.request().url());
+			return route.abort();
+		});
 		await page.goto('/shared/share-abc');
 
 		await expect(page.getByText('Shared Discussion')).toBeVisible();
+		expect(unsolicited).toEqual([]);
 		await expect(page.getByText('What is machine learning?')).toBeVisible();
 		await expect(
 			page.getByText('Machine learning is a branch of artificial intelligence.')

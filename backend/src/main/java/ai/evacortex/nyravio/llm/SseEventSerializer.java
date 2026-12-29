@@ -50,6 +50,8 @@ public class SseEventSerializer {
     public String serialize(StreamEvent event, String completionId,
                             String model, long createdAt) {
         return switch (event) {
+            case StreamEvent.ProvenanceEvent proof -> objectMapper.writeValueAsString(
+                    java.util.Map.of("provenance", proof.snapshot().summary()));
             case StreamEvent.ContentDelta delta ->
                     serializeContentDelta(delta, completionId, model, createdAt, null);
             case StreamEvent.ThinkingDelta delta ->

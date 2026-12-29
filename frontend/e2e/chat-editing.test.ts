@@ -453,7 +453,13 @@ test('source markers and document links stay attached to the matching answer aft
 	await page.route('**' + documentPath, (route) =>
 		route.fulfill({ json: { fileName: 'Gauge.txt', text: 'Depth 5 m' } })
 	);
-	await page.route('https://www.google.com/**', (route) => route.abort());
+	const outbound: string[] = [];
+	await page.route('https://**/*', (route) => {
+		if (new URL(route.request().url()).origin === new URL(page.url()).origin)
+			return route.fallback();
+		outbound.push(route.request().url());
+		return route.abort();
+	});
 	await navigateToThread(page, 't-edit');
 	for (const reload of [false, true]) {
 		if (reload) await page.reload();
@@ -468,6 +474,7 @@ test('source markers and document links stay attached to the matching answer aft
 		);
 		await page.getByRole('link', { name: 'Document source' }).click();
 		await expect(page.getByText('Depth 5 m')).toBeVisible();
+		expect(outbound).toEqual([]);
 	}
 });
 
@@ -791,4 +798,223 @@ test('long histories resolve only authorized registration IDs and never query pe
 			.evaluate((el) => el.scrollWidth <= el.clientWidth)
 	).toBe(true);
 	expect(names).toHaveLength(1);
+});
+
+test('pipeline evidence survives reload without a tool row or passive requests', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	await page.setViewportSize({ width: 360, height: 844 });
+	const outbound: string[] = [];
+	await page.route('https://**/*', (r) => {
+		outbound.push(r.request().url());
+		return r.abort();
+	});
+	const web = Array.from({ length: 5 }, (_, i) => ({
+		index: i + 1,
+		title: 'Market ' + (i + 1),
+		url: 'https://market.example/' + i,
+		content: 'Sample '.repeat(38) + 'tail ' + i
+	}));
+	const metadata = JSON.stringify({
+		provenance: {
+			web,
+			rounds: [
+				{ number: 1, web: [1, 2, 3, 4, 5], memory: 3, documents: 0, conversations: 0, recalled: 0 }
+			],
+			activity: [],
+			limited: false
+		}
+	});
+	const content = [
+		{
+			...THREAD_MESSAGES.content[1],
+			content: 'Evidence from the market [1], [2] and [4]. Unverified [7].',
+			metadata
+		},
+		THREAD_MESSAGES.content[0]
+	];
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	await navigateToThread(page, 't-edit');
+	for (const reload of [false, true]) {
+		if (reload) await page.reload();
+		const marker = page.getByRole('button', { name: 'Source 1', exact: true });
+		await expect(page.locator('.citation-marker')).toHaveCount(3);
+		await expect(page.locator('.source-toggle')).toContainText('3 sources · Memory · 3 facts');
+		await expect(page.locator('.source-toggle')).toHaveAttribute('aria-expanded', 'false');
+		await marker.focus();
+		const tip = page.getByRole('tooltip');
+		await expect(tip).toBeVisible();
+		const box = await tip.boundingBox();
+		expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+		await marker.press('Enter');
+		await expect(page.locator('.source-card')).toHaveCount(5);
+		await expect(
+			page.getByText('Web · 5 found · 5 provided · 5 in final request · 3 cited')
+		).toBeVisible();
+		await expect(page.getByText(/3 automatic facts/)).toBeVisible();
+		await expect(page.locator('.source-snippet').last()).toContainText('tail 4');
+		await page.getByRole('button', { name: 'Show less', exact: true }).last().click();
+		await page.getByRole('button', { name: 'Show all', exact: true }).click();
+		await expect(page.locator('.source-snippet').last()).toContainText('tail 4');
+		await expect(page.locator('.source-card img')).toHaveCount(0);
+		expect(outbound).toEqual([]);
+	}
+});
+
+test('answer context loads on demand, separates earlier evidence and forgets revoked passages', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const path = '/api/corpora/citations/example.' + 'a'.repeat(43);
+	const metadata = JSON.stringify({
+		provenance: {
+			limited: false,
+			web: [],
+			rounds: [1, 2].map((number) => ({
+				number,
+				web: [],
+				documents: number === 1 ? 3 : 2,
+				conversations: 0,
+				memory: 0,
+				recalled: 0
+			})),
+			activity: [
+				{ operation: 'read_skill', outcome: 'completed', round: 1, durationMs: null, found: 0 }
+			]
+		}
+	});
+	const content = [
+		{ ...THREAD_MESSAGES.content[1], metadata, content: 'Report [Document source](' + path + ').' },
+		THREAD_MESSAGES.content[0]
+	];
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	let reads = 0,
+		revoked = false;
+	const documents = ['Plan', 'Plan', 'Archive'].map((name, i) => ({
+		fileName: name + '.txt',
+		fileId: name,
+		path: i ? path + i : path,
+		start: i * 20,
+		end: i * 20 + 20,
+		version: 'file-version',
+		rounds: i === 2 ? [1] : [1, 2],
+		cited: i === 0
+	}));
+	await page.route('**/api/threads/t-edit/messages/m-asst/context', (r) => {
+		reads++;
+		return r.fulfill({ json: { documents: revoked ? [] : documents, conversations: [] } });
+	});
+	await page.route('**' + path, (r) => r.fulfill({ json: { text: 'Verified budget' } }));
+	await navigateToThread(page, 't-edit');
+	const toggle = page.locator('.source-toggle');
+	await expect(toggle).toHaveCount(1);
+	expect(reads).toBe(0);
+	await page.getByRole('link', { name: 'Document source' }).click();
+	await expect(page.getByText('Verified budget')).toBeVisible();
+	await expect(page.getByText('Documents · 1 in final request')).toBeVisible();
+	await expect(page.getByText(/Plan.txt · 2 excerpts/)).toBeVisible();
+	await expect(page.getByText('Earlier only', { exact: true })).toBeVisible();
+	await expect(page.locator('.details time')).toHaveCount(0);
+	await toggle.click();
+	revoked = true;
+	await toggle.click();
+	await expect(page.getByText(/no longer available/)).toBeVisible();
+	await expect(page.locator('.details')).not.toContainText('Plan.txt');
+	expect(reads).toBe(2);
+	await page.reload();
+	await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+	expect(reads).toBe(2);
+});
+
+test('partial answer context keeps verified links and a single compact summary without running markup', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	const path = '/api/corpora/citations/example.' + 'a'.repeat(43);
+	const web = Array.from({ length: 3 }, (_, i) => ({
+		index: i + 1,
+		title: 'Market',
+		url: 'https://market.example/' + i,
+		content: 'Report'
+	}));
+	const metadata = JSON.stringify({
+		provenance: {
+			limited: false,
+			web,
+			rounds: [
+				{ number: 1, web: [1, 2, 3], documents: 1, memory: 3, conversations: 1, recalled: 0 }
+			],
+			activity: [{ operation: 'remember', outcome: 'failed', round: 1, durationMs: null, found: 0 }]
+		}
+	});
+	const content = [
+		{
+			...THREAD_MESSAGES.content[1],
+			finishReason: 'partial',
+			metadata,
+			content:
+				'Evidence [1] [2] [3] [Document source](' +
+				path +
+				'). <img src="x"> [Document source](https://example.com)'
+		},
+		THREAD_MESSAGES.content[0]
+	];
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	let reads = 0;
+	await page.route('**/api/threads/t-edit/messages/m-asst/context', (r) => {
+		reads++;
+		return r.fulfill({
+			json: {
+				documents: [
+					{
+						fileName: 'Plan.txt',
+						fileId: 'file',
+						path,
+						start: 0,
+						end: 10,
+						version: 'v',
+						rounds: [1],
+						cited: true
+					}
+				],
+				conversations: []
+			}
+		});
+	});
+	await page.route('**' + path, (r) => r.fulfill({ json: { text: 'Verified budget' } }));
+	await navigateToThread(page, 't-edit');
+	const toggle = page.locator('.source-toggle');
+	await expect(toggle).toBeVisible();
+	for (const width of [1280, 360, 390]) {
+		await page.setViewportSize({ width, height: 800 });
+		await expect(toggle).toHaveAccessibleName(
+			width === 1280 ? '3 web sources · Context · 1 action' : 'Sources · Context · Activity'
+		);
+		expect(
+			await toggle.evaluate(
+				(el) =>
+					el.scrollWidth <= el.clientWidth &&
+					el.querySelectorAll('span').length > 0 &&
+					[...el.querySelectorAll('span')]
+						.filter((s) => s.offsetWidth)
+						.every((s) => s.offsetHeight <= Math.ceil(parseFloat(getComputedStyle(s).lineHeight)))
+			)
+		).toBe(true);
+	}
+	expect(reads).toBe(0);
+	await expect(page.locator('.assistant .message-content img')).toHaveCount(0);
+	const link = page.getByRole('button', { name: 'Document source' });
+	await expect(link).toHaveCount(1);
+	await link.press('Enter');
+	await expect(page.getByText('Verified budget')).toBeVisible();
+	await expect(page.locator('.details li')).toContainText('Save to memory');
+	await expect(page.locator('.details li')).toContainText('Failed');
+	expect(reads).toBe(1);
 });

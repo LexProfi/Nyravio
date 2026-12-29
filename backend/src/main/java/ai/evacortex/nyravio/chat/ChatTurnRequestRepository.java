@@ -28,6 +28,14 @@ public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest
             """, nativeQuery = true)
     int preventAdmission(String id, String tenant, String owner);
 
+    @org.springframework.data.jpa.repository.Modifying
+    @org.springframework.data.jpa.repository.Query("""
+            update ChatTurnRequest r set r.partialProvenance = :metadata
+            where r.id = :id and r.tenantId = :tenant and r.ownerId = :owner and r.status = 'IN_PROGRESS'
+              and r.partialKey is not null and r.keptMessageId is null
+            """)
+    int retainProvenance(String id, String tenant, String owner, String metadata);
+
     Optional<ChatTurnRequest> findFirstByThreadIdOrderByCreatedAtDesc(String threadId);
 
     List<ChatTurnRequest> findAllByStatus(String status);
