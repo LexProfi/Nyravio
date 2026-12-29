@@ -1161,9 +1161,9 @@ test('Inline flow and chart stay in order across theme, viewport, reload and exp
 	await expect.poll(async () => (await reply.calls())[0]?.state).toBe('open');
 	await reply.release();
 	const url = await answered(page, 'Weekly operations');
-	expect(
-		(await reply.calls())[0].messages.some((m) => m.content.includes('closed mermaid fences'))
-	).toBe(true);
+	const guidance = systemText((await reply.calls())[0]);
+	expect(guidance).toMatch(/```mermaid\nflowchart [^\n]+\n[^\n]+\n```/);
+	expect(guidance).toMatch(/```chart\n\{[^\n]+\}\n```/);
 	const figures = page.locator('.inline-visual');
 	await expect(figures).toHaveCount(2);
 	await expect(figures.first().locator('img')).toBeVisible({ timeout: 20000 });

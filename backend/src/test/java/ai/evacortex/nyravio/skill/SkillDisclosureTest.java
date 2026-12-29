@@ -81,7 +81,8 @@ class SkillDisclosureTest {
         var output = stage.render(input, route, 3072);
         var block = output.messages().getFirst().content();
         assertThat(block).containsOnlyOnce(builtIns.canvas).containsOnlyOnce(builtIns.formats)
-                .contains("interactive_component", "spreadsheet", "vector_graphic")
+                .contains("type=\"interactive_component\"", "type=\"spreadsheet\"", "type=\"vector_graphic\"")
+                .doesNotContain("interactive_component/html")
                 .doesNotContain("read_skill", "Jan", "Feb");
         assertThat(output.messages()).endsWith(prior, question);
         assertThat(stage.render(output, route, 3072)).isEqualTo(output);
