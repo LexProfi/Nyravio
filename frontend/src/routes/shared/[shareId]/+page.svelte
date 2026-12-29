@@ -13,45 +13,89 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
-	import { api } from '#lib/api/client.ts';
-	import { HttpError } from '#lib/api/types.ts';
-	import type { ThreadSummary, SharedChatMessage, PageResponse } from '#lib/chat/types.ts';
+	import type { SharedChatMessage } from '#lib/chat/types.ts';
 	import ChatMessageComponent from '#lib/components/ChatMessage.svelte';
 	import Spinner from '#lib/components/Spinner.svelte';
-	import type { PageProps } from './$types';
-
-	let { data }: PageProps = $props();
-
-	let thread: ThreadSummary | null = $state(null);
-	let messages: SharedChatMessage[] = $state([]);
+	interface View {
+		thread: { updatedAt: string; title: string | null };
+		content: SharedChatMessage[];
+		more: boolean;
+	}
+	let thread = $state<View['thread'] | null>(null);
+	let messages = $state<SharedChatMessage[]>([]);
 	let isLoading = $state(true);
-	let error: string | null = $state(null);
-
-	onMount(async () => {
+	let error = $state<string | null>(null);
+	let more = $state(false);
+	let next = $state(0);
+	let pending = $state(false);
+	const unavailable = 'This conversation is not available or the share link has been revoked.';
+	let current: AbortController | undefined;
+	async function load(hash: string, index: number, controller: AbortController) {
+		pending = true;
 		try {
-			const [threadData, messagesData] = await Promise.all([
-				api.get<ThreadSummary>(`/api/shared/${data.shareId}`, true),
-				api.get<PageResponse<SharedChatMessage>>(
-					`/api/shared/${data.shareId}/messages?page=0&size=200&sort=createdAt,asc`,
-					true
-				)
-			]);
-			thread = threadData;
-			messages = messagesData.content;
-		} catch (err) {
-			if (err instanceof HttpError && err.status === 404) {
-				error = 'This conversation is not available or the share link has been revoked.';
-			} else {
-				error = 'Failed to load shared conversation.';
+			const [key, hint, ...extra] = hash.slice(1).split('~');
+			if (!key || extra.length || !/^[a-f0-9-]{36}$/.test(key)) {
+				error = unavailable;
+				return;
 			}
+			const res = await fetch('/api/shared/view?page=' + index + '&size=50&sort=createdAt,asc', {
+				headers: {
+					'X-Share-Key': key,
+					...(hint ? { 'X-Tenant-Id': decodeURIComponent(hint) } : {})
+				},
+				signal: controller.signal,
+				credentials: 'omit',
+				cache: 'no-store',
+				referrerPolicy: 'no-referrer',
+				redirect: 'error'
+			});
+			if (controller.signal.aborted) return;
+			if (!res.ok) {
+				error = res.status === 404 ? unavailable : 'Failed to load shared conversation.';
+				thread = null;
+				messages = [];
+				return;
+			}
+			const result: View = await res.json();
+			if (controller.signal.aborted) return;
+			if (index && thread?.updatedAt !== result.thread.updatedAt) {
+				throw new Error('Snapshot changed');
+			}
+			thread = result.thread;
+			messages = [...messages, ...result.content];
+			more = result.more;
+			next = index + 1;
+		} catch {
+			if (!controller.signal.aborted) error = 'Failed to load shared conversation.';
 		} finally {
-			isLoading = false;
+			if (!controller.signal.aborted) {
+				pending = false;
+				isLoading = false;
+			}
 		}
+	}
+	$effect(() => {
+		const hash = page.url.hash;
+		const controller = new AbortController();
+		current = controller;
+		thread = null;
+		messages = [];
+		error = null;
+		isLoading = true;
+		more = false;
+		void load(hash, 0, controller);
+		return () => controller.abort();
 	});
 </script>
 
+<svelte:head
+	><meta name="referrer" content="no-referrer" /><meta
+		name="robots"
+		content="noindex,nofollow,noarchive"
+	/></svelte:head
+>
 <div class="shared-page">
 	<header class="shared-header">
 		<a href={resolve('/(app)')} class="shared-brand">
@@ -87,9 +131,30 @@
 			</div>
 		{:else}
 			<div class="shared-messages">
-				{#each messages as message (message.id)}
-					<ChatMessageComponent {message} readonly />
+				{#each messages as message, i (i)}
+					<ChatMessageComponent
+						message={{
+							id: String(i),
+							threadId: 'shared',
+							role: message.role.toLowerCase() as 'user' | 'assistant',
+							content: message.content ?? '',
+							createdAt: message.createdAt,
+							finishReason: message.finishReason,
+							edited: false
+						}}
+						readonly
+					/>
+					{#each message.canvases ?? [] as canvas, n (n)}
+						<details>
+							<summary>{canvas.title || 'Canvas'} · v{canvas.version}</summary>
+							<pre>{canvas.content}</pre>
+						</details>
+					{/each}
 				{/each}
+				{#if more}<button
+						disabled={pending}
+						onclick={() => current && load(page.url.hash, next, current)}>Load more messages</button
+					>{/if}
 			</div>
 		{/if}
 	</main>
@@ -100,6 +165,18 @@
 </div>
 
 <style>
+	details {
+		padding: 1rem;
+		overflow-wrap: anywhere;
+	}
+	summary {
+		cursor: pointer;
+	}
+	pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+
 	.shared-page {
 		display: flex;
 		flex-direction: column;

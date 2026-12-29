@@ -372,6 +372,22 @@ test('public share exposes the conversation only until revocation', async ({ pag
 		await guest.goto(await link.inputValue());
 		await expect(guest.getByText(reply.id, { exact: true }).last()).toBeVisible();
 		await expect(guest.getByText('Public answer', { exact: true })).toBeVisible();
+		const previous = await link.inputValue();
+		expect(new URL(previous).pathname).toBe('/shared/view');
+		const renewal = page.waitForResponse((response) => response.url().includes('action=RENEW'));
+		await page.getByRole('button', { name: 'Extend link' }).click();
+		expect((await renewal).ok()).toBe(true);
+		expect((await link.inputValue()) === previous).toBe(true);
+		const replacement = page.waitForResponse((response) =>
+			response.url().includes('action=REISSUE')
+		);
+		await page.getByRole('button', { name: 'Replace link' }).click();
+		expect((await replacement).ok()).toBe(true);
+		await expect.poll(async () => (await link.inputValue()) !== previous).toBe(true);
+		await guest.reload();
+		await expect(guest.getByText(/share link has been revoked/)).toBeVisible();
+		await guest.goto(await link.inputValue());
+		await expect(guest.getByText('Public answer', { exact: true })).toBeVisible();
 		await page.getByText('Revoke link').click();
 		await expect(page.getByText(/Link revoked/)).toBeVisible();
 		await guest.reload();

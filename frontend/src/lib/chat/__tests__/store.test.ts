@@ -499,15 +499,14 @@ describe('sharing a conversation', () => {
 		const create = Promise.withResolvers<Response>();
 		fetchMock.mockReturnValueOnce(stale.promise).mockReturnValueOnce(create.promise);
 		const refresh = chatStore.loadThreads();
-		const sharing = chatStore.shareThread('t');
-		await expect(chatStore.shareThread('t')).rejects.toThrow();
+		const sharing = chatStore.updateSharing('t', 'create');
+		await expect(chatStore.updateSharing('t', 'create')).rejects.toThrow();
 		expect(chatStore.shareOperation('t')).toBe('create');
 		create.resolve(mockFetchJson({ shareId: 'shared' }));
-		await sharing;
+		expect((await sharing)?.shareId).toBe('shared');
 		stale.resolve(mockFetchJson(page));
 		await refresh;
-		expect(chatStore.threads[0].shareId).toBe('shared');
-		await chatStore.shareThread('t');
+		expect(JSON.stringify(chatStore.threads)).not.toContain('shared');
 		expect(fetchMock).toHaveBeenCalledTimes(3);
 	});
 	it('leaves a failed create private and allows another attempt', async () => {
@@ -515,8 +514,8 @@ describe('sharing a conversation', () => {
 		fetchMock.mockResolvedValueOnce(mockFetchJson(mockPageResponse([{ id: 't', shareId: null }])));
 		await chatStore.loadThreads();
 		fetchMock.mockResolvedValueOnce(mockFetchJson({}));
-		await expect(chatStore.shareThread('t')).rejects.toThrow();
-		expect(chatStore.threads[0].shareId).toBeNull();
+		await expect(chatStore.updateSharing('t', 'create')).rejects.toThrow();
+		expect(JSON.stringify(chatStore.threads)).not.toContain('shared');
 		expect(chatStore.shareOperation('t')).toBeUndefined();
 	});
 });

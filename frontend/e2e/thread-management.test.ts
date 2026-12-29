@@ -305,13 +305,24 @@ test('share link is current in the open dialog and survives reopening', async ({
 	await mockThreadList(page);
 	let createCount = 0;
 	let failRevoke = true;
-	await page.route('**/api/threads/t-1/share', (route) => {
+	let published = false;
+	const current = () => ({
+		policy: { defaultHours: 168, shareEnabled: true, operatorEnabled: true, revision: 0 },
+		status: published ? 'active' : 'none',
+		publicationId: published ? 'public' : null,
+		shareId: published ? 'published' : null,
+		serverTime: new Date().toISOString(),
+		expiresAt: new Date(Date.now() + 3600_000).toISOString()
+	});
+	await page.route('**/api/threads/t-1/share*', (route) => {
+		if (route.request().method() === 'GET') return route.fulfill({ json: current() });
 		if (route.request().method() === 'DELETE') {
 			if (failRevoke) return route.fulfill({ status: 409, json: { message: 'Conflict' } });
 			return route.fulfill({ status: 204 });
 		}
 		createCount++;
-		return route.fulfill({ json: { shareId: 'published' } });
+		published = true;
+		return route.fulfill({ json: current() });
 	});
 	await page.goto('/');
 	const open = async () => {
@@ -322,11 +333,15 @@ test('share link is current in the open dialog and survives reopening', async ({
 	await open();
 	await page.getByText('Create share link').click();
 	const url = page.getByLabel('Share URL');
-	await expect(url).toHaveValue(/\/shared\/published$/);
+	await expect(url).toHaveValue(/\/shared\/view#published$/);
 	await page.getByText('Done', { exact: true }).click();
 	await open();
 	await expect(url).toBeVisible();
 	expect(createCount).toBe(1);
+	await page.getByLabel('Include Canvas source as read-only text').check();
+	const update = page.waitForRequest((r) => r.url().includes('action=UPDATE'));
+	await page.getByRole('button', { name: 'Update snapshot' }).click();
+	expect(new URL((await update).url()).searchParams.get('includeCanvas')).toBe('true');
 	await page.getByText('Revoke link').click();
 	await expect(page.getByText('Failed to revoke share link')).toBeVisible();
 	await expect(url).toBeVisible();

@@ -23,7 +23,7 @@ export interface ThreadSummary {
 	updatedAt: string;
 	pinned: boolean;
 	archived: boolean;
-	shareId?: string | null;
+
 	systemPromptOverride?: string | null;
 }
 
@@ -137,21 +137,12 @@ export interface ChatMessage {
 }
 
 export interface SharedChatMessage {
-	id: string;
-	threadId: string;
-	role: 'user' | 'assistant';
+	canvases?: { title: string | null; content: string; version: number }[];
+	role: 'USER' | 'ASSISTANT';
 	content: string;
-	contentType: string;
-	parentMessageId: string | null;
-	tokenCount: number | null;
 	finishReason: string | null;
-	truncated: boolean;
-	edited: boolean;
-	editCount: number;
 	createdAt: string;
-	attachments: AttachmentInfo[];
 	reactions: { emoji: string }[];
-	feedback?: null;
 }
 
 export interface WebSource {
@@ -306,3 +297,21 @@ export type ResponsePhase =
 	| 'tools'
 	| 'artifact'
 	| 'task';
+
+export type ShareAction = 'create' | 'update' | 'renew' | 'reissue' | 'revoke';
+export interface SharingPolicy {
+	shareEnabled: boolean;
+	operatorEnabled: boolean;
+	defaultHours: number;
+	revision: number;
+}
+export interface Publication {
+	snapshot?: { capturedAt: string; includeCanvas: boolean } | null;
+	tenantHint?: string | null;
+	policy: SharingPolicy;
+	status: 'none' | 'disabled' | 'active' | 'expired';
+	shareId: string | null;
+	publicationId: string | null;
+	serverTime: string;
+	expiresAt: string | null;
+}

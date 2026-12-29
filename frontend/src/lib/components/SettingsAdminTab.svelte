@@ -23,6 +23,7 @@
 	import UserManagement from './admin/UserManagement.svelte';
 	import ToolServers from './admin/ToolServers.svelte';
 	import ContextEngineTelemetry from './admin/ContextEngineTelemetry.svelte';
+	import SharingSettings from './admin/SharingSettings.svelte';
 	import BackgroundTasksConfig from './admin/BackgroundTasksConfig.svelte';
 	import ResponsePreferences from './admin/ResponsePreferences.svelte';
 	import SystemPromptConfig from './admin/SystemPromptConfig.svelte';
@@ -330,6 +331,42 @@
 				hidden={!expandedSections.has('toolservers')}
 			>
 				<ToolServers {catalogs} />
+			</div>
+		{/if}
+	</div>
+
+	<div class="admin-section">
+		<button
+			type="button"
+			class="section-header"
+			onclick={() => toggleSection('sharing')}
+			aria-expanded={expandedSections.has('sharing')}
+		>
+			<div class="section-header-text">
+				<h3 class="section-title">Public sharing</h3>
+				<p class="section-desc">Control anonymous conversation links and their default lifetime</p>
+			</div>
+			<svg
+				width="16"
+				height="16"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				class="chevron"
+				class:expanded={expandedSections.has('sharing')}
+				aria-hidden="true"
+			>
+				<polyline points="6 9 12 15 18 9" />
+			</svg>
+		</button>
+		{#if expandedSections.has('sharing') || visited.has('sharing')}<div
+				class="section-body"
+				hidden={!expandedSections.has('sharing')}
+			>
+				<SharingSettings />
 			</div>
 		{/if}
 	</div>
