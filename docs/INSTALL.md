@@ -65,6 +65,12 @@ docker compose up -d --no-build
 - **`X.Y.Z`** — specific version tag (should not be overwritten once published)
 - **`X.Y.Z-beta.N`** — prerelease versions (not promoted to `latest`)
 
+## Upgrading public sharing
+
+Back up the database and application secrets together, stop all older application instances and upgrade the UI and server together. The database migrations revoke **all previous public links**, including links of unknown age. Owners must review the current branch and explicitly publish a new snapshot. Conversations and historical audit entries remain intact. Restrict access to historical logs and backups.
+
+Never run an older binary against the migrated database. For rollback, block public sharing routes at ingress, restore a matching pre-upgrade backup offline and clear all legacy share credentials and expiration timestamps before starting the old service. Keep public routes blocked until the fixed version is restored. Ensure that restoring any backup cannot reactivate credentials revoked since the backup. See [operator guidance](SHARING.md).
+
 ## Configuration
 
 ### Environment variables
