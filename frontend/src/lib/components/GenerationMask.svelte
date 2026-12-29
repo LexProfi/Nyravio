@@ -15,10 +15,12 @@
 <script lang="ts">
 	let {
 		label,
+		silent = false,
 		compact = false,
 		loading = false
 	}: {
 		label: string;
+		silent?: boolean;
 		compact?: boolean;
 		loading?: boolean;
 	} = $props();
@@ -32,10 +34,19 @@
 			<div class="pearl"></div>
 		</div>
 	{/if}
-	<span>{label}</span>
+	<span class:sr-only={silent}>{label}</span>
 </div>
 
 <style>
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
 	.generation {
 		position: absolute;
 		inset: 0;
@@ -114,7 +125,7 @@
 		}
 	}
 
-	span {
+	span:not(.sr-only) {
 		padding: var(--space-4);
 		background: radial-gradient(ellipse at bottom left, var(--color-surface) 15%, transparent 76%);
 	}

@@ -55,6 +55,9 @@ let creatingConversation = $state(false);
 
 const messageLoads = new SvelteMap<string, symbol>();
 let activeThreadId: string | null = $state(null);
+// Preserve mounted previews across the optimistic-to-persisted handoff. Keys
+// are local to the rendered objects and never replace protocol message IDs.
+const renderKeys = new WeakMap<ChatMessage, string>();
 const messagesCache: SvelteMap<string, ChatMessage[]> = new SvelteMap();
 
 let isLoadingThreads: boolean = $state(false);
@@ -131,7 +134,9 @@ class Conversation {
 	memoryRecalledCount: number = $state(0);
 	abortController = $state.raw<AbortController | null>(null);
 	activeManagedRequestId: string | null = null;
+	streamingId = $state('');
 	responsePhase = $state<ResponsePhase>('idle');
+	phaseStartedAt = $state(0);
 	waitTimer: ReturnType<typeof setTimeout> | undefined;
 
 	lastSentContent: string | null = null;
@@ -147,6 +152,7 @@ class Conversation {
 			clearTimeout(this.waitTimer);
 			this.waitTimer = undefined;
 		}
+		if (next !== this.responsePhase && next !== 'slow') this.phaseStartedAt = Date.now();
 		this.responsePhase = next;
 		if (next === 'waiting') this.waitTimer = setTimeout(() => this.setPhase('slow'), 30_000);
 	}
@@ -491,6 +497,23 @@ async function loadMessages(
 		const conversation = conversations.get(threadId);
 		if (conversation) conversation.deferredThread = null;
 		const existing = messagesCache.get(threadId);
+		if (existing && preserveHistory) {
+			const tail = existing.at(-1);
+			const saved = response.content.at(-1);
+			if (
+				tail?.optimistic &&
+				tail.role === 'assistant' &&
+				saved?.role === 'assistant' &&
+				saved.content === tail.content
+			) {
+				renderKeys.set(saved, tail.id);
+			}
+			const keys = new Map(existing.map((m) => [m.id, renderKeys.get(m)]));
+			for (const item of response.content) {
+				const key = keys.get(item.id);
+				if (key) renderKeys.set(item, key);
+			}
+		}
 		// A completed turn replaces the optimistic tail. Keep earlier pages when
 		// the new head page still overlaps the same active history.
 		const overlap =
@@ -975,6 +998,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.streamingToolCalls = [];
 	run.streamingModelId = null;
 	run.memoryRecalledCount = 0;
+	run.streamingId = crypto.randomUUID();
 	const revision = ++run.streamRevision;
 	const response = responseCallbacks(run, revision, capturedThreadId);
 	run.usageModel = null;
@@ -1012,7 +1036,7 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 		if (run.streamingContent || receivedArtifact) {
 			if (preferencesStore.preferences.notificationSound) playCompletionSound();
 			const assistantMessage: ChatMessage = {
-				id: crypto.randomUUID(),
+				id: run.streamingId,
 				optimistic: true,
 				threadId: capturedThreadId,
 				role: 'assistant',
@@ -1838,7 +1862,8 @@ async function decide(
 	const tc = run.streamingToolCalls.findLast((t) => t.id === approval.toolCallId);
 	if (!tc || tc.status !== 'awaiting_approval') return;
 	tc.status = decision === 'APPROVED' ? 'running' : 'failed';
-	if (decision !== 'APPROVED') {
+	if (decision === 'APPROVED') tc.startedAt = Date.now();
+	else {
 		tc.completedAt = Date.now();
 		tc.error = decision === 'REJECTED' ? 'Rejected by user' : 'Cancelled by user';
 	}
@@ -1910,6 +1935,12 @@ export const chatStore = {
 	},
 	get streamingToolCalls(): ToolCallInfo[] {
 		return active.streamingToolCalls;
+	},
+	get streamingId() {
+		return active.streamingId;
+	},
+	renderKey(message: ChatMessage) {
+		return renderKeys.get(message) ?? message.id;
 	},
 	get hasLiveStream() {
 		return active.running;
@@ -2029,6 +2060,9 @@ export const chatStore = {
 	},
 	get followUpSuggestions(): string[] {
 		return active.followUpSuggestions;
+	},
+	get phaseStartedAt() {
+		return active.phaseStartedAt;
 	},
 	get responsePhase() {
 		return active.pendingApprovals.length ? 'approval' : active.responsePhase;

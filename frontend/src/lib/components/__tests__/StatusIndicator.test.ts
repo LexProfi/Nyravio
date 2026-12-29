@@ -14,18 +14,19 @@
  */
 
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/svelte';
 import GenerationMask from '../GenerationMask.svelte';
 import StatusIndicator from '../StatusIndicator.svelte';
 import type { ToolCallInfo, ToolCallStatus } from '#lib/chat/types.ts';
 
 function tc(name: string, status: ToolCallStatus): ToolCallInfo {
-	return { index: 0, id: 'tc-1', name, arguments: '{}', status, startedAt: Date.now() };
+	return { index: 0, id: 'tc-1', name, arguments: '{}', status, startedAt: Date.now() - 500 };
 }
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 });
 
 describe('GenerationMask', () => {
@@ -37,82 +38,85 @@ describe('GenerationMask', () => {
 	});
 });
 
-describe('StatusIndicator', () => {
-	it('retains a compact, accessible status for image generation without WebGL', () => {
-		render(StatusIndicator, { toolCalls: [tc('image_generation', 'running')], isStreaming: true });
-		const status = screen.getByRole('status');
-		expect(status.textContent).toContain('Generating image');
-		expect(status.classList.contains('compact')).toBe(true);
-		expect(status.querySelector('canvas')).toBeNull();
-	});
+import { actionLabel, elapsedTime } from '#lib/chat/activity.ts';
+import { tick } from 'svelte';
 
-	it('renders nothing when not streaming', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('web_search', 'running')],
-			isStreaming: false
-		});
-		expect(screen.queryByRole('status')).toBeNull();
+it.each([
+	['read_skill', 'Loading guidance'],
+	['web_search', 'Searching the web'],
+	['search_memory', 'Searching memory'],
+	['remember', 'Saving to memory'],
+	['forget', 'Updating memory'],
+	['search_conversations', 'Searching conversations'],
+	['read_conversation', 'Reading conversation'],
+	['read_artifact', 'Reading document'],
+	['file_search', 'Searching files'],
+	['search_knowledge', 'Searching knowledge base'],
+	['retrieval', 'Searching knowledge base'],
+	['execute_code', 'Running code'],
+	['code_execution', 'Running code'],
+	['image_generation', 'Generating image'],
+	['generate_image', 'Generating image'],
+	['personal::Calendar::read_events', 'Using Calendar'],
+	['Docs::lookup', 'Using Docs'],
+	['personal::secret', 'Running an action'],
+	['id_123', 'Running an action'],
+	['<img>::lookup', 'Running an action']
+])('presents %s without exposing internal detail', (name, label) =>
+	expect(actionLabel(name)).toBe(label)
+);
+it('times execution from start, replaces actions and cleans up the single clock', async () => {
+	vi.useFakeTimers();
+	const start = Date.now();
+	const call = { ...tc('read_skill', 'running'), startedAt: start };
+	const props = { phase: 'tools' as const, startedAt: start, toolCalls: [call] };
+	const view = render(StatusIndicator, props);
+	await vi.advanceTimersByTimeAsync(150);
+	await tick();
+	expect(screen.queryByRole('status')).toBeNull();
+	await vi.advanceTimersByTimeAsync(50);
+	await tick();
+	expect(screen.getByRole('status').textContent).toContain('Loading guidance');
+	expect(screen.getByText('0s').getAttribute('aria-live')).toBe('off');
+	await vi.advanceTimersByTimeAsync(67800);
+	await tick();
+	expect(screen.getByText('1m 08s')).toBeTruthy();
+	const next = tc('web_search', 'running');
+	await view.rerender({ ...props, toolCalls: [next, tc('file_search', 'pending')] });
+	expect(screen.getByText('Searching the web…')).toBeTruthy();
+	expect(screen.getByText('0s')).toBeTruthy();
+	await view.rerender({ ...props, toolCalls: [call, next, tc('file_search', 'running')] });
+	expect(screen.getAllByRole('status')).toHaveLength(1);
+	expect(screen.getByText('Running 3 actions…')).toBeTruthy();
+	expect(screen.getByText('1m 08s')).toBeTruthy();
+	expect(vi.getTimerCount()).toBe(1);
+	await view.rerender({ ...props, phase: 'idle' });
+	expect(vi.getTimerCount()).toBe(0);
+	expect(screen.queryByRole('status')).toBeNull();
+	expect(elapsedTime(-1)).toBe('0s');
+});
+it('does not flash a fast call or announce pending work as execution', async () => {
+	vi.useFakeTimers();
+	const props = {
+		phase: 'tools' as const,
+		startedAt: Date.now(),
+		toolCalls: [tc('file_search', 'pending')]
+	};
+	const view = render(StatusIndicator, props);
+	expect(screen.queryByText(/Searching files/)).toBeNull();
+	await view.rerender({
+		...props,
+		toolCalls: [{ ...tc('file_search', 'running'), startedAt: Date.now() }]
 	});
-
-	it('renders nothing when no active tool calls', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('web_search', 'completed')],
-			isStreaming: true
-		});
-		expect(screen.queryByRole('status')).toBeNull();
+	await vi.advanceTimersByTimeAsync(100);
+	await view.rerender({
+		...props,
+		toolCalls: [{ ...tc('file_search', 'completed'), completedAt: Date.now() }]
 	});
-
-	it('renders nothing when no tool calls', () => {
-		render(StatusIndicator, {
-			toolCalls: [],
-			isStreaming: true
-		});
-		expect(screen.queryByRole('status')).toBeNull();
-	});
-
-	it('shows "Searching the web..." for web_search tool', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('web_search', 'running')],
-			isStreaming: true
-		});
-		expect(screen.getByText('Searching the web...')).toBeTruthy();
-	});
-
-	it('shows "Running code..." for code_execution tool', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('code_execution', 'running')],
-			isStreaming: true
-		});
-		expect(screen.getByText('Running code...')).toBeTruthy();
-	});
-
-	it('shows generic label for unknown tool', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('custom_tool', 'running')],
-			isStreaming: true
-		});
-		expect(screen.getByText('Using custom_tool...')).toBeTruthy();
-	});
-
-	it('does not claim pending calls have started', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('file_search', 'pending')],
-			isStreaming: true
-		});
-		expect(screen.queryByText('Searching files...')).toBeNull();
-		cleanup();
-		render(StatusIndicator, {
-			toolCalls: [tc('file_search', 'running'), tc('next', 'pending')],
-			isStreaming: true
-		});
-		expect(screen.getByText('Searching files...')).toBeTruthy();
-	});
-
-	it('strips personal:: prefix from tool name', () => {
-		render(StatusIndicator, {
-			toolCalls: [tc('personal::my_tool', 'running')],
-			isStreaming: true
-		});
-		expect(screen.getByText('Using my_tool...')).toBeTruthy();
-	});
+	expect(screen.queryByRole('status')).toBeNull();
+	await vi.advanceTimersByTimeAsync(200);
+	await tick();
+	expect(screen.getByText(/Waiting for the next/)).toBeTruthy();
+	view.unmount();
+	expect(vi.getTimerCount()).toBe(0);
 });

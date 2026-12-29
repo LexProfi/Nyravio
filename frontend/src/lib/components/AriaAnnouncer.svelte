@@ -21,7 +21,6 @@
 
 	let prevIsStreaming = false;
 	let prevThinking = false;
-	let prevToolCallCount = 0;
 	let prevErrorMessage = '';
 	let prevApprovalCount = 0;
 	let prevActiveThreadId: string | null = null;
@@ -29,7 +28,6 @@
 	$effect(() => {
 		const streaming = chatStore.isStreaming;
 		const thinking = chatStore.streamingThinking;
-		const toolCalls = chatStore.streamingToolCalls.filter((call) => call.status !== 'pending');
 		const error = chatStore.streamingError;
 		const approvals = chatStore.pendingApprovals;
 		const messages = chatStore.messages;
@@ -59,18 +57,14 @@
 			if (thinking && (!prevThinking || started)) politeMessage = 'Assistant is thinking';
 			else if (!thinking && prevThinking && !started)
 				politeMessage = 'Reasoning complete. Answer follows.';
-			if (toolCalls.length > (started ? 0 : prevToolCallCount)) {
-				const name = toolCalls.at(-1)?.name ?? 'tool';
-				politeMessage = `Using ${name}`;
-			}
 			if (approvals.length > (started ? 0 : prevApprovalCount)) {
-				const name = approvals.at(-1)?.toolName ?? 'tool';
-				assertiveMessage = `Tool ${name} requires approval`;
+				assertiveMessage = 'An action requires approval';
+			} else if (prevApprovalCount && !approvals.length) {
+				assertiveMessage = '';
 			}
 		}
 		prevIsStreaming = streaming;
 		prevThinking = Boolean(thinking);
-		prevToolCallCount = toolCalls.length;
 		prevErrorMessage = error?.message ?? '';
 		prevApprovalCount = approvals.length;
 		prevActiveThreadId = threadId;

@@ -584,6 +584,9 @@ export function createArtifactStore() {
 		get isDirty() {
 			return editedContent !== null && editedContent !== editOriginalContent;
 		},
+		get activeStreaming() {
+			return !!activeArtifactId && streamingArtifacts.has(activeArtifactId);
+		},
 		get hasArtifacts() {
 			if (streamingArtifacts.size > 0) return true;
 			for (const [, list] of artifacts) {

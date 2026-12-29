@@ -41,11 +41,8 @@
 	});
 
 	const argsLong = $derived(formattedArgs.length > 200);
-	const displayName = $derived(
-		approval.toolName.startsWith('personal::')
-			? approval.toolName.slice('personal::'.length)
-			: approval.toolName
-	);
+	// Keep the exact action and server identifiable for a consent decision.
+	const displayName = $derived(approval.toolName.split('::').at(-1) || 'External action');
 
 	async function handleApprove() {
 		if (submitting) return;

@@ -54,13 +54,15 @@ async function workspace(page: Page) {
 	await page.route('**/api/threads/*/messages?*', (r) => {
 		const id = new URL(r.request().url()).pathname.split('/')[3];
 		const content = saved.has(id)
-			? ['question', saved.get(id)].map((content, i) => ({
-					id: 'm' + i,
-					threadId: id,
-					role: i ? 'ASSISTANT' : 'USER',
-					content,
-					createdAt: now
-				}))
+			? ['question', saved.get(id)]
+					.map((content, i) => ({
+						id: 'm' + i,
+						threadId: id,
+						role: i ? 'ASSISTANT' : 'USER',
+						content,
+						createdAt: now
+					}))
+					.reverse()
 			: [];
 		return r.fulfill({
 			json: { content, totalPages: 1, totalElements: content.length, number: 0 }
@@ -151,11 +153,15 @@ test('waiting, tool progress, streaming text and completion survive repeated nav
 			}
 		]
 	});
-	await expect(page.locator('.tool-call-block')).toBeVisible();
+	await expect(page.getByText('Preparing an action…')).toBeVisible();
+	await emit('alpha', { status: { id: 'c', phase: 'started' } });
+	await expect(page.getByText('Running an action…')).toBeVisible();
 	await open('beta');
-	await expect(page.locator('.tool-call-block')).toHaveCount(0);
+	await expect(page.locator('.status-indicator')).toHaveCount(0);
 	await open('alpha');
-	await expect(page.locator('.tool-call-block')).toContainText('lookup');
+	await expect(page.locator('.status-indicator')).toContainText('Running an action…');
+	await emit('alpha', { tool_result: { tool_call_id: 'c', content: 'hidden output' } });
+	await expect(page.getByText('Waiting for the next response…')).toBeVisible();
 	await emit('alpha', { choices: [{ index: 0, delta: { content: 'First part' } }] });
 	await expect(page.getByText('First part')).toBeVisible();
 	await open('beta');
@@ -648,7 +654,9 @@ test('a lost Stop acknowledgement survives navigation and reload without replayi
 			}
 		]
 	});
-	await expect(page.locator('.tool-call-block')).toBeVisible();
+	await expect(page.getByText('Preparing an action…')).toBeVisible();
+	await emit('alpha', { status: { id: 'c', phase: 'started' } });
+	await expect(page.getByText('Running an action…')).toBeVisible();
 	await page.getByRole('button', { name: 'Stop generating' }).click();
 	const recover = page.getByRole('button', { name: 'Check stop and reload' });
 	await expect(recover).toBeVisible();
@@ -942,4 +950,197 @@ test('Cancel and Keep partial preserve the next question and uploaded file witho
 		expect(keeps).toBe(decision === 'Cancel' ? 0 : 1);
 	}
 	await expect(page.getByText(text)).toHaveCount(1);
+});
+
+const textChunk = (content: string) => ({ choices: [{ index: 0, delta: { content } }] });
+const callChunk = (id: string, name: string, index = 0) => ({
+	choices: [
+		{
+			index: 0,
+			delta: { tool_calls: [{ index, id, function: { name, arguments: '{"private":true}' } }] }
+		}
+	]
+});
+const startedChunk = (id: string) => ({ status: { id, phase: 'started' } });
+const resultChunk = (id: string, failed = false) => ({
+	tool_result: { tool_call_id: id, content: 'private tool output', failed }
+});
+
+test('one activity row replaces the text cursor and clears after continuation and reload', async ({
+	page
+}) => {
+	const { send, emit, saved, turns } = await workspace(page);
+	await send('alpha');
+	const push = (chunk: unknown) => emit('alpha', chunk);
+	const cursor = page.locator('.streaming-cursor'),
+		row = page.locator('.status-indicator');
+	await push(textChunk('Introduction.'));
+	await expect(cursor).toHaveCount(1);
+	for (const [id, label] of [
+		['web_search', 'Searching the web'],
+		['read_artifact', 'Reading document'],
+		['read_skill', 'Loading guidance']
+	]) {
+		await push(callChunk(id, id));
+		await expect(cursor).toHaveCount(0);
+		await push(startedChunk(id));
+		await expect(row).toHaveCount(1);
+		await expect(row).toContainText(label);
+		await expect(page.locator('.chat-message.assistant')).not.toContainText('private tool output');
+		await push(resultChunk(id));
+		await expect(row).toContainText('Waiting for the next response');
+		await expect(cursor).toHaveCount(0);
+	}
+	await push(textChunk(' Conclusion.'));
+	await expect(cursor).toHaveText('Introduction. Conclusion.');
+	await expect(row).toHaveCount(0);
+	saved.set('alpha', 'Introduction. Conclusion.');
+	await push({ choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await push('[DONE]');
+	await expect(page.getByText('Introduction. Conclusion.')).toHaveCount(1);
+	await page.reload();
+	await expect(page.getByText('Introduction. Conclusion.')).toBeVisible();
+	await expect(page.locator('.tool-call-block,.status-indicator,.streaming-cursor')).toHaveCount(0);
+	expect(turns).toEqual(['alpha']);
+});
+
+test('parallel calls share one clock across navigation and stop', async ({ page }) => {
+	const { send, emit, open, cancels } = await workspace(page);
+	await send('alpha');
+	for (const index of [0, 1, 2]) {
+		await emit('alpha', callChunk('call' + index, 'read_skill', index));
+		await emit('alpha', startedChunk('call' + index));
+	}
+	const row = page.locator('.status-indicator');
+	await expect(row).toContainText('Running 3 actions');
+	await expect(row.locator('.elapsed-time')).toHaveText('1s');
+	await open('beta');
+	await expect(row).toHaveCount(0);
+	await open('alpha');
+	await expect(row.locator('.elapsed-time')).not.toHaveText('0s');
+	await emit('alpha', resultChunk('call0'));
+	await expect(row).toContainText('Running 2 actions');
+	await page.getByRole('button', { name: 'Stop generating' }).click();
+	await expect(row).toHaveCount(0);
+	await expect.poll(() => cancels.length).toBe(1);
+});
+
+test('approval decisions keep the panel and redact failed tool diagnostics', async ({ page }) => {
+	const { send, emit } = await workspace(page);
+	const decisions: string[] = [];
+	await page.route('**/api/tool-approvals/*', (r) => {
+		decisions.push(r.request().postDataJSON().decision);
+		return r.fulfill({ status: 204 });
+	});
+	await send('alpha');
+	for (const [index, choice] of ['Approve', 'Reject'].entries()) {
+		const id = 'a' + index,
+			name = 'personal::Calendar::add_event';
+		await emit('alpha', callChunk(id, name));
+		await emit('alpha', {
+			approval_required: {
+				approval_id: id,
+				tool_call_id: id,
+				tool_name: name,
+				arguments: '{}',
+				server_name: 'Calendar',
+				is_personal: true
+			}
+		});
+		await expect(page.locator('.approval-panel')).toBeVisible();
+		await expect(page.locator('.status-indicator,.streaming-cursor')).toHaveCount(0);
+		await page.getByRole('button', { name: choice, exact: true }).click();
+		await expect(page.locator('.approval-panel')).toHaveCount(0);
+		if (!index) await expect(page.locator('.status-indicator')).toContainText('Using Calendar');
+		await emit('alpha', resultChunk(id, !!index));
+	}
+	expect(decisions).toEqual(['APPROVED', 'REJECTED']);
+	await expect(page.locator('.chat-message .failure')).toHaveCount(1);
+	await expect(page.locator('.chat-message.assistant')).not.toContainText('private');
+});
+
+for (const width of [360, 390]) {
+	test('visual fences retain the shared mask until ready at ' + width + 'px', async ({ page }) => {
+		const { send, emit } = await workspace(page);
+		await page.setViewportSize({ width, height: 810 });
+		if (width === 360) await page.emulateMedia({ reducedMotion: 'reduce' });
+		await send('alpha');
+		const add = (s: string) => emit('alpha', textChunk(s));
+		const mask = page.locator('.inline-visual .glass');
+		await add('Trend\n\n```chart\n');
+		await expect(mask).toHaveCount(1);
+		const original = await mask.elementHandle();
+		await add('{"kind":"line","series":[{"values":[1,2,3]}]}\n');
+		await expect(page.locator('.streaming-cursor,.inline-visual pre')).toHaveCount(0);
+		expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+		expect(await mask.locator('.ice').evaluate((el) => getComputedStyle(el).animationName)).toMatch(
+			width === 360 ? /^none$/ : /illuminate$/
+		);
+		await add('```\n');
+		await expect(mask).toHaveCount(0);
+		const chart = page.locator('.inline-visual canvas');
+		await expect(chart).toBeVisible();
+		const first = await chart.elementHandle();
+		await add('\nSteps\n\n```mermaid\nflowchart LR\n');
+		await expect(mask).toHaveCount(1);
+		await add('A-->B\n```\n');
+		await expect(mask).toHaveCount(0);
+		await expect(page.locator('.inline-visual img')).toBeVisible();
+		expect(await first!.evaluate((el) => el.isConnected)).toBe(true);
+		await add('\n```mermaid\nnot a diagram\n```\n');
+		await expect(page.locator('.inline-visual pre')).toContainText('not a diagram');
+		await expect(mask).toHaveCount(0);
+		await add('\n```chart\n{');
+		await expect(mask).toHaveCount(1);
+		expect(
+			await page.locator('.message-list').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+		).toBe(true);
+		await page.getByRole('button', { name: 'Stop generating' }).click();
+		await expect(mask).toHaveCount(0);
+	});
+}
+
+test('a finished plot remains mounted through tool use and durable history synchronization', async ({
+	page
+}) => {
+	const { emit, send, saved, turns } = await workspace(page);
+	const source = 'Results\n\n```chart\n{"kind":"bar","series":[{"values":[3,5]}]}\n```\n';
+	await send('alpha');
+	await emit('alpha', textChunk(source));
+	const chart = page.locator('.inline-visual canvas');
+	await expect(chart).toBeVisible();
+	const original = await chart.elementHandle();
+	await emit('alpha', callChunk('a', 'read_skill'));
+	await emit('alpha', startedChunk('a'));
+	await expect(page.locator('.status-indicator')).toContainText('Loading guidance');
+	await emit('alpha', resultChunk('a'));
+	await emit('alpha', textChunk('Done.'));
+	saved.set('alpha', source + 'Done.');
+	await emit('alpha', { choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] });
+	await emit('alpha', '[DONE]');
+	await expect(page.getByLabel('Open in Canvas')).toBeVisible();
+	await expect(page.getByLabel('Message input', { exact: true })).toBeEditable();
+	expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+	await expect(page.locator('.streaming-cursor,.status-indicator,.generation')).toHaveCount(0);
+	expect(turns).toEqual(['alpha']);
+});
+
+test('mobile activity respects a reader who has scrolled away', async ({ page }) => {
+	const { send, emit } = await workspace(page);
+	await page.setViewportSize({ width: 390, height: 844 });
+	await send('alpha');
+	const list = page.locator('.message-list');
+	await emit('alpha', textChunk('Summary paragraph.\n\n'.repeat(70)));
+	await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(200);
+	await list.evaluate((el) => (el.scrollTop = 50));
+	await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBe(50);
+	await emit('alpha', callChunk('a', 'search_conversations'));
+	await emit('alpha', startedChunk('a'));
+	const row = page.locator('.status-indicator');
+	await expect(row).toContainText('Searching conversations');
+	const height = await row.evaluate((el) => el.clientHeight);
+	await expect(row.locator('.elapsed-time')).toHaveText(/^[1-9]\d*s$/);
+	expect(await row.evaluate((el) => el.clientHeight)).toBe(height);
+	expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+	expect(await list.evaluate((el) => el.scrollTop)).toBe(50);
 });

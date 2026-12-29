@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import GenerationMask from './GenerationMask.svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
 	import { openVisualization } from '#lib/artifact/api.ts';
@@ -22,12 +23,14 @@
 	import { renderDiagram, updateMermaidTheme } from '#lib/artifact/diagram-service.ts';
 
 	let {
+		pending = false,
 		language,
 		code,
 		line,
 		messageId,
 		threadId
 	}: {
+		pending?: boolean;
 		language: VisualLanguage;
 		code: string;
 		line: number;
@@ -45,10 +48,10 @@
 		status = $state(''),
 		svg = $state('');
 	// A new Markdown parse replaces every block object, even when only trailing prose changed.
-	const definition = $derived(code);
+	const definition = $derived(pending ? '' : code);
 	const format = $derived(language);
-	const chart = $derived(format === 'chart' ? parseChartContent(definition) : null);
-	const label = $derived(chart ? 'Chart' : 'Diagram');
+	const chart = $derived(format === 'chart' && !pending ? parseChartContent(definition) : null);
+	const label = $derived(format === 'chart' ? 'Chart' : 'Diagram');
 	const raw = $derived(source || !!error);
 	const csv = $derived(!source && !!chart?.payload);
 	const copyLabel = $derived(csv ? 'Copy data' : 'Copy source');
@@ -60,6 +63,12 @@
 		canvas: 'M3 4h18v16H3zM14 4v16'
 	};
 	$effect(() => {
+		if (pending) {
+			loading = true;
+			error = '';
+			svg = '';
+			return;
+		}
 		const text = definition,
 			theme = dark,
 			parsed = chart,
@@ -99,7 +108,7 @@
 					error = parsed?.error ?? 'Preview unavailable. Check the source.';
 			})
 			.finally(() => {
-				if (!controller.signal.aborted) loading = false;
+				if (!controller.signal.aborted && (parsed || !svg)) loading = false;
 			});
 		return () => {
 			controller.abort();
@@ -192,7 +201,7 @@
 	>
 {/snippet}
 <figure bind:this={root} class="inline-visual" class:fallback={!!error} aria-label={label}>
-	<div class="visual-header">
+	<div class="visual-header" inert={loading} class:preparing={loading}>
 		<div class="tabs">
 			<button
 				aria-pressed={!source && (!error || !!chart?.payload)}
@@ -245,7 +254,7 @@
 			></pre>
 		<figcaption>First 10 rows · Copy or download all rows</figcaption>{:else if raw}<pre
 			aria-label="Visualization source"><code>{code}</code></pre>{/if}
-	<div hidden={raw} class="preview" class:plot={!!chart} aria-busy={loading}>
+	<div hidden={raw} class="preview" class:plot={format === 'chart'} aria-busy={loading}>
 		{#if chart}
 			<canvas bind:this={canvas} aria-label={chart.payload?.title || 'Chart'}></canvas>
 		{:else if svg}
@@ -259,12 +268,19 @@
 			>
 				<img
 					alt="Mermaid diagram"
+					onload={() => {
+						loading = false;
+					}}
+					onerror={() => {
+						error = 'Diagram unavailable. Check the source.';
+						loading = false;
+					}}
 					width={diagramWidth && Math.ceil(diagramWidth * (zoomed ? 1.5 : 1))}
 					src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)}
 				/>
 			</button>
 		{/if}
-		{#if loading}<span class="loading">Rendering {label.toLowerCase()}…</span>{/if}
+		{#if loading}<GenerationMask silent label={'Preparing ' + label.toLowerCase() + '…'} />{/if}
 	</div>
 	{#if !raw && chart?.downsampled}<figcaption>
 			Sampled preview · {chart.originalCount.toLocaleString()} original values available to copy or download
@@ -354,7 +370,8 @@
 		max-height: min(72dvh, 40rem);
 	}
 	.preview[aria-busy='true'] {
-		min-height: 12rem;
+		min-height: clamp(10rem, 35cqi, 15rem);
+		border-radius: var(--radius-md);
 	}
 	.plot {
 		height: clamp(230px, 52cqi, 360px);
@@ -385,13 +402,20 @@
 		max-height: 64rem;
 		object-fit: contain;
 	}
-	.loading {
-		position: absolute;
-		inset: 0;
-		display: grid;
-		place-items: center;
+	.preparing,
+	.preview[aria-busy='true'] > :is(canvas, button) {
+		visibility: hidden;
 	}
-	.loading,
+	@media (prefers-reduced-motion: no-preference) {
+		.preview[aria-busy='false'] > :is(canvas, button) {
+			animation: reveal 200ms ease-out;
+		}
+	}
+	@keyframes reveal {
+		from {
+			opacity: 0;
+		}
+	}
 	figcaption,
 	[role='status'] {
 		color: var(--color-text-secondary);

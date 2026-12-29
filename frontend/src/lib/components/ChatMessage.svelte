@@ -30,7 +30,7 @@
 	import { isImageType } from '#lib/upload/types.ts';
 	import { fetchFileUrl } from '#lib/api/client.ts';
 	import type { ArtifactSummary } from '#lib/artifact/store.svelte.ts';
-	import StreamingWaitIndicator from './StreamingWaitIndicator.svelte';
+	import { GENERATE_IMAGE_TOOL } from '#lib/imagegen/types.ts';
 	import ThinkingBlock from './ThinkingBlock.svelte';
 	import InlineVisual from './InlineVisual.svelte';
 	import CodeBlock from './CodeBlock.svelte';
@@ -70,6 +70,8 @@
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
 		memoryRecalledCount = 0,
+		phaseStartedAt = Date.now(),
+		canvasGenerating = false,
 		responsePhase,
 		oncancel,
 		streamingModelId = null
@@ -111,6 +113,8 @@
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
 		memoryRecalledCount?: number;
+		phaseStartedAt?: number;
+		canvasGenerating?: boolean;
 		responsePhase?: ResponsePhase;
 		oncancel?: () => void;
 		streamingModelId?: string | null;
@@ -175,7 +179,8 @@
 				tail.lastElementChild?.matches('p,li,ol,ul,table,thead,tbody,tr,td,th')
 			)
 				tail = tail.lastElementChild;
-			if (!tail || !tail.textContent?.trim()) return;
+			if (!tail?.matches('p,li,h1,h2,h3,h4,h5,h6,td,th,.code-block') || !tail.textContent?.trim())
+				return;
 			tail.classList.add('streaming-cursor');
 			return () => tail.classList.remove('streaming-cursor');
 		});
@@ -416,33 +421,6 @@
 		<ThinkingBlock content={thinkingContent} isStreaming={phase === 'thinking'} />
 	{/if}
 
-	{#if toolCalls.length > 0}
-		<div class="tool-calls-stack">
-			{#each toolCalls as tc, index (index + ':' + tc.id)}
-				<ToolCallBlock
-					toolCall={tc}
-					approval={pendingApprovals.find((a) =>
-						a.toolCallId
-							? a.toolCallId === tc.id
-							: a.toolName === tc.name &&
-								toolCalls.filter((t) => t.name === tc.name).length === 1 &&
-								pendingApprovals.filter((t) => t.toolName === tc.name).length === 1
-					)}
-					{onapprove}
-					{onreject}
-					{oncancelall}
-					{onregenerateprompt}
-					oneditregenerateprompt={onsuggestprompt}
-				/>
-			{/each}
-		</div>
-	{/if}
-
-	{#if !isUser}
-		<MemoryStoredIndicator {toolCalls} />
-		<StatusIndicator {toolCalls} isStreaming={phase === 'tools'} />
-	{/if}
-
 	{#if isEditingResponse && message}
 		<InlineEditor
 			content={message.content}
@@ -488,19 +466,15 @@
 			{#each segments as segment, i (i)}
 				{#if segment.type === 'visual'}
 					{@const block = parsed.codeBlocks[segment.codeIndex]}
-					{#if block.closed}
-						<InlineVisual
-							language={block.visual!}
-							code={block.code}
-							line={block.line}
-							messageId={readonly || isStreaming ? undefined : message?.id}
-							threadId={message?.threadId}
-						/>
-					{:else}
-						<div class="visual-pending" role="status">
-							Receiving {block.visual === 'chart' ? 'chart' : 'diagram'}…
-						</div>
-					{/if}
+
+					<InlineVisual
+						pending={!block.closed}
+						language={block.visual!}
+						code={block.code}
+						line={block.line}
+						messageId={readonly || isStreaming ? undefined : message?.id}
+						threadId={message?.threadId}
+					/>
 				{:else if segment.type === 'code'}
 					<CodeBlock
 						code={parsed.codeBlocks[segment.codeIndex].code}
@@ -516,8 +490,30 @@
 		</div>
 	{/if}
 
-	{#if phase === 'waiting' || phase === 'slow' || phase === 'artifact'}
-		<StreamingWaitIndicator {phase} {oncancel} />
+	{#if isStreaming && !(phase === 'artifact' && canvasGenerating)}
+		<StatusIndicator {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
+	{/if}
+	{#if !isUser}
+		{#each toolCalls as tc, index (index + ':' + tc.id)}
+			{#if (isStreaming && tc.status === 'awaiting_approval') || tc.status === 'failed' || tc.name === GENERATE_IMAGE_TOOL || tc.name === 'remember' || tc.name === 'forget'}
+				<ToolCallBlock
+					toolCall={tc}
+					approval={pendingApprovals.find((a) =>
+						a.toolCallId
+							? a.toolCallId === tc.id
+							: a.toolName === tc.name &&
+								toolCalls.filter((t) => t.name === tc.name).length === 1 &&
+								pendingApprovals.filter((t) => t.toolName === tc.name).length === 1
+					)}
+					{onapprove}
+					{onreject}
+					{oncancelall}
+					{onregenerateprompt}
+					oneditregenerateprompt={onsuggestprompt}
+				/>
+			{/if}
+		{/each}
+		<MemoryStoredIndicator {toolCalls} />
 	{/if}
 	{#if attachments.length > 0}
 		<div class="message-attachments">
@@ -635,15 +631,6 @@
 </div>
 
 <style>
-	.visual-pending {
-		display: grid;
-		place-items: center;
-		min-height: 12rem;
-		color: var(--color-text-secondary);
-		font-size: var(--font-size-sm);
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
-	}
 	.document-source {
 		margin-block: 0.75rem;
 	}
@@ -687,13 +674,6 @@
 		font-size: var(--font-size-xs);
 		color: var(--color-text-error);
 		margin-top: var(--space-1);
-	}
-
-	.tool-calls-stack {
-		display: flex;
-		flex-direction: column;
-		gap: var(--space-2);
-		margin-bottom: var(--space-3);
 	}
 
 	.message-content {
