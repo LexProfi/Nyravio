@@ -210,6 +210,31 @@ class LocalAdapterTest {
     }
 
     @Test
+    void usageRequiresStreamingAndExplicitEndpointSupport() {
+        var metadata = new RequestMetadata("owner", null, "test").withCapabilities(
+                java.util.Set.of(ai.evacortex.nyravio.model.ModelCapability.LOCAL_STREAM_USAGE));
+        for (boolean streaming : List.of(true, false)) {
+            var request = new ChatCompletionRequest("local", List.of(), streaming, null, null, null,
+                    null, null, null, metadata, null);
+            var body = objectMapper.readTree(adapter.translateRequest(request, testRoute()));
+            assertThat(body.has("stream_options")).isEqualTo(streaming);
+            if (streaming) assertThat(body.at("/stream_options/include_usage").asBoolean()).isTrue();
+        }
+    }
+
+    @Test
+    void finalUsageChunkWithNoChoicesPreservesUnknownCounts() {
+        var response = sseLines(
+                chunk("{\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}"),
+                chunk("{\"choices\":[],\"usage\":{\"completion_tokens\":7}}"),
+                "data: [DONE]");
+        StepVerifier.create(adapter.translateStream(testRoute(), toStream(response)))
+                .expectNext(new StreamEvent.UsageReport(null, 7, null, null, null))
+                .expectNext(new StreamEvent.FinishEvent(FinishReason.STOP, null))
+                .verifyComplete();
+    }
+
+    @Test
     void translateStreamUsageReport() {
         String sseData = sseLines(
                 chunk("{\"choices\":[{\"delta\":"

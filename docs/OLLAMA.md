@@ -39,6 +39,20 @@ trusted clients. Do not expose an unauthenticated Ollama port to the Internet.
    response and the selected registration. The wizard sets a personal
    default. Background tasks have their own model selection.
 
+## Streaming token counts
+
+In **Model Management**, edit the registration and open **Provider → Advanced
+request options → Compatibility**. Enable **Request streaming usage** if
+the endpoint supports [Ollama's OpenAI-compatible streaming options](https://docs.ollama.com/api/openai-compatibility).
+This sends `stream_options.include_usage` on streamed chat requests. The
+option is off by default because some local gateways reject unknown fields.
+Native model discovery does not enable it.
+
+Check the usage panel after a short response. A server may omit all or
+part of the counts. Missing counts remain unknown. Nyravio does not repeat
+the generation to collect statistics. Disable the option if the endpoint
+rejects the field.
+
 ## Troubleshooting
 
 - A timeout can indicate an unreachable server. Check networking from the
