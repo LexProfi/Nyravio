@@ -108,7 +108,7 @@ class ResponseProvenanceTest {
 
     @Test
     void boundedRoundsKeepOnlyValidMembershipAndSuppressIdenticalEvents() {
-        var filter = ResponseProvenance.changedEvidence();
+        var filter = ResponseProvenance.changedSummary();
         trace.activity("personal::Library::read_notes", "completed", 3L, 0);
         for (int i = 1; i <= 35; i++) trace.accepted(request(document("file")), 0);
         var snapshot = trace.snapshot();
@@ -120,6 +120,11 @@ class ResponseProvenanceTest {
         assertThat(filter.test(new StreamEvent.ProvenanceEvent(snapshot))).isTrue();
         assertThat(filter.test(new StreamEvent.ProvenanceEvent(trace.snapshot()))).isFalse();
         trace.cite("file");
+        var updated = trace.snapshot();
+        assertThat(updated.references().documents().getFirst().cited()).isTrue();
+        assertThat(snapshot.references().documents().getFirst().cited()).isFalse();
+        assertThat(filter.test(new StreamEvent.ProvenanceEvent(updated))).isFalse();
+        trace.activity("read_skill", "completed", 20L, 0);
         assertThat(filter.test(new StreamEvent.ProvenanceEvent(trace.snapshot()))).isTrue();
     }
 }

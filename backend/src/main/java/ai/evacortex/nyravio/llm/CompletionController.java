@@ -272,6 +272,7 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
         // A provider STOP is provisional until the assistant transaction commits.
         var pendingStop = new java.util.concurrent.atomic.AtomicReference<StreamEvent.FinishEvent>();
         Flux<ServerSentEvent<String>> dataEvents = events
+                .filter(ResponseProvenance.changedSummary())
                 .filter(event -> {
                     if (event instanceof StreamEvent.FinishEvent finish && finish.reason() == FinishReason.STOP) {
                         pendingStop.set(finish);

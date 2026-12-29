@@ -215,15 +215,15 @@ public final class ResponseProvenance {
                 new References(project, docs, chats));
     }
 
-    // Compare the full snapshot so citation-only changes still reach persistence.
-    static java.util.function.Predicate<StreamEvent> changedEvidence() {
+    // Filter only at the SSE boundary. Citation-only changes must still reach persistence.
+    static java.util.function.Predicate<StreamEvent> changedSummary() {
         return new java.util.function.Predicate<>() {
-            private Snapshot previous;
+            private Summary previous;
 
             public boolean test(StreamEvent event) {
                 if (!(event instanceof StreamEvent.ProvenanceEvent proof)) return true;
-                if (proof.snapshot().equals(previous)) return false;
-                previous = proof.snapshot();
+                if (proof.snapshot().summary().equals(previous)) return false;
+                previous = proof.snapshot().summary();
                 return true;
             }
         };

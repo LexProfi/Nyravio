@@ -236,7 +236,7 @@ public class CompletionService {
                 if (snapshot != null) return java.util.List.of(new StreamEvent.ProvenanceEvent(snapshot), event);
             }
             return java.util.List.of(event);
-        }).filter(ResponseProvenance.changedEvidence());
+        });
     }
 
     Flux<StreamEvent> dispatch(ChatCompletionRequest request,
