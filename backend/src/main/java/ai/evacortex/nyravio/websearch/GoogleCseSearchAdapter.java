@@ -62,7 +62,7 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
             String[] parts = parseCredential(request.credential());
             if (parts == null) {
                 log.warn("Google CSE credential must be in key:cx format");
-                return List.of();
+                throw new SearchFailure(SearchFailure.Kind.AUTHORIZATION);
             }
 
             String apiKey = parts[0];
@@ -89,16 +89,11 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
                     httpRequest, Duration.ofSeconds(request.timeoutSeconds()),
                     MAX_RESPONSE_BYTES);
 
-            if (response.statusCode() >= 400) {
-                log.warn("Google CSE returned HTTP {}", response.statusCode());
-                return List.of();
-            }
+            SearchFailure.checkStatus(response.statusCode());
 
             return parseResponse(response.body(), request.maxContentLength());
         } catch (Exception e) {
-            log.warn("Google CSE search failed: {}",
-                    sanitizeMessage(e.getMessage()));
-            return List.of();
+            throw SearchFailure.classify(e);
         }
     }
 
@@ -119,9 +114,15 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
     private List<WebSearchResult> parseResponse(String responseBody,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
+        if (root == null || !root.isObject() || root.has("error")) {
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
+        }
         JsonNode items = root.get("items");
-        if (items == null || !items.isArray()) {
+        if (items == null && "0".equals(root.path("searchInformation").path("totalResults").asString(""))) {
             return List.of();
+        }
+        if (items == null || !items.isArray()) {
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
         List<WebSearchResult> output = new ArrayList<>();
@@ -133,16 +134,6 @@ public class GoogleCseSearchAdapter implements WebSearchProviderAdapter {
             output.add(new WebSearchResult(title, url, content));
         }
         return Collections.unmodifiableList(output);
-    }
-
-    private static String sanitizeMessage(String message) {
-        if (message == null) {
-            return "unknown error";
-        }
-        if (message.contains("key=") || message.contains("googleapis.com")) {
-            return "request failed (details redacted — may contain credentials)";
-        }
-        return message;
     }
 
     private static String textOrEmpty(JsonNode node, String field) {

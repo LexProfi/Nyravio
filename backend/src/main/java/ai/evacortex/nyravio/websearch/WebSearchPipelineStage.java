@@ -71,14 +71,24 @@ public class WebSearchPipelineStage implements PipelineStage {
                 query = query.substring(0, config.maxQueryLength());
             }
 
-            List<WebSearchResult> results = webSearchService.search(
-                    query, config.resultCount());
-
-            if (results.isEmpty()) {
-                return request;
+            var trace = request.metadata() == null ? null : request.metadata().provenance();
+            long started = System.nanoTime();
+            String contextBlock;
+            try {
+                var results = webSearchService.search(query, config.resultCount());
+                if (results.isEmpty()) {
+                    contextBlock = "Web search completed with no matches.";
+                } else {
+                    var proof = trace == null ? new ai.evacortex.nyravio.llm.ResponseProvenance() : trace;
+                    contextBlock = context(query, proof.format(null, results));
+                }
+                if (trace != null) trace.activity("web_search", results.isEmpty() ? "empty" : "completed",
+                        (System.nanoTime() - started) / 1_000_000, results.size());
+            } catch (SearchFailure failure) {
+                contextBlock = failure.getMessage() + " Do not report this as an empty result.";
+                if (trace != null) trace.activity("web_search", failure.kind().name().toLowerCase(java.util.Locale.ROOT),
+                        (System.nanoTime() - started) / 1_000_000, 0);
             }
-
-            String contextBlock = formatContextBlock(query, results);
             MessageEntry entry = new MessageEntry(
                     LlmRole.USER, contextBlock, null, null,
                     null, WEB_SEARCH_BLOCK_NAME);
@@ -103,8 +113,7 @@ public class WebSearchPipelineStage implements PipelineStage {
                     request.metadata(),
                     request.auxiliaryFields());
         } catch (Exception e) {
-            log.warn("Web search pipeline stage failed: {}",
-                    e.getMessage());
+            log.warn("Web search pipeline stage failed");
             return request;
         }
     }
@@ -135,20 +144,11 @@ public class WebSearchPipelineStage implements PipelineStage {
 
     static String formatContextBlock(String query,
                                      List<WebSearchResult> results) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("--- Web Search Results ---\n");
-        sb.append("Query: \"").append(query).append("\"\n");
+        return context(query, WebSearchToolHandler.formatResults(results));
+    }
 
-        for (int i = 0; i < results.size(); i++) {
-            WebSearchResult r = results.get(i);
-            sb.append('\n');
-            sb.append('[').append(i + 1).append("] ").append(r.title());
-            sb.append("\nURL: ").append(r.url());
-            sb.append('\n').append(r.content());
-            sb.append('\n');
-        }
-
-        sb.append("\n--- End Web Search Results ---");
-        return sb.toString();
+    private static String context(String query, String block) {
+        return "--- Web Search Results ---\nQuery: \"" + query + "\"\n\n"
+                + block + "\n\n--- End Web Search Results ---";
     }
 }

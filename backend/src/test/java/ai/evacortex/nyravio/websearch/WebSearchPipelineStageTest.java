@@ -94,7 +94,7 @@ class WebSearchPipelineStageTest {
     }
 
     @Test
-    void emptyResultsReturnsUnchanged() {
+    void emptyResultsAreExplicitForTheModel() {
         WebSearchConfig config = new WebSearchConfig(
                 true, "tavily", 5, null, null,
                 10, 300, 300, false, true);
@@ -108,7 +108,17 @@ class WebSearchPipelineStageTest {
         ChatCompletionRequest result = stage.preDispatch(
                 request, providerRoute);
 
-        assertThat(result).isSameAs(request);
+        assertThat(result.messages()).anyMatch(m -> m.content().contains("no matches"));
+    }
+
+    @Test
+    void failedSearchProvidesSafeModelContextInsteadOfAnEmptyClaim() {
+        var config = new WebSearchConfig(true, "tavily", 5, null, null, 10, 300, 300, false, true);
+        when(webSearchService.resolveConfig()).thenReturn(config);
+        when(webSearchService.search(any(), eq(5))).thenThrow(new SearchFailure(SearchFailure.Kind.TIMEOUT));
+        var result = stage.preDispatch(buildRequest(Map.of("web_search_enabled", "true"), "query"), providerRoute);
+        assertThat(result.messages()).anyMatch(m -> m.content().contains("timed out"));
+        assertThat(result.messages()).noneMatch(m -> m.role() == LlmRole.TOOL);
     }
 
     @Test

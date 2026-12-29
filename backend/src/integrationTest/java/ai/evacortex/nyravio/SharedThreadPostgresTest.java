@@ -39,6 +39,8 @@ import static org.assertj.core.api.Assertions.*;
 
 class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
     @Autowired SharedThreadController shared;
+    @Autowired ai.evacortex.nyravio.tool.ResponseContextController contexts;
+    @Autowired ai.evacortex.nyravio.preferences.ConversationSearchConsent consent;
     @Autowired MessageController privateMessages;
     @Autowired ThreadService service;
     @Autowired MessageService messages;
@@ -125,6 +127,50 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         assertThat(shared.getSharedMessages(key, PageRequest.of(2, 1), request).getBody().getContent()).isEmpty();
         assertThatThrownBy(() -> messages.listSharedMessagesByThreadId(thread, "unrelated", newest))
                 .isInstanceOf(ThreadNotFoundException.class);
+    }
+
+    @Test
+    void alreadyPublishedAnswersNeverExposePrivateLocatorsOrNewContext() {
+        var first = question();
+        var key = service.generateShareId(tenant, owner, thread);
+        String path = "/api/corpora/citations/ownerPrivate.source";
+        var answer = messages.createMessage(thread, tenant, owner, MessageRole.ASSISTANT,
+                "Plan [Document source](" + path + ")", null, null, null, first.getId(), 4, null, "stop",
+                "{\"provenance\":{},\"privateReferences\":{\"project\":\"secretProject\"}}");
+        assertThat(MessageResponse.from(answer).metadata()).doesNotContain("secretProject");
+        var page = shared.getSharedMessages(key, PageRequest.of(0, 10), request).getBody();
+        assertThat(mapper.writeValueAsString(page.getContent())).contains("Plan")
+                .doesNotContain("ownerPrivate", "secretProject", "provenance", "privateReferences");
+        assertThat(records.findById(answer.getId()).orElseThrow().getContent()).contains(path);
+    }
+
+    @Test
+    void conversationAnchorsRequireCurrentConsentAndTheOriginalMessageRevision() {
+        var other = threads.save(new ChatThread(tenant, owner, "Origin", null, null, null));
+        var source = messages.createMessage(other.getId(), tenant, owner, MessageRole.USER, "Private fact",
+                null, null, null, null, null, null, null, null);
+        String refs = """
+                {"privateReferences":{"project":null,"documents":[],"conversations":[
+                  {"message":"%s","revision":0,"rounds":[1]}]}}
+                """.formatted(source.getId());
+        var answer = messages.createMessage(thread, tenant, owner, MessageRole.ASSISTANT, "Result",
+                null, null, null, question().getId(), null, null, "stop", refs);
+        assertThat(contexts.inspect(thread, answer.getId(), request).getStatusCode().value()).isEqualTo(401);
+        request.setAttribute("tokenClaims", new TokenClaims(owner, tenant, Role.USER, TokenType.ACCESS,
+                UUID.randomUUID().toString(), Instant.now().plusSeconds(300)));
+        consent.update(tenant, owner, true);
+        var context = contexts.inspect(thread, answer.getId(), request).getBody();
+        assertThat(context.conversations()).singleElement().satisfies(c -> {
+            assertThat(c.messageId()).isEqualTo(source.getId());
+            assertThat(c.threadId()).isEqualTo(other.getId());
+        });
+        assertThat(mapper.writeValueAsString(context)).doesNotContain("Private fact");
+        consent.update(tenant, owner, false);
+        assertThat(contexts.inspect(thread, answer.getId(), request).getBody().conversations()).isEmpty();
+        consent.update(tenant, owner, true);
+        source.setEditCount(1);
+        records.saveAndFlush(source);
+        assertThat(contexts.inspect(thread, answer.getId(), request).getBody().conversations()).isEmpty();
     }
 
     private FileUpload file(String scope, String user, String name) {

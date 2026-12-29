@@ -78,6 +78,12 @@ public class ChatTurnRequest implements org.springframework.data.domain.Persista
 
     private static final java.security.SecureRandom RANDOM = new java.security.SecureRandom();
 
+    @Column(name = "partial_provenance", columnDefinition = "TEXT")
+    private String partialProvenance;
+
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String partialProvenance() { return partialProvenance; }
+
     @Column(name = "partial_key")
     private byte[] partialKey;
 
@@ -87,7 +93,7 @@ public class ChatTurnRequest implements org.springframework.data.domain.Persista
     @com.fasterxml.jackson.annotation.JsonIgnore
     public byte[] partialKey() { return partialKey == null ? null : partialKey.clone(); }
     public String keptMessageId() { return keptMessageId; }
-    public void markKept(String id) { keptMessageId = id; partialKey = null; }
+    public void markKept(String id) { keptMessageId = id; partialKey = null; partialProvenance = null; }
 
     protected ChatTurnRequest() {}
 

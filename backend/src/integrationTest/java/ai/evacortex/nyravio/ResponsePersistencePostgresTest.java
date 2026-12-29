@@ -14,6 +14,8 @@
  */
 package ai.evacortex.nyravio;
 
+import ai.evacortex.nyravio.llm.ResponseProvenance;
+
 import static org.assertj.core.api.Assertions.*;
 
 import ai.evacortex.nyravio.agent.*;
@@ -300,6 +302,10 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         prepared.receipt().append("late output");
         assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isFalse();
         assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        var summary = new ResponseProvenance.Summary(java.util.List.of(), java.util.List.of(),
+                java.util.List.of(new ResponseProvenance.Activity("read_skill", "completed", 1, 27L, 0)), false);
+        history.retainProvenance(id, tenant, owner, new ResponseProvenance.Snapshot(summary,
+                new ResponseProvenance.References(null, java.util.List.of(), java.util.List.of())));
         assertThat(history.keepPartial(id, chat, tenant, "other", text, receipt)).isFalse();
         assertThat(history.keepPartial(id, chat, tenant, owner, text + " altered", receipt)).isFalse();
         assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isTrue();
@@ -308,6 +314,7 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(threads.findById(chat).orElseThrow().getActiveHeadMessageId()).isEqualTo(head);
         var answer = messages.findById(head).orElseThrow();
         assertThat(answer.getFinishReason()).isEqualTo("partial");
+        assertThat(answer.getMetadata()).contains("read_skill", "durationMs", "27");
         assertThat(answer.getContent()).isEqualTo(text);
         assertThat(answer.getParentMessageId()).isEqualTo(prepared.userMessageId());
         assertThat(answer.getToolCalls()).isNull();

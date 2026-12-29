@@ -71,7 +71,7 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
     public List<WebSearchResult> search(WebSearchRequest request) {
         if (request.credential() == null || request.credential().isBlank()) {
             log.warn("Tavily API credential is not configured; skipping search");
-            return List.of();
+            throw new SearchFailure(SearchFailure.Kind.AUTHORIZATION);
         }
         try {
             ObjectNode body = objectMapper.createObjectNode();
@@ -98,24 +98,23 @@ public class TavilySearchAdapter implements WebSearchProviderAdapter {
                     Duration.ofSeconds(request.timeoutSeconds()),
                     2_097_152);
 
-            if (response.statusCode() >= 400) {
-                log.warn("Tavily API returned HTTP {}", response.statusCode());
-                return List.of();
-            }
+            SearchFailure.checkStatus(response.statusCode());
 
             return parseResponse(response.body(), request.maxContentLength());
         } catch (Exception e) {
-            log.warn("Tavily search failed: {}", e.getMessage());
-            return List.of();
+            throw SearchFailure.classify(e);
         }
     }
 
     private List<WebSearchResult> parseResponse(String responseBody,
                                                  int maxContentLength) {
         JsonNode root = objectMapper.readTree(responseBody);
+        if (root == null || !root.isObject() || root.has("error")) {
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
+        }
         JsonNode results = root.get("results");
         if (results == null || !results.isArray()) {
-            return List.of();
+            throw new SearchFailure(SearchFailure.Kind.INVALID_RESPONSE);
         }
 
         List<WebSearchResult> output = new ArrayList<>();

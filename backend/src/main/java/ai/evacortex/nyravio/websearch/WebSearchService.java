@@ -68,7 +68,7 @@ public class WebSearchService {
         try {
             WebSearchConfig config = resolveConfig();
             if (!config.enabled()) {
-                return List.of();
+                throw new SearchFailure(SearchFailure.Kind.POLICY);
             }
 
             if (query == null || query.isBlank()) {
@@ -86,9 +86,7 @@ public class WebSearchService {
                     .toLowerCase(Locale.ROOT);
             WebSearchProviderAdapter adapter = adapters.get(providerName);
             if (adapter == null) {
-                log.warn("No web search adapter found for provider: {}",
-                        providerName);
-                return List.of();
+                throw new SearchFailure(SearchFailure.Kind.UNAVAILABLE);
             }
 
             String resolvedCredential = resolveCredential(
@@ -106,8 +104,7 @@ public class WebSearchService {
 
             return adapter.search(request);
         } catch (Exception e) {
-            log.warn("Web search failed: {}", e.getMessage());
-            return List.of();
+            throw SearchFailure.classify(e);
         }
     }
 
@@ -118,9 +115,7 @@ public class WebSearchService {
         try {
             return secretResolutionService.resolve(credentialRef);
         } catch (Exception e) {
-            log.warn("Failed to resolve web search credential: {}",
-                    e.getMessage());
-            return "";
+            throw new SearchFailure(SearchFailure.Kind.AUTHORIZATION);
         }
     }
 

@@ -478,9 +478,14 @@ public class ManagedConversationHistoryService {
                 || parent.isTruncated()
                 || !new PartialReceipt(turn.partialKey(), parent.getEditCount()).verifies(text, receipt)) return false;
         var saved = messageService.createMessage(threadId, tenant, owner, MessageRole.ASSISTANT, text,
-                null, null, null, parentId, null, null, "partial", null);
+                null, null, null, parentId, null, null, "partial", turn.partialProvenance());
         turn.markKept(saved.getId());
         return true;
+    }
+
+    @Transactional
+    public void retainProvenance(String id, String tenant, String owner, ResponseProvenance.Snapshot snapshot) {
+        operations.retainProvenance(id, tenant, owner, ResponseProvenance.store(null, snapshot));
     }
 
     public enum StopOutcome { STOPPED, COMPLETED, UNCONFIRMED }

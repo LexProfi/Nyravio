@@ -57,6 +57,35 @@ public class DocumentCitationService {
         int end = start + hit.textContent().codePointCount(0, hit.textContent().length());
         var locator = new DocumentCitationLocator(tenant, user, project, hit.corpusId(), hit.fileId(),
                 hit.extractionVersion(), start, end);
+        return signedPath(locator);
+    }
+
+    public record Source(String fileName, String fileId, String version, String path,
+                         java.util.List<Integer> rounds, boolean cited) {}
+
+    /** Resolve all retained references in one authorization pass, without loading excerpts into history. */
+    public java.util.List<Source> sources(String tenant, String user, String project,
+            java.util.List<ai.evacortex.nyravio.llm.ResponseProvenance.Document> refs) {
+        if (refs.isEmpty()) return java.util.List.of();
+        var allowed = new java.util.HashMap<String, DocumentChunkRepository.LiveChunk>();
+        var ids = refs.stream().map(ai.evacortex.nyravio.llm.ResponseProvenance.Document::chunk)
+                .collect(java.util.stream.Collectors.toSet());
+        search.revalidateEvidence(tenant, user, project, ids).forEach(c -> allowed.put(c.getChunkId(), c));
+        var result = new java.util.ArrayList<Source>();
+        for (var ref : refs) {
+            var chunk = allowed.get(ref.chunk());
+            if (chunk == null || !ref.version().equals(chunk.getExtractionVersion())
+                    || chunk.getSourceCodePointOffset() == null || ref.length() < 1
+                    || ref.length() > chunk.getTextContent().codePointCount(0, chunk.getTextContent().length())) continue;
+            int start = chunk.getSourceCodePointOffset();
+            var path = signedPath(new DocumentCitationLocator(tenant, user, project, chunk.getCorpusId(),
+                    chunk.getFileId(), ref.version(), start, start + ref.length()));
+            result.add(new Source(chunk.getFileName(), chunk.getFileId(), ref.version(), path, ref.rounds(), ref.cited()));
+        }
+        return result;
+    }
+
+    private String signedPath(DocumentCitationLocator locator) {
         byte[] bytes = mapper.writeValueAsBytes(locator);
         return PATH + ENCODE.encodeToString(bytes) + "." + ENCODE.encodeToString(sign(bytes));
     }

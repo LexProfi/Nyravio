@@ -207,6 +207,7 @@ final class DispatchedDocumentEvidence {
                             String link = citations.link(tenant, metadata.userId(), metadata.projectId(), hit);
                             plain.append("[Document source](").append(link).append(")");
                             if (cited.add(hit.chunkId())) {
+                                if (metadata.provenance() != null) metadata.provenance().cite(hit.chunkId());
                                 output.add(new StreamEvent.CitationEvent("document", hit.fileName(), link, null));
                             }
                         }

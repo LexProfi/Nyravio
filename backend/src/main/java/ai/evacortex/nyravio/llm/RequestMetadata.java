@@ -23,8 +23,14 @@ public record RequestMetadata(
         String projectId,
         String correlationId,
         Role role,
-        @com.fasterxml.jackson.annotation.JsonIgnore Set<ModelCapability> capabilities
+        @com.fasterxml.jackson.annotation.JsonIgnore Set<ModelCapability> capabilities,
+        @com.fasterxml.jackson.annotation.JsonIgnore ResponseProvenance provenance
 ) {
+    public RequestMetadata(String userId, String projectId, String correlationId, Role role,
+                           Set<ModelCapability> capabilities) {
+        this(userId, projectId, correlationId, role, capabilities, null);
+    }
+
     public RequestMetadata {
         capabilities = Set.copyOf(capabilities);
     }
@@ -34,7 +40,7 @@ public record RequestMetadata(
     }
 
     public RequestMetadata withCapabilities(Set<ModelCapability> registered) {
-        return new RequestMetadata(userId, projectId, correlationId, role, registered);
+        return new RequestMetadata(userId, projectId, correlationId, role, registered, provenance);
     }
 
     public RequestMetadata(String userId, String projectId, String correlationId) {

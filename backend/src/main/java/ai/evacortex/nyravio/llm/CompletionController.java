@@ -224,15 +224,22 @@ public class CompletionController implements ai.evacortex.nyravio.common.SseTran
             AtomicBoolean providerFailed = new AtomicBoolean(false);
             AtomicBoolean terminalFinishReceived = new AtomicBoolean(false);
             var finishContext = ai.evacortex.nyravio.common.AsyncContextSnapshot.captureRequiringTenant();
+            var lastProof = new java.util.concurrent.atomic.AtomicReference<ResponseProvenance.Snapshot>();
             AtomicBoolean finalized = new AtomicBoolean();
             java.util.function.Consumer<Boolean> finalizeTurn = success -> {
                 if (finalized.compareAndSet(false, true)) {
-                    finishContext.wrap(() -> managedHistory.finishTurn(
-                            managedRequestId, claims.tenantId(), claims.subject(), success)).run();
+                    finishContext.wrap(() -> {
+                        managedHistory.finishTurn(managedRequestId, claims.tenantId(), claims.subject(), success);
+                        if (!success && receipt.get() != null && lastProof.get() != null) {
+                            managedHistory.retainProvenance(managedRequestId, claims.tenantId(), claims.subject(),
+                                    lastProof.get());
+                        }
+                    }).run();
                 }
             };
             events = events
                     .doOnNext(e -> {
+                        if (e instanceof StreamEvent.ProvenanceEvent proof) lastProof.set(proof.snapshot());
                         if (e instanceof StreamEvent.FinishEvent finish) {
                             if (finish.reason() != FinishReason.TOOL_CALL) {
                                 terminalFinishReceived.set(true);

@@ -71,7 +71,7 @@ public record MessageResponse(
                 message.getTokenCount(),
                 message.getModelId(),
                 message.getFinishReason(),
-                message.getMetadata(),
+                ai.evacortex.nyravio.llm.ResponseProvenance.ownerMetadata(message.getMetadata()),
                 message.isActiveGeneration(),
                 message.isTruncated(),
                 message.isEdited(),
