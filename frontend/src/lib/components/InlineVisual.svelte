@@ -24,6 +24,7 @@
 
 	let {
 		pending = false,
+		onloading,
 		language,
 		code,
 		line,
@@ -31,6 +32,7 @@
 		threadId
 	}: {
 		pending?: boolean;
+		onloading?: () => () => void;
 		language: VisualLanguage;
 		code: string;
 		line: number;
@@ -56,6 +58,10 @@
 	const csv = $derived(!source && !!chart?.payload);
 	const copyLabel = $derived(csv ? 'Copy data' : 'Copy source');
 	const dark = $derived(themeStore.resolved === 'dark');
+	$effect(() => {
+		if (loading) return onloading?.();
+	});
+
 	const icons = {
 		copy: 'M9 9h11v12H9z M15 6V3H4v12h2',
 		download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',

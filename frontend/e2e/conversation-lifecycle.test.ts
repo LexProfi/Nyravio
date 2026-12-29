@@ -1083,8 +1083,21 @@ for (const width of [360, 390]) {
 		const first = await chart.elementHandle();
 		await add('\nSteps\n\n```mermaid\nflowchart LR\n');
 		await expect(mask).toHaveCount(1);
-		await add('A-->B\n```\n');
+		const renderer = Promise.withResolvers<void>();
+		await page.route('**/*.js', async (route) => {
+			await renderer.promise;
+			await route.continue();
+		});
+		try {
+			await add('A-->B\n```\n\nConclusion');
+			await expect(page.getByText('Conclusion')).toBeVisible();
+			await expect(mask).toHaveCount(1);
+			await expect(page.locator('.streaming-cursor')).toHaveCount(0);
+		} finally {
+			renderer.resolve();
+		}
 		await expect(mask).toHaveCount(0);
+		await expect(page.locator('.streaming-cursor')).toHaveText('Conclusion');
 		await expect(page.locator('.inline-visual img')).toBeVisible();
 		expect(await first!.evaluate((el) => el.isConnected)).toBe(true);
 		await add('\n```mermaid\nnot a diagram\n```\n');

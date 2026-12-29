@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import type {
 		ChatMessage as ChatMessageType,
 		ToolCallInfo,
@@ -167,11 +168,20 @@
 								: 'waiting'))
 	);
 
+	// Prose can resume while the renderer is still preparing a closed fence.
+	let loadingPreviews = $state(0);
+	function reservePreview() {
+		untrack(() => loadingPreviews++);
+		return () => {
+			loadingPreviews--;
+		};
+	}
+
 	// Attach the caret to the last rendered block. A sibling of a paragraph
 	// would occupy a new line even when the paragraph still has room.
 	function cursor(node: HTMLElement) {
 		$effect(() => {
-			if (phase !== 'text' || !displayContent.trim()) return;
+			if (phase !== 'text' || loadingPreviews || !displayContent.trim()) return;
 			void segments;
 			let tail = node.lastElementChild;
 			while (
@@ -469,6 +479,7 @@
 
 					<InlineVisual
 						pending={!block.closed}
+						onloading={isStreaming ? reservePreview : undefined}
 						language={block.visual!}
 						code={block.code}
 						line={block.line}
