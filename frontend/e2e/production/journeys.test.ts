@@ -908,9 +908,9 @@ base(
 function canvasBlock(text: string, identifier = 'source') {
 	return `<antArtifact identifier="${identifier}" type="code" title="Source" language="text">${text}</antArtifact>`;
 }
-function revisions(email: string) {
+function revisions(email: string, identifier?: 'memo' | 'prices') {
 	return sql(
-		`select a.version,length(a.content),md5(a.content) from artifacts a join chat_threads t on a.thread_id=t.id join users u on u.id=t.owner_id where u.email='${email}' order by a.version`
+		`select a.version,length(a.content),md5(a.content) from artifacts a join chat_threads t on a.thread_id=t.id join users u on u.id=t.owner_id where u.email='${email}' ${identifier ? `and a.model_identifier='${identifier}'` : ''} order by a.version`
 	);
 }
 function stored(bodies: string[]) {
@@ -1562,7 +1562,7 @@ test('Currency survives streaming and reload next to equations and localized dia
 	}
 });
 
-test('Canvas keeps typed spreadsheet versions through save, reload and revision context', async ({
+test('Canvas preserves typed spreadsheet revisions and reopens Markdown in a page artifact', async ({
 	page,
 	email
 }) => {
@@ -1613,13 +1613,14 @@ test('Canvas keeps typed spreadsheet versions through save, reload and revision 
 	).toBe(true);
 	expect(systemText(call)).not.toContain(edited);
 	expect(revisions(email)).toBe(stored([original, edited]));
+
+	await test.step('Reopen Markdown saved under a page type in another chat', async () => {
+		await fresh(page);
+		await verifyPageRevision(page, email);
+	});
 });
 
-test('Canvas reopens Markdown stored under a page type without running HTML', async ({
-	page,
-	email
-}) => {
-	await page.setViewportSize({ width: 1600, height: 1000 });
+async function verifyPageRevision(page: Page, email: string) {
 	const original = '# Checklist\n\n1. **Inspect**';
 	const edited = original + '\n2. Log';
 	const memo = (body: string) => ({
@@ -1630,8 +1631,9 @@ test('Canvas reopens Markdown stored under a page type without running HTML', as
 	const canvas = page.locator('.canvas-content');
 	await expect(canvas.locator('h1')).toHaveText('Checklist');
 	await expect(canvas.locator('strong')).toHaveText('Inspect');
+	await expect(button(page, 'Stop generating')).toBeHidden();
 	await send(page, reply.id + ' add a step');
-	await expect.poll(() => revisions(email)).toBe(stored([original, edited]));
+	await expect.poll(() => revisions(email, 'memo')).toBe(stored([original, edited]));
 	await expect(canvas.locator('li')).toHaveCount(2);
 	await button(page, 'Close canvas').click();
 	await page.reload();
@@ -1640,4 +1642,4 @@ test('Canvas reopens Markdown stored under a page type without running HTML', as
 	await expect(canvas.locator('iframe')).toHaveCount(0);
 	await canvas.getByLabel('View source').click();
 	await expect(canvas.locator('pre code')).toHaveText(edited);
-});
+}
