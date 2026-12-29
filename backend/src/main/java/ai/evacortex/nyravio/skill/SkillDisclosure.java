@@ -134,6 +134,13 @@ public final class SkillDisclosure implements PipelineStage {
             delivered.clear();
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         }
+        if (!selection.isEmpty()) {
+            append(instructions, "For a requested change to the selected current, complete version, "
+                    + "copy its opening <antArtifact> tag with the same identifier, type and language. "
+                    + "Return the entire revised body including manual edits, then </antArtifact>. "
+                    + "No code fence around a revision. Explain or show source in chat without revising. "
+                    + "Use a new identifier for a separate alternative.", room);
+        }
         // Under hard compression keep the selected format, but leave optional design
         // detail out of the fallback. Explicitly requested skills still take priority.
         boolean compactSelection = fallback && messages.stream()

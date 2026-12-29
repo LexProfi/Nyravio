@@ -16,6 +16,8 @@
 import { describe, it, expect } from 'vitest';
 import {
 	parseTableContent,
+	editedCell,
+	serializeTable,
 	sortRows,
 	filterRows,
 	paginateRows,
@@ -47,8 +49,8 @@ describe('parseTableContent', () => {
 		const result = parseTableContent(input);
 		expect(result.columns).toEqual(['Name', 'Score']);
 		expect(result.rows).toEqual([
-			['Alice', '90'],
-			['Bob', '85']
+			['Alice', 90],
+			['Bob', 85]
 		]);
 	});
 
@@ -64,21 +66,20 @@ describe('parseTableContent', () => {
 			{ a: undefined, b: 'y' }
 		]);
 		const result = parseTableContent(input);
-		expect(result.rows[0]).toEqual(['x', '']);
-		expect(result.rows[1]).toEqual(['', 'y']);
+		expect(result.rows[0]).toEqual(['x', null]);
+		expect(result.rows[1]).toEqual([undefined, 'y']);
 	});
 
 	it('handles missing fields in objects (extra keys from first object)', () => {
 		const input = JSON.stringify([{ a: '1', b: '2', c: '3' }, { a: '4' }]);
 		const result = parseTableContent(input);
 		expect(result.columns).toEqual(['a', 'b', 'c']);
-		expect(result.rows[1]).toEqual(['4', '', '']);
+		expect(result.rows[1]).toEqual(['4', undefined, undefined]);
 	});
 
-	it('handles non-array rows in array-of-arrays', () => {
+	it('rejects non-array rows in array-of-arrays', () => {
 		const input = JSON.stringify([['Col1', 'Col2'], 'not-an-array']);
-		const result = parseTableContent(input);
-		expect(result.rows[0]).toEqual(['', '']);
+		expect(() => parseTableContent(input)).toThrow('Invalid row');
 	});
 
 	it('throws on empty content', () => {
@@ -98,16 +99,16 @@ describe('parseTableContent', () => {
 		expect(() => parseTableContent('not json')).toThrow();
 	});
 
-	it('converts numeric values to strings', () => {
+	it('keeps numbers', () => {
 		const input = JSON.stringify([{ val: 42 }, { val: 0 }, { val: -1.5 }]);
 		const result = parseTableContent(input);
-		expect(result.rows).toEqual([['42'], ['0'], ['-1.5']]);
+		expect(result.rows).toEqual([[42], [0], [-1.5]]);
 	});
 
-	it('converts boolean values to strings', () => {
+	it('keeps booleans', () => {
 		const input = JSON.stringify([{ flag: true }, { flag: false }]);
 		const result = parseTableContent(input);
-		expect(result.rows).toEqual([['true'], ['false']]);
+		expect(result.rows).toEqual([[true], [false]]);
 	});
 });
 
@@ -309,4 +310,33 @@ describe('exportAsTabSeparated', () => {
 		const lines = tsv.split('\n');
 		expect(lines[1]).toBe('1\t');
 	});
+});
+
+it('round trips sparse records, later columns and typed cells without interpreting labels', () => {
+	const source =
+		'[{"id":"001","n":0,"flag":false,"blank":"","price":-1.5},{"id":"002","other":null,"__proto__":"x"}]';
+	const t = parseTableContent(source);
+	expect(JSON.parse(serializeTable(t))).toEqual(JSON.parse(source));
+	expect(JSON.parse(exportAsJson(t.columns, t.rows))).toEqual(JSON.parse(source));
+	expect(exportAsCsv(t.columns, t.rows)).toContain('001,0,false,,-1.5');
+	expect(editedCell('001', '002')).toBe('002');
+	expect(editedCell(4, '-2.75')).toBe(-2.75);
+	expect(editedCell(4, '003')).toBe('003');
+	expect(editedCell(true, 'false')).toBe(false);
+	expect(editedCell(4, 'n/a')).toBe('n/a');
+	expect(editedCell(null, '')).toBeNull();
+});
+it('does not save truncated grids or discard extra fields', () => {
+	for (const partial of [
+		parseTableContent('[["a"],[1],[2]]', 1),
+		parseTableContent('[{"a":1},{"b":2}]', 10, 1)
+	])
+		expect(() => serializeTable(partial)).toThrow('partial');
+	for (const raw of [
+		'[["a"],[1,2]]',
+		'[["a","a"],[1,2]]',
+		'[{"a":9007199254740993}]',
+		'[{"a":{} }]'
+	])
+		expect(() => parseTableContent(raw)).toThrow();
 });

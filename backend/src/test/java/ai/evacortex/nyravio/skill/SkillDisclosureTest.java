@@ -109,6 +109,9 @@ class SkillDisclosureTest {
         var pressure = new MessageEntry(LlmRole.DEVELOPER, "Compressed", null, null, null, null, null,
                 MessageEntry.InstructionOrigin.CONTEXT_PRESSURE);
         var messages = List.of(pressure, selected, question);
+        assertThat(edit.messages().getFirst().content()).contains("same identifier", "manual edits",
+                "Explain or show source", "separate alternative").doesNotContain("identifier=\"app\"");
+        assertThat(catalog.messages().getFirst().content()).doesNotContain("manual edits");
         var compact = stage.render(visualChat(false, messages), route, 3072);
         assertThat(compact.messages().getFirst().content()).containsOnlyOnce(html.compact())
                 .doesNotContain(html.instructions(), builtIns.formats);

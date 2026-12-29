@@ -309,8 +309,17 @@ public class ArtifactService {
         boolean partial = count < row.getTotal();
         result.append("Canvas version ").append(row.getVersion());
         result.append("\n<antArtifact identifier=\"").append(attribute(row.getIdentifier()))
-                .append("\" type=\"").append(attribute(row.getType())).append("\">")
-                .append(text, 0, text.offsetByCodePoints(0, count)).append("</antArtifact>\n");
+                .append("\" type=\"").append(attribute(row.getType())).append('"');
+        // Keep the revision template with the untrusted source, never in the policy prefix.
+        if (row instanceof ArtifactRepository.Selection selected) {
+            if (selected.getTitle() != null) {
+                result.append(" title=\"").append(attribute(selected.getTitle())).append('"');
+            }
+            if (selected.getLanguage() != null) {
+                result.append(" language=\"").append(attribute(selected.getLanguage())).append('"');
+            }
+        }
+        result.append('>').append(text, 0, text.offsetByCodePoints(0, count)).append("</antArtifact>\n");
         if (partial) result.append(CanvasRange.notice(count, row.getTotal()));
         return new CanvasRange(row.getIdentifier(), row.getVersion(), 0, count, row.getTotal(), historical);
     }

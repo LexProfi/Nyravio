@@ -121,6 +121,12 @@ Artifacts appear in a dedicated workspace panel without interrupting your conver
 
 Work with multiple artifacts, edit their content, reference them in subsequent requests, browse version history, and compare changes.
 
+To revise an existing item, open its latest version, save any manual edits, then describe the change in chat. Check the version history after the reply. A code block in chat does not update Canvas.
+
+Double-click a spreadsheet cell to edit it. Press Enter to commit or Escape to cancel, then choose **Save changes** to create a version. Numeric cells accept JSON numbers, such as `-2.75`, and Boolean cells accept `true` or `false`. Other input becomes text. Text identifiers such as `001` stay textual. Untouched cells retain their original types, including null. A partial preview cannot be edited or exported from the grid.
+
+Saving keeps the original matrix or record format and row order. Export uses the visible sort and filter. JSON exports typed records, while CSV contains text and protects against formula interpretation. Prefer JSON when exchanging typed data.
+
 **Conversations help you think. Artifacts help you create.**
 
 ### 5. Tools that extend model capabilities

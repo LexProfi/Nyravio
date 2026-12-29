@@ -45,6 +45,9 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
+- Preserve spreadsheet cell types, record fields and original row order when editing filtered or sorted rows. Prevent partial grids from overwriting the full dataset.
+- Give models the selected Canvas version's escaped title and language with its source, and distinguish revision requests from explanations and separate alternatives.
+
 - Chat guidance helps models choose inline explanations and reusable deliverables. Strict JSON requests no longer include general Canvas suggestions.
 - Anthropic context exhaustion is reported separately from output truncation.
 

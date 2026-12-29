@@ -781,3 +781,33 @@ for (const theme of ['light', 'dark'] as const) {
 		}
 	});
 }
+
+test('saving a sorted spreadsheet preserves the original row order and scalar types', async ({
+	page
+}) => {
+	const header = ['ID', 'Price', 'Active', 'Note', 'Empty'];
+	const original = [header, ['007', 9, true, null, ''], ['000', 0, false, null, '']];
+	await setupArtifactThread(page, 'spreadsheet', JSON.stringify(original));
+	let saved: { content: string; baseVersion: number } | undefined;
+	await page.route('**/api/artifacts/art-diagram-1/versions', async (route) => {
+		if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+		saved = route.request().postDataJSON();
+		await route.fulfill({ json: { version: 2, artifactId: 'art-diagram-1' } });
+	});
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await page.getByRole('button', { name: 'Sort by Price' }).click();
+	const cell = page.locator('td.data-cell.numeric').filter({ hasText: /^0$/ });
+	await cell.dblclick();
+	const input = page.locator('.cell-editor');
+	await input.fill('-2.75');
+	await input.press('Enter');
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect.poll(() => saved?.baseVersion).toBe(1);
+	expect(JSON.parse(saved!.content)).toEqual([
+		header,
+		original[1],
+		['000', -2.75, false, null, '']
+	]);
+	await expect(page.locator('td.data-cell').filter({ hasText: '-2.75' })).toBeVisible();
+});
