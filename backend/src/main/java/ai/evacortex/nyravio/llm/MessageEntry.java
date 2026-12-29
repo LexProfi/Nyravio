@@ -52,7 +52,7 @@ public record MessageEntry(
         this(role, content, toolCallId, toolCalls, richToolContent, name, evidence, origin, null);
     }
 
-    public enum InstructionOrigin { PLATFORM, MEMORY, TOOL_EXCLUSIONS, CANVAS }
+    public enum InstructionOrigin { PLATFORM, MEMORY, TOOL_EXCLUSIONS, CANVAS, CONTEXT_PRESSURE }
 
     public MessageEntry(LlmRole role, String content, String toolCallId, String toolCalls,
                         RichToolOutput richToolContent, String name,

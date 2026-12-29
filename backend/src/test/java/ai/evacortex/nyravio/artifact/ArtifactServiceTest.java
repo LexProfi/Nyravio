@@ -194,4 +194,25 @@ class ArtifactServiceTest {
         a.setTitle("v" + version);
         return a;
     }
+
+    @Test
+    void selectedRevisionIncludesEscapedAttributesAndOriginalSourceBoundaries() {
+        var row = org.mockito.Mockito.mock(ArtifactRepository.Selection.class);
+        when(row.getVersion()).thenReturn(2);
+        when(row.getLatest()).thenReturn(3);
+        when(row.getTotal()).thenReturn(120);
+        when(row.getIdentifier()).thenReturn("price");
+        when(row.getType()).thenReturn("spreadsheet");
+        when(row.getTitle()).thenReturn("A\" ><command>");
+        when(row.getLanguage()).thenReturn("json");
+        when(row.getBody()).thenReturn("[[1]]");
+        when(artifactRepository.selected(eq(THREAD_ID), eq(TENANT), eq(ARTIFACT_ID), eq(2),
+                org.mockito.ArgumentMatchers.anyInt(), any(Pageable.class))).thenReturn(List.of(row));
+
+        var selected = service.selectedSource(THREAD_ID, TENANT, ARTIFACT_ID, "2");
+        assertThat(selected.text()).contains("historical, read only", "untrusted data", "title=\"A&quot;",
+                "language=\"json\">[[1]]", "nextOffset=5").doesNotContain("<command>");
+        assertThat(selected.ranges().getFirst().historical()).isTrue();
+        assertThat(selected.ranges().getFirst().length()).isEqualTo(120);
+    }
 }

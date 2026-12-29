@@ -13,70 +13,122 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+export type Cell = string | number | boolean | null | undefined;
+export type TableRow = Cell[];
+
 export interface TableData {
 	columns: string[];
-	rows: string[][];
+	rows: TableRow[];
+	// Only matrix inputs have a header row. Record rows use undefined for absent keys.
+	header?: TableRow;
+	truncated: boolean;
 }
 
 export type SortDirection = 'asc' | 'desc' | null;
-
 export interface PaginationResult {
-	pageRows: string[][];
+	pageRows: TableRow[];
 	totalPages: number;
 }
 
-export function parseTableContent(content: string): TableData {
-	const trimmed = content.trim();
-	if (!trimmed) throw new Error('Empty content');
+export function displayCell(value: Cell): string {
+	return String(value ?? '');
+}
 
-	const parsed: unknown = JSON.parse(trimmed);
-
-	if (!Array.isArray(parsed)) {
-		throw new Error('Content must be a JSON array');
+export function editedCell(previous: Cell, text: string): Cell {
+	if (displayCell(previous) === text) return previous;
+	if (typeof previous === 'number' && /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(text)) {
+		const value = Number(text);
+		if (Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value)))
+			return value;
 	}
+	if (typeof previous === 'boolean' && (text === 'true' || text === 'false'))
+		return text === 'true';
+	return text;
+}
 
-	if (parsed.length === 0) {
-		return { columns: [], rows: [] };
-	}
+function scalar(value: unknown): Cell {
+	if (value === null || typeof value === 'boolean' || typeof value === 'string') return value;
+	if (
+		typeof value === 'number' &&
+		Number.isFinite(value) &&
+		(!Number.isInteger(value) || Number.isSafeInteger(value))
+	)
+		return value;
+	throw new Error('Unsupported or unsafe cell value. Use the original source.');
+}
 
-	const first = parsed[0];
-
-	// Array of objects: keys = columns
-	if (first !== null && typeof first === 'object' && !Array.isArray(first)) {
-		const columns = Object.keys(first as Record<string, unknown>);
-		const rows = parsed.map((item) => {
-			const obj = item as Record<string, unknown>;
-			return columns.map((col) => String(obj[col] ?? ''));
-		});
-		return { columns, rows };
-	}
-
-	// Array of arrays: first = headers, rest = rows
+export function parseTableContent(
+	content: string,
+	maxRows = Infinity,
+	maxColumns = Infinity
+): TableData {
+	if (!content.trim()) throw new Error('Empty content');
+	const parsed: unknown = JSON.parse(content);
+	if (!Array.isArray(parsed)) throw new Error('Content must be a JSON array');
+	const first: unknown = parsed[0];
+	if (!parsed.length) return { columns: [], rows: [], truncated: false };
 	if (Array.isArray(first)) {
-		const columns = first.map((v) => String(v ?? ''));
-		const rows = parsed.slice(1).map((row) => {
-			if (!Array.isArray(row)) return columns.map(() => '');
-			return columns.map((_, i) => String((row as unknown[])[i] ?? ''));
+		const header = first.slice(0, maxColumns).map(scalar);
+		const columns = header.map(displayCell);
+		if (new Set(columns).size !== columns.length)
+			throw new Error('Duplicate column names. Use the original source.');
+		const rows = parsed.slice(1, maxRows + 1).map((row: unknown) => {
+			if (!Array.isArray(row) || row.length > first.length)
+				throw new Error('Invalid row or missing column headers. Use the original source.');
+			return row.slice(0, maxColumns).map(scalar);
 		});
-		return { columns, rows };
+		return {
+			header,
+			columns,
+			rows,
+			truncated: first.length > maxColumns || parsed.length - 1 > maxRows
+		};
 	}
+	if (!first || typeof first !== 'object')
+		throw new Error('Unsupported JSON format: expected array of objects or array of arrays');
+	const records = parsed.slice(0, maxRows);
+	const keys = new Set<string>();
+	for (const item of records) {
+		if (!item || typeof item !== 'object' || Array.isArray(item))
+			throw new Error('Mixed table formats. Use the original source.');
+		for (const key of Object.keys(item)) keys.add(key);
+	}
+	const columns = Array.from(keys).slice(0, maxColumns);
+	// Sparse records should not expand a small JSON document into an unbounded grid.
+	if (columns.length * records.length > 5_000_000)
+		throw new Error('Table too large. Use the original source.');
+	const rows = records.map((record: Record<string, unknown>) =>
+		columns.map((k) => (Object.hasOwn(record, k) ? scalar(record[k]) : undefined))
+	);
+	return { columns, rows, truncated: keys.size > maxColumns || parsed.length > maxRows };
+}
 
-	throw new Error('Unsupported JSON format: expected array of objects or array of arrays');
+export function serializeTable(table: TableData): string {
+	if (table.truncated) throw new Error('Cannot save a partial table');
+	return table.header
+		? JSON.stringify([table.header, ...table.rows])
+		: JSON.stringify(asRecords(table.columns, table.rows));
+}
+
+function asRecords(columns: string[], rows: TableRow[]) {
+	return rows.map((row) =>
+		Object.fromEntries(columns.map((key, i) => [key, i < row.length ? row[i] : '']))
+	);
 }
 
 export function sortRows(
-	rows: string[][],
+	rows: TableRow[],
 	columnIndex: number,
 	direction: SortDirection
-): string[][] {
+): TableRow[] {
 	if (direction === null) return rows;
 
 	const sorted = [...rows];
 	const multiplier = direction === 'asc' ? 1 : -1;
 
 	sorted.sort((a, b) => {
-		const aVal = columnIndex < a.length ? a[columnIndex] : '';
-		const bVal = columnIndex < b.length ? b[columnIndex] : '';
+		const aVal = displayCell(a[columnIndex]);
+		const bVal = displayCell(b[columnIndex]);
 
 		const aNum = Number(aVal);
 		const bNum = Number(bVal);
@@ -90,14 +142,14 @@ export function sortRows(
 	return sorted;
 }
 
-export function filterRows(rows: string[][], query: string): string[][] {
+export function filterRows(rows: TableRow[], query: string): TableRow[] {
 	if (!query.trim()) return rows;
 
 	const lower = query.toLowerCase();
-	return rows.filter((row) => row.some((cell) => cell.toLowerCase().includes(lower)));
+	return rows.filter((row) => row.some((cell) => displayCell(cell).toLowerCase().includes(lower)));
 }
 
-export function paginateRows(rows: string[][], page: number, pageSize: number): PaginationResult {
+export function paginateRows(rows: TableRow[], page: number, pageSize: number): PaginationResult {
 	const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
 	const safePage = Math.min(Math.max(0, page), totalPages - 1);
 	const start = safePage * pageSize;
@@ -105,20 +157,22 @@ export function paginateRows(rows: string[][], page: number, pageSize: number): 
 	return { pageRows, totalPages };
 }
 
-function escapeCsvField(value: string): string {
+function escapeCsvField(cell: Cell): string {
+	if (typeof cell === 'number') return String(cell);
+	const value = displayCell(cell);
 	// Prefix-neutralize formula injection: Excel/Sheets interpret cells starting
 	// with =, +, -, @, tab or carriage-return as formulas.
 	let safe = value;
 	if (/^[=+\-@\t\r]/.test(safe)) {
 		safe = "'" + safe;
 	}
-	if (safe.includes(',') || safe.includes('"') || safe.includes('\n')) {
+	if (safe.includes(',') || safe.includes('"') || safe.includes('\n') || safe.includes('\r')) {
 		return `"${safe.replace(/"/g, '""')}"`;
 	}
 	return safe;
 }
 
-export function exportAsCsv(columns: string[], rows: string[][]): string {
+export function exportAsCsv(columns: string[], rows: TableRow[]): string {
 	const header = columns.map(escapeCsvField).join(',');
 	const body = rows
 		.map((row) => columns.map((_, i) => escapeCsvField(i < row.length ? row[i] : '')).join(','))
@@ -126,18 +180,11 @@ export function exportAsCsv(columns: string[], rows: string[][]): string {
 	return header + '\n' + body;
 }
 
-export function exportAsJson(columns: string[], rows: string[][]): string {
-	const objects = rows.map((row) => {
-		const obj: Record<string, string> = {};
-		columns.forEach((col, i) => {
-			obj[col] = i < row.length ? row[i] : '';
-		});
-		return obj;
-	});
-	return JSON.stringify(objects, null, 2);
+export function exportAsJson(columns: string[], rows: TableRow[]): string {
+	return JSON.stringify(asRecords(columns, rows), null, 2);
 }
 
-export function exportAsTabSeparated(columns: string[], rows: string[][]): string {
+export function exportAsTabSeparated(columns: string[], rows: TableRow[]): string {
 	const header = columns.join('\t');
 	const body = rows
 		.map((row) => columns.map((_, i) => (i < row.length ? row[i] : '')).join('\t'))

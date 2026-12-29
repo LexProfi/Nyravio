@@ -165,7 +165,7 @@ describe('ChatMessage', () => {
 		expect(container.querySelector('.streaming-cursor')).toBeNull();
 	});
 
-	it('renders tool call blocks when message has toolCalls', () => {
+	it('keeps historical calls out of the transcript', () => {
 		const msg = makeMessage({
 			toolCalls: [
 				{
@@ -180,7 +180,8 @@ describe('ChatMessage', () => {
 			]
 		});
 		render(ChatMessage, { message: msg });
-		expect(screen.getByText('search_web')).toBeTruthy();
+		expect(screen.queryByText('search_web')).toBeNull();
+		expect(msg.toolCalls?.[0].arguments).toContain('test');
 	});
 
 	it('renders streaming tool calls during streaming', () => {
@@ -194,11 +195,12 @@ describe('ChatMessage', () => {
 					name: 'calculate',
 					arguments: '',
 					status: 'running',
-					startedAt: Date.now()
+					startedAt: Date.now() - 500
 				}
 			]
 		});
-		expect(screen.getByText('calculate')).toBeTruthy();
+		expect(screen.queryByText('calculate')).toBeNull();
+		expect(screen.getByText('Running an action…')).toBeTruthy();
 	});
 
 	it('shows edited indicator when message is edited', () => {

@@ -17,7 +17,14 @@
 	import { api } from '#lib/api/client.ts';
 	let { context, output, source }: { context: string; output: string; source: ModelSource } =
 		$props();
-	type Budget = { global: number; effective: number; reserve: number; input: number };
+	type Budget = {
+		global: number;
+		effective: number;
+		reserve: number;
+		automaticMaximum: number;
+		generationTarget: number;
+		input: number;
+	};
 	let budget = $state<Budget>(),
 		error = $state(false);
 	$effect(() => {
@@ -65,5 +72,12 @@
 		capacity.{/if}
 	{#if budget}
 		Global {budget.global} · Effective {budget.effective} · Response reserve {budget.reserve} · Input
-		budget {budget.input} tokens before instructions and tools.{:else if error}Budget unavailable.{/if}
+		budget {budget.input} tokens before instructions and tools.
+		{#if budget.automaticMaximum}
+			Automatic chat output · up to {budget.automaticMaximum} tokens.
+			{#if budget.generationTarget}Server target · {budget.generationTarget}.
+			{:else if budget.automaticMaximum > budget.reserve}Extra output uses only space left after
+				context and tools.
+			{:else if !output.trim() || !context.trim()}Set both verified limits to allow longer replies.{/if}
+		{/if}{:else if error}Budget unavailable.{/if}
 </small>

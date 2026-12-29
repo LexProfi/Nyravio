@@ -908,9 +908,9 @@ base(
 function canvasBlock(text: string, identifier = 'source') {
 	return `<antArtifact identifier="${identifier}" type="code" title="Source" language="text">${text}</antArtifact>`;
 }
-function revisions(email: string) {
+function revisions(email: string, identifier?: 'memo' | 'prices') {
 	return sql(
-		`select a.version,length(a.content),md5(a.content) from artifacts a join chat_threads t on a.thread_id=t.id join users u on u.id=t.owner_id where u.email='${email}' order by a.version`
+		`select a.version,length(a.content),md5(a.content) from artifacts a join chat_threads t on a.thread_id=t.id join users u on u.id=t.owner_id where u.email='${email}' ${identifier ? `and a.model_identifier='${identifier}'` : ''} order by a.version`
 	);
 }
 function stored(bodies: string[]) {
@@ -1161,9 +1161,9 @@ test('Inline flow and chart stay in order across theme, viewport, reload and exp
 	await expect.poll(async () => (await reply.calls())[0]?.state).toBe('open');
 	await reply.release();
 	const url = await answered(page, 'Weekly operations');
-	expect(
-		(await reply.calls())[0].messages.some((m) => m.content.includes('closed mermaid fences'))
-	).toBe(true);
+	const guidance = systemText((await reply.calls())[0]);
+	expect(guidance).toMatch(/```mermaid\nflowchart [^\n]+\n[^\n]+\n```/);
+	expect(guidance).toMatch(/```chart\n\{[^\n]+\}\n```/);
 	const figures = page.locator('.inline-visual');
 	await expect(figures).toHaveCount(2);
 	await expect(figures.first().locator('img')).toBeVisible({ timeout: 20000 });
@@ -1248,8 +1248,12 @@ test('Inline incomplete and malformed blocks use safe source fallback', async ({
 		}
 	);
 	await send(page, reply.id);
-	await expect(page.locator('.visual-pending')).toBeVisible();
-	await expect(page.locator('.inline-visual')).toHaveCount(0);
+	const mask = page.locator('.inline-visual .preview[aria-busy="true"] .generation .glass');
+	await expect(mask).toBeVisible();
+	await expect(page.locator('.inline-visual :is(img, canvas, pre), .streaming-cursor')).toHaveCount(
+		0
+	);
+	await expect(page.locator('.inline-visual')).not.toContainText('graph LR; A-->B');
 	await expect(page.locator('.conv-title').filter({ hasText: reply.id })).toHaveCount(1);
 	const cancellation = /\/turns\/[^/]+\/cancel/;
 	let resume!: () => void;
@@ -1274,7 +1278,7 @@ test('Inline incomplete and malformed blocks use safe source fallback', async ({
 	}
 	expect((await ack).status()).toBe(204);
 	await expect.poll(async () => (await reply.calls())[0].state).toBe('disconnected');
-	await expect(page.locator('.visual-pending')).toHaveCount(0);
+	await expect(mask).toHaveCount(0);
 	await expect(input(page)).toBeEditable();
 	const draft = page.getByRole('region', { name: 'Unsaved response' });
 	await expect(draft).toContainText('graph LR; A-->B');
@@ -1530,3 +1534,116 @@ base('local provisioning protects private history across suspension and reactiva
 	expect(restored.status).toBe(200);
 	expect((await restored.json()).title).toBe(title);
 });
+
+test('Currency survives streaming and reload next to equations and localized diagrams', async ({
+	page
+}) => {
+	const prices = 'От $100 до $200, ещё $ 200. Выручка 120 тыс. $, прирост 25 тыс. $.';
+	const reply = await plan({
+		first: prices,
+		hold: 'stream',
+		text:
+			'\n\nИтого $2 + 2 = 4$\n\n' +
+			fence('mermaid', 'flowchart LR\nA["Заказ"] --> B["Доставка"]') +
+			'\n\n' +
+			fence('mermaid', 'flowchart LR\nA["Заказ<br/>товара"] --> B')
+	});
+	await send(page, reply.id);
+	const body = page.locator('.chat-message.assistant .message-content');
+	await expect(body).toContainText(prices);
+	await reply.release();
+	const url = await answered(page, 'Итого');
+	for (const reload of [false, true]) {
+		if (reload) {
+			await fresh(page);
+			await page.goto(url);
+		}
+		await expect(body).toContainText(prices);
+		await expect(body.locator('.katex')).toHaveCount(1);
+		await expect(body.locator('.inline-visual img')).toBeVisible({ timeout: 20000 });
+		await expect(body.locator('figcaption')).toContainText('HTML tags are not supported');
+		await expect(body.locator('pre')).toContainText('Заказ<br/>товара');
+	}
+});
+
+test('Canvas preserves typed spreadsheet revisions and reopens Markdown in a page artifact', async ({
+	page,
+	email
+}) => {
+	page.setDefaultTimeout(15000);
+	await page.setViewportSize({ width: 1600, height: 1000 });
+	const original = JSON.stringify([
+		['Code', 'Price', 'Flag', 'Missing', 'Note'],
+		['001', -1.5, true, null, ''],
+		['002', 0, false, null, '']
+	]);
+	const edited = original.replace('-1.5', '-2.75');
+	const reply = await plan(
+		{
+			text: `<antArtifact identifier="prices" type="spreadsheet" title="Prices" language="json">${original}</antArtifact>`
+		},
+		{ text: 'Price reviewed.' }
+	);
+	await send(page, reply.id);
+	await expect.poll(() => revisions(email)).toBe(stored([original]));
+	await expect(button(page, 'Stop generating')).toBeHidden();
+	await expect(button(page, 'Add row')).toBeVisible();
+	const cell = page.locator('td.data-cell').filter({ hasText: '-1.5' });
+	await expect(cell).toBeVisible();
+	await cell.dblclick();
+	const input = page.locator('.cell-editor');
+	await expect(input).toBeEditable();
+	await input.fill('-2.75');
+	await input.press('Enter');
+	await button(page, 'Save changes').click();
+	await expect.poll(() => revisions(email)).toBe(stored([original, edited]));
+	await expect(button(page, 'Save changes')).toBeHidden();
+	await expect(button(page, 'Open version history')).toBeVisible();
+	await button(page, 'Close canvas').click();
+	await page.reload();
+	await expect(page.locator('.artifact-ref-card')).toHaveCount(1);
+	await page.locator('.artifact-ref-card').click();
+	await expect(page.locator('td.data-cell').filter({ hasText: '-2.75' })).toBeVisible();
+	await turn(page, reply.id + ' explain', 'Price reviewed.');
+	const call = (await reply.calls())[1];
+	expect(
+		call.messages.some(
+			(m) =>
+				m.role === 'user' &&
+				m.content.includes('Canvas version 2') &&
+				m.content.includes(edited) &&
+				m.content.includes('language="json"')
+		)
+	).toBe(true);
+	expect(systemText(call)).not.toContain(edited);
+	expect(revisions(email)).toBe(stored([original, edited]));
+
+	await test.step('Reopen Markdown saved under a page type in another chat', async () => {
+		await fresh(page);
+		await verifyPageRevision(page, email);
+	});
+});
+
+async function verifyPageRevision(page: Page, email: string) {
+	const original = '# Checklist\n\n1. **Inspect**';
+	const edited = original + '\n2. Log';
+	const memo = (body: string) => ({
+		text: `<antArtifact identifier="memo" type="document" title="Memo" language="ru">${body}</antArtifact>`
+	});
+	const reply = await plan(memo(original), memo(edited));
+	await send(page, reply.id);
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('h1')).toHaveText('Checklist');
+	await expect(canvas.locator('strong')).toHaveText('Inspect');
+	await expect(button(page, 'Stop generating')).toBeHidden();
+	await send(page, reply.id + ' add a step');
+	await expect.poll(() => revisions(email, 'memo')).toBe(stored([original, edited]));
+	await expect(canvas.locator('li')).toHaveCount(2);
+	await button(page, 'Close canvas').click();
+	await page.reload();
+	await page.locator('.artifact-ref-card').last().click();
+	await expect(canvas.locator('li')).toHaveCount(2);
+	await expect(canvas.locator('iframe')).toHaveCount(0);
+	await canvas.getByLabel('View source').click();
+	await expect(canvas.locator('pre code')).toHaveText(edited);
+}

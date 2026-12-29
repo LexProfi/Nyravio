@@ -39,6 +39,40 @@ trusted clients. Do not expose an unauthenticated Ollama port to the Internet.
    response and the selected registration. The wizard sets a personal
    default. Background tasks have their own model selection.
 
+## Streaming token counts
+
+In **Model Management**, edit the registration and open **Provider → Advanced
+request options → Compatibility**. Enable **Request streaming usage** if
+the endpoint supports [Ollama's OpenAI-compatible streaming options](https://docs.ollama.com/api/openai-compatibility).
+This sends `stream_options.include_usage` on streamed chat requests. The
+option is off by default because some local gateways reject unknown fields.
+Native model discovery does not enable it.
+
+Check the usage panel after a short response. A server may omit all or
+part of the counts. Missing counts remain unknown. Nyravio does not repeat
+the generation to collect statistics. Disable the option if the endpoint
+rejects the field.
+
+## Chat and Canvas
+
+For a small context window, start with a single chart, a short diagram
+or a small interactive component. Ask for visuals directly in the message
+when they support an explanation. Ask for a separate Canvas when you need
+a reusable result. Without skill discovery, interactive chats that support
+inline visuals receive a short format guide when space permits. Selecting
+an existing artifact prioritizes guidance for its format. Under hard
+compression without skill discovery, edits retain the compact format
+instructions and omit optional design details when no skill is active.
+
+A 4,096-token window with automatic sizing and a registered output ceiling
+of 1,024 allows up to 1,024 output tokens. A long result can still stop
+at that limit. Increasing the registration alone cannot expand the running
+model's context.
+
+If a Mermaid preview fails, copy or edit the source, choose **Ask to fix
+diagram** to prepare a message for review, or **Browse earlier versions**
+when available. Opening a version does not overwrite the latest source.
+
 ## Troubleshooting
 
 - A timeout can indicate an unreachable server. Check networking from the

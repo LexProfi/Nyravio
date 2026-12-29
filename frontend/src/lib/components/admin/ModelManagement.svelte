@@ -741,9 +741,8 @@
 													>Enter a positive whole number.</span
 												>{/if}
 											<span class="form-hint"
-												>Maximum generation per request. Leave blank if unknown. Set the automatic
-												chat target with <code>NYRAVIO_DEFAULT_GENERATION_BUDGET</code> on the server.
-												A positive target uses at most half the context window.</span
+												>Provider ceiling per call, including reasoning on supported routes. Leave
+												blank if unknown. The automatic budget can be lower.</span
 											>
 										</div>
 									</div>

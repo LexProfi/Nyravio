@@ -238,3 +238,30 @@ describe('SpreadsheetRenderer', () => {
 		expect(numericCells.length).toBeGreaterThan(0);
 	});
 });
+
+it('edits the original record through sorting and filtering and cancels cleanly', async () => {
+	const content = JSON.stringify([
+		{ id: '001', n: 7, active: false },
+		{ id: '002', n: 0, extra: null }
+	]);
+	const change = vi.fn();
+	const props = { content, isStreaming: false, isEditing: false, oncontentchange: change };
+	const { container, rerender } = render(SpreadsheetRenderer, props);
+	await fireEvent.click(screen.getByLabelText('Sort by n'));
+	await fireEvent.input(screen.getByLabelText('Filter spreadsheet'), { target: { value: '002' } });
+	await fireEvent.dblClick(screen.getByText('0'));
+	const editor = container.querySelector('.cell-editor')!;
+	await fireEvent.input(editor, { target: { value: '-2.5' } });
+	await fireEvent.keyDown(editor, { key: 'Enter' });
+	expect(JSON.parse(change.mock.lastCall![0])).toEqual([
+		{ id: '001', n: 7, active: false },
+		{ id: '002', n: -2.5, extra: null }
+	]);
+	await rerender({ ...props, isEditing: true });
+	await fireEvent.click(screen.getByLabelText('Add column'));
+	await fireEvent.click(screen.getByLabelText('Add row'));
+	expect(JSON.parse(change.mock.lastCall![0])).toHaveLength(3);
+	await rerender(props);
+	expect(screen.getByText('0')).toBeTruthy();
+	expect(screen.queryByText('modified')).toBeNull();
+});

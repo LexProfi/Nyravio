@@ -1,8 +1,8 @@
 ---
 name: code-authoring
 title: Source files
-description: Source files (code).
-version: 8
+description: Complete source file (code), beyond a chat snippet.
+version: 9
 ---
 For type="code" set language to the source language. Include required imports and entry point where applicable.
 

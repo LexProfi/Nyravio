@@ -16,13 +16,16 @@
 	import { onDestroy } from 'svelte';
 	import {
 		parseTableContent,
+		displayCell,
+		editedCell,
+		serializeTable,
 		sortRows,
 		filterRows,
 		exportAsCsv,
 		exportAsJson,
 		exportAsTabSeparated
 	} from '#lib/artifact/table-utils.ts';
-	import type { SortDirection } from '#lib/artifact/table-utils.ts';
+	import type { SortDirection, TableRow } from '#lib/artifact/table-utils.ts';
 
 	let {
 		content,
@@ -51,88 +54,44 @@
 	let editingCell = $state<{ row: number; col: number } | null>(null);
 	let editValue = $state('');
 
-	let wasEditingLast = false;
-
-	$effect(() => {
-		if (!isEditing && wasEditingLast) {
-			const original = parseTableContent(content);
-			columns = original.columns;
-			rows = original.rows;
-			editingCell = null;
-			modified = false;
-		}
-		wasEditingLast = isEditing;
-	});
-
 	let columns = $state<string[]>([]);
-	let rows = $state<string[][]>([]);
+	let rows = $state<TableRow[]>([]);
+	let header = $state<TableRow | undefined>();
+	let truncated = $state(false);
 	let parseError = $state<string | null>(null);
-
+	let conversion = $state(false);
 	const MAX_ROWS = 10_000;
 	const MAX_COLS = 500;
 
 	$effect(() => {
 		const raw = content;
 		const streaming = isStreaming;
-
-		if (streaming) {
-			try {
-				const data = parseTableContent(raw);
-				columns = data.columns.slice(0, MAX_COLS);
-				rows = data.rows.slice(0, MAX_ROWS).map((r) => r.slice(0, MAX_COLS));
-				parseError = null;
-			} catch {
-				columns = [];
-				rows = [];
-				parseError = null;
-			}
-			return;
-		}
-
-		if (!raw.trim()) {
-			columns = [];
-			rows = [];
-			parseError = null;
-			return;
-		}
-
+		// The parent retains the saved version while the local draft is being edited.
+		if (isEditing) return;
+		editingCell = null;
+		modified = false;
+		conversion = false;
+		parseError = null;
+		columns = [];
+		rows = [];
+		header = undefined;
+		truncated = false;
+		if (!raw.trim()) return;
 		try {
-			const data = parseTableContent(raw);
-			columns = data.columns.slice(0, MAX_COLS);
-			rows = data.rows.slice(0, MAX_ROWS).map((r) => r.slice(0, MAX_COLS));
-			parseError = null;
-			modified = false;
+			const data = parseTableContent(raw, MAX_ROWS, MAX_COLS);
+			columns = data.columns;
+			rows = data.rows;
+			header = data.header;
+			truncated = data.truncated;
 		} catch (e) {
-			parseError = e instanceof Error ? e.message : 'Failed to parse spreadsheet data';
-			columns = [];
-			rows = [];
+			if (!streaming)
+				parseError = e instanceof Error ? e.message : 'Failed to parse spreadsheet data';
 		}
 	});
-
 	const filteredRows = $derived(filterRows(rows, filterQuery));
 	const displayRows = $derived(
 		sortColumn !== null ? sortRows(filteredRows, sortColumn, sortDirection) : filteredRows
 	);
-	const truncated = $derived.by(() => {
-		try {
-			const raw = JSON.parse(content.trim());
-			if (Array.isArray(raw)) {
-				const first = raw[0];
-				const dataRows =
-					first !== null && typeof first === 'object' && !Array.isArray(first)
-						? raw.length
-						: raw.length - 1;
-				return (
-					dataRows > MAX_ROWS ||
-					(first != null && typeof first === 'object' && Object.keys(first).length > MAX_COLS)
-				);
-			}
-		} catch {
-			/* ignore */
-		}
-		return false;
-	});
-
 	onDestroy(() => {
 		if (copyTimeout) clearTimeout(copyTimeout);
 	});
@@ -155,21 +114,26 @@
 	function startEdit(rowIndex: number, colIndex: number) {
 		if (isStreaming || readonly || truncated) return;
 		editingCell = { row: rowIndex, col: colIndex };
-		editValue = displayRows[rowIndex]?.[colIndex] ?? '';
+		editValue = displayCell(displayRows[rowIndex]?.[colIndex]);
 	}
 
 	function serializeContent() {
-		return JSON.stringify([columns, ...rows]);
+		return serializeTable({ columns, rows, header, truncated });
 	}
 
 	function commitEdit() {
-		if (!editingCell) return;
+		if (!editingCell || readonly || truncated || isStreaming) return;
 		const origRowIndex = rows.indexOf(displayRows[editingCell.row]);
 		if (origRowIndex >= 0 && origRowIndex < rows.length) {
 			const newRow = [...rows[origRowIndex]];
-			while (newRow.length <= editingCell.col) newRow.push('');
-			if (newRow[editingCell.col] !== editValue) {
-				newRow[editingCell.col] = editValue;
+			const previous = newRow[editingCell.col];
+			if (displayCell(previous) !== editValue) {
+				while (newRow.length <= editingCell.col) newRow.push('');
+				const value = editedCell(previous, editValue);
+				conversion =
+					(typeof previous === 'number' || typeof previous === 'boolean') &&
+					typeof value === 'string';
+				newRow[editingCell.col] = value;
 				rows[origRowIndex] = newRow;
 				rows = [...rows];
 				modified = true;
@@ -206,6 +170,7 @@
 	}
 
 	function addRow() {
+		if (rows.length >= MAX_ROWS || truncated || readonly || isStreaming) return;
 		const newRow = columns.map(() => '');
 		rows = [...rows, newRow];
 		modified = true;
@@ -214,9 +179,17 @@
 	}
 
 	function addColumn() {
-		const name = `Column ${columns.length + 1}`;
+		if (columns.length >= MAX_COLS || truncated || readonly || isStreaming) return;
+		let index = columns.length + 1;
+		while (columns.includes(`Column ${index}`)) index++;
+		const name = `Column ${index}`;
+		if (header) header = [...header, name];
 		columns = [...columns, name];
-		rows = rows.map((r) => [...r, '']);
+		rows = rows.map((r) => {
+			const next = [...r];
+			while (next.length < columns.length) next.push('');
+			return next;
+		});
 		modified = true;
 		onstartedit?.();
 		oncontentchange?.(serializeContent());
@@ -282,7 +255,7 @@
 			{/if}
 		</span>
 		<div class="header-actions">
-			{#if columns.length > 0}
+			{#if columns.length > 0 && !truncated}
 				<input
 					type="search"
 					class="filter-input"
@@ -375,6 +348,7 @@
 		</div>
 	</div>
 
+	{#if conversion}<p role="status">This value will be saved as text.</p>{/if}
 	{#if parseError}
 		<div class="error-container">
 			<div class="error-message">
@@ -401,7 +375,8 @@
 		<div class="table-container">
 			{#if truncated}
 				<div class="truncation-notice" aria-live="polite">
-					Showing first {MAX_ROWS.toLocaleString()} rows. Download the full dataset for complete data.
+					Partial preview (up to {MAX_ROWS.toLocaleString()} rows and {MAX_COLS} columns). Editing and
+					export disabled. Copy the full source instead.
 				</div>
 			{/if}
 			<div class="table-scroll">
@@ -428,7 +403,13 @@
 							{/each}
 							{#if !isStreaming && !readonly && !truncated}
 								<th class="add-col-header">
-									<button type="button" class="add-btn" onclick={addColumn} aria-label="Add column">
+									<button
+										type="button"
+										class="add-btn"
+										disabled={columns.length >= MAX_COLS}
+										onclick={addColumn}
+										aria-label="Add column"
+									>
 										+
 									</button>
 								</th>
@@ -462,7 +443,7 @@
 								{#each columns as cellCol, ci (cellCol)}
 									<td
 										class="data-cell"
-										class:numeric={isNumeric(row[ci] ?? '')}
+										class:numeric={isNumeric(displayCell(row[ci]))}
 										ondblclick={() => startEdit(ri, ci)}
 									>
 										{#if editingCell?.row === ri && editingCell?.col === ci}
@@ -476,7 +457,7 @@
 												autofocus
 											/>
 										{:else}
-											{row[ci] ?? ''}
+											{displayCell(row[ci])}
 										{/if}
 									</td>
 								{/each}
@@ -490,7 +471,13 @@
 			</div>
 			{#if !isStreaming && !readonly && !truncated}
 				<div class="add-row-bar">
-					<button type="button" class="add-row-btn" onclick={addRow} aria-label="Add row">
+					<button
+						type="button"
+						class="add-row-btn"
+						disabled={rows.length >= MAX_ROWS}
+						onclick={addRow}
+						aria-label="Add row"
+					>
 						+ Add row
 					</button>
 				</div>

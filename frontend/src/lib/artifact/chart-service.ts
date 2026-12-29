@@ -205,7 +205,7 @@ function buildConfig(payload: ChartView, dark: boolean): ChartConfiguration {
 					? { display: true, text: payload.subtitle, color: textColor, font: { size: 12 } }
 					: { display: false },
 				legend: {
-					display: payload.series.length > 1 || isRadial,
+					display: true,
 					labels: { color: textColor, usePointStyle: true, padding: 12 }
 				},
 				tooltip: {

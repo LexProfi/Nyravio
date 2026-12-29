@@ -61,6 +61,7 @@ public final class SkillDisclosure implements PipelineStage {
         var skills = registry.available(scope).stream().filter(e -> e.trust() == SkillRegistry.Trust.PLATFORM)
                 .map(SkillRegistry.Entry::skill).toList();
         var messages = new ArrayList<MessageEntry>();
+        boolean stable = route.requiresStablePrefix();
         var active = new LinkedHashSet<String>();
         var unavailable = new LinkedHashSet<String>();
         LlmRole role = LlmRole.SYSTEM;
@@ -72,7 +73,7 @@ public final class SkillDisclosure implements PipelineStage {
             }
             String name = activation(message);
             if (name != null) {
-                active.add(name);
+                if (!stable) active.add(name);
                 // Reserve the longest outcome before deciding which guidance fits.
                 if (UNAVAILABLE.equals(message.content())) unavailable.add(name);
                 if (budget > 0) message = receipt(message, UNAVAILABLE);
@@ -103,13 +104,20 @@ public final class SkillDisclosure implements PipelineStage {
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
             discovery = false;
         }
-        boolean inline = !discovery && active.isEmpty();
+        boolean fallback = !discovery && active.isEmpty()
+                && !(stable && messages.stream().anyMatch(m -> activation(m) != null));
+        boolean inlineVisuals = "true".equals(request.auxiliaryFields().get("inline_visualizations"));
+        // The inline examples already define chart data and Mermaid. Reserve the selected
+        // artifact's own contract for edits and spend only remaining space on new formats.
+        if (fallback && inlineVisuals && selection.isEmpty()) {
+            append(instructions, builtIns.formats, room);
+        }
 
         var delivered = new HashMap<String, String>();
         var candidates = skills.stream()
                 .filter(s -> !unavailable.contains(s.name()))
                 .filter(s -> active.contains(s.name()) || matchesArtifact(s, selection)
-                        || inline && !s.name().equals("artifact-authoring"))
+                        || fallback && !inlineVisuals && !s.name().equals("artifact-authoring"))
                 .sorted(Comparator.comparing((SkillSource.Skill s) -> !active.contains(s.name()))
                         .thenComparing(s -> !matchesArtifact(s, selection)))
                 .toList();
@@ -126,17 +134,64 @@ public final class SkillDisclosure implements PipelineStage {
             delivered.clear();
             room = budget - TokenEstimator.estimate(messages) - TokenEstimator.estimateToolDefinitions(tools);
         }
+        if (!selection.isEmpty()) {
+            append(instructions, "For a requested change to the selected current, complete version, "
+                    + "use <antArtifact> with the same identifier and type. Preserve the actual body format, using language=\"markdown\" even for legacy Markdown documents. "
+                    + "Return the entire revised body including manual edits, then </antArtifact>. "
+                    + "No code fence around a revision. Explain or show source in chat without revising. "
+                    + "Use a new identifier for a separate alternative.", room);
+        }
+        // Under hard compression keep the selected format, but leave optional design
+        // detail out of the fallback. Explicitly requested skills still take priority.
+        boolean compactSelection = fallback && messages.stream()
+                .anyMatch(m -> m.origin() == MessageEntry.InstructionOrigin.CONTEXT_PRESSURE);
         for (var skill : candidates) {
-            if ((active.contains(skill.name()) || matchesArtifact(skill, selection))
+            if ((active.contains(skill.name()) || !compactSelection && matchesArtifact(skill, selection))
                     && delivered.containsKey(skill.name()) && append(instructions, skill.instructions(), room)) {
                 delivered.put(skill.name(), "Loaded.");
             }
+        }
+        if (stable) {
+            if (discovery && budget > 0) {
+                int remaining = room - TokenEstimator.estimateMessage(new MessageEntry(
+                        LlmRole.SYSTEM, instructions.toString(), null, null));
+                discloseInResults(messages, skills, unavailable, remaining);
+            }
+            return withBlock(request, role, messages, instructions, tools);
         }
         messages.replaceAll(message -> {
             String name = activation(message);
             return name != null && delivered.containsKey(name) ? receipt(message, delivered.get(name)) : message;
         });
         return withBlock(request, role, messages, instructions, tools);
+    }
+
+    // Keep the discovery catalogue stable. Only server-tagged results can receive platform
+    // guidance, in call order. Rebuild them from the current registry at every dispatch.
+    private static void discloseInResults(List<MessageEntry> messages, List<SkillSource.Skill> skills,
+                                          java.util.Set<String> unavailable, int remaining) {
+        var loaded = new java.util.HashSet<String>();
+        for (int i = 0; i < messages.size(); i++) {
+            var message = messages.get(i);
+            String name = activation(message);
+            if (name == null || unavailable.contains(name)) continue;
+            var skill = skills.stream().filter(s -> s.name().equals(name)).findFirst().orElse(null);
+            if (skill == null) continue;
+            if (loaded.contains(name)) {
+                messages.set(i, receipt(message, "Already loaded."));
+                continue;
+            }
+            for (String text : List.of(skill.compact() + "\n\n" + skill.instructions(), skill.compact())) {
+                var result = receipt(message, text);
+                int cost = TokenEstimator.estimateMessage(result) - TokenEstimator.estimateMessage(message);
+                if (cost <= remaining) {
+                    messages.set(i, result);
+                    remaining -= cost;
+                    loaded.add(name);
+                    break;
+                }
+            }
+        }
     }
 
     private static List<ToolDefinition> withoutDiscovery(List<ToolDefinition> tools) {

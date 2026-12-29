@@ -273,6 +273,10 @@ class SseEventSerializerTest {
 
     @Test
     void providerFailureDetailsNeverReachPublicSse() throws Exception {
+        for (String prefix : new String[]{"Authentication failed — ", "Access denied ", "Rate limit exceeded "}) {
+            assertThat(serializer.serialize(new StreamEvent.FinishEvent(FinishReason.ERROR, prefix + "SENSITIVE"),
+                    COMPLETION_ID, MODEL, CREATED_AT)).doesNotContain("SENSITIVE");
+        }
         String secret = "jdbc://internal-db?password=DO_NOT_LEAK";
         String json = serializer.serialize(new StreamEvent.FinishEvent(
                 FinishReason.ERROR, secret), COMPLETION_ID, MODEL, CREATED_AT);
@@ -472,5 +476,25 @@ class SseEventSerializerTest {
         assertThat(node.get("task").get("reason").asString()).isEqualTo("user_request");
         assertThat(node.get("task").has("total_steps")).isFalse();
         assertThat(node.get("task").has("total_duration_ms")).isFalse();
+    }
+
+    @Test
+    void onlyKnownProviderCategoriesAndPublicMessagesSurvive() {
+        for (int status : new int[]{400, 401, 403, 404, 429, 500, 503, 529}) {
+            String detail = ProviderDiagnostics.message(status);
+            assertThat(ProviderDiagnostics.isHttpMessage(detail)).isTrue();
+            assertThat(ProviderDiagnostics.isHttpMessage(detail + " sensitive")).isFalse();
+            assertThat(ProviderDiagnostics.rejection(status, null)).isNotBlank();
+        }
+        for (String message : new String[]{"different conversation", "signature", "thinking", "tool_result",
+                "tool_use", "system", "context", "parameter", "other"}) {
+            var bytes = ("{\"error\":{\"message\":\"" + message + " sensitive\"}}")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            var category = ProviderDiagnostics.rejection(400, new java.io.ByteArrayInputStream(bytes));
+            assertThat(category).doesNotContain("sensitive");
+            if (message.equals("different conversation")) assertThat(category).isEqualTo("thinking_prefix");
+        }
+        assertThat(ProviderDiagnostics.rejection(400, new java.io.ByteArrayInputStream(new byte[9000])))
+                .isEqualTo("invalid_request");
     }
 }

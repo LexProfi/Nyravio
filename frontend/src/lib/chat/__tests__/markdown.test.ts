@@ -833,3 +833,35 @@ it('keeps visual fences pending up to the matching delimiter and preserves exact
 		expect(renderMarkdown('```chart\n{}\n' + suffix).codeBlocks[0].closed).toBe(false);
 	}
 });
+
+describe('prices and equations in the same message', () => {
+	it.each([
+		'$5, $5.99, $1,000, $75 000',
+		'$120–$260',
+		'от $100 до $200',
+		'$100 и $ 200',
+		'120 тыс. $, то есть на 140 тыс. $',
+		'**$75 000** и **$ 200**',
+		'- $5 и $ 50',
+		'| A | B |\n|---|---|\n| $5 | $ 200 |',
+		'`$x$` и $ 50',
+		'```text\n$5 $x$\n```'
+	])('keeps %s literal while streaming', async (input) => {
+		await ensureKatexLoaded();
+		for (let end = 1; end <= input.length; end++)
+			expect(renderMarkdown(input.slice(0, end)).html).not.toMatch(
+				/class="(?:katex|math-fallback)/
+			);
+	});
+	it.each(['x', 'x^2 + y^2', 'E = mc^2', '2 + 2 = 4'])(
+		'keeps %s next to prices',
+		async (formula) => {
+			await ensureKatexLoaded();
+			const input = '$5.99 и $' + formula + '$ за $ 200';
+			const { html } = renderMarkdown(input);
+			expect(html).toContain('$5.99 и ');
+			expect(html).toContain('katex');
+			expect(html).toContain(' за $ 200');
+		}
+	);
+});

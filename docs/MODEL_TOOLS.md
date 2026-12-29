@@ -19,12 +19,22 @@ definitions and routing hints cannot opt a model in. If the capability is
 removed during a turn, subsequent dispatches drop the schemas. Enable it on
 the registration before starting a new turn.
 
+Ask for the outcome in everyday language. Chat can place a chart next to a
+trend or a diagram next to an explanation. A handoff document, editable grid
+or working dashboard can open separately in Canvas. Specify text only to
+avoid visuals. The model chooses the presentation and may need correction.
+
 For managed chats, a model with the skill tool receives a short catalog.
 It can load more than one entry. The server fits compact guidance before
 adding detail and prioritizes the verified open Canvas format when space is tight. With
 Canvas closed, previous artifacts remain available in retained history without activating detailed skills.
 A tool request can yield full guidance, compact guidance or an unavailable
 result. Repeating one request leaves other eligible specialties available.
+On Anthropic, the server supplies newly requested guidance in the matching
+tool result so the signed conversation prefix stays intact. If mandatory
+instructions change, the current policy takes precedence and incompatible
+thinking blocks are omitted from the continuation.
+
 Without the skill tool, the server supplies compact format contracts as space
 permits. Detailed guidance is reserved for the selected artifact format or explicit skill reads. Skill receipts expire at the end of the turn. User and model prompts can specify goals, language and design choices.
 They cannot grant permissions or replace the platform rules.
@@ -144,9 +154,11 @@ The web chat normally omits `max_tokens`. Set `NYRAVIO_DEFAULT_GENERATION_BUDGET
 
 | Setting | Applied limit before the registration ceiling |
 | --- | --- |
-| Omitted or zero | At most 4096 and one quarter of the effective window. For compatibility, a smaller configured reserve also bounds this mode. |
+| Omitted or zero | Reserve the smaller of 4096 tokens and a quarter of the effective window. With both model limits known, interactive chat can use spare space up to 8192 tokens in total, still within a quarter of the window and the registered ceiling. An explicit reserve keeps the existing fixed sizing. |
 | Positive target | The smaller of the target and half the effective window, keeping at least half for input before other reservations. |
 | Explicit positive `max_tokens` | The requested limit, subject to input and output fitting together. |
+
+The registration preview shows the reserve and the maximum separately. For example, with a 128000-token effective window and 128000-token output ceiling, automatic chat protects 4096 tokens for output. With 1000 unused input tokens after instructions, history, retrieval and tools, the request can send 5096. Each tool round recalculates available space. No extra model call is made to extend a response. Background tasks retain their own budgets.
 
 A registered **Max output tokens** value caps every mode, including background requests. Leave it blank when unknown. A reduced ceiling that invalidates a tool continuation stops dispatch. With a 128000-token effective window, a target of 32768 and a ceiling of 64000, ordinary chat sends 32768. Explicit background limits still take precedence.
 
@@ -198,7 +210,7 @@ flowchart LR
 
 Select an inline diagram or focus it and press Enter to enlarge it. Scroll within the diagram to inspect labels, then select it again to fit the message.
 
-Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback. Quote node labels containing punctuation. Common `$$...$$` math labels use a portable single-line representation of KaTeX output. Unsupported layouts fall back to source.
+Only the first 12 visualizations per message can have live previews. Unfinished blocks show source when streaming stops. Mermaid uses strict mode and sanitized SVG images. Keep diagrams within 16,000 characters, 300 statements and 200 edges. Directives, HTML and complex constructs can trigger source fallback. Use plain, single-line labels without HTML line breaks. Quote node labels containing punctuation. Common `$$...$$` math labels use a portable single-line representation of KaTeX output. Unsupported layouts fall back to source.
 
 Charts share the Canvas data format. Use unique series names and one label per row. For uneven numeric or time intervals, use `xAxis.scaleType` set to `linear` or `time` with ordered numeric or ISO date labels respectively. Above 10,000 plotted values, line and area previews share sampled row indices across series and preserve gap boundaries. When categories or gaps cannot fit safely the source remains available. Chart preview copy and download use the full CSV. Switch to Source for the original JSON. If a valid chart cannot be drawn, use the CSV and JSON tabs to copy or download all rows.
 
@@ -216,12 +228,14 @@ on a generated result.
 | Skill | Purpose |
 | --- | --- |
 | artifact-authoring | Revise existing artifacts and organize multiple files |
-| frontend-design | Standalone HTML pages and sandboxed interactive components |
+| frontend-design | HTML pages, animation and sandboxed interactive components |
 | document-authoring | Markdown reports and editable formatted prose |
 | data-visualization | Mermaid diagrams, JSON charts and record tables |
 | spreadsheet-authoring | Editable rectangular data and calculated values |
-| visual-design | SVG and confirmed image sources |
+| visual-design | Static SVG illustrations and confirmed image sources |
 | code-authoring | Complete source files |
+
+SVG preview removes native animation elements. For motion, ask for a moving scene. The model can build a self-contained interactive component with playback controls.
 
 A text model cannot generate raster images solely by choosing the image
 format. Image generation requires its own configured service. Spreadsheet

@@ -519,7 +519,9 @@
 								class:source-manual={fact.source === 'manual'}
 								class:source-edited={fact.source === 'user_corrected'}
 							>
-								{fact.provenance ?? sourceLabel(fact.source)}
+								{fact.provenance === 'inferred, unconfirmed'
+									? 'Summarized by AI · Not confirmed by you'
+									: (fact.provenance ?? sourceLabel(fact.source))}
 							</span>
 							<time class="memory-card-date" datetime={fact.createdAt}>
 								{formatTimestamp(fact.createdAt, displaySettingsStore.timestampFormat)}

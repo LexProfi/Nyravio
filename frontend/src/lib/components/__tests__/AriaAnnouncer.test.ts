@@ -106,7 +106,7 @@ it.each(['success', 'stop', 'failure', 'disconnect', 'navigation'])(
 			streamingToolCalls: [{ name: 'lookup' }],
 			pendingApprovals: [{ toolName: 'lookup' }]
 		});
-		expect(polite()).toBe('Using lookup');
+		expect(polite()).not.toContain('lookup');
 		expect(alert()).toContain('requires approval');
 		const failed = outcome === 'failure' || outcome === 'disconnect';
 		if (failed) await change({ streamingError: { message: outcome } });

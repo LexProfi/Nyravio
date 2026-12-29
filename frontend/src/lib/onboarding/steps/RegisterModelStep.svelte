@@ -217,7 +217,7 @@
 				>Maximum output<input
 					class="field-input"
 					inputmode="numeric"
-					placeholder="Automatic"
+					placeholder="Provider ceiling, if known"
 					oninput={() => {
 						if (source) {
 							source.output = 'Custom';

@@ -15,7 +15,7 @@
 
 // @vitest-environment jsdom
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
+import { render, screen, cleanup } from '@testing-library/svelte';
 import ToolCallBlock from '../ToolCallBlock.svelte';
 import type { ToolCallInfo } from '#lib/chat/types.ts';
 
@@ -36,118 +36,51 @@ function makeTool(overrides: Partial<ToolCallInfo> = {}): ToolCallInfo {
 	};
 }
 
-describe('ToolCallBlock', () => {
-	it('renders tool name', () => {
-		render(ToolCallBlock, { toolCall: makeTool({ name: 'calculate' }) });
-		expect(screen.getByText('calculate')).toBeTruthy();
-	});
-
-	it('renders status badge', () => {
-		render(ToolCallBlock, { toolCall: makeTool({ status: 'completed' }) });
-		expect(screen.getByText('completed')).toBeTruthy();
-	});
-
-	it('starts the clock when a queued call enters approval', async () => {
-		vi.useFakeTimers();
-		try {
-			const queued = makeTool({ status: 'pending', completedAt: undefined });
-			const { container, rerender } = render(ToolCallBlock, { toolCall: queued });
-			expect(container.querySelector('.elapsed-time')).toBeNull();
-			vi.advanceTimersByTime(5000);
-			await rerender({
-				toolCall: { ...queued, status: 'awaiting_approval', startedAt: Date.now() }
+vi.mock('#lib/api/client.ts', () => ({ fetchImageUrl: vi.fn(async () => 'blob:sample') }));
+describe('tool outcomes', () => {
+	it.each(['pending', 'running', 'completed'] as const)(
+		'omits technical details and clocks when %s',
+		(status) => {
+			const { container } = render(ToolCallBlock, {
+				toolCall: makeTool({ status, result: 'private result' })
 			});
-			expect(container.querySelector('.elapsed-time')?.textContent).toBe('0.0s');
-		} finally {
-			cleanup();
-			vi.useRealTimers();
+			expect(container.textContent?.trim()).toBe('');
+			expect(container.querySelector('button,pre,.elapsed-time')).toBeNull();
 		}
-	});
-
-	it('renders elapsed time', () => {
-		const { container } = render(ToolCallBlock, { toolCall: makeTool() });
-		const elapsed = container.querySelector('.elapsed-time');
-		expect(elapsed?.textContent).toMatch(/\d+\.\ds/);
-	});
-
-	it('is collapsed by default', () => {
-		render(ToolCallBlock, { toolCall: makeTool() });
-		expect(screen.queryByText('Input')).toBeNull();
-	});
-
-	it('expands on header click to show arguments', async () => {
-		render(ToolCallBlock, { toolCall: makeTool({ arguments: '{"q":"hello"}' }) });
-		await fireEvent.click(screen.getByText('search_web'));
-		expect(screen.getByText('Input')).toBeTruthy();
-	});
-
-	it('shows parsed JSON arguments when expanded', async () => {
-		render(ToolCallBlock, { toolCall: makeTool({ arguments: '{"q":"hello"}' }) });
-		await fireEvent.click(screen.getByText('search_web'));
-		const pre = screen.getByText(/"q": "hello"/);
-		expect(pre).toBeTruthy();
-	});
-
-	it('shows "No arguments" when arguments are empty', async () => {
-		render(ToolCallBlock, { toolCall: makeTool({ arguments: '' }) });
-		await fireEvent.click(screen.getByText('search_web'));
-		expect(screen.getByText('No arguments')).toBeTruthy();
-	});
-
-	it('shows error section when tool has error', async () => {
-		render(ToolCallBlock, { toolCall: makeTool({ status: 'failed', error: 'Timeout reached' }) });
-		expect(screen.getByText('Error')).toBeTruthy();
-		expect(screen.getByText('Timeout reached')).toBeTruthy();
-	});
-
-	it('auto-expands when status is failed', () => {
-		render(ToolCallBlock, { toolCall: makeTool({ status: 'failed', error: 'oops' }) });
-		expect(screen.getByText('Input')).toBeTruthy();
-	});
-
-	it('collapses on second header click', async () => {
-		render(ToolCallBlock, { toolCall: makeTool() });
-		const header = screen.getByText('search_web');
-		await fireEvent.click(header);
-		expect(screen.getByText('Input')).toBeTruthy();
-		await fireEvent.click(header);
-		expect(screen.queryByText('Input')).toBeNull();
-	});
-
-	it('shows awaiting approval badge', () => {
-		render(ToolCallBlock, {
-			toolCall: makeTool({ status: 'awaiting_approval', name: 'personal::Gmail::send_email' })
-		});
-		expect(screen.getByText('Awaiting approval')).toBeTruthy();
-	});
-
-	it('auto-expands when status is awaiting_approval', () => {
-		render(ToolCallBlock, {
-			toolCall: makeTool({ status: 'awaiting_approval' })
-		});
-		expect(screen.getByText('Input')).toBeTruthy();
-	});
-
-	it('shows personal tool icon for personal:: prefixed tools', () => {
+	);
+	it('retains safe failure notices without raw error, input or result', () => {
 		const { container } = render(ToolCallBlock, {
-			toolCall: makeTool({ name: 'personal::Slack::post_message' })
+			toolCall: makeTool({ status: 'failed', error: 'SQL secret', result: 'token' })
 		});
-		const icon = container.querySelector('.personal-icon');
-		expect(icon).toBeTruthy();
+		expect(screen.getByRole('alert').textContent).toContain('could not be completed');
+		expect(container.textContent).not.toMatch(/query|SQL|token|search_web/);
 	});
-
-	it('does not show personal tool icon for non-personal tools', () => {
-		const { container } = render(ToolCallBlock, {
-			toolCall: makeTool({ name: 'search_web' })
-		});
-		const icon = container.querySelector('.personal-icon');
-		expect(icon).toBeNull();
-	});
-
-	it('shows "Awaiting approval…" fallback when no approval prop', () => {
+	it('preserves actionable memory failures', () => {
 		render(ToolCallBlock, {
-			toolCall: makeTool({ status: 'awaiting_approval' })
+			toolCall: makeTool({
+				name: 'remember',
+				status: 'failed',
+				result: 'Error: memory:quota_exceeded'
+			})
 		});
+		expect(screen.getByText('Memory limit reached')).toBeTruthy();
+	});
+	it('preserves the approval fallback when the request has not arrived', () => {
+		render(ToolCallBlock, { toolCall: makeTool({ status: 'awaiting_approval' }) });
 		expect(screen.getByText('Awaiting approval…')).toBeTruthy();
+	});
+	it('keeps generated images visible without a call card', async () => {
+		const result = JSON.stringify({
+			status: 'success',
+			imageCount: 1,
+			images: [
+				{ imageId: 'image', url: 'image', mimeType: 'image/png', width: 1, height: 1, byteSize: 10 }
+			]
+		});
+		const { container } = render(ToolCallBlock, {
+			toolCall: makeTool({ name: 'generate_image', result })
+		});
+		expect(await screen.findByRole('img')).toBeTruthy();
+		expect(container.querySelector('pre')).toBeNull();
 	});
 });

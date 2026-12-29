@@ -101,8 +101,26 @@ class ProviderExchangeTest {
         var revision = new java.util.concurrent.atomic.AtomicInteger();
         org.mockito.Mockito.when(config.read("llm.system-prompt")).thenAnswer(call ->
                 java.util.Optional.of(json.createObjectNode().put("policy", "Rule-" + revision.get())));
-        var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(config, null, null, null);
-        var pipeline = new PromptPipeline(List.of(prompts));
+        var models = org.mockito.Mockito.mock(ai.evacortex.nyravio.model.ModelRepository.class);
+        org.mockito.Mockito.when(models.findByIdAndTenantId("registered", "tenant"))
+                .thenReturn(java.util.Optional.of(org.mockito.Mockito.mock(ai.evacortex.nyravio.model.RegisteredModel.class)));
+        var prompts = new ai.evacortex.nyravio.context.SystemPromptProvider(config,
+                models,
+                org.mockito.Mockito.mock(ai.evacortex.nyravio.chat.ThreadRepository.class), null);
+        var settings = new ai.evacortex.nyravio.context.ContextEngineProperties(
+                true, 128000, 0, 20, 5, 0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var assembler = new ai.evacortex.nyravio.context.ContextAssembler(settings,
+                new ai.evacortex.nyravio.context.BudgetPlanner(settings),
+                new ai.evacortex.nyravio.context.TelemetryRingBuffer(200, 3600000), List.of(), null);
+        var pipeline = new PromptPipeline(List.of(prompts, new PipelineStage() {
+            public int priority() { return Integer.MAX_VALUE; }
+            public ChatCompletionRequest preDispatch(ChatCompletionRequest request, ProviderRoute route) {
+                return assembler.assemble(request, route);
+            }
+            public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest request, ProviderRoute route) {
+                return assembler.ensureWithinBudget(request, route);
+            }
+        }));
         var requests = new CopyOnWriteArrayList<String>();
         var file = dir.resolve("credential");
         var verified = new CopyOnWriteArrayList<Boolean>();
@@ -147,8 +165,12 @@ class ProviderExchangeTest {
             var service = new CompletionService(null, null, List.of(adapter), auth,
                     pipeline, loop, null, null, null);
             var input = List.of(new MessageEntry(LlmRole.USER, "Question", null, null));
-            var request = new ChatCompletionRequest("registered", input, true, null, 4096,
-                    List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")), null, null, null, null, null);
+            var request = new ChatCompletionRequest("registered", input, true, null, null,
+                    List.of(new ToolDefinition("lookup", "Read", "{\"type\":\"object\"}")), null, null, null, null, java.util.Map.of(
+                            "chat_id", "thread", PipelineRequestKeys.RESOLVED_MODEL_ID, "registered",
+                            PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, "1000000",
+                            PipelineRequestKeys.MODEL_OUTPUT_LIMIT, "128000",
+                            PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
             var prepared = pipeline.applyPreDispatch(request, route);
             revision.incrementAndGet();
             loop.execute(prepared, route, adapter, new ToolDispatchContext("tenant", "user", null, "trace", null),
@@ -165,7 +187,14 @@ class ProviderExchangeTest {
                         java.net.http.HttpRequest.newBuilder(java.net.URI.create(connection.baseUrl())),
                         connection, "tenant", "trace")).hasMessage("Managed provider credential unavailable").hasNoCause();
             }
+            if (protocol == ProviderType.ANTHROPIC) {
+                assertThat(requests.get(1)).contains("tool_result", "tool_use").doesNotContain("opaque", "sealed");
+            }
             for (int i = 0; i < requests.size(); i++) {
+                var wire = json.readTree(requests.get(i));
+                String limit = wire.has("generationConfig") ? "/generationConfig/maxOutputTokens"
+                        : wire.has("max_completion_tokens") ? "/max_completion_tokens" : "/max_tokens";
+                assertThat(wire.at(limit).asInt()).isEqualTo(i < 3 ? 8192 : 4096);
                 assertThat(requests.get(i)).containsOnlyOnce("Rule-").contains("Rule-" + (i + 1))
                         .containsOnlyOnce("You assist in Nyravio.");
             }
@@ -432,4 +461,91 @@ class ProviderExchangeTest {
                     """) + "data: [DONE]\n\n";
         };
     }
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void revealsSkillsWithoutRewritingNativeTurns(boolean thinking) throws Exception {
+        var requests = new CopyOnWriteArrayList<JsonNode>();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                requests.add(json.readTree(exchange.getRequestBody()));
+                int turn = requests.size();
+                String frames = stream(ProviderType.ANTHROPIC, 3);
+                if (turn <= 2) {
+                    var events = new StringBuilder();
+                    int index = 0;
+                    if (thinking) {
+                        events.append("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"opaque\"}}\n")
+                                .append("data: {\"type\":\"content_block_stop\",\"index\":0}\n");
+                        index++;
+                    }
+                    var names = turn == 1 ? List.of("frontend-design") : List.of("data-visualization", "document-authoring");
+                    for (String name : names) {
+                        events.append("""
+                                data: {"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","name":"read_skill","id":"%s","input":{"name":"%s"}}}
+                                data: {"type":"content_block_stop","index":%d}
+                                """.formatted(index, name, name, index));
+                        index++;
+                    }
+                    frames = events + """
+                            data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}
+                            data: {"type":"message_stop"}
+                            """;
+                }
+                byte[] body = frames.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
+        TenantContext.set("tenant");
+        try {
+            var disclosure = ai.evacortex.nyravio.skill.SkillFixture.disclosure();
+            var pipeline = new PromptPipeline(List.of(new PipelineStage() {
+                public int priority() { return 1; }
+                public ChatCompletionRequest preDispatch(ChatCompletionRequest r, ProviderRoute route) { return r; }
+                public ChatCompletionRequest beforeModelDispatch(ChatCompletionRequest r, ProviderRoute route) {
+                    return disclosure.render(r, route, 8192);
+                }
+            }));
+            var adapter = new AnthropicAdapter(json);
+            var connection = new ProviderConnection(ProviderType.ANTHROPIC, 0, "http://127.0.0.1:" + server.getAddress().getPort(),
+                    null, AuthStrategy.NONE, true, null, null, null, null);
+            var loop = new ToolLoopOrchestrator((call, context) -> CompletableFuture.completedFuture(
+                    new ToolCallResult.Success(call.toolCallId(), call.name(), "Pending", null, null,
+                            "nyravio.skill." + call.toolCallId())), new ToolExecutionProperties(4, 5, 10, 60));
+            var service = new CompletionService(null, null, List.of(adapter), mock(ProviderAuthenticator.class),
+                    pipeline, loop, null, null, null);
+            var request = new ChatCompletionRequest("model", List.of(new MessageEntry(LlmRole.USER, "Question", null, null)),
+                    true, null, 1200, List.of(new ToolDefinition("read_skill", "Read", "{\"type\":\"object\"}")),
+                    null, null, null, new RequestMetadata("user", null, "trace"),
+                    java.util.Map.of("chat_id", "chat", PipelineRequestKeys.MODEL_SUPPORTS_TOOLS, "true"));
+            loop.execute(request, new ProviderRoute(connection, "tenant", "trace"), adapter,
+                    new ToolDispatchContext("tenant", "user", null, "trace", "chat"), service::dispatch)
+                    .blockLast(Duration.ofSeconds(15));
+            assertThat(requests).hasSize(3);
+            for (int i = 1; i <= 2; i++) {
+                var previous = requests.get(i - 1);
+                var next = requests.get(i);
+                for (String field : List.of("system", "tools", "model", "max_tokens")) {
+                    assertThat(next.path(field)).isEqualTo(previous.path(field));
+                }
+                for (int j = 0; j < previous.path("messages").size(); j++) {
+                    assertThat(next.at("/messages/" + j)).isEqualTo(previous.at("/messages/" + j));
+                }
+                var blocks = next.at("/messages/" + (2 * i - 1) + "/content");
+                var results = next.at("/messages/" + (2 * i) + "/content");
+                if (thinking) assertThat(blocks.at("/0/signature").asString()).isEqualTo("opaque");
+                assertThat(results.size()).isEqualTo(i);
+                for (int j = 0; j < i; j++) {
+                    assertThat(results.get(j).path("tool_use_id")).isEqualTo(blocks.get(j + (thinking ? 1 : 0)).path("id"));
+                    assertThat(results.get(j).path("content").asString()).hasSizeGreaterThan(60);
+                }
+            }
+        } finally {
+            TenantContext.clear();
+            server.stop(0);
+        }
+    }
+
 }

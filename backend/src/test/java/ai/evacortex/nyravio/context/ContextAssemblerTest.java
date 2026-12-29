@@ -380,6 +380,8 @@ class ContextAssemblerTest {
         assertThat(result.messages())
                 .extracting(MessageEntry::content)
                 .contains(ContextAssembler.EMERGENCY_NOTE);
+        assertThat(result.messages()).anyMatch(m -> m.origin() == MessageEntry.InstructionOrigin.CONTEXT_PRESSURE
+                && ContextAssembler.EMERGENCY_NOTE.equals(m.content()));
         assertWirePreservesFormat(result, ContextAssembler.EMERGENCY_NOTE);
     }
 
@@ -2949,6 +2951,10 @@ class ContextAssemblerTest {
         var mapper = new tools.jackson.databind.ObjectMapper();
         for (int[] row : List.of(
                 // window, target, registered ceiling, explicit request, expected wire limit
+                new int[]{4096, 0, 1024, 0, 1024},
+                new int[]{4096, 0, 256, 0, 256},
+                new int[]{8192, 0, 4096, 0, 2048},
+                new int[]{16384, 0, 8192, 0, 4096},
                 new int[]{128000, 0, 64000, 0, 4096},
                 new int[]{128000, 32768, 16384, 0, 16384},
                 new int[]{128000, 32768, 0, 0, 32768},
@@ -3015,5 +3021,45 @@ class ContextAssemblerTest {
         int end = source.canvas().getFirst().end();
         assertThat(end).isBetween(1, 49999);
         assertThat(source.content()).contains("🌱".repeat(end) + "</antArtifact>", "nextOffset=" + end);
+    }
+
+    @Test
+    void spareInputSpaceCanFundLongChatRepliesWithoutEvictingHistory() {
+        var props = new ContextEngineProperties(true, 128000, 0, 20, 5,
+                0.70, 0.85, 0.95, 0.3, 0.3, 0.2, 2000, true, 2000, 200, 3600);
+        var asm = assembler(props);
+        var route = route();
+        for (int[] row : List.of(
+                // registered window, ceiling, explicit output, background, expected maximum
+                new int[]{128000, 128000, 0, 0, 8192},
+                new int[]{24000, 64000, 0, 0, 6000},
+                new int[]{128000, 5900, 0, 0, 5900},
+                new int[]{128000, 64000, 4096, 0, 4096},
+                new int[]{128000, 64000, 0, 1, 4096},
+                new int[]{128000, 0, 0, 0, 4096},
+                new int[]{0, 64000, 0, 0, 4096})) {
+            var aux = new java.util.HashMap<>(Map.of("chat_id", "thread",
+                    PipelineRequestKeys.RESOLVED_MODEL_ID, "registered",
+                    PipelineRequestKeys.DISPATCH_CONTEXT_WINDOW, row[0] == 0 ? "" : String.valueOf(row[0]),
+                    PipelineRequestKeys.BACKGROUND_TASK, Boolean.toString(row[3] == 1)));
+            if (row[1] > 0) aux.put(PipelineRequestKeys.MODEL_OUTPUT_LIMIT, String.valueOf(row[1]));
+            var input = new ChatCompletionRequest("model", List.of(user("Question")), true, null,
+                    row[2] == 0 ? null : row[2], List.of(), null, null, null,
+                    new RequestMetadata("user", null, "test"), aux);
+            for (var prepared : List.of(asm.assemble(input, route), asm.assembleRetrievalOnly(input, route))) {
+                assertThat(prepared.maxOutputTokens()).isEqualTo(4096);
+                var sent = asm.ensureWithinBudget(prepared, route);
+                assertThat(sent.maxOutputTokens()).isEqualTo(row[4]);
+                assertThat(asm.ensureWithinBudget(sent, route)).isEqualTo(sent);
+                if (row[4] != 8192) continue;
+                var history = List.of(user("history ".repeat(43600)), user("Next"));
+                var follow = new ChatCompletionRequest("model", history, true, null, sent.maxOutputTokens(),
+                        List.of(), null, 512, null, sent.metadata(), sent.auxiliaryFields());
+                var next = asm.ensureWithinBudget(follow, route);
+                assertThat(next.messages()).containsExactlyElementsOf(history);
+                assertThat(next.maxOutputTokens()).isBetween(4096, 8191);
+                assertThat(next.maxOutputTokens() + TokenEstimator.estimate(history) + 512).isEqualTo(128000);
+            }
+        }
     }
 }

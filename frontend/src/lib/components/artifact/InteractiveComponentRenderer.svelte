@@ -15,6 +15,7 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
 	import { themeStore } from '#lib/theme/store.svelte.ts';
+	import { downloadSource } from './artifact-format';
 	import { SANDBOX_RUNTIME_URL, wrapFragmentHtml } from '#lib/artifact/sandbox-html.ts';
 
 	let {
@@ -84,13 +85,11 @@
 		const textColor = dark ? '#e0e0e0' : '#1a1a2e';
 		const isFullHtml = /^\s*<!doctype\s|^\s*<html[\s>]/i.test(source);
 
-		if (isFullHtml) {
-			// Full HTML documents are passed as-is to the sandbox runtime.
-			// Theme and render signaling are handled by the runtime, not
-			// injected into user HTML. CSP comes from the HTTP header.
-			return source;
-		}
-		return wrapFragmentHtml(source, theme, bgColor, textColor);
+		const html = isFullHtml ? source : wrapFragmentHtml(source, theme, bgColor, textColor);
+		if (!webPage) return html;
+		// Tighten the runtime's response policy before parsing any static page content.
+		const policy = `<meta http-equiv="Content-Security-Policy" content="script-src 'none'; frame-src 'none'">`;
+		return html.replace(/^(?:\s*<!doctype\s+html\s*>)?/i, '$&' + policy);
 	}
 
 	const sandboxDoc = $derived.by(() => {
@@ -228,13 +227,13 @@
 	}
 
 	function downloadHtml() {
-		const blob = new Blob([content], { type: 'text/html;charset=utf-8' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = 'component.html';
-		a.click();
-		URL.revokeObjectURL(url);
+		downloadSource(
+			isEditing ? editBuffer : content,
+			webPage ? 'document' : 'component',
+			webPage ? 'document' : 'interactive_component',
+			'html',
+			isStreaming
+		);
 	}
 </script>
 

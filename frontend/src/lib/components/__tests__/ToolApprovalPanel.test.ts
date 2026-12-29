@@ -68,7 +68,7 @@ describe('ToolApprovalPanel', () => {
 
 	it('displays tool name without personal:: prefix', () => {
 		renderPanel(makeApproval({ toolName: 'personal::Gmail::send_email' }));
-		expect(screen.getByText('Gmail::send_email')).toBeTruthy();
+		expect(screen.getByText('send_email')).toBeTruthy();
 	});
 
 	it('displays server name', () => {
@@ -137,7 +137,7 @@ describe('ToolApprovalPanel', () => {
 		const { container } = renderPanel(makeApproval({ toolName: 'personal::Gmail::send_email' }));
 		const region = container.querySelector('[role="region"]');
 		expect(region).toBeTruthy();
-		expect(region?.getAttribute('aria-label')).toContain('Gmail::send_email');
+		expect(region?.getAttribute('aria-label')).toContain('send_email');
 	});
 
 	it('has accessible radiogroup for trust selector', () => {

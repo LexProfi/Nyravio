@@ -33,7 +33,8 @@
 	import MultiFileRenderer from './MultiFileRenderer.svelte';
 	import DiffViewer from './DiffViewer.svelte';
 	import {
-		artifactDownload,
+		downloadSource,
+		artifactPresentation,
 		getArtifactTypeLabel,
 		artifactPreview,
 		MAX_DISPLAY_SIZE
@@ -123,26 +124,6 @@
 
 	const displayContent = $derived(loadedContent ?? '');
 
-	// Artifact type checks
-	const activeType = $derived(activeEntry?.type ?? null);
-	const activeLanguage = $derived(
-		activeEntry && 'language' in activeEntry ? activeEntry.language : null
-	);
-	const activeTitle = $derived(activeEntry?.title ?? null);
-	const isCode = $derived(activeType === 'code');
-	const isMarkdown = $derived(
-		activeType === 'formatted_document' || activeType === 'rich_document'
-	);
-	const isDataTable = $derived(activeType === 'data_table');
-	const isImage = $derived(activeType === 'image');
-	const isDiagram = $derived(activeType === 'diagram');
-	const isVectorGraphic = $derived(activeType === 'vector_graphic');
-	const isChart = $derived(activeType === 'chart');
-	const isInteractiveComponent = $derived(
-		activeType === 'interactive_component' || activeType === 'document'
-	);
-	const isSpreadsheet = $derived(activeType === 'spreadsheet');
-
 	// Multi-file detection
 	const activeFiles = $derived(artifactStore.getActiveArtifactFiles());
 	const isMultiFile = $derived((activeFiles?.length ?? 0) > 0);
@@ -213,6 +194,41 @@
 	const rawEffectiveContent = $derived(
 		selectedVersion !== null ? (versionContent ?? '') : displayContent
 	);
+	const isViewingHistory = $derived(selectedVersion !== null);
+
+	// Artifact type checks
+	const revision = $derived(
+		selectedVersion !== null && activeEntry
+			? artifactStore.getVersion(activeEntry.artifactId, selectedVersion)
+			: null
+	);
+	const metadata = $derived(revision?.type ? revision : activeEntry);
+	const activeLanguage = $derived(metadata?.language ?? null);
+	const activeType = $derived(
+		artifactPresentation(
+			metadata?.type ?? null,
+			activeLanguage,
+			rawEffectiveContent,
+			isStreaming && !isViewingHistory
+		)
+	);
+	const activeTitle = $derived(metadata?.title ?? null);
+	const isCode = $derived(activeType === 'code');
+	const isMarkdown = $derived(
+		activeType === 'plain_document' ||
+			activeType === 'formatted_document' ||
+			activeType === 'rich_document'
+	);
+	const isDataTable = $derived(activeType === 'data_table');
+	const isImage = $derived(activeType === 'image');
+	const isDiagram = $derived(activeType === 'diagram');
+	const isVectorGraphic = $derived(activeType === 'vector_graphic');
+	const isChart = $derived(activeType === 'chart');
+	const isInteractiveComponent = $derived(
+		activeType === 'interactive_component' || activeType === 'document'
+	);
+	const isSpreadsheet = $derived(activeType === 'spreadsheet');
+
 	const isTruncated = $derived(
 		(isCode || isMarkdown) && rawEffectiveContent.length > MAX_DISPLAY_SIZE
 	);
@@ -229,7 +245,6 @@
 	const effectiveContent = $derived(
 		isTruncated && !showFullContent ? artifactPreview(rawEffectiveContent) : rawEffectiveContent
 	);
-	const isViewingHistory = $derived(selectedVersion !== null);
 	const showVersionBtn = $derived(
 		activeEntry && !('isComplete' in activeEntry) && currentVersion > 1
 	);
@@ -357,27 +372,27 @@
 
 	function handleSendToChat() {
 		if (!activeEntry) return;
-		const title = activeEntry.title ?? 'Untitled artifact';
+		const title = activeTitle ?? 'Untitled artifact';
 		const version = selectedVersion ?? currentVersion;
 		composerBridge.prefill(`[${title} v${version}] `);
 	}
 
 	function handleAskToModify() {
 		if (!activeEntry) return;
-		const title = activeEntry.title ?? 'Untitled artifact';
+		const title = activeTitle ?? 'Untitled artifact';
 		composerBridge.prefill(`Please modify this artifact: ${title}\n\n`);
 	}
 
 	function handleExplain() {
 		if (!activeEntry) return;
-		const title = activeEntry.title ?? 'Untitled artifact';
+		const title = activeTitle ?? 'Untitled artifact';
 		const typeLabel = getArtifactTypeLabel(activeType);
 		composerBridge.prefill(`Explain this ${typeLabel}: ${title}\n\n`);
 	}
 
 	function handleContinue() {
 		if (!activeEntry) return;
-		const title = activeEntry.title ?? 'Untitled artifact';
+		const title = activeTitle ?? 'Untitled artifact';
 		composerBridge.prefill(`Continue working on: ${title}\n\n`);
 	}
 
@@ -388,16 +403,13 @@
 
 	function handleDownloadContent() {
 		if (!source || !activeEntry) return;
-		const { filename, mime } = artifactDownload(activeTitle, activeType, activeLanguage);
-		const blob = new Blob([source], { type: mime });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = filename;
-		document.body.appendChild(a);
-		a.click();
-		document.body.removeChild(a);
-		URL.revokeObjectURL(url);
+		downloadSource(
+			source,
+			activeTitle,
+			metadata?.type ?? null,
+			activeLanguage,
+			isStreaming && !isViewingHistory
+		);
 	}
 
 	function handleNextArtifact() {
@@ -945,6 +957,15 @@
 						/>
 					{:else if isDiagram}
 						<DiagramArtifactRenderer
+							onrepair={!isViewingHistory && canSendToChat
+								? () =>
+										composerBridge.prefill(
+											'Please fix the selected Mermaid diagram so it renders safely. Preserve its meaning and update the same artifact.'
+										)
+								: undefined}
+							onhistory={showVersionBtn && !isViewingHistory && !versionPanelOpen
+								? handleToggleVersionPanel
+								: undefined}
 							content={effectiveContent}
 							isStreaming={isViewingHistory ? false : isStreaming}
 							isEditing={isEditingActive && activeEntry?.artifactId === editingArtifactId}

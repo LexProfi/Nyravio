@@ -48,6 +48,24 @@ public record ContextEngineProperties(
         return Math.max(reserveFloor(), outputCeiling == null ? budget : Math.min(budget, outputCeiling));
     }
 
+    @Override
+    public int generationTarget() {
+        return defaultGenerationBudget;
+    }
+
+    @Override
+    public int automaticMaximum(int registeredWindow, Integer outputCeiling) {
+        int window = effectiveWindow(registeredWindow);
+        int base = automaticOutput(window);
+        // Leave unknown capacities and explicitly configured deployments on their existing policy.
+        if (outputCeiling == null) return base;
+        if (registeredWindow > 0 && generationTarget() == 0 && reserveFloor() == 0) {
+            base = Math.min(MAX_AUTOMATIC_CHAT_OUTPUT, Math.max(1, window / 4));
+        }
+        return Math.min(base, outputCeiling);
+    }
+
+    private static final int MAX_AUTOMATIC_CHAT_OUTPUT = 8192;
     static final int DEFAULT_TOTAL_CONTEXT_BUDGET = 128_000;
     static final int DEFAULT_RESERVED_OUTPUT_BUDGET = 4096;
     static final int DEFAULT_RECENT_HISTORY_TURN_LIMIT = 20;

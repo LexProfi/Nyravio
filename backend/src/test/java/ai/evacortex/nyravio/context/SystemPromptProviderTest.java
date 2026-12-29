@@ -1067,7 +1067,7 @@ class SystemPromptProviderTest {
         assertThat(asm.inputBudget(result, route)).isLessThan(8192 - 512 - TokenEstimator.estimate(schema));
         assertThat(result.maxOutputTokens()).isEqualTo(512);
         var wire = new OpenAiAdapter(mapper).translateRequest(result, route);
-        assertThat(wire).containsOnlyOnce("Return only JSON").doesNotContain("antArtifact", "read_skill");
+        assertThat(wire).containsOnlyOnce("Return only JSON").doesNotContain("antArtifact", "read_skill", "Canvas", "nearby visuals");
         assertThat(mapper.readTree(wire).at("/response_format/json_schema/schema")).isEqualTo(mapper.readTree(schema));
     }
 
@@ -1085,8 +1085,9 @@ class SystemPromptProviderTest {
             for (var adapter : java.util.List.of(new OpenAiAdapter(mapper), new GoogleAdapter(mapper),
                     new AnthropicAdapter(mapper), new LocalAdapter(mapper))) {
                 var wire = adapter.translateRequest(result, route);
-                if (mode.equals("enabled")) assertThat(wire).containsOnlyOnce("closed mermaid fences");
-                else assertThat(wire).doesNotContain("closed mermaid fences");
+                if (mode.equals("enabled")) assertThat(wire).containsOnlyOnce("```mermaid").containsOnlyOnce("```chart")
+                        .contains("sequenceDiagram", "text-only", "Never invent values", "units and scale");
+                else assertThat(wire).doesNotContain("```mermaid", "```chart");
             }
         }
     }

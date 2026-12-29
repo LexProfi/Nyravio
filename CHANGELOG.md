@@ -10,6 +10,11 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Added
 
+- Streaming answers show one timed activity line. Approvals, failures, citations, memory updates and generated images remain available without routine tool cards. Inline charts and diagrams share the Canvas animation until the preview is ready.
+- Chat now includes short inline chart and diagram examples and uses a compact Canvas format guide when skill discovery is unavailable. During hard compression, edits without discovery or an active skill keep the selected format and skip optional design details.
+- Local model registrations can request streaming token counts from compatible servers. The option defaults to off.
+- When a diagram preview fails, Canvas keeps the source available for copying and offers a repair prompt and access to earlier versions when available.
+
 - Name provider connections, browse available models and preview the input budget before registration. [Connect Ollama](docs/OLLAMA.md) explains local setup.
 - Administrators can provision local accounts, search for group members, review configuration history and reassign dependent registrations.
 - Context telemetry distinguishes registrations sharing the same upstream model.
@@ -27,6 +32,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Changed
 
+- Automatic chat output can use spare context for longer answers on models with known limits. Registration previews distinguish reserved space from the maximum response. Spreadsheet guidance clarifies assumptions and rounding.
+
 - Model capabilities determine request roles, token fields, sampling restrictions and tool support. Native continuations preserve Gemini signed parts and function IDs and Anthropic thinking blocks within a turn.
 - Mandatory organization policy is refreshed for model dispatches. New installations append conversation instructions by default. Upgrades preserve existing inheritance and custom prompts.
 - The assistant follows the current request language by default and distinguishes the language of a deliverable from the conversation. Personal preferences remain subordinate to current instructions.
@@ -38,6 +45,18 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Model and permission forms reflect registry changes. Administrators can restore deleted models. Retired connection identifiers cannot silently bind existing models to another provider.
 
 ### Fixed
+
+- Render Markdown saved as a Canvas page with its original structure and export it as Markdown. Use each revision's metadata, keep ambiguous source readable and block scripts in static page previews. Source downloads of JSON grids retain JSON instead of a CSV suffix.
+
+- Preserve spreadsheet cell types, record fields and original row order when editing filtered or sorted rows. Prevent partial grids from overwriting the full dataset.
+- Give models the selected Canvas version's escaped title and language with its source, and distinguish revision requests from explanations and separate alternatives.
+
+- Chat guidance helps models choose inline explanations and reusable deliverables. Strict JSON requests no longer include general Canvas suggestions.
+- Anthropic context exhaustion is reported separately from output truncation.
+
+- Anthropic tool continuations can load Skills without invalidating signed thinking blocks. Provider errors use safe categories and distinguish rejected requests from temporary failures.
+- Chat keeps dollar amounts readable alongside formulas. Charts show named series even for a single series, and unsupported diagram markup falls back to source with guidance.
+- Memory cards distinguish AI-generated summaries from confirmation by the user.
 
 - Changing the organization default model requires an administrator with model write permission. Concurrent changes keep a single default without changing personal preferences.
 - Administrative forms preserve inactive voice and federation settings when other fields change.

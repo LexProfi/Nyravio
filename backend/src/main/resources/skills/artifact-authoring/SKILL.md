@@ -1,8 +1,8 @@
 ---
 name: artifact-authoring
 title: Canvas
-description: Delivery and revisions.
-version: 9
+description: Revise existing work or coordinate multiple deliverables.
+version: 10
 ---
 Keep supporting explanations and visuals in chat. Create a revision only for a substantive change. Return the entire updated body.
 

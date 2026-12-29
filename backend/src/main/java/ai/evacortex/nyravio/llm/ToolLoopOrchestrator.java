@@ -230,8 +230,7 @@ public class ToolLoopOrchestrator {
         // Refusal terminates the turn even if a partial tool call preceded it.
         if (accumulator.finishReason() == FinishReason.CONTENT_FILTER) return Flux.empty();
         if (accumulator.hasMalformedToolCalls()) {
-            log.warn("Provider returned an invalid tool-call envelope "
-                    + "(correlationId={})", context.correlationId());
+            ProviderDiagnostics.record(route, request, null, "tools", "invalid_tool_call");
             return Flux.just(new StreamEvent.FinishEvent(
                     FinishReason.ERROR, "Invalid provider tool-call response"));
         }

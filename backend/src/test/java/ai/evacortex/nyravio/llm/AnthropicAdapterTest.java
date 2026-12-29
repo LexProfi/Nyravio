@@ -393,6 +393,15 @@ class AnthropicAdapterTest {
     }
 
     @Test
+    void contextExhaustionIsDistinctFromOutputTruncation() {
+        String events = sseEvents(event("message_delta",
+                "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"model_context_window_exceeded\"}}"));
+        StepVerifier.create(adapter.translateStream(testRoute(), toStream(events)))
+                .expectNext(StreamEvent.FinishEvent.failed(StreamEvent.Failure.CONTEXT_LIMIT))
+                .verifyComplete();
+    }
+
+    @Test
     void translateStreamFinishReasonMaxTokens() {
         String sseData = sseEvents(
                 event("message_delta",

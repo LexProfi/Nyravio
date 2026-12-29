@@ -63,6 +63,9 @@ public class LocalAdapter implements LlmAdapter {
         ObjectNode root = objectMapper.createObjectNode();
         root.put("model", request.modelIdentifier());
         root.put("stream", request.streaming());
+        if (request.streaming() && flags.contains(ModelCapability.LOCAL_STREAM_USAGE)) {
+            root.putObject("stream_options").put("include_usage", true);
+        }
 
         var messages = ResponseFormatConstraint.apply(request, providerType(), root);
         buildMessages(root, messages);

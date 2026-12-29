@@ -247,6 +247,7 @@ public class CompletionService {
             Duration connect = timeout(overrides == null ? null : overrides.connectSeconds(),
                     completionProperties.defaultConnectTimeoutSeconds());
             var watchdog = new ProviderActivity(readTimeout, idle);
+            var received = new java.util.concurrent.atomic.AtomicReference<HttpResponse<?>>();
             return Mono.fromCallable(snapshot.wrap(() -> {
             try {
                 ChatCompletionRequest validated = pipeline.validateFinalRequest(evidence.exclude(request), route);
@@ -337,16 +338,15 @@ public class CompletionService {
                     // Never write provider error bodies to logs or SSE.
                     // A provider may echo confidential prompts or credentials.
                     try (InputStream rejectedBody = response.body()) {
-                        log.warn("Provider HTTP {} for {} connection {}",
-                                response.statusCode(),
-                                route.connection().providerType(),
-                                route.connection().connectionIndex());
+                        ProviderDiagnostics.record(route, validated, response, "http",
+                                ProviderDiagnostics.rejection(response.statusCode(), rejectedBody));
                     }
                     return Flux.just(new StreamEvent.FinishEvent(
-                            FinishReason.ERROR, extractProviderErrorDetail(
+                            FinishReason.ERROR, ProviderDiagnostics.message(
                                     response.statusCode())));
                 }
 
+                received.set(response);
                 evidence.record(validated);
                 facts.record(validated);
                 InputStream responseBody = BoundedBodyHandler.bounded(
@@ -362,25 +362,25 @@ public class CompletionService {
             } catch (PromptPipeline.BudgetExceeded exceeded) {
                 return Flux.just(StreamEvent.FinishEvent.failed(StreamEvent.Failure.CONTEXT_LIMIT));
             } catch (IllegalStateException e) {
-                log.error("Pipeline validation failed during dispatch for {} connection {}: {}",
+                log.error("Pipeline validation failed during dispatch for {} connection {}",
                         route.connection().providerType(),
-                        route.connection().connectionIndex(),
-                        e.getMessage());
+                        route.connection().connectionIndex());
                 return Flux.just(new StreamEvent.FinishEvent(
                         FinishReason.ERROR,
                         "A required pipeline stage failed"));
             } catch (IllegalArgumentException e) {
                 // Outbound endpoint validation failure — SSRF protection.
-                log.warn("Outbound endpoint blocked for {} connection {}: {}",
+                log.warn("Outbound endpoint blocked for {} connection {}",
                         route.connection().providerType(),
-                        route.connection().connectionIndex(),
-                        e.getMessage());
+                        route.connection().connectionIndex());
                 return Flux.just(new StreamEvent.FinishEvent(
                         FinishReason.ERROR,
                         "Provider endpoint is not reachable"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new java.util.concurrent.CancellationException("Provider dispatch interrupted");
+            } catch (java.net.http.HttpTimeoutException | java.net.SocketTimeoutException timeout) {
+                return Flux.just(new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message()));
             } catch (IOException e) {
                 log.warn("Provider dispatch failed for {} connection {}",
                         route.connection().providerType(),
@@ -396,6 +396,15 @@ public class CompletionService {
                         new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message())))
                 .timeout(watchdog.remaining(), watchdog::after, Flux.defer(() -> Flux.just(
                         new StreamEvent.FinishEvent(FinishReason.ERROR, watchdog.message()))))
+                .doOnNext(event -> {
+                    if (event instanceof StreamEvent.FinishEvent end && end.reason() == FinishReason.ERROR) {
+                        String detail = end.errorDetail();
+                        if (!ProviderDiagnostics.isHttpMessage(detail)) {
+                            ProviderDiagnostics.record(route, request, received.get(),
+                                    received.get() == null ? "dispatch" : "stream", ProviderDiagnostics.category(end));
+                        }
+                    }
+                })
                 .filter(event -> !(event instanceof StreamEvent.ProviderProgress))
                 .doFinally(signal -> responseOwner.dispose());
         });
@@ -651,18 +660,6 @@ public class CompletionService {
                 // Best-effort cleanup — stream may already be closed
             }
         }
-    }
-
-    private String extractProviderErrorDetail(int statusCode) {
-        return switch (statusCode) {
-            case 401 -> "Authentication failed — check your API key";
-            case 402 -> "Insufficient credits or payment required";
-            case 403 -> "Access denied by the model provider";
-            case 404 -> "Model or endpoint not found at the provider";
-            case 429 -> "Rate limit exceeded — please wait and try again";
-            case 500, 502, 503 -> "Model provider is temporarily unavailable";
-            default -> "Model provider returned HTTP " + statusCode;
-        };
     }
 
 }

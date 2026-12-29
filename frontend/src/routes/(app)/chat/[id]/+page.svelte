@@ -32,6 +32,7 @@
 	const artifactStore = $derived(chatStore.artifacts);
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
+	import type { ChatMessage as Message } from '#lib/chat/types.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
 	import SystemReadinessBanner from '#lib/components/SystemReadinessBanner.svelte';
@@ -641,6 +642,35 @@
 		}
 		return fly(node, { y: 8, duration: 200 });
 	}
+	const liveMessage = $derived<Message | null>(
+		chatStore.hasLiveStream
+			? {
+					id: chatStore.streamingId,
+					threadId: data.threadId,
+					role: 'assistant',
+					content: '',
+					createdAt: '',
+					optimistic: true
+				}
+			: null
+	);
+	const rows = $derived(liveMessage ? [...chatStore.messages, liveMessage] : chatStore.messages);
+	const liveProps = $derived({
+		isStreaming: true,
+		streamingModelId: chatStore.streamingModelId,
+		responsePhase: chatStore.responsePhase,
+		phaseStartedAt: chatStore.phaseStartedAt,
+		canvasGenerating: canvasVisible && canvasMode !== 'minimized' && artifactStore.activeStreaming,
+		oncancel: chatStore.stopStreaming,
+		streamingContent: chatStore.streamingContent,
+		streamingThinking: chatStore.streamingThinking,
+		streamingToolCalls: chatStore.streamingToolCalls,
+		memoryRecalledCount: chatStore.memoryRecalledCount,
+		pendingApprovals: chatStore.pendingApprovals,
+		onapprove: chatStore.approveToolCall,
+		onreject: chatStore.rejectToolCall,
+		oncancelall: chatStore.cancelAllApprovals
+	});
 </script>
 
 <ConfirmDialog
@@ -712,13 +742,14 @@
 					bind:this={messageContainer}
 					onscroll={trackScroll}
 					role="log"
-					aria-live="polite"
+					aria-live="off"
 				>
 					<div class="content-column" bind:this={contentColumn}>
 						{#if chatStore.messages.length === 0 && !chatStore.isStreaming && !chatStore.partial}
 							<div class="empty-state">Send a message to start the conversation</div>
 						{/if}
-						{#each chatStore.messages as message, msgIdx (message.id)}
+						{#each rows as message, msgIdx (chatStore.renderKey(message))}
+							{@const live = message === liveMessage}
 							{@const prevMsg = msgIdx > 0 ? chatStore.messages[msgIdx - 1] : null}
 							{@const showModelDivider =
 								message.role === 'assistant' &&
@@ -763,8 +794,11 @@
 								in:messageTransition={{ assistant: message.role === 'assistant' }}
 							>
 								<ChatMessage
-									{message}
-									artifacts={artifactStore.getArtifactsForMessage(data.threadId, message.id)}
+									message={live ? undefined : message}
+									{...live ? liveProps : {}}
+									artifacts={live
+										? []
+										: artifactStore.getArtifactsForMessage(data.threadId, message.id)}
 									onregenerate={handleRegenerate}
 									onedit={handleEdit}
 									onartifactclick={(artifactId) => {
@@ -784,30 +818,6 @@
 								/>
 							</div>
 						{/each}
-						{#if chatStore.hasLiveStream}
-							<div class="message-row message-row--chat">
-								<ChatMessage
-									isStreaming={true}
-									streamingModelId={chatStore.streamingModelId}
-									responsePhase={chatStore.responsePhase}
-									oncancel={chatStore.stopStreaming}
-									streamingContent={chatStore.streamingContent}
-									streamingThinking={chatStore.streamingThinking}
-									streamingToolCalls={chatStore.streamingToolCalls}
-									memoryRecalledCount={chatStore.memoryRecalledCount}
-									pendingApprovals={chatStore.pendingApprovals}
-									onapprove={chatStore.approveToolCall}
-									onreject={chatStore.rejectToolCall}
-									oncancelall={chatStore.cancelAllApprovals}
-									onregenerateprompt={(prompt) => handleSend(prompt)}
-									onsuggestprompt={(prompt) => {
-										setPrefill(prompt);
-										editMessageId = '';
-									}}
-								/>
-							</div>
-						{/if}
-
 						{#if chatStore.activeTaskId && chatStore.activeTaskState}
 							<div class="message-row" in:messageTransition>
 								<AgentTaskProgress
@@ -843,13 +853,6 @@
 									error={chatStore.streamingError}
 									onretry={chatStore.canRetryStream ? handleStreamingRetry : undefined}
 								/>
-							</div>
-						{/if}
-						{#if chatStore.pendingApprovals.length > 0}
-							<div class="sr-only" role="status" aria-live="polite" aria-atomic="true">
-								{chatStore.pendingApprovals.length} tool{chatStore.pendingApprovals.length !== 1
-									? 's'
-									: ''} awaiting approval
 							</div>
 						{/if}
 					</div>
@@ -1216,17 +1219,5 @@
 		.footer-inner {
 			padding: 0 var(--space-3);
 		}
-	}
-
-	.sr-only {
-		position: absolute;
-		width: 1px;
-		height: 1px;
-		padding: 0;
-		margin: -1px;
-		overflow: hidden;
-		clip: rect(0, 0, 0, 0);
-		white-space: nowrap;
-		border: 0;
 	}
 </style>

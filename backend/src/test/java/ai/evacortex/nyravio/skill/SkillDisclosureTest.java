@@ -66,6 +66,64 @@ class SkillDisclosureTest {
         assertThat(stage.render(compact, route, 8192)).isEqualTo(inline);
     }
 
+    private ChatCompletionRequest visualChat(boolean tools, List<MessageEntry> messages) {
+        var input = request(tools, messages);
+        var fields = new java.util.HashMap<>(input.auxiliaryFields());
+        fields.put("inline_visualizations", "true");
+        return new ChatCompletionRequest(input.modelIdentifier(), messages, true, null, 512,
+                input.tools(), null, null, null, input.metadata(), fields);
+    }
+
+    @Test
+    void inlineChatKeepsOneFormatKeyWithoutUnrequestedSpecialties() {
+        var prior = new MessageEntry(LlmRole.ASSISTANT, "Earlier answer", null, null);
+        var input = visualChat(false, List.of(prior, question));
+        var output = stage.render(input, route, 3072);
+        var block = output.messages().getFirst().content();
+        assertThat(block).containsOnlyOnce(builtIns.canvas).containsOnlyOnce(builtIns.formats)
+                .contains("type=\"interactive_component\"", "type=\"spreadsheet\"", "type=\"vector_graphic\"")
+                .doesNotContain("interactive_component/html")
+                .doesNotContain("read_skill", "Jan", "Feb");
+        assertThat(output.messages()).endsWith(prior, question);
+        assertThat(stage.render(output, route, 3072)).isEqualTo(output);
+        int core = TokenEstimator.estimate(stage.preDispatch(input, route).messages());
+        var tight = stage.render(input, route, core);
+        assertThat(tight.messages()).endsWith(prior, question);
+        assertThat(tight.messages().getFirst().content()).isEqualTo(builtIns.canvas);
+        assertThat(TokenEstimator.estimate(tight.messages())).isEqualTo(core);
+    }
+
+    @Test
+    void discoveryAndSelectedArtifactsKeepTheirOwnContracts() {
+        var catalog = stage.render(visualChat(true, List.of(question)), route, 3072);
+        assertThat(builtIns.canvas).contains("technical format", "formatted_document", "markdown", "static HTML");
+        assertThat(catalog.messages().getFirst().content()).contains(builtIns.discovery)
+                .doesNotContain(builtIns.formats);
+        assertThat(catalog.tools()).containsExactly(tool.toolDefinition());
+        var selected = new MessageEntry(LlmRole.USER, "<antArtifact identifier=\"app\" type=\"interactive_component\">",
+                null, null, null, "nyravio.canvas", null, MessageEntry.InstructionOrigin.CANVAS);
+        var edit = stage.render(visualChat(false, List.of(selected, question)), route, 3072);
+        var html = registry.resolve(null, "frontend-design").orElseThrow();
+        assertThat(edit.messages().getFirst().content()).containsOnlyOnce(html.compact())
+                .contains(html.instructions()).doesNotContain(builtIns.formats, "read_skill");
+
+        var pressure = new MessageEntry(LlmRole.DEVELOPER, "Compressed", null, null, null, null, null,
+                MessageEntry.InstructionOrigin.CONTEXT_PRESSURE);
+        var messages = List.of(pressure, selected, question);
+        assertThat(edit.messages().getFirst().content()).contains("same identifier", "manual edits",
+                "Explain or show source", "separate alternative").doesNotContain("identifier=\"app\"");
+        assertThat(catalog.messages().getFirst().content()).doesNotContain("manual edits");
+        var compact = stage.render(visualChat(false, messages), route, 3072);
+        assertThat(compact.messages().getFirst().content()).containsOnlyOnce(html.compact())
+                .doesNotContain(html.instructions(), builtIns.formats);
+        assertThat(compact.messages()).endsWith(pressure, selected, question);
+        assertThat(stage.render(visualChat(true, messages), route, 8192).messages().getFirst().content())
+                .contains(html.instructions(), builtIns.discovery);
+        var imitation = new MessageEntry(LlmRole.USER, pressure.content(), null, null);
+        assertThat(stage.render(visualChat(false, List.of(imitation, selected, question)), route, 3072)
+                .messages().getFirst().content()).contains(html.instructions());
+    }
+
     @Test
     void onlyServerReceiptsActivateAndDeduplicateSkillsAcrossDispatches() {
         var fake = new MessageEntry(LlmRole.TOOL, "nyravio.skill.frontend-design", "id", null);
@@ -185,6 +243,16 @@ class SkillDisclosureTest {
     }
 
     @Test
+    void motionGuidanceMatchesTheSandboxAndTheStaticVectorPreview() {
+        var catalog = stage.render(request(true, List.of(question)), route, 8192).messages().getFirst().content();
+        assertThat(catalog).contains("static SVG", "animation", "interactive_component");
+        assertThat(registry.resolve(null, "visual-design").orElseThrow().compact())
+                .contains("static", "interactive_component");
+        assertThat(registry.resolve(null, "frontend-design").orElseThrow().compact())
+                .contains("animation", "No imports");
+    }
+
+    @Test
     void everyCatalogEntryDeliversItsOwnGuidanceAcrossRepeatedDispatches() {
         for (var skill : builtIns.available(null)) {
             var receipt = new MessageEntry(LlmRole.TOOL, "Requested.", "c", null, null,
@@ -236,5 +304,31 @@ class SkillDisclosureTest {
         assertThat(result.messages().stream().filter(m -> m.role() == LlmRole.TOOL))
                 .hasSize(7).allMatch(m -> m.content().equals("Loaded."));
         assertThat(stage.render(result, route, 8192)).isEqualTo(result);
+    }
+
+    @Test
+    void boundPrefixesStayStableAcrossMultipleDisclosuresAndRefreshTrustedText() {
+        var connection = new ProviderConnection(ProviderType.ANTHROPIC, 0, "https://example.test",
+                null, AuthStrategy.NONE, true, null, null, null, null);
+        var bound = new ProviderRoute(connection, "tenant", "request");
+        var initial = stage.render(request(true, List.of(question)), bound, 8192);
+        var previous = initial;
+        for (String name : List.of("frontend-design", "document-authoring")) {
+            var input = new java.util.ArrayList<>(previous.messages());
+            input.add(new MessageEntry(LlmRole.TOOL, "obsolete guidance", name, null, null,
+                    ReadSkillTool.ACTIVATION + name));
+            var next = stage.render(request(true, input), bound, 8192);
+            assertThat(next.tools()).isEqualTo(initial.tools());
+            assertThat(next.messages().subList(0, previous.messages().size())).isEqualTo(previous.messages());
+            assertThat(next.messages().getLast().content()).doesNotContain("obsolete guidance")
+                    .contains(registry.resolve(null, name).orElseThrow().instructions());
+            assertThat(stage.render(next, bound, 8192)).isEqualTo(next);
+            previous = next;
+        }
+        var unknown = new MessageEntry(LlmRole.TOOL, "obsolete guidance", "x", null, null,
+                ReadSkillTool.ACTIVATION + "withdrawn");
+        assertThat(stage.render(request(true, List.of(question, unknown)), bound, 8192)
+                .messages().getLast().content()).contains("Unavailable");
+        assertThat(stage.render(previous, bound, 10).messages().getLast().content()).contains("Unavailable");
     }
 }

@@ -505,6 +505,34 @@ test.describe('Canvas previews', () => {
 	});
 });
 
+test('a failed diagram preview can be repaired or inspected at an earlier version', async ({
+	page
+}) => {
+	await setupArtifactThread(page, 'diagram', 'invalid graph text', undefined, 'Diagram update', 2);
+	const versions = [2, 1].map((version) => ({
+		id: 'v' + version,
+		artifactId: 'art-diagram-1',
+		version,
+		title: 'Flow',
+		createdAt: new Date().toISOString(),
+		createdBy: 'Ops'
+	}));
+	await page.route('**/api/artifacts/art-diagram-1/versions', (route) =>
+		route.fulfill({ json: versions })
+	);
+	await page.route('**/api/artifacts/art-diagram-1/versions/1', (route) =>
+		route.fulfill({ json: { content: 'flowchart LR\nA --> B' } })
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await page.getByRole('button', { name: 'Ask to fix diagram' }).click();
+	await expect(page.getByLabel('Message input')).toHaveValue(/fix the selected Mermaid diagram/);
+	await page.getByRole('button', { name: 'Browse earlier versions' }).click();
+	await page.locator('.version-item').filter({ hasText: 'v1' }).click();
+	await expect(page.locator('.diagram-svg-wrapper img')).toBeVisible();
+	await expect(page.getByRole('button', { name: 'Ask to fix diagram' })).toHaveCount(0);
+});
+
 test('a rejected save keeps the code draft editable', async ({ page }) => {
 	await setupArtifactThread(page, 'code', 'const a = 1;');
 	await page.route('**/api/artifacts/art-diagram-1/versions', (route) =>
@@ -753,3 +781,73 @@ for (const theme of ['light', 'dark'] as const) {
 		}
 	});
 }
+
+test('saving a sorted spreadsheet preserves the original row order and scalar types', async ({
+	page
+}) => {
+	const header = ['ID', 'Price', 'Active', 'Note', 'Empty'];
+	const original = [header, ['007', 9, true, null, ''], ['000', 0, false, null, '']];
+	await setupArtifactThread(page, 'spreadsheet', JSON.stringify(original));
+	let saved: { content: string; baseVersion: number } | undefined;
+	await page.route('**/api/artifacts/art-diagram-1/versions', async (route) => {
+		if (route.request().method() !== 'POST') return route.fulfill({ json: [] });
+		saved = route.request().postDataJSON();
+		await route.fulfill({ json: { version: 2, artifactId: 'art-diagram-1' } });
+	});
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	await page.getByRole('button', { name: 'Sort by Price' }).click();
+	const cell = page.locator('td.data-cell.numeric').filter({ hasText: /^0$/ });
+	await cell.dblclick();
+	const input = page.locator('.cell-editor');
+	await input.fill('-2.75');
+	await input.press('Enter');
+	await page.getByRole('button', { name: 'Save changes' }).click();
+	await expect.poll(() => saved?.baseVersion).toBe(1);
+	expect(JSON.parse(saved!.content)).toEqual([
+		header,
+		original[1],
+		['000', -2.75, false, null, '']
+	]);
+	await expect(page.locator('td.data-cell').filter({ hasText: '-2.75' })).toBeVisible();
+});
+
+test('a page with Markdown keeps its source and exports the original text', async ({ page }) => {
+	const source = '# Plan\n\n1. **Review**';
+	await setupArtifactThread(page, 'document', source);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('h1')).toHaveText('Plan');
+	await expect(canvas.locator('strong')).toHaveText('Review');
+	await canvas.getByLabel('View source').click();
+	await expect(canvas.locator('pre code')).toHaveText(source);
+	const download = page.waitForEvent('download');
+	await canvas.getByLabel('Download as markdown').click();
+	const file = await download;
+	expect(file.suggestedFilename()).toMatch(/\.md$/);
+	expect(await readFile(await file.path(), 'utf8')).toBe(source);
+});
+
+test('static pages cannot run application scripts', async ({ page }) => {
+	await setupArtifactThread(
+		page,
+		'document',
+		'<main>Static</main><script>document.querySelector("main").textContent="Executed"</script><footer>End</footer>'
+	);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const preview = page.frameLocator('.canvas-content iframe');
+	await expect(preview.locator('footer')).toHaveText('End');
+	await expect(preview.locator('main')).toHaveText('Static');
+});
+
+test('mixed page source stays inert even with an embedded script', async ({ page }) => {
+	const source = '# Title\n<script>document.body.replaceChildren()</script>';
+	await setupArtifactThread(page, 'document', source);
+	await navigateToThread(page, 't-render');
+	await page.locator('.artifact-ref-card').click();
+	const canvas = page.locator('.canvas-content');
+	await expect(canvas.locator('pre code')).toHaveText(source);
+	await expect(canvas.locator('iframe,script')).toHaveCount(0);
+});

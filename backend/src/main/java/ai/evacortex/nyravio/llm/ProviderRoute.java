@@ -20,6 +20,11 @@ public record ProviderRoute(
         String correlationId,
         @com.fasterxml.jackson.annotation.JsonIgnore ProviderContinuation continuation
 ) {
+    /** Signed native turns bind subsequent calls to the original system and tool definitions. */
+    public boolean requiresStablePrefix() {
+        return connection != null && connection.providerType() == ProviderType.ANTHROPIC;
+    }
+
     /** Reserve only native content missing from the regular tool history estimate. */
     public int continuationTokens(java.util.function.ToIntFunction<CharSequence> estimate) {
         return continuation == null ? 0 : continuation.extraTokens(estimate);
