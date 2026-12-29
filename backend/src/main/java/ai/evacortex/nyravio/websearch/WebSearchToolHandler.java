@@ -77,9 +77,12 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
     public CompletableFuture<ToolCallResult> execute(
             AccumulatedToolCall call,
             ToolDispatchContext context) {
+        var trace = context.dispatchedFacts() == null
+                ? new ai.evacortex.nyravio.llm.ResponseProvenance() : context.dispatchedFacts().provenance();
         try {
             WebSearchConfig config = webSearchService.resolveConfig();
             if (!config.enabled() || !config.toolModeEnabled()) {
+                trace.searchFailed(call.toolCallId(), SearchFailure.Kind.POLICY);
                 return CompletableFuture.completedFuture(
                         new ToolCallResult.Failure(
                                 call.toolCallId(), call.name(),
@@ -107,12 +110,12 @@ public class WebSearchToolHandler implements BuiltInToolHandler {
                                 "No web search results found for the query."));
             }
 
-            String formatted = context.dispatchedFacts().provenance().format(call.toolCallId(), results);
+            String formatted = trace.format(call.toolCallId(), results);
             return CompletableFuture.completedFuture(
                     new ToolCallResult.Success(
                             call.toolCallId(), call.name(), formatted));
         } catch (SearchFailure failure) {
-            context.dispatchedFacts().provenance().searchFailed(call.toolCallId(), failure.kind());
+            trace.searchFailed(call.toolCallId(), failure.kind());
             return CompletableFuture.completedFuture(new ToolCallResult.Failure(
                     call.toolCallId(), call.name(), failure.getMessage()));
         } catch (Exception e) {

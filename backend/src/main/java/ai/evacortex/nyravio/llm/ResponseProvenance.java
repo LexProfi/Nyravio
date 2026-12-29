@@ -209,11 +209,4 @@ public final class ResponseProvenance {
         root.set("privateReferences", JSON.valueToTree(snapshot.references()));
         return JSON.writeValueAsString(root);
     }
-
-    public static String ownerMetadata(String raw) {
-        if (raw == null || !raw.contains("\"privateReferences\"")) return raw;
-        var root = (tools.jackson.databind.node.ObjectNode) JSON.readTree(raw);
-        root.remove("privateReferences");
-        return JSON.writeValueAsString(root);
-    }
 }

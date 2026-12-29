@@ -317,8 +317,10 @@ public class ToolLoopOrchestrator {
                                     "Executing tool: " + call.name(), null, StatusPhase.STARTED)),
                             withinToolWindow(dispatch, deadline).flatMapMany(result ->
                                     resolve(result, deadline, terminal -> {
-                                        iterationContext.dispatchedFacts().provenance().tool(terminal,
-                                                started.get(), result instanceof ToolCallResult.ApprovalPending);
+                                        if (iterationContext.dispatchedFacts() != null) {
+                                            iterationContext.dispatchedFacts().provenance().tool(terminal,
+                                                    started.get(), result instanceof ToolCallResult.ApprovalPending);
+                                        }
                                         ordered[index] = terminal;
                                         if (terminal instanceof ToolCallResult.Denied
                                                 || terminal instanceof ToolCallResult.Failure) {

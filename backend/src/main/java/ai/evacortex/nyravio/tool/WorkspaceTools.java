@@ -348,7 +348,7 @@ class WorkspaceTools implements PipelineStage {
                     data = mapper.writeValueAsString(result);
                 }
                 if (data.length() > 8192) throw revoked();
-                if (SEARCH.equals(toolName()) || READ.equals(toolName())) {
+                if (context.dispatchedFacts() != null && (SEARCH.equals(toolName()) || READ.equals(toolName()))) {
                     context.dispatchedFacts().provenance().workspace(revisions);
                 }
                 String tag = PREFIX + mapper.writeValueAsString(new Provenance(toolName(), revisions, hits));

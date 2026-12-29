@@ -142,7 +142,6 @@ public record ToolDispatchContext(
     }
 
     public ToolDispatchContext {
-        if (dispatchedFacts == null) dispatchedFacts = new DispatchedFacts();
         if (executionId == null || executionId.isBlank()) {
             executionId = correlationId != null && !correlationId.isBlank()
                     ? correlationId : java.util.UUID.randomUUID().toString();

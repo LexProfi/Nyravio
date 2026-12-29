@@ -77,7 +77,7 @@ class ResponseProvenanceTest {
         assertThat(snapshot.summary().rounds().getLast().documents()).isOne();
         String metadata = ResponseProvenance.store(null, snapshot);
         assertThat(metadata).doesNotContain("private.txt", "excerpt");
-        assertThat(ResponseProvenance.ownerMetadata(metadata)).contains("provenance").doesNotContain("first", "version");
+        assertThat(ai.evacortex.nyravio.chat.MessageResponse.ownerMetadata(metadata)).contains("provenance").doesNotContain("first", "version");
         var wire = new SseEventSerializer(new ObjectMapper()).serialize(
                 new StreamEvent.ProvenanceEvent(snapshot), "id", "model", 1);
         assertThat(wire).contains("provenance").doesNotContain("references", "first", "third");
