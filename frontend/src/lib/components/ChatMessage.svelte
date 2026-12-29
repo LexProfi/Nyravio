@@ -22,7 +22,7 @@
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { renderMarkdown, ensureKatexLoaded, DOCUMENT_CITATION_URL } from '#lib/chat/markdown.ts';
 	import { highlightHtmlText, countTextMatches, MIN_QUERY_LENGTH } from '#lib/chat/highlight.ts';
-	import { extractWebSources } from '#lib/chat/citations.ts';
+	import { extractWebSources, suppliedSources, searchNotice } from '#lib/chat/citations.ts';
 	import { api } from '#lib/api/client.ts';
 	import { modelStore } from '#lib/model/store.svelte.ts';
 	import { preferencesStore } from '#lib/stores/preferences.svelte.ts';
@@ -70,7 +70,10 @@
 		siblingIndex = -1,
 		siblingCount = 0,
 		onsiblingnavigate = undefined,
-		memoryRecalledCount = 0,
+		webRequested = false,
+		memoryRecalledCount: liveMemory = 0,
+		provenance: liveProof,
+		citations: liveCitations,
 		phaseStartedAt = Date.now(),
 		canvasGenerating = false,
 		responsePhase,
@@ -90,6 +93,8 @@
 			| 'attachments'
 			| 'thinkingContent'
 			| 'toolCalls'
+			| 'provenance'
+			| 'citations'
 			| 'feedback'
 		>;
 		isStreaming?: boolean;
@@ -113,7 +118,10 @@
 		siblingIndex?: number;
 		siblingCount?: number;
 		onsiblingnavigate?: (direction: 'previous' | 'next') => void;
+		webRequested?: boolean;
 		memoryRecalledCount?: number;
+		provenance?: ChatMessageType['provenance'];
+		citations?: ChatMessageType['citations'];
 		phaseStartedAt?: number;
 		canvasGenerating?: boolean;
 		responsePhase?: ResponsePhase;
@@ -196,7 +204,26 @@
 		});
 	}
 
-	const webSources = $derived(isUser ? [] : extractWebSources(toolCalls));
+	const proof = $derived(
+		isStreaming ? liveProof : message?.edited ? undefined : message?.provenance
+	);
+	const citations = $derived(isStreaming ? liveCitations : message?.citations);
+	function annotateDocuments(node: HTMLElement) {
+		$effect(() => {
+			const known = new Set(citations?.map((c) => c.locator));
+			void parsed;
+			for (const link of node.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+				const href = link.getAttribute('href') ?? '';
+				if (DOCUMENT_CITATION_URL.test(href) && known.has(href))
+					link.setAttribute('aria-label', 'Open cited document excerpt');
+			}
+		});
+	}
+	const memoryRecalledCount = $derived(proof?.rounds.at(-1)?.memory ?? liveMemory);
+	const notice = $derived(searchNotice(proof));
+	const webSources = $derived(
+		isUser || message?.edited ? [] : proof ? suppliedSources(proof) : extractWebSources(toolCalls)
+	);
 	const webSourceMap = $derived(new Map(webSources.map((s) => [s.index, s])));
 	const attachments = $derived(message?.attachments ?? []);
 	const imageAttachments = $derived(attachments.filter((a) => isImageType(a.contentType)));
@@ -456,6 +483,7 @@
 			data-size={preferencesStore.preferences.messageFontSize}
 			class:typing={phase === 'text'}
 			{@attach cursor}
+			{@attach annotateDocuments}
 			onmouseover={webSources.length > 0 ? handleContentMouseover : undefined}
 			onmouseout={webSources.length > 0 ? handleContentMouseout : undefined}
 			onfocusin={webSources.length ? handleContentMouseover : undefined}
@@ -502,11 +530,11 @@
 	{/if}
 
 	{#if isStreaming && !(phase === 'artifact' && canvasGenerating)}
-		<StatusIndicator {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
+		<StatusIndicator {webRequested} {phase} {toolCalls} startedAt={phaseStartedAt} {oncancel} />
 	{/if}
 	{#if !isUser}
 		{#each toolCalls as tc, index (index + ':' + tc.id)}
-			{#if (isStreaming && tc.status === 'awaiting_approval') || tc.status === 'failed' || tc.name === GENERATE_IMAGE_TOOL || tc.name === 'remember' || tc.name === 'forget'}
+			{#if (isStreaming && tc.status === 'awaiting_approval') || (tc.status === 'failed' && !(tc.name === 'web_search' && notice)) || tc.name === GENERATE_IMAGE_TOOL || tc.name === 'remember' || tc.name === 'forget'}
 				<ToolCallBlock
 					toolCall={tc}
 					approval={pendingApprovals.find((a) =>
@@ -563,9 +591,11 @@
 		</div>
 	{/if}
 
+	{#if notice}<small role="status">{notice}</small>{/if}
 	{#if webSources.length > 0 && !isUser}
 		<SourcePanel
 			sources={webSources}
+			cited={new Set(Array.from(parsed.html.matchAll(/data-citation="(\d+)"/g), (m) => m[1])).size}
 			messageId={message?.id ?? ''}
 			highlightIndex={highlightCitationIndex}
 			bind:expanded={sourcePanelExpanded}

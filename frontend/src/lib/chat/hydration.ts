@@ -46,7 +46,21 @@ export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 	const result: ChatMessage[] = [];
 	let pendingToolCalls: ToolCallInfo[] = [];
 
-	for (const [position, msg] of messages.entries()) {
+	for (const [position, raw] of messages.entries()) {
+		let msg = raw;
+		if (raw.role === 'assistant' && raw.metadata && !raw.edited) {
+			try {
+				const trace = JSON.parse(raw.metadata)?.provenance;
+				if (
+					Array.isArray(trace?.web) &&
+					Array.isArray(trace.rounds) &&
+					Array.isArray(trace.activity)
+				)
+					msg = { ...raw, provenance: trace };
+			} catch {
+				/* Older messages may have unrelated metadata. */
+			}
+		}
 		if (msg.role === 'tool') {
 			continue;
 		}
@@ -75,7 +89,7 @@ export function hydrateToolResults(messages: ChatMessage[]): ChatMessage[] {
 							? 'completed'
 							: 'failed',
 					startedAt: Date.parse(msg.createdAt),
-					completedAt: Date.parse(msg.createdAt),
+					// Legacy timestamps describe persistence, not elapsed execution.
 					result: tool?.content,
 					error: tool ? undefined : 'Result not available'
 				});

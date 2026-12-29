@@ -339,3 +339,18 @@ it.each([
 	]);
 	expect(messages[0].toolCalls).toMatchObject([{ name: 'remember', result: content, status }]);
 });
+
+it('keeps provenance on its own answer and leaves legacy durations unknown', () => {
+	const provenance = {
+		web: [],
+		rounds: [{ number: 1, memory: 3, web: [] }],
+		activity: [{ operation: 'read_skill', durationMs: 76 }]
+	};
+	const messages = hydrateToolResults([
+		makeMsg({ role: 'assistant', metadata: JSON.stringify({ provenance }) }),
+		makeMsg({ role: 'user' }),
+		makeMsg({ role: 'assistant', metadata: 'not JSON' }),
+		makeMsg({ role: 'assistant', edited: true, metadata: JSON.stringify({ provenance }) })
+	]);
+	expect(messages.map((m) => m.provenance)).toEqual([provenance, undefined, undefined, undefined]);
+});

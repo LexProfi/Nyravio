@@ -19,6 +19,8 @@ import { HttpError, RateLimitError, type ApiError } from '#lib/api/types.ts';
 import type { CompletionRequest, StreamChunk, UsageCounters, MemoryEventInfo } from './types.ts';
 
 export interface StreamCallbacks {
+	onProvenance?(event: import('./types.ts').ResponseProvenance): void;
+	onCitation?(event: import('./types.ts').DocumentCitation): void;
 	onContent(text: string, receipt?: string): void;
 	onThinking(text: string): void;
 	onToolCall(
@@ -90,6 +92,7 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 		return false;
 	}
 
+	if (chunk.provenance) callbacks.onProvenance?.(chunk.provenance);
 	if (chunk.resolved_model_id && callbacks.onModelResolved) {
 		callbacks.onModelResolved(chunk.resolved_model_id, chunk.effective_window);
 	}
@@ -200,6 +203,9 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 
 	const choice = chunk.choices[0];
 	const delta = choice.delta;
+	for (const citation of delta.citations ?? []) {
+		if (citation.source_type === 'document') callbacks.onCitation?.(citation);
+	}
 
 	if (delta.content) {
 		callbacks.onContent(delta.content, delta.partial_receipt);

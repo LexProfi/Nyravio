@@ -85,7 +85,36 @@ export interface ReactionInfo {
 	createdAt: string;
 }
 
+export interface ResponseProvenance {
+	web: Omit<WebSource, 'domain'>[];
+	rounds: {
+		number: number;
+		web: number[];
+		memory: number;
+		recalled: number;
+		conversations: number;
+		documents: number;
+	}[];
+	activity: {
+		operation: string;
+		outcome: string;
+		round: number;
+		durationMs: number | null;
+		found: number;
+	}[];
+	limited: boolean;
+}
+
+export interface DocumentCitation {
+	source_type: string;
+	locator: string;
+	label: string;
+}
+
 export interface ChatMessage {
+	metadata?: string;
+	provenance?: ResponseProvenance;
+	citations?: DocumentCitation[];
 	siblingIds?: string[];
 	optimistic?: boolean;
 	id: string;
@@ -163,6 +192,7 @@ export interface TaskStepInfo {
 }
 
 export interface StreamDelta {
+	citations?: DocumentCitation[];
 	partial_receipt?: string;
 	content?: string;
 	reasoning_content?: string;
@@ -175,6 +205,7 @@ export interface StreamDelta {
 }
 
 export interface StreamChunk {
+	provenance?: ResponseProvenance;
 	/** Server-authorized registration. The envelope model can be the original request. */
 	resolved_model_id?: string;
 	effective_window?: number | null;

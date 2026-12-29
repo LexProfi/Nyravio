@@ -8,8 +8,14 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ## [Unreleased]
 
+### Security
+
+- Shared chat responses omit private document locators and empty intermediate tool messages. Opening a web source panel no longer requests third-party icons.
+
 ### Added
 
+- Answers can retain search evidence, memory counts and operation outcomes. Owners can inspect which document excerpts and conversation messages were supplied in each accepted model request.
+- Web results use consistent citation numbers across searches and distinguish cited sources from returned results. Search failures are reported separately from empty searches.
 - Streaming answers show one timed activity line. Approvals, failures, citations, memory updates and generated images remain available without routine tool cards. Inline charts and diagrams share the Canvas animation until the preview is ready.
 - Chat now includes short inline chart and diagram examples and uses a compact Canvas format guide when skill discovery is unavailable. During hard compression, edits without discovery or an active skill keep the selected format and skip optional design details.
 - Local model registrations can request streaming token counts from compatible servers. The option defaults to off.

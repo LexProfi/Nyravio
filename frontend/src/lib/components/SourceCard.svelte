@@ -15,9 +15,7 @@
 <script lang="ts">
 	import type { WebSource } from '#lib/chat/types.ts';
 
-	let { source }: { source: WebSource } = $props();
-
-	let expanded = $state(false);
+	let { source, expanded = $bindable() }: { source: WebSource; expanded?: boolean } = $props();
 
 	const snippet = $derived(
 		source.content.length > 200 && !expanded ? source.content.slice(0, 200) + '...' : source.content

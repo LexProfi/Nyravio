@@ -17,12 +17,19 @@
 
 	let { source, x, y }: { source: WebSource; x: number; y: number } = $props();
 
+	let height = $state(0);
 	const snippet = $derived(
 		source.content.length > 100 ? source.content.slice(0, 100) + '\u2026' : source.content
 	);
 </script>
 
-<div class="citation-tooltip" role="tooltip" style:left="{x}px" style:top="{y}px">
+<div
+	class="citation-tooltip"
+	role="tooltip"
+	bind:clientHeight={height}
+	style:left="clamp(4px, {x}px, 100vw - 244px)"
+	style:top="clamp(4px, {y}px, 100vh - {height + 8}px)"
+>
 	<div class="tooltip-header">
 		<span class="tooltip-badge">Web</span>
 		<span class="tooltip-domain">{source.domain}</span>

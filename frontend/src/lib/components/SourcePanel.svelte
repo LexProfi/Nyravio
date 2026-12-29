@@ -19,11 +19,13 @@
 	let {
 		sources,
 		messageId = '',
+		cited = 0,
 		highlightIndex = -1,
 		expanded = $bindable(false)
 	}: {
 		sources: WebSource[];
 		messageId?: string;
+		cited?: number;
 		highlightIndex?: number;
 		expanded?: boolean;
 	} = $props();
@@ -32,8 +34,9 @@
 		return messageId ? `source-${messageId}-${index}` : `source-${index}`;
 	}
 
+	let open = $state<Record<number, boolean>>({});
 	function expandAll() {
-		expanded = true;
+		open = Object.fromEntries(sources.map((s) => [s.index, true]));
 	}
 </script>
 
@@ -61,7 +64,7 @@
 					<path d="M12 16v-4" />
 					<path d="M12 8h.01" />
 				</svg>
-				<span>Based on {sources.length} source{sources.length !== 1 ? 's' : ''}</span>
+				<span>{sources.length} web result{sources.length !== 1 ? 's' : ''} · {cited} cited</span>
 				<svg
 					width="12"
 					height="12"
@@ -79,7 +82,7 @@
 				</svg>
 			</button>
 
-			{#if expanded && sources.length > 3}
+			{#if expanded && sources.some((s) => s.content.length > 200 && !open[s.index])}
 				<button type="button" class="show-all-btn" onclick={expandAll}> Show all </button>
 			{/if}
 		</div>
@@ -92,7 +95,7 @@
 						class="source-card-wrapper"
 						class:highlighted={highlightIndex === source.index}
 					>
-						<SourceCard {source} />
+						<SourceCard {source} bind:expanded={open[source.index]} />
 					</div>
 				{/each}
 			</div>

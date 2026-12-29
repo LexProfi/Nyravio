@@ -325,3 +325,44 @@ The streaming API emits one normalized `usage` object per provider call.
 A zero-based `usage_call` identifies the call within the stream. An empty
 object means usage was unavailable. A missing counter differs from zero.
 The live breakdown is session-only. Counts describe provider usage and do not calculate charges.
+
+## Answer evidence and privacy
+
+An authenticated chat can receive a `provenance` snapshot in the event stream.
+Each snapshot replaces the previous one for that generation. The final answer
+stores the same summary in its JSON metadata. Old answers may have no summary.
+
+- `web` lists bounded search results with an answer-local index, URL, title and
+  short snippet. A repeated URL keeps its number across search modes and rounds.
+  Only indices in `rounds[].web` were present in accepted requests. The client
+  counts distinct citation markers rendered in the answer against this set.
+  A search result alone does not establish support for a claim.
+- `rounds` records accepted requests in order. Each entry reports web indices,
+  counts of automatically supplied memory facts and tool recall, and counts of
+  conversation and document fragments. Inspect the last entry for the final
+  accepted request. Counts in successive rounds can overlap.
+- `activity` records safe operation names, outcomes, round and duration in
+  milliseconds when measured. Round zero covers pre-dispatch search. Durations
+  cover individual dispatches and may overlap. Approval waits have no duration.
+- `limited` flags bounded tracking. Limits include 40 distinct web URLs,
+  128 operations, 128 conversation anchors, 512 document fragments and 32
+  retained rounds including the last. Ambiguous legacy numbers stay plain text.
+
+The authenticated owner can inspect a single answer with
+`GET /api/threads/{threadId}/messages/{messageId}/context`. The response
+contains currently accessible document references with extraction versions,
+fragment paths, round membership and citation flags. Conversation anchors
+require current consent, matching ownership, project scope and revision.
+An empty round list denotes a match that was not dispatched. The server
+resolves references in batches when requested. Private references do not
+travel in history pages. Opening a document excerpt checks access again.
+
+The additive V100 migration provides temporary storage for evidence on failed
+turns. Keeping a signed partial answer transfers available metadata without
+repeating actions. Interrupted operations can have incomplete information.
+No new provider setting or additional model request is required.
+
+Shared views omit provenance, internal document locators, tool arguments and
+tool results. Sharing still publishes the visible text of the answer, including
+any facts repeated in it. Inspect the text before sharing. Web cards use a local
+icon. Following a link deliberately contacts its destination.

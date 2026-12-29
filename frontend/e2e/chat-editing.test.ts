@@ -799,3 +799,61 @@ test('long histories resolve only authorized registration IDs and never query pe
 	).toBe(true);
 	expect(names).toHaveLength(1);
 });
+
+test('pipeline evidence survives reload without a tool row or passive requests', async ({
+	page
+}) => {
+	await setupChatThread(page);
+	await page.setViewportSize({ width: 360, height: 844 });
+	const outbound: string[] = [];
+	await page.route('https://**/*', (r) => {
+		outbound.push(r.request().url());
+		return r.abort();
+	});
+	const web = Array.from({ length: 5 }, (_, i) => ({
+		index: i + 1,
+		title: 'Market ' + (i + 1),
+		url: 'https://market.example/' + i,
+		content: 'Sample '.repeat(38) + 'tail ' + i
+	}));
+	const metadata = JSON.stringify({
+		provenance: {
+			web,
+			rounds: [
+				{ number: 1, web: [1, 2, 3, 4, 5], memory: 3, documents: 0, conversations: 0, recalled: 0 }
+			],
+			activity: [],
+			limited: false
+		}
+	});
+	const content = [
+		{
+			...THREAD_MESSAGES.content[1],
+			content: 'Evidence from the market [1], [2] and [4]. Unverified [7].',
+			metadata
+		},
+		THREAD_MESSAGES.content[0]
+	];
+	await page.route('**/api/threads/t-edit/messages*', (r) =>
+		r.fulfill({ json: { ...THREAD_MESSAGES, content } })
+	);
+	await navigateToThread(page, 't-edit');
+	for (const reload of [false, true]) {
+		if (reload) await page.reload();
+		const marker = page.getByRole('button', { name: 'Source 1', exact: true });
+		await expect(page.locator('.citation-marker')).toHaveCount(3);
+		await expect(page.locator('.source-toggle')).toContainText('5 web results · 3 cited');
+		await expect(page.getByText('Memory used', { exact: true })).toBeVisible();
+		await marker.focus();
+		const tip = page.getByRole('tooltip');
+		await expect(tip).toBeVisible();
+		const box = await tip.boundingBox();
+		expect(box!.x + box!.width).toBeLessThanOrEqual(360);
+		await marker.press('Enter');
+		await expect(page.locator('.source-card')).toHaveCount(5);
+		await page.getByRole('button', { name: 'Show all', exact: true }).click();
+		await expect(page.locator('.source-snippet').last()).toContainText('tail 4');
+		await expect(page.locator('.source-card img')).toHaveCount(0);
+		expect(outbound).toEqual([]);
+	}
+});

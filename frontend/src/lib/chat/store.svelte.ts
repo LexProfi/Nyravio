@@ -131,6 +131,9 @@ class Conversation {
 	taskSteps: TaskStepInfo[] = $state([]);
 	followUpSuggestions: string[] = $state([]);
 	streamingModelId: string | null = $state(null);
+	provenance = $state<import('./types.ts').ResponseProvenance>();
+	citations = $state<import('./types.ts').DocumentCitation[]>([]);
+	webRequested = $state(false);
 	memoryRecalledCount: number = $state(0);
 	abortController = $state.raw<AbortController | null>(null);
 	activeManagedRequestId: string | null = null;
@@ -950,6 +953,15 @@ function responseCallbacks(run: Conversation, revision: number, threadId: string
 				run.streamingToolCalls = [...run.streamingToolCalls];
 			}
 		},
+		onProvenance(event) {
+			if (revision !== run.streamRevision || !run.abortController) return;
+			run.provenance = event;
+		},
+		onCitation(event) {
+			if (revision !== run.streamRevision || !run.abortController || run.citations.length >= 256)
+				return;
+			if (!run.citations.some((c) => c.locator === event.locator)) run.citations.push(event);
+		},
 		onMemoryEvent(event) {
 			if (revision !== run.streamRevision || !run.abortController) return;
 			if (event.type === 'recalled') {
@@ -997,7 +1009,10 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 	run.streamingThinking = '';
 	run.streamingToolCalls = [];
 	run.streamingModelId = null;
+	run.webRequested = request.auxiliary_fields?.web_search_enabled === 'true';
 	run.memoryRecalledCount = 0;
+	run.provenance = undefined;
+	run.citations = [];
 	run.streamingId = crypto.randomUUID();
 	const revision = ++run.streamRevision;
 	const response = responseCallbacks(run, revision, capturedThreadId);
@@ -1044,6 +1059,8 @@ function startStream(run: Conversation, capturedThreadId: string, request: Compl
 				content: run.streamingContent,
 				createdAt: new Date().toISOString(),
 				thinkingContent: run.streamingThinking || undefined,
+				provenance: run.provenance,
+				citations: run.citations,
 				toolCalls: completedToolCalls.length > 0 ? completedToolCalls : undefined,
 				usage: run.lastUsage ?? undefined
 			};
@@ -1947,6 +1964,20 @@ export const chatStore = {
 	},
 	get streamingModelId(): string | null {
 		return active.streamingModelId;
+	},
+	get provenance() {
+		return active.provenance;
+	},
+	get citations() {
+		return active.citations;
+	},
+	get webRequested() {
+		return (
+			active.webRequested &&
+			!active.provenance &&
+			active.streamingToolCalls.length === 0 &&
+			!active.streamingContent
+		);
 	},
 	get memoryRecalledCount(): number {
 		return active.memoryRecalledCount;
