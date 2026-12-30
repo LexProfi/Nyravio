@@ -110,7 +110,8 @@
 		enabled = cfg.enabled ?? DEFAULTS.enabled!;
 		provider = cfg.provider ?? DEFAULTS.provider!;
 		resultCount = String(cfg.resultCount ?? DEFAULTS.resultCount);
-		credential = cfg.credential ?? '';
+		// Stored credentials are redacted. Only an explicit replacement belongs in a write.
+		credential = '';
 		selfHostedUrl = cfg.selfHostedUrl ?? '';
 		timeoutSeconds = String(cfg.timeoutSeconds ?? DEFAULTS.timeoutSeconds);
 		maxQueryLength = String(cfg.maxQueryLength ?? DEFAULTS.maxQueryLength);
@@ -142,14 +143,13 @@
 		saving = true;
 		try {
 			const credTrimmed = credential.trim();
-			const urlTrimmed = selfHostedUrl.trim();
 
 			const value: WebSearchConfig = {
 				enabled,
 				provider: provider.trim() || DEFAULTS.provider,
 				resultCount: integer(resultCount, 1, 20),
-				credential: credTrimmed.length > 0 ? credTrimmed : undefined,
-				selfHostedUrl: urlTrimmed,
+				...(credTrimmed && { credential: credTrimmed }),
+				...(showSelfHostedUrl && { selfHostedUrl: selfHostedUrl.trim() }),
 				timeoutSeconds: integer(timeoutSeconds, 1, 60),
 				maxQueryLength: integer(maxQueryLength, 1, 1000),
 				maxContentLength: integer(maxContentLength, 1, 5000),
@@ -233,7 +233,7 @@
 					/>
 					<p class="form-hint" id="ws-credential-hint">
 						Secret reference for the search provider API key (e.g. env:TAVILY_KEY, env:BRAVE_KEY, or
-						key:cx for Google CSE).
+						key:cx for Google CSE). Leave blank to keep the saved credential.
 					</p>
 				</div>
 

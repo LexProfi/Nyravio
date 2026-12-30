@@ -602,6 +602,67 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		await expect.poll(() => revisions).toEqual([original, original]);
 		await expect(input).toHaveValue('49');
 	});
+	for (const [title, key, selector, field, legacy, initial, latest] of [
+		[
+			'Background Tasks',
+			'background-tasks',
+			'#bt-timeout',
+			'syncTimeoutSeconds',
+			'voiceModePromptOverride',
+			'old voice',
+			'new voice'
+		],
+		[
+			'Image Generation',
+			'image_generation',
+			'#ig-call-timeout',
+			'callTimeoutSeconds',
+			'downloadTimeoutSeconds',
+			26,
+			79
+		],
+		[
+			'Web Search',
+			'web_search',
+			'#ws-timeout',
+			'timeoutSeconds',
+			'selfHostedUrl',
+			'https://old.invalid',
+			'https://new.invalid'
+		]
+	] as const) {
+		test(title + ' omits inactive fields when saving a reviewed draft', async ({ page }) => {
+			let version = 'initial';
+			const writes: Record<string, unknown>[] = [];
+			await page.route('**/api/admin/config/' + key, (route) => {
+				const current = { [field]: 20, [legacy]: version === 'initial' ? initial : latest };
+				if (route.request().method() === 'GET')
+					return route.fulfill({ json: { version, value: current } });
+				const { expectedVersion, value } = route.request().postDataJSON();
+				writes.push(value);
+				if (expectedVersion !== version)
+					return route.fulfill({ status: 409, json: { message: 'Changed elsewhere' } });
+				return route.fulfill({ json: { version: 'saved', value: { ...current, ...value } } });
+			});
+			await goToAdminAndExpand(page, title);
+			const input = page.locator(selector);
+			await expect(input).toHaveValue('20');
+			version = 'concurrent';
+			await input.fill('21');
+			await page.getByRole('button', { name: 'Save changes', exact: true }).click();
+			await expect.poll(() => writes.length).toBe(1);
+			await page.getByRole('button', { name: 'Review saved settings' }).click();
+			await expect(page.locator('.config-panel pre')).toContainText(String(latest));
+			page.once('dialog', (d) => d.accept());
+			await page.getByRole('button', { name: 'Save draft against reviewed version' }).click();
+			await expect.poll(() => writes.length).toBe(2);
+			for (const write of writes) {
+				expect(write[field]).toBe(21);
+				expect(write).not.toHaveProperty(legacy);
+			}
+			await expect(page.getByRole('button', { name: 'Review saved settings' })).toBeHidden();
+		});
+	}
 	test('retains a conflicting second draft and retries only outstanding edits', async ({
 		page
 	}) => {
@@ -975,7 +1036,11 @@ test.describe('Related admin catalogs', () => {
 			voiceModePromptOverride: '  legacy voice  '
 		};
 		await page.route('**/api/admin/config/background-tasks**', (route) => {
-			if (route.request().method() === 'PUT') value = route.request().postDataJSON().value;
+			if (route.request().method() === 'PUT') {
+				const patch = route.request().postDataJSON().value;
+				expect(patch).not.toHaveProperty('voiceModePromptOverride');
+				value = { ...value, ...patch };
+			}
 			return route.fulfill({ json: { value } });
 		});
 		await goToAdminAndExpand(page, 'Background Tasks');

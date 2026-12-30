@@ -149,11 +149,13 @@ describe('ImageGenerationConfig', () => {
 					defaultSize: '1024x1024',
 					defaultQuality: 'standard',
 					defaultStyle: 'natural',
-					callTimeoutSeconds: 60,
-					downloadTimeoutSeconds: 30
+					callTimeoutSeconds: 60
 				})
 			});
 		});
+		expect(vi.mocked(adminApi.writeConfig).mock.calls[0][1].value).not.toHaveProperty(
+			'downloadTimeoutSeconds'
+		);
 		expect(toast.success).toHaveBeenCalledWith('Image generation configuration saved');
 	});
 

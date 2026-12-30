@@ -82,8 +82,7 @@
 			defaultSize,
 			defaultQuality,
 			defaultStyle,
-			callTimeoutSeconds,
-			downloadTimeoutSeconds
+			callTimeoutSeconds
 		})
 	);
 
@@ -125,8 +124,10 @@
 		defaultQuality = cfg.defaultQuality ?? DEFAULTS.defaultQuality!;
 		defaultStyle = cfg.defaultStyle ?? DEFAULTS.defaultStyle!;
 		callTimeoutSeconds = String(cfg.callTimeoutSeconds ?? DEFAULTS.callTimeoutSeconds);
-		downloadTimeoutSeconds = String(cfg.downloadTimeoutSeconds ?? DEFAULTS.downloadTimeoutSeconds);
 		if (updateSnapshot) {
+			downloadTimeoutSeconds = String(
+				cfg.downloadTimeoutSeconds ?? DEFAULTS.downloadTimeoutSeconds
+			);
 			serverSnapshot = JSON.stringify({
 				enabled,
 				defaultProvider,
@@ -139,8 +140,7 @@
 				defaultSize,
 				defaultQuality,
 				defaultStyle,
-				callTimeoutSeconds,
-				downloadTimeoutSeconds
+				callTimeoutSeconds
 			});
 		}
 	}
@@ -174,8 +174,7 @@
 				defaultSize: defaultSize.trim() || DEFAULTS.defaultSize,
 				defaultQuality: defaultQuality.trim() || DEFAULTS.defaultQuality,
 				defaultStyle: defaultStyle.trim() || DEFAULTS.defaultStyle,
-				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300),
-				downloadTimeoutSeconds: integer(downloadTimeoutSeconds, 1, 120)
+				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300)
 			};
 
 			const entry = await adminApi.writeConfig<ImageGenerationConfig>(CONFIG_KEY, {
@@ -375,7 +374,7 @@
 							type="number"
 							min="1"
 							max="120"
-							bind:value={downloadTimeoutSeconds}
+							value={downloadTimeoutSeconds}
 						/>
 						<p class="form-hint">
 							The current provider returns image data directly. No separate download is needed.

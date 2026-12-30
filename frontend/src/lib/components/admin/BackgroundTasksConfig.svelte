@@ -65,7 +65,6 @@
 		emojiGenerationPrompt: undefined,
 		autocompleteGenerationPrompt: undefined,
 		imagePromptGenerationPrompt: undefined,
-		voiceModePromptOverride: undefined,
 		autocompleteMaxOutputTokens: 500,
 		defaultMaxOutputTokens: 200
 	};
@@ -90,7 +89,6 @@
 	let emojiGenerationPrompt = $state('');
 	let autocompleteGenerationPrompt = $state('');
 	let imagePromptGenerationPrompt = $state('');
-	let preservedVoicePrompt: BackgroundTasksConfig['voiceModePromptOverride'];
 	let autocompleteMaxOutputTokens = $state(String(DEFAULTS.autocompleteMaxOutputTokens));
 	let defaultMaxOutputTokens = $state(String(DEFAULTS.defaultMaxOutputTokens));
 
@@ -171,7 +169,6 @@
 		emojiGenerationPrompt = cfg.emojiGenerationPrompt ?? '';
 		autocompleteGenerationPrompt = cfg.autocompleteGenerationPrompt ?? '';
 		imagePromptGenerationPrompt = cfg.imagePromptGenerationPrompt ?? '';
-		if (updateSnapshot) preservedVoicePrompt = cfg.voiceModePromptOverride;
 		autocompleteMaxOutputTokens = String(
 			cfg.autocompleteMaxOutputTokens ?? DEFAULTS.autocompleteMaxOutputTokens
 		);
@@ -224,7 +221,6 @@
 			value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
 			value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
 			value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
-			if (preservedVoicePrompt !== undefined) value.voiceModePromptOverride = preservedVoicePrompt;
 
 			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, {
 				expectedVersion,
