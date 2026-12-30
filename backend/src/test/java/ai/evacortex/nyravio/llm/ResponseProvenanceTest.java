@@ -140,4 +140,51 @@ class ResponseProvenanceTest {
         trace.activity("read_skill", "completed", 20L, 0);
         assertThat(filter.test(new StreamEvent.ProvenanceEvent(trace.snapshot()))).isTrue();
     }
+
+    @Test
+    void earlierReceiptsExcludeSubsequentCitationsEvenWithNoInterveningText() {
+        var prefix = new PartialReceipt(new byte[32], 0);
+        trace.accepted(request(document("x")), 0);
+        prefix.checkpoint(trace.snapshot());
+        String text = "👋 **Résumé**\n";
+        prefix.append(text);
+        trace.accepted(request(document("x"), document("y")), 4);
+        prefix.checkpoint(trace.snapshot());
+        trace.cite("x");
+        trace.cite("x");
+        String proof = prefix.checkpoint(trace.snapshot());
+        var before = PartialEvidence.forPrefix(proof, text.length(), List.of());
+        assertThat(ResponseProvenance.references(before).documents()).singleElement().satisfies(doc -> {
+            assertThat(doc.cited()).isFalse();
+            assertThat(doc.rounds()).containsExactly(1);
+        });
+        var after = PartialEvidence.forPrefix(proof, text.length() + 12, List.of());
+        assertThat(ResponseProvenance.references(after).documents()).hasSize(2)
+                .filteredOn(ResponseProvenance.Document::cited).hasSize(1);
+    }
+
+    @Test
+    void successfulToolProtocolDoesNotImplyMemoryWasChanged() {
+        trace.tool(new ToolCallResult.Success("a", "remember", "no_change"), System.nanoTime(), false);
+        trace.tool(new ToolCallResult.Success("b", "forget", "needs_clarification"), System.nanoTime(), false);
+        trace.tool(new ToolCallResult.SideEffectAck("c", "remember"), System.nanoTime(), false);
+        assertThat(trace.snapshot().summary().activity()).extracting(ResponseProvenance.Activity::outcome)
+                .containsExactly("unchanged", "unchanged", "unknown");
+    }
+
+    @Test
+    void omittedRoundsPreserveReuseRestrictionsOnlyForAlreadyDeliveredText() {
+        var prefix = new PartialReceipt(new byte[32], 0);
+        String proof = null;
+        for (int i = 1; i <= 35; i++) {
+            trace.accepted(request(document("source-" + i)), 0);
+            proof = prefix.checkpoint(trace.snapshot());
+            prefix.append("a");
+        }
+        var saved = PartialEvidence.forPrefix(proof, 32, List.of());
+        assertThat(saved).contains("\"limited\":true").doesNotContain("source-33", "source-34", "source-35");
+        assertThat(ResponseProvenance.dependencies(saved, null)).hasSize(32);
+        assertThat(ResponseProvenance.references(saved).inherited()).singleElement()
+                .extracting(ResponseProvenance.Document::chunk).isEqualTo("source-32");
+    }
 }

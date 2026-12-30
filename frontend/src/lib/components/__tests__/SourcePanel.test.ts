@@ -54,6 +54,7 @@ it('discards private context on collapse and checks access on every reopen', asy
 	await fireEvent.click(toggle);
 	expect(await screen.findByText(/Plan.txt · Characters/)).toBeTruthy();
 	expect(screen.getByText(/Only part/)).toBeTruthy();
+	expect(screen.getByText(/Last recorded request · 2 automatic facts/)).toBeTruthy();
 	await fireEvent.click(toggle);
 	expect(screen.queryByText(/Plan.txt/)).toBeNull();
 	await fireEvent.click(toggle);

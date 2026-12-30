@@ -14,7 +14,7 @@
  */
 import { it, expect } from 'vitest';
 import { groupContext, describeAction, webEvidence } from '../transparency.ts';
-import { searchNotice } from '../citations.ts';
+import { searchNotice, plainPartial } from '../citations.ts';
 import type { ResponseProvenance } from '../types.ts';
 
 const action = {
@@ -109,4 +109,17 @@ it.each([
 		label,
 		outcome: result
 	});
+});
+it('distinguishes unchanged memory and knowledge retrieval in a saved prefix', () => {
+	expect(
+		describeAction({ ...action, operation: 'remember', outcome: 'unchanged', afterPrefix: true })
+	).toMatchObject({ label: 'Save to memory', outcome: 'No change', duration: '' });
+	expect(describeAction({ ...action, operation: 'search_knowledge' }).label).toBe(
+		'Searched project knowledge'
+	);
+});
+it('keeps locators out of the unsaved preview without rendering HTML', () => {
+	expect(plainPartial('A [Document source](/api/corpora/citations/private.token) <svg>')).toBe(
+		'A [Document source] <svg>'
+	);
 });

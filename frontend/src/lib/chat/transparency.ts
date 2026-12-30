@@ -86,12 +86,14 @@ const labels = new Map<string, [string, string]>([
 	['generate_image', ['Generated image', 'Generate image']],
 	['file_search', ['Searched files', 'Search files']],
 	['code_execution', ['Ran code', 'Run code']],
+	['search_knowledge', ['Searched project knowledge', 'Search project knowledge']],
 	['retrieval', ['Searched project knowledge', 'Search project knowledge']]
 ]);
 const outcomes = new Map(
 	Object.entries({
 		completed: 'Completed',
 		empty: 'No matches',
+		unchanged: 'No change',
 		declined: 'Declined',
 		cancelled: 'Cancelled',
 		denied: 'Not permitted',

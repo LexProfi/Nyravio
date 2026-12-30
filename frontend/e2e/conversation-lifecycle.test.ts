@@ -21,6 +21,7 @@ async function workspace(page: Page) {
 	const turns: string[] = [];
 	const cancels: string[] = [];
 	const saved = new Map<string, string>();
+	const partial = new Map<string, string>();
 	const reads: string[] = [];
 	const summary = (id: string) => ({
 		id,
@@ -57,6 +58,7 @@ async function workspace(page: Page) {
 			? ['question', saved.get(id)]
 					.map((content, i) => ({
 						id: 'm' + i,
+						...(i && partial.has(id) ? { finishReason: 'partial', metadata: partial.get(id) } : {}),
 						threadId: id,
 						role: i ? 'ASSISTANT' : 'USER',
 						content,
@@ -129,7 +131,7 @@ async function workspace(page: Page) {
 	};
 	await page.goto('/');
 	await open('alpha');
-	return { turns, cancels, emit, send, open, saved, reads };
+	return { turns, cancels, emit, send, open, saved, reads, partial };
 }
 
 test('waiting, tool progress, streaming text and completion survive repeated navigation', async ({
@@ -761,6 +763,50 @@ test('Stop preserves a selectable draft and keeps only the acknowledged answer',
 	await expect(page.getByText(text)).toHaveCount(1);
 	expect(saves).toBe(1);
 	expect(turns).toEqual(['alpha']);
+});
+
+test('a saved prefix restores later outcomes without running another turn', async ({ page }) => {
+	const { partial, saved, turns } = await workspace(page);
+	partial.set(
+		'alpha',
+		JSON.stringify({
+			provenance: {
+				rounds: [],
+				web: [],
+				limited: false,
+				activity: [
+					{
+						operation: 'remember',
+						outcome: 'completed',
+						afterPrefix: true,
+						round: 1,
+						found: 0,
+						durationMs: null
+					},
+					{
+						operation: 'forget',
+						outcome: 'unknown',
+						afterPrefix: true,
+						round: 1,
+						found: 0,
+						durationMs: null
+					}
+				]
+			}
+		})
+	);
+	saved.set('alpha', 'Budget 🌍 <script>bad()</script>');
+	await page.goto('/chat/alpha');
+	for (let i = 0; i < 2; i++) {
+		await expect(page.getByText('Partial response · Saved')).toBeVisible();
+		await expect(page.getByText('Budget 🌍 <script>bad()</script>')).toBeVisible();
+		await page.getByRole('button', { name: /2 actions/i }).click();
+		await expect(page.getByText('After saved text')).toHaveCount(2);
+		await expect(page.getByText(/Saved to memory/)).toBeVisible();
+		await expect(page.getByText(/Update memory.*Outcome unknown/)).toBeVisible();
+		if (!i) await page.reload();
+	}
+	expect(turns).toEqual([]);
 });
 
 test('a disconnected draft stays local until discarded', async ({ page }) => {

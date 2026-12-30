@@ -141,6 +141,13 @@ verification. **Discard** removes the local fragment. Neither action runs
 tools or publishes an unfinished Canvas artifact. If history has changed
 and saving fails, copy the text and check the current branch.
 
+Sources and Context describe the saved text through the last applicable model
+request. Activity can also show results received after that text. Saving an
+earlier fragment cannot reverse an action. An unknown outcome means the
+application cannot confirm what happened. Check the destination before
+trying again. Older interrupted turns without enough evidence may show
+partial history and retain conservative restrictions on document reuse.
+
 Switching chats in the same session keeps pending fragments separate.
 If the next send would replace a fragment, **Cancel** returns to the draft.
 **Keep partial** also leaves the next message and ready attachments in

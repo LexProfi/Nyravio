@@ -33,6 +33,7 @@
 	import { composerBridge } from '#lib/artifact/composer-bridge.svelte.ts';
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import type { ChatMessage as Message } from '#lib/chat/types.ts';
+	import { plainPartial } from '#lib/chat/citations.ts';
 	import ChatMessage from '#lib/components/ChatMessage.svelte';
 	import ModelSwitchDivider from '#lib/components/ModelSwitchDivider.svelte';
 	import SystemReadinessBanner from '#lib/components/SystemReadinessBanner.svelte';
@@ -837,12 +838,14 @@
 								<div role="status" class="sync-status">
 									{draft.saving ? 'Saving…' : 'Partial response · Unsaved'}
 								</div>
-								<div class="partial-text">{draft.text}</div>
+								<div class="partial-text">{plainPartial(draft.text)}</div>
 								<div class="sync-status">
 									{#if canKeep}
 										<button type="button" onclick={chatStore.keepPartial}>Keep partial</button>
 									{/if}
-									<button type="button" onclick={() => copyPartial(draft.text)}>Copy</button>
+									<button type="button" onclick={() => copyPartial(plainPartial(draft.text))}
+										>Copy</button
+									>
 									<button type="button" disabled={draft.saving} onclick={chatStore.discardPartial}
 										>Discard</button
 									>

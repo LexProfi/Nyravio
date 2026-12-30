@@ -52,6 +52,8 @@
 	let revision = $state(0);
 	let excerpt = $state<{ path: string; text: string; source: boolean }>();
 	let request = $state<AbortController>();
+	const lastLabel = $derived(proof?.limited ? 'Last recorded request' : 'Final request');
+	const earlierLabel = $derived(proof?.limited ? 'Earlier recorded request' : 'Earlier only');
 	const last = $derived(proof?.rounds.at(-1));
 	const evidence = $derived(webEvidence(sources, html, proof));
 	const actions = $derived(proof?.activity ?? []);
@@ -212,8 +214,7 @@
 		>
 			{source ? d.fileName + ' · ' : ''}Characters {d.start + 1}–{d.end}</button
 		>
-		{#if !source}<small
-				>{d.rounds.includes(last?.number ?? 0) ? 'Final request' : 'Earlier only'}</small
+		{#if !source}<small>{d.rounds.includes(last?.number ?? 0) ? lastLabel : earlierLabel}</small
 			>{/if}
 		{#if excerpt?.path === d.path && source === excerpt.source}<blockquote aria-live="polite">
 				{excerpt.text}
@@ -269,7 +270,7 @@
 							Provided to the model. Inclusion alone does not establish support for a claim.
 						</p>{/if}
 					{#if groups.documents.length}
-						<strong>Documents · {groups.finalDocuments} in final request</strong>
+						<strong>Documents · {groups.finalDocuments} in {lastLabel.toLowerCase()}</strong>
 						{#each groups.documents as group (group[0].path)}
 							<div class="group">
 								{group[0].fileName} · {count(group.length, 'excerpt')}
@@ -285,14 +286,15 @@
 									sources.length +
 									' provided · ' +
 									evidence.final.size +
-									' in final request'
+									' in ' +
+									lastLabel.toLowerCase()
 								: 'Saved results'} · {evidence.cited.length} cited</strong
 						>
 						{#if proof}<p>
-								Final request · {[...evidence.final].map((i) => '[' + i + ']').join(' ') || 'None'}
+								{lastLabel} · {[...evidence.final].map((i) => '[' + i + ']').join(' ') || 'None'}
 							</p>
 							{#if sources.some((s) => !evidence.final.has(s.index))}<p>
-									Earlier only · {sources
+									{earlierLabel} · {sources
 										.filter((s) => !evidence.final.has(s.index))
 										.map((s) => '[' + s.index + ']')
 										.join(' ')}
@@ -304,7 +306,7 @@
 					{#if memories.length}<strong>Personal memory</strong>
 						{#each memories as m (m.number)}
 							<p>
-								{m.number === last?.number ? 'Final request' : 'Request ' + m.number} · {count(
+								{m.number === last?.number ? lastLabel : 'Request ' + m.number} · {count(
 									m.memory,
 									'automatic fact'
 								)} · {m.recalled} from search
@@ -319,10 +321,7 @@
 								{#each group as c, i (c.messageId)}<div>
 										<button class="link" type="button" onclick={() => go(c)}
 											>Open message{group.length > 1 ? ' ' + (i + 1) : ''}</button
-										><small
-											>{c.rounds.includes(last?.number ?? 0)
-												? 'Final request'
-												: 'Earlier only'}</small
+										><small>{c.rounds.includes(last?.number ?? 0) ? lastLabel : earlierLabel}</small
 										>
 									</div>{/each}
 							</div>
@@ -335,7 +334,7 @@
 				{/if}
 				{#if actions.length}
 					<h4>Activity</h4>
-					{#if actions.length > 1}<p>Completion order · Actions may overlap.</p>{/if}
+					{#if actions.length > 1}<p>Actions may overlap.</p>{/if}
 					<ul>
 						{#each actions as a, i (i)}
 							{@const action = describeAction(a)}
@@ -359,7 +358,8 @@
 								>
 								<span
 									>{action.label}{#if a.outcome !== 'completed'}
-										· {action.outcome}{/if}</span
+										· {action.outcome}{/if}{#if a.afterPrefix}
+										<small>After saved text</small>{/if}</span
 								>
 								{#if action.duration}<time>{action.duration}</time>{/if}
 							</li>

@@ -487,7 +487,7 @@ public class ManagedConversationHistoryService {
                 || !new PartialReceipt(turn.partialKey(), parent.getEditCount()).verifies(text, receipt)) return false;
         var saved = messageService.createMessage(threadId, tenant, owner, MessageRole.ASSISTANT, text,
                 null, null, null, parentId, null, null, "partial",
-                ResponseProvenance.forPrefix(turn.partialProvenance(), text.length()));
+                PartialEvidence.forPrefix(turn.partialProvenance(), text.length(), operations.recordedActions(id, tenant, owner)));
         turn.markKept(saved.getId());
         return true;
     }
