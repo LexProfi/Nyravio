@@ -56,6 +56,11 @@ public class ToolTrustPreference {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name = "session_reset", nullable = false)
+    private boolean sessionReset;
+
+    public boolean isSessionReset() { return sessionReset; }
+
     protected ToolTrustPreference() {}
 
     public ToolTrustPreference(String tenantId, String userId,
@@ -110,6 +115,7 @@ public class ToolTrustPreference {
     }
 
     public void setTrustLevel(TrustLevel trustLevel) {
+        sessionReset = false;
         this.trustLevel = trustLevel != null ? trustLevel : TrustLevel.ASK;
     }
 

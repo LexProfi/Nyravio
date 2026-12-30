@@ -58,15 +58,21 @@ public class ConfigMutations {
         });
     }
 
-    public void delete(String key, String actor) {
+    public void delete(String key, String actor, String version) {
         lock(key);
+        checkVersion(key, version);
         remove(key, actor, AuditAction.DELETED);
     }
 
     private void checkVersion(String key, String version) {
-        if (version == null) return;
-        String current = config.readEntry(key).map(AdminConfigEntry::getUpdatedAt)
-                .map(java.time.Instant::toString).orElse("absent");
+        if (version == null || version.isBlank()) {
+            throw new ConfigValidationException("Expected version is required");
+        }
+        if (!"absent".equals(version)
+                && !version.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+            throw new ConfigValidationException("Invalid expected version");
+        }
+        String current = config.readEntry(key).map(AdminConfigEntry::getRevision).orElse("absent");
         if (!current.equals(version)) {
             throw new ai.evacortex.nyravio.error.ConflictException("Settings changed elsewhere. Reload before saving.");
         }

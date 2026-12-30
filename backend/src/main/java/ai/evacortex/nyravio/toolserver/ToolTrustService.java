@@ -35,17 +35,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/**
- * Resolves the effective trust level for a personal tool call,
- * combining persistent preferences (database) with session-scoped
- * approvals (in-memory, per-conversation).
- *
- * <p>Session trust tracks which tools have been approved in a given
- * conversation. A {@code SESSION}-level preference means the user
- * approves once per conversation; subsequent calls in the same
- * conversation skip the checkpoint. Session state is automatically
- * cleaned up after 24 hours of inactivity.
- */
+/** Discretionary approval only. A grant never changes the stored preference. */
 @Service
 public class ToolTrustService {
 
@@ -94,14 +84,19 @@ public class ToolTrustService {
         this(repository, configService, null);
     }
 
-    /**
-     * Determines the effective trust level for a tool call.
-     *
-     * @return the level that should govern the approval decision:
-     *         {@code ALWAYS} means auto-approve,
-     *         {@code SESSION} means first-time-in-conversation,
-     *         {@code ASK} means prompt user.
-     */
+    public TrustLevel ceiling() {
+        if (!configService.isEnabled() || !configService.isTrustLevelsEnabled() || configService.isBlanketApprovalRequired()) {
+            return TrustLevel.ASK;
+        }
+        return configService.isPersistentTrustDisabled() ? TrustLevel.SESSION : TrustLevel.ALWAYS;
+    }
+
+    public boolean permits(TrustLevel grant) {
+        TrustLevel limit = ceiling();
+        return limit == TrustLevel.ALWAYS || limit == TrustLevel.SESSION && grant == TrustLevel.SESSION;
+    }
+
+    /** ALWAYS here means that this invocation can skip a discretionary prompt. */
     public TrustLevel getEffectiveTrust(
             String tenantId, String userId,
             String conversationId, String qualifiedToolName) {
@@ -115,34 +110,26 @@ public class ToolTrustService {
             String qualifiedToolName,
             String connectionFingerprint) {
 
-        if (!configService.isTrustLevelsEnabled()) {
-            return TrustLevel.ASK;
-        }
+        TrustLevel limit = ceiling();
+        if (limit == TrustLevel.ASK || jdbc != null && connectionFingerprint == null) return TrustLevel.ASK;
+        if (limit == TrustLevel.ALWAYS && loadStoredTrust(tenantId, userId, qualifiedToolName,
+                connectionFingerprint) == TrustLevel.ALWAYS) return TrustLevel.ALWAYS;
 
-        TrustLevel stored = loadStoredTrust(
-                tenantId, userId, qualifiedToolName, connectionFingerprint);
+        boolean granted = jdbc != null
+                ? isDurableSessionApproved(tenantId, userId, conversationId, qualifiedToolName, connectionFingerprint)
+                : isSessionApproved(conversationId, trustKey(qualifiedToolName, connectionFingerprint));
+        return granted ? TrustLevel.ALWAYS : TrustLevel.ASK;
+    }
 
-        if (stored == TrustLevel.ALWAYS) {
-            return TrustLevel.ALWAYS;
-        }
+    public record TemporaryTool(String name, Instant expiresAt) {}
 
-        if (stored == TrustLevel.SESSION) {
-            if (connectionFingerprint != null && jdbc != null) {
-                // Database is authoritative across replicas. A failed read
-                // must fail closed rather than silently falling back to
-                // unsynchronized process-local trust.
-                if (isDurableSessionApproved(tenantId, userId,
-                        conversationId, qualifiedToolName, connectionFingerprint)) {
-                    return TrustLevel.ALWAYS;
-                }
-            } else if (isSessionApproved(conversationId,
-                    trustKey(qualifiedToolName, connectionFingerprint))) {
-                return TrustLevel.ALWAYS;
-            }
-            return TrustLevel.SESSION;
-        }
-
-        return TrustLevel.ASK;
+    public List<TemporaryTool> temporaryTools(String tenant, String owner) {
+        // A tool stays visible until its last conversation grant expires.
+        return jdbc.query("SELECT tool_name, MAX(expires_at) FROM tool_trust_session_grants "
+                + "WHERE tenant_id=? AND user_id=? AND explicit_session AND expires_at>? "
+                + "GROUP BY tool_name ORDER BY tool_name LIMIT 500",
+                (rs, row) -> new TemporaryTool(rs.getString(1), rs.getTimestamp(2).toInstant()),
+                tenant, owner, Timestamp.from(Instant.now()));
     }
 
     /**
@@ -186,12 +173,12 @@ public class ToolTrustService {
             // aborted after a concurrent unique-key violation.
             jdbc.update("INSERT INTO tool_trust_session_grants "
                             + "(id, tenant_id, user_id, conversation_id, "
-                            + "tool_name, connection_fingerprint, expires_at) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                            + "tool_name, connection_fingerprint, expires_at, explicit_session) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, TRUE) ON CONFLICT DO NOTHING",
                     id, tenantId, userId, conversationId,
                     qualifiedToolName, connectionFingerprint, expiry);
             jdbc.update("UPDATE tool_trust_session_grants "
-                    + "SET expires_at = ? WHERE id = ?", expiry, id);
+                    + "SET expires_at = ?, explicit_session = TRUE WHERE id = ?", expiry, id);
         } else {
             // Compatibility path for legacy tests. Never considered
             // authoritative when the production fingerprint and DB exist.
@@ -220,6 +207,9 @@ public class ToolTrustService {
                                      String qualifiedToolName,
                                      TrustLevel level,
                                      String connectionFingerprint) {
+        if (level != TrustLevel.ALWAYS || !permits(level)) {
+            throw new IllegalArgumentException("Persistent trust is not permitted");
+        }
         ToolTrustPreference pref = repository
                 .findByTenantIdAndUserIdAndQualifiedToolName(
                         tenantId, userId, qualifiedToolName)
@@ -385,7 +375,7 @@ public class ToolTrustService {
         Integer found = jdbc.queryForObject(
                 "SELECT count(*) FROM tool_trust_session_grants "
                         + "WHERE id=? AND tenant_id=? AND user_id=? "
-                        + "AND connection_fingerprint=? AND expires_at>?",
+                        + "AND connection_fingerprint=? AND explicit_session AND expires_at>?",
                 Integer.class, id, tenantId, userId, connectionFingerprint,
                 Timestamp.from(Instant.now()));
         return found != null && found > 0;

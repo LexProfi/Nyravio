@@ -42,6 +42,8 @@ export interface StreamCallbacks {
 		arguments: string;
 		serverName: string;
 		isPersonal: boolean;
+		expiresAt?: number;
+		trustCeiling?: 'ASK' | 'SESSION' | 'ALWAYS';
 	}): void;
 	onArtifact?(event: {
 		id: string;
@@ -110,7 +112,9 @@ export function dispatchChunk(chunk: StreamChunk, callbacks: StreamCallbacks): b
 			toolDescription: ar.tool_description,
 			arguments: ar.arguments,
 			serverName: ar.server_name,
-			isPersonal: ar.is_personal
+			isPersonal: ar.is_personal,
+			expiresAt: ar.expires_at,
+			trustCeiling: ar.trust_ceiling
 		});
 		return true;
 	}

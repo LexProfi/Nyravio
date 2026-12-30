@@ -60,12 +60,7 @@
 	/>
 {:else if toolCall.status === 'failed' || outcome?.failure}
 	<small class="failure" role="alert"
-		>{outcome?.failure ??
-			(toolCall.error === 'Rejected by user'
-				? 'Action declined.'
-				: toolCall.error === 'Cancelled by user'
-					? 'Action cancelled.'
-					: 'An action could not be completed.')}</small
+		>{outcome?.failure ?? 'An action could not be completed.'}</small
 	>
 {:else if outcome?.label === 'Clarification needed'}
 	<small>Clarification needed</small>
@@ -73,6 +68,7 @@
 
 <style>
 	.failure {
+		display: block;
 		color: var(--color-text-secondary);
 		font-size: var(--font-size-sm);
 	}

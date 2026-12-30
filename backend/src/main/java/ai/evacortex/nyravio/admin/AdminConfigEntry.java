@@ -51,6 +51,11 @@ public class AdminConfigEntry {
     @Column(name = "updated_at")
     private Instant updatedAt;
 
+    @Column(length = 36)
+    private String revision;
+
+    public String getRevision() { return revision; }
+
     protected AdminConfigEntry() {}
 
     public AdminConfigEntry(String tenantId, String configKey) {
@@ -71,7 +76,10 @@ public class AdminConfigEntry {
     public void setUpdatedBy(String updatedBy) { this.updatedBy = updatedBy; }
 
     public Instant getUpdatedAt() { return updatedAt; }
-    public void setUpdatedAt(Instant updatedAt) { this.updatedAt = updatedAt; }
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+        this.revision = java.util.UUID.randomUUID().toString();
+    }
 
     @Override
     public boolean equals(Object o) {

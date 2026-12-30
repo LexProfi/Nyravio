@@ -82,8 +82,7 @@
 			defaultSize,
 			defaultQuality,
 			defaultStyle,
-			callTimeoutSeconds,
-			downloadTimeoutSeconds
+			callTimeoutSeconds
 		})
 	);
 
@@ -99,7 +98,7 @@
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<ImageGenerationConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -125,8 +124,10 @@
 		defaultQuality = cfg.defaultQuality ?? DEFAULTS.defaultQuality!;
 		defaultStyle = cfg.defaultStyle ?? DEFAULTS.defaultStyle!;
 		callTimeoutSeconds = String(cfg.callTimeoutSeconds ?? DEFAULTS.callTimeoutSeconds);
-		downloadTimeoutSeconds = String(cfg.downloadTimeoutSeconds ?? DEFAULTS.downloadTimeoutSeconds);
 		if (updateSnapshot) {
+			downloadTimeoutSeconds = String(
+				cfg.downloadTimeoutSeconds ?? DEFAULTS.downloadTimeoutSeconds
+			);
 			serverSnapshot = JSON.stringify({
 				enabled,
 				defaultProvider,
@@ -139,8 +140,7 @@
 				defaultSize,
 				defaultQuality,
 				defaultStyle,
-				callTimeoutSeconds,
-				downloadTimeoutSeconds
+				callTimeoutSeconds
 			});
 		}
 	}
@@ -149,7 +149,7 @@
 		applyValues(DEFAULTS, false);
 	}
 
-	async function handleSave() {
+	async function handleSave(expectedVersion = version) {
 		if (!isDirty || saving) return;
 		saving = true;
 		try {
@@ -174,15 +174,14 @@
 				defaultSize: defaultSize.trim() || DEFAULTS.defaultSize,
 				defaultQuality: defaultQuality.trim() || DEFAULTS.defaultQuality,
 				defaultStyle: defaultStyle.trim() || DEFAULTS.defaultStyle,
-				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300),
-				downloadTimeoutSeconds: integer(downloadTimeoutSeconds, 1, 120)
+				callTimeoutSeconds: integer(callTimeoutSeconds, 1, 300)
 			};
 
 			const entry = await adminApi.writeConfig<ImageGenerationConfig>(CONFIG_KEY, {
-				expectedVersion: version,
+				expectedVersion,
 				value
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 			toast.success('Image generation configuration saved');
 		} catch (err) {
@@ -202,7 +201,13 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<ConfigHistory
+			section={CONFIG_KEY}
+			dirty={isDirty || saving}
+			reload={loadConfig}
+			saveReviewed={handleSave}
+			{version}
+		/>
 		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">General</h4>
@@ -369,7 +374,7 @@
 							type="number"
 							min="1"
 							max="120"
-							bind:value={downloadTimeoutSeconds}
+							value={downloadTimeoutSeconds}
 						/>
 						<p class="form-hint">
 							The current provider returns image data directly. No separate download is needed.
@@ -385,7 +390,7 @@
 				<Button
 					variant="primary"
 					size="sm"
-					onclick={handleSave}
+					onclick={() => handleSave()}
 					disabled={!isDirty || saving}
 					loading={saving}
 				>

@@ -1898,4 +1898,18 @@ class ToolLoopOrchestratorTest {
         return new ToolDispatchContext(
                 "test-tenant", "user-1", null, "corr-1", null);
     }
+
+    @Test
+    void cancelledSequenceNeverDispatchesQueuedCalls() {
+        var calls = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        var events = batch((call, context) -> {
+            calls.add(call.name());
+            return CompletableFuture.completedFuture(new ToolCallResult.Denied(
+                    call.toolCallId(), call.name(), "Tool execution was cancelled", true));
+        }, false).collectList().block();
+        assertThat(calls).containsExactly("first");
+        assertThat(events).anyMatch(event -> event instanceof StreamEvent.ContentDelta content
+                && content.text().contains("sequence cancelled"));
+        assertThat(events.getLast()).isEqualTo(new StreamEvent.FinishEvent(FinishReason.STOP, null));
+    }
 }

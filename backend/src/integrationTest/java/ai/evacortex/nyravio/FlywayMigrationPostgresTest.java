@@ -479,4 +479,34 @@ class FlywayMigrationPostgresTest extends PostgresIntegrationTestBase {
         }
     }
 
+
+    @Test
+    void legacyConversationPreferencesResetWithoutPromotingGrants() {
+        String schema = "trust_" + UUID.randomUUID().toString().replace("-", "");
+        var db = new JdbcTemplate(dataSource);
+        try {
+            Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema)
+                    .target("104").load().migrate();
+            db.update("INSERT INTO " + schema + ".tenants(id,display_name,created_at) VALUES ('t','Tenant',now())");
+            db.update("INSERT INTO " + schema + ".users(id,tenant_id,email,display_name,password_hash,"
+                    + "role,security_epoch,created_at,updated_at) VALUES ('u','t','a@example.org','A','dummy','USER',0,now(),now())");
+            for (String level : java.util.List.of("ASK", "SESSION", "ALWAYS")) {
+                db.update("INSERT INTO " + schema + ".tool_trust_preferences"
+                        + "(id,tenant_id,user_id,qualified_tool_name,trust_level) VALUES (?,'t','u',?,?)",
+                        level, level, level);
+            }
+            db.update("INSERT INTO " + schema + ".tool_trust_session_grants "
+                    + "VALUES ('g','t','u','chat','tool','fingerprint',now()+interval '1 hour')");
+            var upgrade = Flyway.configure().dataSource(dataSource).schemas(schema).defaultSchema(schema).load();
+            upgrade.migrate();
+            assertThat(upgrade.migrate().migrationsExecuted).isZero();
+            assertThat(db.queryForList("SELECT id || ':' || trust_level || ':' || session_reset FROM "
+                    + schema + ".tool_trust_preferences ORDER BY id", String.class))
+                    .containsExactly("ALWAYS:ALWAYS:false", "ASK:ASK:false", "SESSION:ASK:true");
+            assertThat(db.queryForObject("SELECT count(*) FROM " + schema
+                    + ".tool_trust_session_grants", Integer.class)).isZero();
+        } finally {
+            db.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
+    }
 }

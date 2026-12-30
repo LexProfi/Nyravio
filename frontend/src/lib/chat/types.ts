@@ -228,6 +228,8 @@ export interface StreamChunk {
 		arguments: string;
 		server_name: string;
 		is_personal: boolean;
+		expires_at?: number;
+		trust_ceiling?: 'ASK' | 'SESSION' | 'ALWAYS';
 	};
 	artifact?: {
 		id: string;

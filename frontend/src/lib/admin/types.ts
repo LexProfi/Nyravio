@@ -370,10 +370,11 @@ export interface AdminConfigEntry<T = unknown> {
 	description: string | null;
 	updatedBy: string | null;
 	updatedAt: string | null;
+	version?: string;
 }
 
 export interface AdminConfigWriteRequest<T = unknown> {
-	expectedVersion?: string;
+	expectedVersion: string;
 	value: T;
 	description?: string;
 }
@@ -416,6 +417,7 @@ export interface PersonalToolServersConfig {
 	maxServersPerUser?: number;
 	blanketApprovalRequired?: boolean;
 	trustLevelsEnabled?: boolean;
+	persistentTrustEnabled?: boolean;
 	adminAuditVisible?: boolean;
 	complianceVisible?: boolean;
 }

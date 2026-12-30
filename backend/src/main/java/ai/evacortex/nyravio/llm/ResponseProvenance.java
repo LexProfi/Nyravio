@@ -145,6 +145,8 @@ public final class ResponseProvenance {
     public synchronized void tool(ToolCallResult result, long start, boolean approval) {
         String outcome = switch (result) {
             case ToolCallResult.Denied d -> switch (d.reason()) {
+                case "Tool approval expired" -> "expired";
+                case "Sequence cancelled before execution" -> "skipped";
                 case "Tool execution was rejected by user" -> "declined";
                 case "Tool execution was cancelled", "Tool execution cancelled" -> "cancelled";
                 default -> "denied";

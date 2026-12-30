@@ -85,8 +85,13 @@ public sealed interface StreamEvent {
 
     record ApprovalRequired(String approvalId, String toolName,
                             String toolDescription, String arguments,
-                            String serverName, boolean isPersonal, String toolCallId)
+                            String serverName, boolean isPersonal, String toolCallId,
+                            java.time.Instant expiresAt, String trustCeiling)
             implements StreamEvent {
+        public ApprovalRequired(String id, String name, String description, String arguments,
+                                String server, boolean personal, String callId) {
+            this(id, name, description, arguments, server, personal, callId, null, "ASK");
+        }
         public ApprovalRequired(String approvalId, String toolName, String toolDescription,
                                 String arguments, String serverName, boolean isPersonal) {
             this(approvalId, toolName, toolDescription, arguments, serverName, isPersonal, null);

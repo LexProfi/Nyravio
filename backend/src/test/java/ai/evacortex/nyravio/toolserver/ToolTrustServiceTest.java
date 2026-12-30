@@ -36,6 +36,7 @@ class ToolTrustServiceTest {
     @BeforeEach
     void setUp() {
         service = new ToolTrustService(repository, configService);
+        when(configService.isEnabled()).thenReturn(true);
         when(configService.isTrustLevelsEnabled()).thenReturn(true);
     }
 
@@ -67,7 +68,7 @@ class ToolTrustServiceTest {
     }
 
     @Test
-    void sessionTrustFirstCallReturnsSession() {
+    void legacyPreferenceAloneRequiresApproval() {
         ToolTrustPreference pref = new ToolTrustPreference(
                 "t1", "u1", "personal::Gmail::send",
                 TrustLevel.SESSION);
@@ -78,7 +79,7 @@ class ToolTrustServiceTest {
         TrustLevel result = service.getEffectiveTrust(
                 "t1", "u1", "conv1", "personal::Gmail::send");
 
-        assertThat(result).isEqualTo(TrustLevel.SESSION);
+        assertThat(result).isEqualTo(TrustLevel.ASK);
     }
 
     @Test
@@ -114,7 +115,7 @@ class ToolTrustServiceTest {
         TrustLevel conv2 = service.getEffectiveTrust(
                 "t1", "u1", "conv2", "personal::Gmail::send");
 
-        assertThat(conv2).isEqualTo(TrustLevel.SESSION);
+        assertThat(conv2).isEqualTo(TrustLevel.ASK);
     }
 
     @Test
@@ -144,7 +145,7 @@ class ToolTrustServiceTest {
         TrustLevel result = service.getEffectiveTrust(
                 "t1", "u1", "conv1", "personal::Gmail::send");
 
-        assertThat(result).isEqualTo(TrustLevel.SESSION);
+        assertThat(result).isEqualTo(TrustLevel.ASK);
     }
 
     @Test

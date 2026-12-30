@@ -95,6 +95,8 @@ const outcomes = new Map(
 		empty: 'No matches',
 		unchanged: 'No change',
 		declined: 'Declined',
+		expired: 'Approval expired',
+		skipped: 'Skipped',
 		cancelled: 'Cancelled',
 		denied: 'Not permitted',
 		policy: 'Blocked by policy',

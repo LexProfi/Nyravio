@@ -65,7 +65,6 @@
 		emojiGenerationPrompt: undefined,
 		autocompleteGenerationPrompt: undefined,
 		imagePromptGenerationPrompt: undefined,
-		voiceModePromptOverride: undefined,
 		autocompleteMaxOutputTokens: 500,
 		defaultMaxOutputTokens: 200
 	};
@@ -90,7 +89,6 @@
 	let emojiGenerationPrompt = $state('');
 	let autocompleteGenerationPrompt = $state('');
 	let imagePromptGenerationPrompt = $state('');
-	let preservedVoicePrompt: BackgroundTasksConfig['voiceModePromptOverride'];
 	let autocompleteMaxOutputTokens = $state(String(DEFAULTS.autocompleteMaxOutputTokens));
 	let defaultMaxOutputTokens = $state(String(DEFAULTS.defaultMaxOutputTokens));
 
@@ -138,7 +136,7 @@
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<BackgroundTasksConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -171,7 +169,6 @@
 		emojiGenerationPrompt = cfg.emojiGenerationPrompt ?? '';
 		autocompleteGenerationPrompt = cfg.autocompleteGenerationPrompt ?? '';
 		imagePromptGenerationPrompt = cfg.imagePromptGenerationPrompt ?? '';
-		if (updateSnapshot) preservedVoicePrompt = cfg.voiceModePromptOverride;
 		autocompleteMaxOutputTokens = String(
 			cfg.autocompleteMaxOutputTokens ?? DEFAULTS.autocompleteMaxOutputTokens
 		);
@@ -202,7 +199,7 @@
 		applyValues(DEFAULTS, false);
 	}
 
-	async function handleSave() {
+	async function handleSave(expectedVersion = version) {
 		if (!isDirty || saving || invalidSelection) return;
 		saving = true;
 		try {
@@ -224,13 +221,12 @@
 			value.emojiGenerationPrompt = emojiGenerationPrompt.trim();
 			value.autocompleteGenerationPrompt = autocompleteGenerationPrompt.trim();
 			value.imagePromptGenerationPrompt = imagePromptGenerationPrompt.trim();
-			if (preservedVoicePrompt !== undefined) value.voiceModePromptOverride = preservedVoicePrompt;
 
 			const entry = await adminApi.writeConfig<BackgroundTasksConfig>(CONFIG_KEY, {
-				expectedVersion: version,
+				expectedVersion,
 				value
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 			autocompleteStore.refresh();
 			toast.success('Background tasks configuration saved');
@@ -251,7 +247,13 @@
 			<Button variant="secondary" size="sm" onclick={loadConfig}>Retry</Button>
 		</div>
 	{:else}
-		<ConfigHistory section={CONFIG_KEY} dirty={isDirty || saving} reload={loadConfig} {version} />
+		<ConfigHistory
+			section={CONFIG_KEY}
+			dirty={isDirty || saving}
+			reload={loadConfig}
+			saveReviewed={handleSave}
+			{version}
+		/>
 		<div inert={saving} class="config-form">
 			<div class="form-section">
 				<h4 class="form-section-title">Model selection</h4>
@@ -505,7 +507,7 @@
 				<Button
 					variant="primary"
 					size="sm"
-					onclick={handleSave}
+					onclick={() => handleSave()}
 					disabled={!isDirty || saving || invalidSelection}
 					loading={saving}
 				>

@@ -71,6 +71,7 @@ export interface ToolDiscoveryResponse {
 export type TrustLevel = 'ASK' | 'SESSION' | 'ALWAYS';
 
 export interface ToolTrustPreference {
+	sessionReset?: boolean;
 	qualifiedToolName: string;
 	trustLevel: TrustLevel;
 	updatedAt: string;
@@ -86,6 +87,8 @@ export interface ApprovalRequest {
 	arguments: string;
 	serverName: string;
 	isPersonal: boolean;
+	expiresAt?: number;
+	trustCeiling?: 'ASK' | 'SESSION' | 'ALWAYS';
 }
 
 export type ApprovalDecisionType = 'APPROVED' | 'REJECTED' | 'CANCELLED';
