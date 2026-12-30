@@ -29,7 +29,7 @@ final class ConversationRanking {
                     FROM chat_threads ct JOIN chat_messages cm ON cm.thread_id = ct.id
                     WHERE ct.tenant_id = :tenantId AND cm.tenant_id = :tenantId
                       AND ct.owner_id = :userId AND ct.archived = false
-                      """ + ai.evacortex.nyravio.chat.ThreadRepository.SEARCH_SCOPE + """
+                      %s
                       AND cm.truncated = false AND cm.role IN ('USER', 'ASSISTANT')
                       AND (%s) %s
                 ), ranked AS (
@@ -45,6 +45,7 @@ final class ConversationRanking {
                 WHERE hit_number = 1
                 ORDER BY score DESC, r.id
                 LIMIT :lim
-                """.formatted(score, match, condition, projectId == null ? "" : "AND ct.project_id = :projectId");
+                """.formatted(score, match, ai.evacortex.nyravio.chat.ThreadRepository.SEARCH_SCOPE,
+                        condition, projectId == null ? "" : "AND ct.project_id = :projectId");
     }
 }
