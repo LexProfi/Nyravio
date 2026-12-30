@@ -52,7 +52,7 @@
 			defaults = (await adminApi.promptDefaults()).preferences;
 			if (!defaults?.language) throw new Error();
 			const entry = await adminApi.getConfig<Settings>(key);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			apply(entry.value);
 		} catch (e) {
 			if (defaults?.language && e instanceof HttpError && e.status === 404) apply({});
@@ -83,7 +83,7 @@
 				expectedVersion: version,
 				value: { templates, customInstructionsEnabled: enabled }
 			});
-			version = result.updatedAt ?? 'absent';
+			version = result.version ?? 'absent';
 			apply(result.value);
 			toast.success('Personalization settings saved');
 		} catch (err) {

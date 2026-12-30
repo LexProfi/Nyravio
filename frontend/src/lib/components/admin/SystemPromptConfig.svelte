@@ -69,7 +69,7 @@
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<SystemPromptCascadeConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -109,7 +109,7 @@
 				expectedVersion: version,
 				value
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 			toast.success('System prompt configuration saved');
 		} catch (err) {

@@ -212,7 +212,7 @@ CONFIG_RESP_CODE=$(curl -sS -w '%{http_code}' -o /dev/null \
     -H "Authorization: Bearer $ACCESS_TOKEN" \
     -H "X-CSRF-Token: $CSRF_TOKEN" \
     -H "Content-Type: application/json" \
-    -d '{"value":{"credential":"test-backup-api-key-12345","provider":"tavily"}}')
+    -d '{"expectedVersion":"absent","value":{"credential":"test-backup-api-key-12345","provider":"tavily"}}')
 if [ "$CONFIG_RESP_CODE" != "200" ]; then
     echo "FAIL: Admin config write returned HTTP $CONFIG_RESP_CODE"
     exit 1

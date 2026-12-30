@@ -63,6 +63,7 @@
 	let enabled = $state(false);
 	let maxServersPerUser = $state('');
 	let blanketApprovalRequired = $state(false);
+	let persistentTrustEnabled = $state(true);
 	let trustLevelsEnabled = $state(false);
 	let adminAuditVisible = $state(false);
 	let complianceVisible = $state(false);
@@ -75,6 +76,7 @@
 			maxServersPerUser,
 			blanketApprovalRequired,
 			trustLevelsEnabled,
+			persistentTrustEnabled,
 			adminAuditVisible,
 			complianceVisible
 		})
@@ -101,7 +103,7 @@
 		}
 		try {
 			const entry = await adminApi.getConfig<PersonalToolServersConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value ?? {});
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -118,6 +120,7 @@
 		enabled = cfg.enabled ?? DEFAULTS.enabled!;
 		maxServersPerUser = String(cfg.maxServersPerUser ?? DEFAULTS.maxServersPerUser);
 		blanketApprovalRequired = cfg.blanketApprovalRequired ?? DEFAULTS.blanketApprovalRequired!;
+		persistentTrustEnabled = cfg.persistentTrustEnabled ?? true;
 		trustLevelsEnabled = cfg.trustLevelsEnabled ?? DEFAULTS.trustLevelsEnabled!;
 		adminAuditVisible = cfg.adminAuditVisible ?? DEFAULTS.adminAuditVisible!;
 		complianceVisible = cfg.complianceVisible ?? DEFAULTS.complianceVisible!;
@@ -127,6 +130,7 @@
 				maxServersPerUser,
 				blanketApprovalRequired,
 				trustLevelsEnabled,
+				persistentTrustEnabled,
 				adminAuditVisible,
 				complianceVisible
 			});
@@ -150,6 +154,7 @@
 				maxServersPerUser: integer(maxServersPerUser, 1, 100),
 				blanketApprovalRequired,
 				trustLevelsEnabled,
+				persistentTrustEnabled,
 				adminAuditVisible,
 				complianceVisible
 			};
@@ -162,7 +167,7 @@
 				expectedVersion: version,
 				value: changes
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value ?? {});
 			toast.success('Personal tool servers configuration saved');
 		} catch (err) {
@@ -251,8 +256,19 @@
 						<span class="toggle-text">Trust levels enabled</span>
 					</label>
 					<p class="form-hint">
-						Enable tiered trust levels for tool execution (ask, session, always).
+						Allow users to grant temporary permission for a single conversation.
 					</p>
+				</div>
+				<div class="form-row form-row-toggle">
+					<label class="toggle-label">
+						<input
+							type="checkbox"
+							bind:checked={persistentTrustEnabled}
+							disabled={!trustLevelsEnabled || blanketApprovalRequired}
+						/>
+						<span class="toggle-text">Allow persistent trust</span>
+					</label>
+					<p class="form-hint">When off, saved Always permissions cannot bypass approval.</p>
 				</div>
 			</div>
 

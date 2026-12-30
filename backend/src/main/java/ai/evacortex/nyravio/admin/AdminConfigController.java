@@ -210,11 +210,12 @@ public class AdminConfigController {
      */
     @DeleteMapping("/{key}")
     public ResponseEntity<Void> deleteKey(
+            @RequestParam(required = false) String expectedVersion,
             @PathVariable String key,
             HttpServletRequest request) {
         validateKey(key);
         TokenClaims claims = requireClaims(request);
-        mutations.delete(key, claims.subject());
+        mutations.delete(key, claims.subject(), expectedVersion);
         return ResponseEntity.noContent().build();
     }
 

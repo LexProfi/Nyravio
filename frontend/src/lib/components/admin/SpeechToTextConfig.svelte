@@ -88,7 +88,7 @@
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<SpeechToTextConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -155,7 +155,7 @@
 				expectedVersion: version,
 				value
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			void sttStore.refresh();
 			applyValues(entry.value);
 			toast.success('Speech-to-text configuration saved');

@@ -39,6 +39,7 @@ await write("models/" + id + "/default");
 await write(
   "admin/config/background-tasks",
   {
+    expectedVersion: "absent",
     value: {
       autoTitlingEnabled: false,
       followUpSuggestionsEnabled: false,

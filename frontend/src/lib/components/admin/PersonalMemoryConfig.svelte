@@ -91,7 +91,7 @@
 		}
 		try {
 			const entry = await adminApi.getConfig<PersonalMemoryConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			suspended = entry.moduleState === 'SUSPENDED';
 			applyValues(entry.value ?? {});
 		} catch (err: unknown) {
@@ -167,7 +167,7 @@
 				expectedVersion: version,
 				value: changes
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			suspended = entry.moduleState === 'SUSPENDED';
 			applyValues(entry.value ?? {});
 			toast.success('Personal memory configuration saved');

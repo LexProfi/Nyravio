@@ -61,12 +61,12 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
     void resetAndMandatoryHistoryShareRollbackAndTenantScope() {
         String tenant = tenant();
         var request = new AdminConfigRequest(mapper.createObjectNode().put("resultCount", 4), null, "absent");
-        service.update("unknown", request, "owner");
-        assertThat(service.reset("unknown", "owner", null)).isEmpty();
+        var unknown = service.update("unknown", request, "owner");
+        assertThat(service.reset("unknown", "owner", unknown.version())).isEmpty();
         assertThat(config.read("unknown")).isPresent();
-        service.update("web_search", request, "owner");
+        var current = service.update("web_search", request, "owner");
         new TransactionTemplate(transactions).executeWithoutResult(tx -> {
-            service.reset("web_search", "owner", null);
+            service.reset("web_search", "owner", current.version());
             tx.setRollbackOnly();
         });
         assertThat(config.read("web_search")).isPresent();
@@ -75,7 +75,7 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
         assertThat(config.read("web_search")).isEmpty();
         TenantContext.set(tenant);
         for (int i = 0; i < 2; ++i) {
-            assertThat(service.reset("web_search", "owner", null).orElseThrow().value()
+            assertThat(service.reset("web_search", "owner", i == 0 ? current.version() : "absent").orElseThrow().value()
                     .path("resultCount").asInt()).isEqualTo(5);
         }
         assertThat(config.read("web_search")).isEmpty();
@@ -87,7 +87,7 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
         String tenant = tenant();
         var request = new AdminConfigRequest(mapper.createObjectNode().put("resultCount", 4), null, "absent");
         var entry = service.update("web_search", request, "owner");
-        String version = entry.updatedAt().toString();
+        String version = entry.version();
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var results = java.util.stream.IntStream.range(0, 2).mapToObj(i -> pool.submit(() -> {
                 TenantContext.set(tenant);
@@ -111,9 +111,56 @@ class AdminSettingsPostgresTest extends PostgresIntegrationTestBase {
         tenant();
         for (String invalid : java.util.List.of("0", "21", "1.5", "null", "2147483648", "\"7abc\"")) {
             var body = mapper.readTree("{\"resultCount\":" + invalid + "}");
-            assertThatThrownBy(() -> service.update("web_search", new AdminConfigRequest(body, null, null), "owner"))
+            assertThatThrownBy(() -> service.update("web_search", new AdminConfigRequest(body, null, "absent"), "owner"))
                     .isInstanceOf(ConfigValidationException.class);
         }
         assertThat(config.read("web_search")).isEmpty();
+    }
+
+    @Test
+    void recreatedSettingsRejectOldAndMissingRevisionsWithoutAudit() {
+        String tenant = tenant();
+        var value = mapper.createObjectNode().put("resultCount", 4);
+        var create = new AdminConfigRequest(value, null, "absent");
+        String key = "web_search";
+        var old = service.update(key, create, "owner");
+        service.delete(key, "owner", old.version());
+        var current = service.update(key, create, "owner");
+        assertThat(current.version()).isNotEqualTo(old.version());
+        for (String invalid : new String[]{null, "", " ", "bogus"}) {
+            assertThatThrownBy(() -> service.delete(key, "other", invalid)).isInstanceOf(ConfigValidationException.class);
+            assertThatThrownBy(() -> service.reset(key, "other", invalid)).isInstanceOf(ConfigValidationException.class);
+            assertThatThrownBy(() -> service.update(key, new AdminConfigRequest(value, null, invalid), "other"))
+                    .isInstanceOf(ConfigValidationException.class);
+        }
+        assertThatThrownBy(() -> service.delete(key, "other", old.version())).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> service.reset(key, "other", old.version())).isInstanceOf(ConflictException.class);
+        assertThatThrownBy(() -> service.update(key, create, "other")).isInstanceOf(ConflictException.class);
+        assertThat(config.readEntry(key).orElseThrow().getRevision()).isEqualTo(current.version());
+        assertThat(audit.recentHistory(tenant, AuditResourceType.SETTING, key)).hasSize(3);
+    }
+
+    @Test
+    void competingCreatesCannotBothConsumeAbsence() throws Exception {
+        String tenant = tenant();
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var writes = java.util.stream.IntStream.range(0, 2).mapToObj(i -> pool.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    start.await(5, TimeUnit.SECONDS);
+                    service.update("web_search", new AdminConfigRequest(
+                            mapper.createObjectNode().put("resultCount", i + 2), null, "absent"), "owner");
+                    return true;
+                } catch (ConflictException stale) {
+                    return false;
+                } finally {
+                    TenantContext.clear();
+                }
+            })).toList();
+            assertThat(writes.getFirst().get(10, TimeUnit.SECONDS))
+                    .isNotEqualTo(writes.getLast().get(10, TimeUnit.SECONDS));
+        }
+        assertThat(audit.recentHistory(tenant, AuditResourceType.SETTING, "web_search")).hasSize(1);
     }
 }

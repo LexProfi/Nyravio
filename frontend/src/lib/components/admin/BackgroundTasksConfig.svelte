@@ -138,7 +138,7 @@
 		loadError = '';
 		try {
 			const entry = await adminApi.getConfig<BackgroundTasksConfig>(CONFIG_KEY);
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 		} catch (err: unknown) {
 			if (err instanceof HttpError && err.status === 404) {
@@ -230,7 +230,7 @@
 				expectedVersion: version,
 				value
 			});
-			version = entry.updatedAt ?? 'absent';
+			version = entry.version ?? 'absent';
 			applyValues(entry.value);
 			autocompleteStore.refresh();
 			toast.success('Background tasks configuration saved');

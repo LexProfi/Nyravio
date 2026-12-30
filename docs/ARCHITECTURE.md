@@ -693,3 +693,15 @@ prefix and checks ownership and the current history before appending an
 incomplete reply. A successful repeat returns 204 without adding a second
 message. A conflict returns 409. This path neither dispatches a model nor
 commits tool exchanges, reasoning or executable artifacts.
+
+### Concurrent administrative edits
+
+Read the opaque `version` returned by `GET /api/admin/config/{key}`.
+Send it as `expectedVersion` in the JSON body of PUT or as a query
+parameter on DELETE and POST to the key's `/reset` endpoint. Use the
+literal `absent` only when expecting no saved override. Each write creates
+a new revision, even if the timestamp or value repeats. Overrides have
+independent revisions. Missing and malformed expectations return HTTP 400.
+A stale expectation returns 409. Review the saved settings, preserve local
+edits, and explicitly reconcile before resubmitting. Never automatically
+retry with the latest version. The change and audit event share a transaction.

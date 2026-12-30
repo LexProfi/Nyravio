@@ -112,7 +112,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/some.key")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"x\":1}}"))
+                        .content(versioned("some.key", "{\"value\":{\"x\":1}}")))
                 .andExpect(status().isForbidden());
     }
 
@@ -121,6 +121,7 @@ class AdminConfigControllerTest {
         String token = loginAndGetAccessToken("user-cfg@example.com", "password123A");
 
         mockMvc.perform(delete("/api/admin/config/some.key")
+                        .param("expectedVersion", version("some.key"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden());
     }
@@ -188,7 +189,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/new.entry")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"enabled\":true,\"count\":5}}"))
+                        .content(versioned("new.entry", "{\"value\":{\"enabled\":true,\"count\":5}}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configKey").value("new.entry"))
                 .andExpect(jsonPath("$.value.enabled").value(true))
@@ -205,7 +206,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/merge.test")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"beta\":99,\"gamma\":3}}"))
+                        .content(versioned("merge.test", "{\"value\":{\"beta\":99,\"gamma\":3}}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.value.alpha").value(1))
                 .andExpect(jsonPath("$.value.beta").value(99))
@@ -221,7 +222,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/nested.test")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"outer\":{\"b\":99,\"c\":3}}}"))
+                        .content(versioned("nested.test", "{\"value\":{\"outer\":{\"b\":99,\"c\":3}}}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.value.outer.a").value(1))
                 .andExpect(jsonPath("$.value.outer.b").value(99))
@@ -235,7 +236,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/desc.test")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"x\":1},\"description\":\"Test description\"}"))
+                        .content(versioned("desc.test", "{\"value\":{\"x\":1},\"description\":\"Test description\"}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.description").value("Test description"));
     }
@@ -248,14 +249,14 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/desc.preserve")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"x\":1},\"description\":\"Keep me\"}"))
+                        .content(versioned("desc.preserve", "{\"value\":{\"x\":1},\"description\":\"Keep me\"}")))
                 .andExpect(status().isOk());
 
         // Second write without description
         mockMvc.perform(put("/api/admin/config/desc.preserve")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"y\":2}}"))
+                        .content(versioned("desc.preserve", "{\"value\":{\"y\":2}}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.description").value("Keep me"))
                 .andExpect(jsonPath("$.value.x").value(1))
@@ -269,7 +270,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/bad.request")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"description\":\"no value\"}"))
+                        .content(versioned("bad.request", "{\"description\":\"no value\"}")))
                 .andExpect(status().isBadRequest());
     }
 
@@ -282,6 +283,7 @@ class AdminConfigControllerTest {
         writeConfigEntry("to.delete", "{\"x\":1}");
 
         mockMvc.perform(delete("/api/admin/config/to.delete")
+                        .param("expectedVersion", version("to.delete"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNoContent());
 
@@ -295,6 +297,7 @@ class AdminConfigControllerTest {
         String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
 
         mockMvc.perform(delete("/api/admin/config/nonexistent.key")
+                        .param("expectedVersion", version("nonexistent.key"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNoContent());
     }
@@ -309,7 +312,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/roundtrip.key")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"secret\":\"tenant-data\"}}"))
+                        .content(versioned("roundtrip.key", "{\"value\":{\"secret\":\"tenant-data\"}}")))
                 .andExpect(status().isOk());
 
         // Read it back via API — should match
@@ -334,7 +337,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/fields.test")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"x\":1},\"description\":\"test desc\"}"))
+                        .content(versioned("fields.test", "{\"value\":{\"x\":1},\"description\":\"test desc\"}")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.configKey").value("fields.test"))
                 .andExpect(jsonPath("$.value").isMap())
@@ -405,6 +408,7 @@ class AdminConfigControllerTest {
         writeConfigEntry("reset.test", "{\"mode\":\"custom\"}");
 
         mockMvc.perform(post("/api/admin/config/reset.test/reset")
+                        .param("expectedVersion", version("reset.test"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.value.mode").value("standard"));
@@ -421,6 +425,7 @@ class AdminConfigControllerTest {
 
         writeConfigEntry("no.defaults", "{\"mode\":\"custom\"}");
         mockMvc.perform(post("/api/admin/config/no.defaults/reset")
+                        .param("expectedVersion", version("no.defaults"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNotFound());
         mockMvc.perform(get("/api/admin/config/no.defaults")
@@ -434,6 +439,7 @@ class AdminConfigControllerTest {
         String token = loginAndGetAccessToken("user-cfg@example.com", "password123A");
 
         mockMvc.perform(post("/api/admin/config/any.key/reset")
+                        .param("expectedVersion", version("any.key"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isForbidden());
     }
@@ -463,7 +469,7 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/history.test")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"x\":1}}"))
+                        .content(versioned("history.test", "{\"value\":{\"x\":1}}")))
                 .andExpect(status().isOk());
 
         awaitHistory("history.test", 1);
@@ -486,13 +492,13 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/multi.history")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"v\":1}}"))
+                        .content(versioned("multi.history", "{\"value\":{\"v\":1}}")))
                 .andExpect(status().isOk());
 
         mockMvc.perform(put("/api/admin/config/multi.history")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"v\":2}}"))
+                        .content(versioned("multi.history", "{\"value\":{\"v\":2}}")))
                 .andExpect(status().isOk());
 
         awaitHistory("multi.history", 2);
@@ -511,10 +517,11 @@ class AdminConfigControllerTest {
         mockMvc.perform(put("/api/admin/config/del.history")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"value\":{\"x\":1}}"))
+                        .content(versioned("del.history", "{\"value\":{\"x\":1}}")))
                 .andExpect(status().isOk());
 
         mockMvc.perform(delete("/api/admin/config/del.history")
+                        .param("expectedVersion", version("del.history"))
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
                 .andExpect(status().isNoContent());
 
@@ -540,6 +547,16 @@ class AdminConfigControllerTest {
 
     @Autowired private AdminConfigService configService;
 
+    private String version(String key) {
+        return configRepository.findByTenantIdAndConfigKey("test-tenant", key)
+                .map(AdminConfigEntry::getRevision).orElse("absent");
+    }
+
+    private String versioned(String key, String body) {
+        ObjectNode request = (ObjectNode) objectMapper.readTree(body);
+        return request.put("expectedVersion", version(key)).toString();
+    }
+
     private void writeConfigEntry(String key, String jsonValue) {
         TenantContext.set("test-tenant");
         try {
@@ -562,5 +579,19 @@ class AdminConfigControllerTest {
         JsonNode body = objectMapper.readTree(
                 loginResult.getResponse().getContentAsString());
         return body.get("accessToken").stringValue();
+    }
+
+    @Test
+    void missingRevisionCannotModifyAnExistingSetting() throws Exception {
+        String token = loginAndGetAccessToken("admin-cfg@example.com", "password123A");
+        writeConfigEntry("locked.key", "{\"x\":1}");
+        String url = "/api/admin/config/locked.key";
+        mockMvc.perform(put(url).header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"value\":{\"x\":2}}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(delete(url).header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post(url + "/reset").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .andExpect(status().isBadRequest());
     }
 }
