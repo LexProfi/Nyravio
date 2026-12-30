@@ -21,5 +21,5 @@ import java.time.Instant;
  * systemPromptOverride and memoryExtractionEnabled to prevent leaking
  * internal configuration through the unauthenticated share endpoint.
  */
-public record SharedThreadResponse(String title, Instant shareExpiresAt, Instant createdAt, Instant updatedAt) {
+public record SharedThreadResponse(String title, Instant shareExpiresAt, Instant createdAt, Instant updatedAt, String snapshotRevision) {
 }

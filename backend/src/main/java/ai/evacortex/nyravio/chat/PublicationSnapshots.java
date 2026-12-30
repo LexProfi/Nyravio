@@ -62,8 +62,15 @@ public final class PublicationSnapshots {
     record Scope(String tenant, String thread, String owner, String project) {}
     record Payload(String title, Instant createdAt, List<SharedMessageResponse> messages,
                    List<String> ids, List<Integer> edits, List<String> versions,
-                   List<PublicationAccess.Document> documents, String project) {}
-    record Candidate(Payload data, String json) {}
+                   List<PublicationAccess.Document> documents, String project, String snapshotRevision) {
+        Payload published() {
+            return new Payload(title, createdAt, messages, ids, edits, versions, documents, project,
+                    java.util.UUID.randomUUID().toString());
+        }
+    }
+    record Candidate(Payload data, String head, Instant modified) {}
+    record ReviewTerms(SharingService.Action action, String publication, SharingService.Policy policy,
+                       Instant expires, Integer hours, boolean canvas) {}
     public record Change(String status, SharedMessageResponse before, SharedMessageResponse after) {}
     public record Review(String confirmation, String previousTitle, String title, List<Change> changes) {
         @Override public String toString() { return "Snapshot review"; }
@@ -108,14 +115,18 @@ public final class PublicationSnapshots {
         var messages = data.messages().stream().map(SharedMessageResponse::filtered)
                 .filter(m -> !m.content().isBlank() || !m.canvases().isEmpty()).toList();
         return new Published(new SharedThreadResponse(SharedMessageResponse.publicText(data.title()), expiry,
-                data.createdAt(), info.capturedAt()), messages);
+                data.createdAt(), info.capturedAt(),
+                Objects.requireNonNullElse(data.snapshotRevision(), "legacy")), messages);
     }
 
-    Review review(Scope scope, Candidate candidate, String publication, long revision, Instant expires, boolean canvas) {
-        var prior = stored(scope);
+    Review review(Scope scope, Candidate candidate, ReviewTerms terms) {
+        var prior = terms.action() == SharingService.Action.UPDATE ? stored(scope) : null;
         var proposed = candidate.data();
         var old = new LinkedHashMap<String, SharedMessageResponse>();
-        for (int i = 0; i < prior.ids().size(); i++) old.put(prior.ids().get(i), prior.messages().get(i).filtered());
+        if (prior != null) {
+            for (int i = 0; i < prior.ids().size(); i++)
+                old.put(prior.ids().get(i), prior.messages().get(i).filtered());
+        }
         var changes = new ArrayList<Change>();
         for (int i = 0; i < proposed.ids().size(); i++) {
             var before = old.remove(proposed.ids().get(i));
@@ -127,10 +138,11 @@ public final class PublicationSnapshots {
         try {
             var mac = Mac.getInstance("HmacSHA256");
             mac.init(signingKey);
-            mac.update(mapper.writeValueAsBytes(List.of(scope, publication, revision, expires,
-                    info(scope.tenant(), scope.thread()), canvas, prior)));
-            String signature = HexFormat.of().formatHex(mac.doFinal(candidate.json().getBytes(StandardCharsets.UTF_8)));
-            return new Review(signature, SharedMessageResponse.publicText(prior.title()), proposed.title(), changes);
+            mac.update(mapper.writeValueAsBytes(List.of(scope, terms)));
+            if (prior != null) mac.update(mapper.writeValueAsBytes(prior));
+            String signature = HexFormat.of().formatHex(mac.doFinal(mapper.writeValueAsBytes(candidate)));
+            return new Review(signature, prior == null ? null : SharedMessageResponse.publicText(prior.title()),
+                    proposed.title(), changes);
         } catch (GeneralSecurityException ex) {
             throw new IllegalStateException(ex);
         }
@@ -226,17 +238,19 @@ public final class PublicationSnapshots {
             }
         }
         checkDocuments(scope, sources);
-        var payload = db.queryForObject("select title,created_at from chat_threads where tenant_id=? and id=?",
-                (r, i) -> new Payload(SharedMessageResponse.publicText(r.getString(1)),
-                        r.getTimestamp(2).toInstant(), messages, ids, edits, versions, sources, scope.project()), tenant, thread);
-        String json = mapper.writeValueAsString(payload);
-        if (json.getBytes(StandardCharsets.UTF_8).length > 2097152) throw tooLarge();
-        return new Candidate(payload, json);
+        var candidate = db.queryForObject("select title,created_at,active_head_message_id,updated_at "
+                + "from chat_threads where tenant_id=? and id=?",
+                (r, i) -> new Candidate(new Payload(SharedMessageResponse.publicText(r.getString(1)),
+                        r.getTimestamp(2).toInstant(), messages, ids, edits, versions, sources, scope.project(), null),
+                        r.getString(3), r.getTimestamp(4).toInstant()), tenant, thread);
+        // Reserve enough room for the revision assigned only on successful publication.
+        if (mapper.writeValueAsBytes(candidate.data().published()).length > 2097152) throw tooLarge();
+        return candidate;
     }
 
     void save(String tenant, String thread, boolean canvas, Instant time, Candidate candidate) {
         remove(tenant, thread);
         db.update("insert into chat_publications(thread_id,tenant_id,captured_at,include_canvas,payload) values(?,?,?,?,?)",
-                thread, tenant, Timestamp.from(time), canvas, candidate.json());
+                thread, tenant, Timestamp.from(time), canvas, mapper.writeValueAsString(candidate.data().published()));
     }
 }

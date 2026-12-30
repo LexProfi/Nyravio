@@ -72,8 +72,8 @@ public class SharedThreadController {
     }
 
     private Page<SharedMessageResponse> page(PublicationSnapshots.Published snapshot, Pageable pageable, HttpServletRequest request) {
-        if (pageable.getPageNumber() > 0 && !snapshot.thread().updatedAt().toString()
-                .equals(request.getHeader("X-Snapshot-Time"))) throw new ThreadNotFoundException();
+        if (pageable.getPageNumber() > 0 && !snapshot.thread().snapshotRevision()
+                .equals(request.getHeader("X-Snapshot-Revision"))) throw new ThreadNotFoundException();
         var order = pageable.getSort().getOrderFor("createdAt");
         var list = snapshot.messages();
         if (order != null && order.isDescending()) list = list.reversed();

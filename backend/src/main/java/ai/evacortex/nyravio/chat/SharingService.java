@@ -232,12 +232,29 @@ public class SharingService {
 
     public PublicationSnapshots.Review review(String tenant, String owner, String thread,
                                               String expected, long revision, boolean canvas) {
+        return review(tenant, owner, thread, expected, revision, canvas, null);
+    }
+
+    public PublicationSnapshots.Review review(String tenant, String owner, String thread,
+                                              String expected, long revision, boolean canvas, Integer hours) {
+        boolean create = expected == null;
+        if (hours != null) {
+            if (!create) throw new IllegalArgumentException("Updates preserve the expiry");
+            validate(hours);
+        }
         var policy = policy(tenant);
         var link = authorized(tenant, owner, thread, policy, revision);
-        if (!active(link, clock.instant()) || !link.publication().equals(expected))
+        boolean live = active(link, clock.instant());
+        if (create ? live : !live || !link.publication().equals(expected))
             throw new ConflictException("Publication changed or expired");
-        return snapshots.review(link.scope(), snapshots.prepare(link.scope(), canvas), expected,
-                revision, link.expires(), canvas);
+        return review(link, create ? Action.CREATE : Action.UPDATE, policy, hours, canvas,
+                snapshots.prepare(link.scope(), canvas));
+    }
+
+    private PublicationSnapshots.Review review(Link link, Action action, Policy policy, Integer hours,
+                                               boolean canvas, PublicationSnapshots.Candidate candidate) {
+        return snapshots.review(link.scope(), candidate, new PublicationSnapshots.ReviewTerms(
+                action, link.publication(), policy, link.expires(), hours, canvas));
     }
 
     public State change(String tenant, String owner, String thread, Action action, Integer requested,
@@ -247,21 +264,26 @@ public class SharingService {
         var old = authorized(tenant, owner, thread, policy, revision);
         if ((action == Action.UPDATE || action == Action.REISSUE) && requested != null
                 || (action == Action.RENEW || action == Action.REISSUE) && includeCanvas
-                || action != Action.UPDATE && confirmation != null || action == Action.CREATE && expected != null)
+                || action != Action.UPDATE && action != Action.CREATE && confirmation != null || action == Action.CREATE && expected != null)
             throw new IllegalArgumentException("Incompatible publication parameters");
         var now = clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MICROS);
         boolean live = active(old, now);
         if (action == Action.CREATE ? live : !live || !old.publication().equals(expected))
             throw new ConflictException("Publication changed or expired");
         if (action == Action.CREATE || action == Action.UPDATE) {
+            if (revision == null || confirmation == null || !confirmation.matches("[a-f0-9]{64}"))
+                throw new ConflictException("Review the snapshot before publishing");
             var candidate = snapshots.prepare(old.scope(), includeCanvas);
-            if (action == Action.UPDATE) {
-                if (revision == null || confirmation == null || !confirmation.matches("[a-f0-9]{64}"))
-                    throw new ConflictException("Review the snapshot before updating");
-                var reviewed = snapshots.review(old.scope(), candidate, expected, revision, old.expires(), includeCanvas);
-                if (!MessageDigest.isEqual(reviewed.confirmation().getBytes(StandardCharsets.US_ASCII),
-                        confirmation.getBytes(StandardCharsets.US_ASCII)) || !clock.instant().isBefore(old.expires()))
-                    throw new ConflictException("Publication changed. Review the snapshot again");
+            var reviewed = review(old, action, policy, requested, includeCanvas, candidate);
+            if (!MessageDigest.isEqual(reviewed.confirmation().getBytes(StandardCharsets.US_ASCII),
+                    confirmation.getBytes(StandardCharsets.US_ASCII))
+                    || action == Action.UPDATE && !clock.instant().isBefore(old.expires()))
+                throw new ConflictException("Publication changed. Review the snapshot again");
+            // Consume creation approvals even if the link is subsequently revoked.
+            if (action == Action.CREATE) {
+                var modified = now.isAfter(candidate.modified()) ? now : candidate.modified().plusNanos(1000);
+                db.update("update chat_threads set updated_at=? where tenant_id=? and id=?",
+                        Timestamp.from(modified), tenant, thread);
             }
             snapshots.save(tenant, thread, includeCanvas, now, candidate);
             if (action == Action.UPDATE) {

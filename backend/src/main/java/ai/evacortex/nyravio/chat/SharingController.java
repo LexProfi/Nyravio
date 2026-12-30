@@ -40,12 +40,12 @@ public class SharingController {
     }
 
     @PostMapping("/threads/{id}/share/review")
-    public ResponseEntity<PublicationSnapshots.Review> review(@PathVariable String id, @RequestParam String publicationId,
+    public ResponseEntity<PublicationSnapshots.Review> review(@PathVariable String id, @RequestParam(required = false) String publicationId,
             @RequestParam long revision, @RequestParam(defaultValue = "false") boolean includeCanvas,
             HttpServletRequest request) {
         var c = claims(request);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.review(c.tenantId(),
-                c.subject(), id, publicationId, revision, includeCanvas));
+                c.subject(), id, publicationId, revision, includeCanvas, hours(request, false)));
     }
 
     @PostMapping("/threads/{id}/share")
@@ -55,16 +55,21 @@ public class SharingController {
             @RequestParam(defaultValue = "false") boolean includeCanvas,
             @RequestParam(required = false) Long revision, HttpServletRequest request) {
         var c = claims(request);
-        if (request.getParameterMap().entrySet().stream().anyMatch(e -> e.getValue().length != 1
-                || !java.util.Set.of("action", "revision", "expiresInHours", "publicationId", "includeCanvas").contains(e.getKey()))
-                || request.getParameter("includeCanvas") != null && action != SharingService.Action.CREATE
+        if (request.getParameter("includeCanvas") != null && action != SharingService.Action.CREATE
                 && action != SharingService.Action.UPDATE) throw new IllegalArgumentException("Unexpected parameters");
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.change(c.tenantId(), c.subject(),
+                id, action, hours(request, true), publicationId, revision, includeCanvas,
+                request.getHeader("X-Snapshot-Review")));
+    }
+
+    private static Integer hours(HttpServletRequest request, boolean allowAction) {
+        if (request.getParameterMap().entrySet().stream().anyMatch(e -> e.getValue().length != 1
+                || !allowAction && e.getKey().equals("action")
+                || !java.util.Set.of("action", "revision", "expiresInHours", "publicationId", "includeCanvas").contains(e.getKey()))) throw new IllegalArgumentException("Unexpected parameters");
         String[] raw = request.getParameterValues("expiresInHours");
         if (raw != null && (raw.length != 1 || !raw[0].matches("[1-9][0-9]{0,3}")))
             throw new IllegalArgumentException("Invalid expiry in hours");
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.change(c.tenantId(), c.subject(),
-                id, action, raw == null ? null : Integer.valueOf(raw[0]), publicationId, revision, includeCanvas,
-                request.getHeader("X-Snapshot-Review")));
+        return raw == null ? null : Integer.valueOf(raw[0]);
     }
 
     @DeleteMapping("/threads/{id}/share")
