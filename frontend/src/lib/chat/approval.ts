@@ -21,23 +21,62 @@ interface Summary {
 	fields: Field[];
 }
 
-// Summarize only flat, fully accounted-for arguments. Repeated keys, unexpected
-// options and unsupported shapes must stay visible in their original form.
-function parameters(raw: string): Record<string, string> | null {
+type Scalar = string | number | boolean;
+type Parameters = Record<string, Scalar | Scalar[]>;
+
+function scalar(value: unknown): value is Scalar {
+	if (typeof value === 'string') return !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value);
+	if (typeof value === 'number')
+		return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+	return typeof value === 'boolean';
+}
+
+// Compare the complete token sequence before using parsed values. JSON.parse
+// alone silently drops duplicate keys and rounds some numeric literals.
+function parameters(raw: string): Parameters | null {
+	if (raw.length > 16384) return null;
 	try {
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-		const entries = Object.entries(parsed);
-		if (entries.some(([, v]) => typeof v !== 'string' || !v.trim() || /[\p{Cc}\p{Cf}]/u.test(v)))
-			return null;
+		for (const value of Object.values(parsed)) {
+			if (!scalar(value) && !(Array.isArray(value) && value.length <= 64 && value.every(scalar)))
+				return null;
+		}
 		const compact = raw.replace(/"(?:[^"\\]|\\.)*"|\s+/gu, (part) =>
 			part.startsWith('"') ? part : ''
 		);
-		if (JSON.stringify(parsed) !== compact) return null;
-		return parsed as Record<string, string>;
+		return JSON.stringify(parsed) === compact ? (parsed as Parameters) : null;
 	} catch {
 		return null;
 	}
+}
+
+function parameterRows(args: Parameters) {
+	const rows = [];
+	const seen = new Set<string>();
+	for (const [key, value] of Object.entries(args)) {
+		if (rows.length >= 48 || !/^[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*$/.test(key)) return null;
+		const words = key.replaceAll('_', ' ').replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+		const label = words.charAt(0).toUpperCase() + words.slice(1);
+		const identity = label.toLowerCase().replaceAll(' ', '');
+		if (seen.has(identity)) return null;
+		seen.add(identity);
+		rows.push({ key, label, value });
+	}
+	return rows;
+}
+
+export function displayParameter(value: Scalar) {
+	if (typeof value !== 'string') return String(value);
+	// Keep an empty string, a numeric identifier and a boolean-looking string
+	// distinguishable from an absent value or a different JSON type.
+	return !value ||
+		value.trim() !== value ||
+		/^(?:true|false|null|\[\])$/.test(value) ||
+		value.startsWith('"') ||
+		Number.isFinite(Number(value))
+		? JSON.stringify(value)
+		: value;
 }
 
 function summarize(name: string, args: Record<string, string>): Summary | null {
@@ -75,8 +114,13 @@ export function presentApproval(request: ApprovalRequest) {
 		operation &&
 		operation.personal === request.isPersonal &&
 		operation.server === request.serverName;
-	const summary = matches && args ? summarize(operation.name, args) : null;
+	const strings = (args: Parameters): args is Record<string, string> =>
+		Object.values(args).every((v) => typeof v === 'string' && !!v.trim());
+	const summary = matches && args && strings(args) ? summarize(operation.name, args) : null;
+	const rows = matches && args && !summary ? parameterRows(args) : null;
 	return {
+		action: matches && rows ? operation.name : null,
+		rows,
 		service: matches ? operation.server : null,
 		summary,
 		personal: request.isPersonal && request.toolName.startsWith('personal::')

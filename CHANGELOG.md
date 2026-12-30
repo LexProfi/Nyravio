@@ -45,7 +45,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Changed
 
-- Chat asks for one action at a time. Recognized requests show the external service and the affected data, with full inputs in Details. Other requests open with details visible. Each decision defaults to a single use. For personal connections, choosing conversation access also saves a preference to ask once per conversation.
+- Chat asks for one action at a time. External actions show the connection and affected data. Simple inputs appear as labeled values, including lists. Details preserves the original arguments and opens automatically for complex or ambiguous inputs. Each decision defaults to a single use. For personal connections, choosing conversation access also saves a preference to ask once per conversation.
 
 - Automatic chat output can use spare context for longer answers on models with known limits. Registration previews distinguish reserved space from the maximum response. Spreadsheet guidance clarifies assumptions and rounding.
 

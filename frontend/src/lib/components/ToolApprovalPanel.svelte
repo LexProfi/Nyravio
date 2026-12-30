@@ -15,7 +15,7 @@
 <script lang="ts">
 	import type { ApprovalRequest, TrustLevel } from '#lib/personalToolServers/types.ts';
 	import { tick } from 'svelte';
-	import { presentApproval } from '#lib/chat/approval.ts';
+	import { displayParameter, presentApproval } from '#lib/chat/approval.ts';
 	import Button from './Button.svelte';
 
 	let {
@@ -54,7 +54,7 @@
 	let panel: HTMLElement;
 	let toggle = $state<HTMLButtonElement>();
 	const busy = $derived(sending || approval.submitting);
-	const expanded = $derived(override ?? !view.summary);
+	const expanded = $derived(override ?? (!view.summary && !view.rows));
 	const question = $derived(view.summary?.question ?? 'Allow an external action?');
 	const selected = $derived(options.find((o) => o.value === choice) ?? options[0]);
 
@@ -129,6 +129,26 @@
 				{/if}<span>{label}</span> <bdi>{value}</bdi>
 			{/each}
 		</div>
+	{:else if view.rows}
+		<div class="operation">Action <bdi>{view.action}</bdi></div>
+		{#if view.rows.length}
+			<dl>
+				{#each view.rows as row (row.key)}
+					<dt title={row.key}>{row.label}</dt>
+					<dd>
+						{#if Array.isArray(row.value)}
+							{#if row.value.length}
+								<ul>
+									{#each row.value as item, i (i)}<li>
+											<bdi>{displayParameter(item)}</bdi>
+										</li>{/each}
+								</ul>
+							{:else}[]{/if}
+						{:else}<bdi>{displayParameter(row.value)}</bdi>{/if}
+					</dd>
+				{/each}
+			</dl>
+		{/if}
 	{:else}
 		<div>Review the service and its inputs before allowing this action.</div>
 	{/if}
@@ -259,6 +279,31 @@
 	strong {
 		font-size: 14px;
 		font-weight: 600;
+	}
+	.operation bdi,
+	dd {
+		color: var(--color-text-primary);
+		white-space: pre-wrap;
+	}
+	dl {
+		display: grid;
+		grid-template-columns: fit-content(38%) minmax(0, 1fr);
+		gap: 2px 14px;
+		margin: 4px 0 0;
+	}
+	dd,
+	ul {
+		margin: 0;
+	}
+	ul {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0 14px;
+		list-style: disc inside;
+		padding: 0;
+	}
+	li {
+		min-width: 0;
 	}
 	.summary bdi,
 	.details bdi,

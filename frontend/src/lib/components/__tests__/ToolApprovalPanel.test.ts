@@ -99,8 +99,18 @@ describe('ToolApprovalPanel', () => {
 	});
 	it.each([
 		'{"to":"a","to":"b"}',
-		'{"to":"a","extra":true}',
-		'{"to":["a"]}',
+		'{"record_id":"a","recordId":"b"}',
+		'{"priority":9007199254740993}',
+		'{"priority":9007199254740992}',
+		'{"rate":0.123456789012345678901}',
+		'{"count":1.00}',
+		'{"offset":-0}',
+		'{"a":1,"\\u0061":2}',
+		'{"user":{"email":"alex@example.com"}}',
+		'{"a":[1,["two"]]}',
+		'{"a":null}',
+		'{"a b":"x"}',
+		'{"a":1e300}',
 		'{"to":"a\\u202eb"}',
 		'not JSON',
 		'{"to":"' + 'a'.repeat(500) + '","extra":{}}'
@@ -109,18 +119,74 @@ describe('ToolApprovalPanel', () => {
 		expect(screen.getByText(args)).toBeTruthy();
 		expect(button('Details').getAttribute('aria-expanded')).toBe('true');
 	});
-	it.each([
-		'search_conversations',
-		'Other::send_email',
-		'personal::Other::send_email',
-		'personal::Gmail::unknown'
-	])('does not promote %s to a trusted action', (toolName) => {
-		renderPanel(makeApproval({ toolName, toolDescription: '<img src=x>' }));
-		expect(screen.getByText('Allow an external action?')).toBeTruthy();
-		expect(screen.getByText(toolName)).toBeTruthy();
+	it.each(['search_conversations', 'Other::send_email', 'personal::Other::send_email'])(
+		'does not promote %s to a trusted action',
+		(toolName) => {
+			renderPanel(makeApproval({ toolName, toolDescription: '<img src=x>' }));
+			expect(screen.getByText('Allow an external action?')).toBeTruthy();
+			expect(screen.getByText(toolName)).toBeTruthy();
+			expect(screen.getByText('<img src=x>')).toBeTruthy();
+			expect(document.querySelector('img')).toBeNull();
+		}
+	);
+	it('shows the requested local action, safe labels and every typed value before consent', async () => {
+		const args =
+			' { "eventTitle": "Aurora", "start_date": "2026-12-31", "duration": 30, "notify": false, "guests": ["alex@example.com","alex@example.com",0,true,"001","true","",1.5], "notes": [] } ';
+		const request = makeApproval({
+			toolName: 'personal::Calendar_2::event.create',
+			serverName: 'Calendar_2',
+			arguments: args,
+			toolDescription: '<img src=x>'
+		});
+		const { container, onapprove } = renderPanel(request);
+		expect(button('Details').getAttribute('aria-expanded')).toBe('false');
+		expect(screen.getByText('Calendar_2')).toBeTruthy();
+		expect(screen.getByText('event.create')).toBeTruthy();
+		expect(screen.queryByText('<img src=x>')).toBeNull();
+		expect(screen.getAllByRole('term').map((el) => el.textContent)).toEqual([
+			'Event Title',
+			'Start date',
+			'Duration',
+			'Notify',
+			'Guests',
+			'Notes'
+		]);
+		expect(screen.getByText('Start date').title).toBe('start_date');
+		expect(
+			screen
+				.getAllByRole('definition')
+				.map((el) => el.textContent)
+				.slice(0, 4)
+		).toEqual(['Aurora', '2026-12-31', '30', 'false']);
+		expect(screen.getAllByRole('listitem').map((el) => el.textContent)).toEqual([
+			'alex@example.com',
+			'alex@example.com',
+			'0',
+			'true',
+			'"001"',
+			'"true"',
+			'""',
+			'1.5'
+		]);
+		expect(screen.getByText('[]')).toBeTruthy();
+		await click('Details');
+		expect(container.querySelector('pre')?.textContent).toBe(args);
+		expect(screen.getByText(request.toolName)).toBeTruthy();
 		expect(screen.getByText('<img src=x>')).toBeTruthy();
-		expect(document.querySelector('img')).toBeNull();
+		expect(container.querySelector('img')).toBeNull();
+		expect(onapprove).not.toHaveBeenCalled();
 	});
+	it.each(['{"to":["a"]}', '{"to":"a","extra":true}', '{}'])(
+		'keeps simple inputs compact without guessing what they do %s',
+		async (args) => {
+			const { container } = renderPanel(makeApproval({ arguments: args }));
+			expect(screen.getByText('Allow an external action?')).toBeTruthy();
+			expect(screen.getByText('send_email')).toBeTruthy();
+			expect(container.querySelector('pre')).toBeNull();
+			await click('Details');
+			expect(container.querySelector('pre')?.textContent).toBe(args);
+		}
+	);
 	it('requires an explicit decision even after choosing a permission', async () => {
 		const { onapprove, rerender } = renderPanel();
 		await click('Permission duration');

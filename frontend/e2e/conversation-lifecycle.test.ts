@@ -1257,3 +1257,60 @@ for (const width of [360, 390]) {
 		}
 	);
 }
+
+test('external approval presents flat inputs and preserves ambiguous input on mobile', async ({
+	page
+}) => {
+	const { send, emit } = await workspace(page);
+	const decisions: string[] = [];
+	await page.route('**/api/tool-approvals/*', (r) => {
+		decisions.push(r.request().postDataJSON().decision);
+		return r.fulfill({ status: 204 });
+	});
+	await send('alpha');
+	await page.setViewportSize({ width: 360, height: 820 });
+	const panel = page.locator('.approval-panel');
+	const details = panel.getByRole('button', { name: 'Details' });
+	const raw = JSON.stringify({
+		record_id: '001',
+		notifyOwner: false,
+		recipients: ['alex@example.com', 'b'.repeat(100)],
+		limit: 30
+	});
+	const duplicate = '{"target":"one","target":"two"}';
+	for (const [index, args] of [raw, duplicate].entries()) {
+		const id = 'op' + index,
+			name = 'Projects::modify';
+		await emit('alpha', callChunk(id, name, index));
+		await emit('alpha', {
+			approval_required: {
+				approval_id: id,
+				tool_call_id: id,
+				tool_name: name,
+				server_name: 'Projects',
+				arguments: args,
+				is_personal: false
+			}
+		});
+		await expect(panel).toContainText('Projects');
+		if (!index) {
+			await expect(panel.getByRole('term')).toHaveText([
+				'Record id',
+				'Notify Owner',
+				'Recipients',
+				'Limit'
+			]);
+			await expect(panel.getByRole('listitem')).toHaveText(['alex@example.com', 'b'.repeat(100)]);
+			await expect(panel.locator('pre')).toHaveCount(0);
+			expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+			await details.press('Enter');
+		}
+		await expect(details).toHaveAttribute('aria-expanded', 'true');
+		await expect(panel.locator('pre')).toHaveText(args);
+		expect(decisions).toHaveLength(index);
+		await panel.getByRole('button', { name: 'Decline' }).click();
+		await expect(panel).toHaveCount(0);
+		await emit('alpha', resultChunk(id, true));
+	}
+	expect(decisions).toEqual(['REJECTED', 'REJECTED']);
+});

@@ -34,7 +34,7 @@ const actions = new Map([
 ]);
 
 export function externalAction(name: string) {
-	const match = /^(personal::)?([\p{L}][\p{L} .-]{0,31})::([\w-]+)$/u.exec(name);
+	const match = /^(personal::)?([\p{L}][\p{L}\d ._-]{0,63})::([\w.-]+)$/u.exec(name);
 	if (!match || match[2] === 'personal') return null;
 	return { personal: !!match[1], server: match[2].trim(), name: match[3] };
 }
@@ -44,7 +44,9 @@ export function actionLabel(name: string) {
 	if (label) return label;
 	// Only the server display name in a qualified MCP name is presentation data.
 	const operation = externalAction(name);
-	return operation ? 'Using ' + operation.server : 'Running an action';
+	return operation && /^[\p{L} .-]{1,32}$/u.test(operation.server)
+		? 'Using ' + operation.server
+		: 'Running an action';
 }
 
 export function activity(phase: ResponsePhase, calls: ToolCallInfo[], since: number) {
