@@ -6,8 +6,8 @@ Open the conversation menu and choose **Share**. Anyone holding the link can rea
 
 Leave the lifetime blank for the current tenant default or enter whole hours. Choose **Create share link**, then **Copy**. Reopen Share to copy again or manage the publication.
 
-- Later messages, edits, regenerated replies, branch changes and Canvas versions remain private. **Update snapshot** replaces the published contents with the current branch and selected Canvas option for everyone with the existing link. It preserves the deadline.
-- **Extend link** adds time to the deadline. **Replace link** immediately invalidates the old address and starts a fresh lifetime. Both preserve the same snapshot.
+- Later messages, edits, regenerated replies, branch changes and Canvas versions remain private. **Update snapshot** opens a private review. Check the title, added, changed and removed messages, reactions and Canvas versions. Expand unchanged entries to see the complete proposal. **Cancel** leaves the current snapshot intact. **Confirm update** immediately replaces it for everyone with the existing link, keeping the address and deadline. A concurrent change can invalidate the review. Check the latest proposal before confirming again.
+- **Extend link** adds time to the deadline. **Replace link** immediately invalidates the old address without changing the deadline. Both preserve the same snapshot.
 - **Revoke link** stops future access. Expired and revoked links require a new publication. Previously delivered copies cannot be recalled.
 
 Only one snapshot is retained per conversation. The limits are 500 active user and assistant messages, 32 Canvas items, 5,500 combined rows including reactions and 2 MiB of serialized public data. Oversized snapshots are rejected as a whole. A failed update preserves the existing snapshot.
@@ -20,6 +20,13 @@ Set `nyravio.chat.share-enabled=false` consistently across instances for a deplo
 
 ## Client migration
 
-Upgrade clients with the server. Previous path-based URLs no longer work. The browser reads a fragment on the fixed shared page and submits the credential in the confidential `X-Share-Key` header to `GET /api/shared/view`. Use the supplied tenant hint in multi-tenant mode. The combined view returns thread information and a page of messages. Restart pagination if the capture timestamp changes.
+Upgrade clients with the server. Previous path-based URLs no longer work. The browser reads a fragment on the fixed shared page and submits the credential in the confidential `X-Share-Key` header to `GET /api/shared/view`. Use the supplied tenant hint in multi-tenant mode. The combined view returns thread information and a page of messages. For pages after the first, pass the original thread’s exact `updatedAt` string as the `X-Snapshot-Time` header. A stale or absent timestamp prevents continuation. Restart from the first page. Missing historical material or withdrawn access can make the entire publication unavailable. The server never substitutes a later Canvas version.
 
-Authenticated owners use GET, POST and DELETE on `/api/threads/{id}/share`. POST accepts action CREATE (default), UPDATE, RENEW or REISSUE, the current policy revision and the existing publication ID for changes. Use optional `expiresInHours` for lifetime operations and `includeCanvas` for capture. DELETE is idempotent. Refresh state on conflicts before deciding whether to retry. Never place bearer credentials in query parameters. Administrators use GET and revision-checked PUT on `/api/admin/sharing`.
+Authenticated owners use GET, POST and DELETE on `/api/threads/{id}/share`. POST accepts action CREATE (default), UPDATE, RENEW or REISSUE, the current policy revision and the existing publication ID for changes. Only CREATE and RENEW accept `expiresInHours`. Only CREATE and UPDATE accept `includeCanvas`. For UPDATE first POST to `/api/threads/{id}/share/review` with the publication ID, policy revision and chosen Canvas option. Show the returned comparison privately, then submit its confirmation in the `X-Snapshot-Review` header only after the owner approves. A conflict requires fresh review. Never log or persist a preview or its confirmation on the client. DELETE is idempotent. Refresh state on conflicts before deciding whether to retry. Never place bearer credentials in query parameters. Administrators use GET and revision-checked PUT on `/api/admin/sharing`.
+
+
+## Operations and audit recovery
+
+Publish only after generation and agent tasks have finished. Older preliminary snapshots without verifiable source identities cannot be served. Revoke and explicitly republish them. The server checks the continued availability of the original messages, exact Canvas records and referenced document versions. Review does not write a second snapshot to storage.
+
+If a withdrawal cannot be recorded in the audit table, its event is saved transactionally in `sharing_audit_pending`. Recovery runs once a minute in bounded batches for active tenants. Monitor backlog age and database health. Restoring application availability requires a writable database and durable storage for these events. Keep ingress closed during a database outage or an unverified restore.

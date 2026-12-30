@@ -71,6 +71,10 @@ Back up the database and application secrets together, stop all older applicatio
 
 Never run an older binary against the migrated database. For rollback, block public sharing routes at ingress, restore a matching pre-upgrade backup offline and clear all legacy share credentials and expiration timestamps before starting the old service. Keep public routes blocked until the fixed version is restored. Ensure that restoring any backup cannot reactivate credentials revoked since the backup. See [operator guidance](SHARING.md).
 
+### Restoring a backup with public links
+
+Keep anonymous routes blocked at ingress and all application instances stopped. A database backup alone cannot prove that no publication was revoked after it was taken. Restore into an isolated environment, apply migrations with public access blocked and start with sharing disabled to terminate outstanding publications. Confirm no credentials or snapshots remain before enabling access. If rolling back to a pre-snapshot schema, clear legacy share identifiers and expiration times offline. Repeat the checks after any interrupted upgrade. Never expose an older server to public traffic. Notify owners that the previous links have ended and that they must review and republish explicitly.
+
 ## Configuration
 
 ### Environment variables
