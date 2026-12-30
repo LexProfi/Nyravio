@@ -45,6 +45,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Changed
 
+- Chat asks for one action at a time. Recognized requests show the external service and the affected data, with full inputs in Details. Other requests open with details visible. Each decision defaults to a single use. For personal connections, choosing conversation access also saves a preference to ask once per conversation.
+
 - Automatic chat output can use spare context for longer answers on models with known limits. Registration previews distinguish reserved space from the maximum response. Spreadsheet guidance clarifies assumptions and rounding.
 
 - Model capabilities determine request roles, token fields, sampling restrictions and tool support. Native continuations preserve Gemini signed parts and function IDs and Anthropic thinking blocks within a turn.
