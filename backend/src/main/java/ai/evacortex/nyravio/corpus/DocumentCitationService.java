@@ -15,6 +15,7 @@
 package ai.evacortex.nyravio.corpus;
 
 import ai.evacortex.nyravio.identity.IdentityProperties;
+import ai.evacortex.nyravio.llm.ResponseProvenance.Document;
 import ai.evacortex.nyravio.secret.SecretResolutionService;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -63,11 +64,10 @@ public class DocumentCitationService {
     public record Source(String fileName, String fileId, String version, String path, int start, int end,
                          java.util.List<Integer> rounds, boolean cited) {}
 
-    /** Resolve all retained references in one authorization pass, without loading excerpts into history. */
     /** Check the bounded history window in one batch, without minting new links. */
-    public java.util.Set<ai.evacortex.nyravio.llm.ResponseProvenance.Document> currentEvidence(String tenant, String user, String project,
-            java.util.Set<ai.evacortex.nyravio.llm.ResponseProvenance.Document> refs) {
-        var ids = refs.stream().map(ai.evacortex.nyravio.llm.ResponseProvenance.Document::chunk)
+    public java.util.Set<Document> currentEvidence(String tenant, String user, String project,
+            java.util.Set<Document> refs) {
+        var ids = refs.stream().map(Document::chunk)
                 .collect(java.util.stream.Collectors.toSet());
         if (ids.isEmpty()) return java.util.Set.of();
         var live = search.revalidateEvidence(tenant, user, project, ids).stream()
@@ -77,22 +77,22 @@ public class DocumentCitationService {
     }
 
     private boolean valid(DocumentChunkRepository.LiveChunk chunk,
-            ai.evacortex.nyravio.llm.ResponseProvenance.Document ref) {
+            Document ref) {
         return chunk != null && chunk.getExtractionVersion() != null
                 && chunk.getExtractionVersion().equals(ref.version()) && chunk.getSourceCodePointOffset() != null
                 && ref.length() > 0 && ref.length() <= chunk.getTextContent().codePointCount(0, chunk.getTextContent().length());
     }
 
     public java.util.List<Source> sources(String tenant, String user, String project,
-            java.util.List<ai.evacortex.nyravio.llm.ResponseProvenance.Document> refs) {
+            java.util.List<Document> refs) {
         return sources(tenant, user, project, refs, false);
     }
 
     public java.util.List<Source> sources(String tenant, String user, String project,
-            java.util.List<ai.evacortex.nyravio.llm.ResponseProvenance.Document> refs, boolean publication) {
+            java.util.List<Document> refs, boolean publication) {
         if (refs.isEmpty()) return java.util.List.of();
         var allowed = new java.util.HashMap<String, DocumentChunkRepository.LiveChunk>();
-        var ids = refs.stream().map(ai.evacortex.nyravio.llm.ResponseProvenance.Document::chunk)
+        var ids = refs.stream().map(Document::chunk)
                 .collect(java.util.stream.Collectors.toSet());
         var live = publication ? search.revalidateEvidence(tenant, user, project, ids, true)
                 : search.revalidateEvidence(tenant, user, project, ids);

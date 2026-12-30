@@ -288,6 +288,67 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
     }
 
     @Test
+    void finalDispatchDropsAlreadySelectedEvidenceWhenAnotherTransactionWithdrawsConsent() throws Exception {
+        String reader = participant("USER");
+        String target = projects.save(new Project(tenant, reader, "Expedition", null)).getId();
+        members.save(new ProjectMember(target, user));
+        Corpus source = privateCorpus();
+        String marker = "Project reserve ALPINE-511";
+        indexedDocument(source, marker, "test-embedding-v1", vector);
+        corpusService.createBinding(tenant, user, Role.USER, target, source.getId());
+        corpusService.setProjectUse(tenant, user, target, source.getId(), true);
+        var request = new ChatCompletionRequest("provider-model",
+                List.of(new MessageEntry(LlmRole.USER, "query", null, null)), true,
+                null, null, null, null, null, null,
+                new RequestMetadata(reader, target, "withdrawal", Role.USER), java.util.Map.of());
+        var route = new ProviderRoute(null, tenant, "withdrawal");
+        var pipeline = new PromptPipeline(List.of(contextStage, new DocumentEvidenceDispatchStage(search, modeResolver)));
+        var assembled = pipeline.applyPreDispatch(request, route);
+        var adapter = new OpenAiAdapter(objectMapper);
+        assertThat(adapter.translateRequest(pipeline.validateFinalRequest(assembled, route), route)).contains(marker);
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            executor.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    corpusService.setProjectUse(tenant, user, target, source.getId(), false);
+                } finally {
+                    TenantContext.clear();
+                }
+            }).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertThat(adapter.translateRequest(pipeline.validateFinalRequest(assembled, route), route))
+                .contains("query").doesNotContain(marker, source.getName());
+    }
+
+    @Test
+    void aSecondTenantWithMatchingProjectNameCannotResolveTheFirstTenantsSourcesOrHistory() {
+        String first = tenant;
+        String id = projects.save(new Project(first, user, "Expedition", null)).getId();
+        Corpus source = privateCorpus();
+        var chunk = indexedDocument(source);
+        var thread = threads.save(new ChatThread(first, user, "Notes", id, null, null));
+        String other = "second-" + UUID.randomUUID();
+        jdbc.update("insert into tenants (id,display_name) values (?,?)", other, "Expedition");
+        TenantContext.set(other);
+        try {
+            String outsider = UUID.randomUUID().toString();
+            jdbc.update("insert into users (id,tenant_id,email,display_name,password_hash,role) values (?,?,?,?,?,?)",
+                    outsider, other, outsider + "@example.test", "Admin", "test-hash", "ADMIN");
+            var second = projects.save(new Project(other, outsider, "Expedition", null));
+            assertThat(projectAccess.canAccess(other, outsider, second.getId())).isTrue();
+            assertThat(projectAccess.canAccess(other, outsider, id)).isFalse();
+            assertThat(threads.findByIdAndTenantIdAndOwnerId(thread.getId(), other, outsider)).isEmpty();
+            assertThat(search.revalidateEvidence(other, outsider, second.getId(), java.util.Set.of(chunk.getId())))
+                    .isEmpty();
+            assertThatThrownBy(() -> corpusService.createBinding(other, outsider, Role.ADMIN,
+                    second.getId(), source.getId())).isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+            assertThat(bindings.findAllByProjectIdAndTenantId(second.getId(), other)).isEmpty();
+        } finally {
+            TenantContext.set(first);
+        }
+    }
+
+    @Test
     void registeredModelCsvCapabilitiesKeepRetrievedDocumentInOutboundPayload() {
         Corpus corpus = privateCorpus();
         indexedDocument(corpus, "Quarterly risk reserve is 17 units.", "test-embedding-v1", vector);

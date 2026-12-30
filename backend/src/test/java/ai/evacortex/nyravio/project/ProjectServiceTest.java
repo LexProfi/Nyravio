@@ -240,7 +240,7 @@ class ProjectServiceTest {
         @Test
         void ownerCanUpdate() {
             Project project = makeProject("Old");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -254,7 +254,7 @@ class ProjectServiceTest {
         @Test
         void nonOwnerCannotUpdate() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
@@ -265,7 +265,7 @@ class ProjectServiceTest {
         @Test
         void adminCannotUpdate() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
@@ -277,7 +277,7 @@ class ProjectServiceTest {
         void nullFieldsPreserveExisting() {
             Project project = makeProject("Keep");
             project.setDescription("Original");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -291,7 +291,7 @@ class ProjectServiceTest {
         @Test
         void blankNamePreservesExisting() {
             Project project = makeProject("Keep");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -304,7 +304,7 @@ class ProjectServiceTest {
         @Test
         void recordsAuditEvent() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -322,7 +322,7 @@ class ProjectServiceTest {
         @Test
         void settingsFieldPreserved() {
             Project project = makeProject("Config");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -335,7 +335,7 @@ class ProjectServiceTest {
         @Test
         void systemPromptSetWhenProvided() {
             Project project = makeProject("SP");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -349,7 +349,7 @@ class ProjectServiceTest {
         void blankSystemPromptNormalizedToNull() {
             Project project = makeProject("SP");
             project.setSystemPrompt("Old prompt");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -363,7 +363,7 @@ class ProjectServiceTest {
         void emptySystemPromptClearsExisting() {
             Project project = makeProject("SP");
             project.setSystemPrompt("Old prompt");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -377,7 +377,7 @@ class ProjectServiceTest {
         void nullSystemPromptPreservesExisting() {
             Project project = makeProject("SP");
             project.setSystemPrompt("Keep this");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -394,7 +394,7 @@ class ProjectServiceTest {
         @Test
         void ownerCanArchive() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -407,7 +407,7 @@ class ProjectServiceTest {
         void alreadyArchivedIsNoOp() {
             Project project = makeProject("P1");
             project.setArchived(true);
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             Project result = service.archiveProject(project.getId(), TENANT, OWNER);
@@ -420,7 +420,7 @@ class ProjectServiceTest {
         @Test
         void recordsAuditEvent() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(projectRepository.save(any(Project.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -438,7 +438,7 @@ class ProjectServiceTest {
         @Test
         void nonOwnerCannotArchive() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
@@ -449,7 +449,7 @@ class ProjectServiceTest {
         @Test
         void adminCannotArchive() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
@@ -471,7 +471,7 @@ class ProjectServiceTest {
             when(admin.getTenantId()).thenReturn(TENANT);
             when(admin.isEnabled()).thenReturn(true);
             when(userRepository.findById("admin-1")).thenReturn(Optional.of(admin));
-            when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             service.deleteProject(project.getId(), TENANT, "admin-1", Role.SYSTEM_ADMIN);
@@ -492,7 +492,7 @@ class ProjectServiceTest {
             when(admin.getTenantId()).thenReturn(TENANT);
             when(admin.isEnabled()).thenReturn(true);
             when(userRepository.findById("admin-1")).thenReturn(Optional.of(admin));
-            when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             service.deleteProject(project.getId(), TENANT, "admin-1", Role.SYSTEM_ADMIN);
@@ -526,7 +526,7 @@ class ProjectServiceTest {
             when(admin.getTenantId()).thenReturn(TENANT);
             when(admin.isEnabled()).thenReturn(true);
             when(userRepository.findById("admin-1")).thenReturn(Optional.of(admin));
-            when(projectRepository.findForDeletionByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             service.deleteProject(project.getId(), TENANT, "admin-1", Role.ADMIN);
@@ -666,7 +666,7 @@ class ProjectServiceTest {
         @Test
         void ownerCanRemoveMember() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             var member = new ProjectMember(project.getId(), MEMBER);
             when(memberRepository.findByProjectIdAndUserId(project.getId(), MEMBER))
@@ -680,7 +680,7 @@ class ProjectServiceTest {
         @Test
         void memberCanRemoveSelf() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             var member = new ProjectMember(project.getId(), MEMBER);
             when(memberRepository.findByProjectIdAndUserId(project.getId(), MEMBER))
@@ -694,7 +694,7 @@ class ProjectServiceTest {
         @Test
         void cannotRemoveOwner() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->
@@ -706,7 +706,7 @@ class ProjectServiceTest {
         @Test
         void selfRemoveNonMemberThrows404() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(memberRepository.findByProjectIdAndUserId(project.getId(), OUTSIDER))
                     .thenReturn(Optional.empty());
@@ -719,7 +719,7 @@ class ProjectServiceTest {
         @Test
         void recordsAuditEvent() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             var member = new ProjectMember(project.getId(), MEMBER);
             when(memberRepository.findByProjectIdAndUserId(project.getId(), MEMBER))
@@ -740,7 +740,7 @@ class ProjectServiceTest {
         @Test
         void ownerRemovingNonExistentMemberThrows404() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
             when(memberRepository.findByProjectIdAndUserId(project.getId(), OUTSIDER))
                     .thenReturn(Optional.empty());
@@ -753,7 +753,7 @@ class ProjectServiceTest {
         @Test
         void nonOwnerNonSelfCannotRemove() {
             Project project = makeProject("P1");
-            when(projectRepository.findByIdAndTenantId(project.getId(), TENANT))
+            when(projectRepository.findForUpdateByIdAndTenantId(project.getId(), TENANT))
                     .thenReturn(Optional.of(project));
 
             assertThatThrownBy(() ->

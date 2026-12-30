@@ -32,7 +32,7 @@ public interface ProjectRepository extends JpaRepository<Project, String> {
     Optional<Project> findByIdAndTenantIdAndArchivedFalse(String id, String tenantId);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    Optional<Project> findForDeletionByIdAndTenantId(String id, String tenantId);
+    Optional<Project> findForUpdateByIdAndTenantId(String id, String tenantId);
 
     @Query(value = "SELECT DISTINCT p FROM Project p LEFT JOIN ProjectMember pm ON pm.projectId = p.id "
             + "WHERE p.tenantId = :tenantId AND p.archived = false "

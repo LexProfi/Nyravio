@@ -55,8 +55,9 @@ public class ProjectAccessPolicy {
 
     @Transactional
     public boolean canCreateThread(String tenantId, String userId, String projectId) {
-        return canAccess(tenantId, userId, projectId)
-                && projects.findByIdAndTenantIdAndArchivedFalse(projectId, tenantId).isPresent();
+        // Read membership only after serializing with archival and member withdrawal.
+        return projectId != null && projects.findByIdAndTenantIdAndArchivedFalse(projectId, tenantId).isPresent()
+                && canAccess(tenantId, userId, projectId);
     }
 
     @Transactional(readOnly = true)

@@ -95,7 +95,7 @@ public class ProjectService {
     public Project updateProject(String id, String tenantId, String userId,
                                  String name, String description, String settings,
                                  String systemPrompt) {
-        Project project = requireProject(id, tenantId);
+        Project project = lockProject(id, tenantId);
         requireOwner(project, userId);
         if (project.isArchived()) throw new ProjectNotFoundException();
         if (name != null && !name.isBlank()) {
@@ -121,7 +121,7 @@ public class ProjectService {
 
     @Transactional
     public Project archiveProject(String id, String tenantId, String userId) {
-        Project project = requireProject(id, tenantId);
+        Project project = lockProject(id, tenantId);
         requireOwner(project, userId);
         if (project.isArchived()) {
             return project;
@@ -165,7 +165,7 @@ public class ProjectService {
     }
 
     private Project lockProject(String id, String tenant) {
-        return projectRepository.findForDeletionByIdAndTenantId(id, tenant)
+        return projectRepository.findForUpdateByIdAndTenantId(id, tenant)
                 .orElseThrow(ProjectNotFoundException::new);
     }
 
@@ -231,7 +231,7 @@ public class ProjectService {
     @Transactional
     public void removeMember(String projectId, String tenantId,
                              String actorId, String targetUserId) {
-        Project project = requireProject(projectId, tenantId);
+        Project project = lockProject(projectId, tenantId);
 
         boolean isOwner = project.getOwnerId().equals(actorId);
         boolean isSelfRemove = actorId.equals(targetUserId);
