@@ -111,7 +111,10 @@ final class PartialEvidence {
         var activity = reconcile(summary, index, length, ledger, metadata != null);
         var result = new Summary(summary.web().stream().filter(w -> web.contains(w.index())).toList(),
                 rounds, activity, summary.limited() || index == null || activity.size() > summary.activity().size());
-        return ResponseProvenance.store(null, new Snapshot(result,
+        // Consumption covers the whole attempt independently of the retained text.
+        var saved = JSON.createObjectNode();
+        if (root.has("usage")) saved.set("usage", root.get("usage"));
+        return ResponseProvenance.write(saved, new Snapshot(result,
                 new References(refs == null ? null : refs.project(), documents, chats, inherited)));
     }
 

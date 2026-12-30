@@ -507,6 +507,24 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
                 .expectNoEvent(Duration.ofMillis(100)).thenCancel().verify();
         assertThat(turns.findById(id).orElseThrow().getStatus()).isEqualTo("COMPLETED");
     }
+    @Test void incompleteRoundKeepsKnownTotalsButNoExactOutput() {
+        ChatThread thread = fixture();
+        var request = prepare(thread, UUID.randomUUID().toString());
+        var last = new StreamEvent.UsageReport(30, null, null, null, null, 1);
+        StepVerifier.create(handler.wrapWithPersistence(Flux.just(
+                new StreamEvent.UsageReport(100, 40, 10, 20, null, 0), last, last,
+                new StreamEvent.ContentDelta("Answer"), new StreamEvent.FinishEvent(FinishReason.STOP, null)),
+                request, thread.getTenantId(), thread.getOwnerId())).expectNextCount(5).verifyComplete();
+        String head = threads.findById(thread.getId()).orElseThrow().getActiveHeadMessageId();
+        ChatMessage answer = messages.findById(head).orElseThrow();
+        assertThat(answer.getTokenCount()).isNull();
+        var usage = new tools.jackson.databind.ObjectMapper().readTree(answer.getMetadata()).get("usage");
+        assertThat(usage.get("last").get("promptTokens").asInt()).isEqualTo(30);
+        assertThat(usage.get("totals").get("promptTokens").asInt()).isEqualTo(130);
+        assertThat(usage.get("totals").get("completionTokens").asInt()).isEqualTo(40);
+        assertThat(usage.get("missing").toString()).contains("OUTPUT");
+    }
+
     @Test void managedAssistantAndNullEmbeddingCommitTogether() {
         ChatThread thread = fixture();
         String id = UUID.randomUUID().toString();

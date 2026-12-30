@@ -286,6 +286,12 @@ public final class ResponseProvenance {
         return JSON.treeToValue(JSON.readTree(metadata).get("privateReferences"), References.class);
     }
 
+    static String withUsage(String existing, ResponseAccumulator.Measurements usage) {
+        var root = existing == null ? JSON.createObjectNode() : (tools.jackson.databind.node.ObjectNode) JSON.readTree(existing);
+        root.set("usage", JSON.valueToTree(usage));
+        return JSON.writeValueAsString(root);
+    }
+
     static String store(String existing, Snapshot snapshot) {
         if (snapshot == null) return existing;
         var root = existing == null ? JSON.createObjectNode() : (tools.jackson.databind.node.ObjectNode) JSON.readTree(existing);

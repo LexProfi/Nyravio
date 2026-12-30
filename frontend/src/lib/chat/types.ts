@@ -50,6 +50,8 @@ export interface UsageCounters {
 }
 
 export interface UsageInfo extends UsageCounters {
+	modelId?: string;
+	window?: number | null;
 	/** Only a complete final provider call establishes context occupancy. */
 	totalTokens?: number;
 	reportedTokens?: number;
@@ -211,6 +213,7 @@ export interface StreamChunk {
 		finish_reason?: string | null;
 	}>;
 	usage_call?: number;
+	usage_progress?: StreamChunk['usage'];
 	usage?: {
 		prompt_tokens?: number;
 		completion_tokens?: number;

@@ -15,12 +15,14 @@
 <script lang="ts">
 	import ContextUsageIndicator from './ContextUsageIndicator.svelte';
 	import { chatStore } from '#lib/chat/store.svelte.ts';
+	import { modelStore } from '#lib/model/store.svelte.ts';
 	let { compact = false }: { compact?: boolean } = $props();
 </script>
 
 <ContextUsageIndicator
 	usage={chatStore.lastUsage}
 	contextWindow={chatStore.usageModel?.window ?? null}
-	modelName={chatStore.usageModel?.name}
+	modelName={modelStore.models.find((m) => m.id === chatStore.usageModel?.id)?.displayName ??
+		chatStore.usageModel?.name}
 	{compact}
 />

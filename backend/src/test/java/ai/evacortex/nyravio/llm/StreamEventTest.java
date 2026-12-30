@@ -94,6 +94,7 @@ class StreamEventTest {
                 case StreamEvent.CitationEvent e -> "citation";
                 case StreamEvent.ArtifactEvent e -> "artifact";
                 case StreamEvent.CodeResultEvent e -> "code_result";
+                case StreamEvent.UsageProgress e -> "usage_progress";
                 case StreamEvent.UsageReport e -> "usage";
                 case StreamEvent.FinishEvent e -> "finish";
                 case StreamEvent.ApprovalRequired e -> "approval";

@@ -142,7 +142,9 @@ tools or publishes an unfinished Canvas artifact. If history has changed
 and saving fails, copy the text and check the current branch.
 
 Sources and Context describe the saved text through the last applicable model
-request. Activity can also show results received after that text. Saving an
+request. Activity marks recorded operations as **Within saved text**, **After saved text**
+or **Timing unknown**. The timing describes the recorded event relative to
+the saved fragment. A completed action can have unknown timing. Saving an
 earlier fragment cannot reverse an action. An unknown outcome means the
 application cannot confirm what happened. Check the destination before
 trying again. Older interrupted turns without enough evidence may show
@@ -331,7 +333,15 @@ output coverage separately. Older task totals lack coverage information.
 The streaming API emits one normalized `usage` object per provider call.
 A zero-based `usage_call` identifies the call within the stream. An empty
 object means usage was unavailable. A missing counter differs from zero.
-The live breakdown is session-only. Counts describe provider usage and do not calculate charges.
+Managed chat can also send a provisional `usage_progress` object for the
+same call. Replace this lower bound when the final report arrives. Never add
+the two reports together. Saved answers retain measured subtotals, coverage
+and the last call separately. Up to 32 completed call breakdowns are retained.
+Older answers may have no measurements. An interrupted answer can include
+usage from later rounds even when you keep only the first paragraph.
+For example, 100 input and 40 output tokens followed by 30 input tokens
+with unknown output means **at least 170 tokens**. The meter shows provider
+measurements and does not calculate charges.
 
 ## Answer evidence and privacy
 

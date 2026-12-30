@@ -765,6 +765,53 @@ test('Stop preserves a selectable draft and keeps only the acknowledged answer',
 	expect(turns).toEqual(['alpha']);
 });
 
+test('an open usage update is replaced once and its lower bound survives reload', async ({
+	page
+}) => {
+	const { send, emit, partial, saved } = await workspace(page);
+	await send('alpha');
+	await emit('alpha', {
+		choices: [],
+		usage_call: 0,
+		usage: {
+			prompt_tokens: 100,
+			completion_tokens: 40,
+			cache_read_tokens: 20,
+			reasoning_tokens: 10
+		}
+	});
+	const next = { prompt_tokens: 30 };
+	await emit('alpha', { choices: [], usage_call: 1, usage_progress: next });
+	const meter = page.getByRole('button', { name: 'Partial usage' });
+	await meter.click();
+	const panel = page.locator('.usage-panel');
+	await expect(panel).toContainText('At least 170 tokens');
+	for (let i = 0; i < 2; i++) await emit('alpha', { choices: [], usage_call: 1, usage: next });
+	await expect(panel).toContainText('At least 170 tokens');
+	partial.set(
+		'alpha',
+		JSON.stringify({
+			usage: {
+				last: { promptTokens: 30 },
+				totals: {
+					promptTokens: 130,
+					completionTokens: 40,
+					cacheReadTokens: 20,
+					reasoningTokens: 10
+				},
+				callIndex: 1,
+				missing: ['OUTPUT']
+			}
+		})
+	);
+	saved.set('alpha', 'Retained answer');
+	await page.reload();
+	await expect(page.getByText('Retained answer')).toBeVisible();
+	await meter.click();
+	await expect(panel).toContainText('At least 170 tokens');
+	await expect(panel).toContainText('Context usage unavailable');
+});
+
 test('a saved prefix restores later outcomes without running another turn', async ({ page }) => {
 	const { partial, saved, turns } = await workspace(page);
 	partial.set(

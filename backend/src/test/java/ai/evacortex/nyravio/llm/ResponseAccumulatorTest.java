@@ -19,6 +19,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 class ResponseAccumulatorTest {
+    @Test
+    void anOpenCallContributesOnceBeforeAndAfterItsFinalReport() {
+        var acc = new ResponseAccumulator();
+        acc.observe(new StreamEvent.UsageReport(100, 40, 10, 20, null, 0));
+        var stream = LlmAdapter.normalizeCall(LlmAdapter.normalizeTurn(reactor.core.publisher.Flux.just(
+                new StreamEvent.UsageReport(30, null, null, null, null),
+                new StreamEvent.UsageReport(30, null, null, null, null),
+                new StreamEvent.FinishEvent(FinishReason.STOP, null))), 1)
+                .contextWrite(context -> context.put(StreamEvent.UsageProgress.class, -1));
+        var events = stream.collectList().block();
+        assertThat(events).hasSize(3);
+        assertThat(events.getFirst()).isInstanceOf(StreamEvent.UsageProgress.class);
+        acc.observe(events.getFirst());
+        var json = new tools.jackson.databind.ObjectMapper();
+        var pending = json.readTree(acc.withUsage(null, true)).get("usage");
+        assertThat(pending.get("totals").get("promptTokens").asInt()).isEqualTo(130);
+        assertThat(pending.get("interrupted").asBoolean()).isTrue();
+        events.forEach(acc::observe);
+        events.forEach(acc::observe);
+        var saved = json.readTree(acc.withUsage(null, false)).get("usage");
+        assertThat(saved.get("calls").size()).isEqualTo(2);
+        assertThat(saved.get("totals")).isEqualTo(pending.get("totals"));
+        assertThat(acc.getOutputTokens()).isNull();
+    }
+
 
     @Test
     void rejectsEntireOversizedFragmentWithoutPartialMutation() {

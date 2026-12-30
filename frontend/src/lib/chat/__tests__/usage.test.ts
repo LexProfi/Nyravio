@@ -13,7 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 import { expect, it } from 'vitest';
-import { accumulateUsage, snapshotModel, switchWarning } from '../usage.ts';
+import { restoreUsage, accumulateUsage, snapshotModel, switchWarning } from '../usage.ts';
 import type { ModelInfo } from '#lib/model/types.ts';
 import type { ChatMessage } from '../types.ts';
 
@@ -65,4 +65,38 @@ it('compares the final call of a tool chain only when the route or capacity chan
 	expect(switchWarning(small, snapshotModel([small], 's', 128000), first, [], false)).toContain(
 		'exceed capacity'
 	);
+});
+
+it('restores lower bounds without adding cache or reasoning twice', () => {
+	const data = {
+		last: { promptTokens: 30 },
+		totals: { promptTokens: 130, completionTokens: 40, cacheReadTokens: 20, reasoningTokens: 10 },
+		callIndex: 1,
+		missing: ['OUTPUT']
+	};
+	const usage = restoreUsage(data)!;
+	expect(usage.reportedTokens).toBe(170);
+	expect(usage.totalTokens).toBeUndefined();
+	expect(usage.partial?.completionTokens).toBe(true);
+	expect(accumulateUsage(usage, { completionTokens: 8 }, 1)).toBe(usage);
+	expect(restoreUsage({ ...data, interrupted: true })?.promptTokens).toBeUndefined();
+});
+it('keeps unknown, zero, missing rounds and final occupancy separate', () => {
+	for (const [last, expected] of [
+		[{}, undefined],
+		[{ promptTokens: 0, completionTokens: 0 }, 0],
+		[{ completionTokens: 20 }, 20],
+		[{ promptTokens: 40 }, 40]
+	] as const) {
+		expect(restoreUsage({ last, totals: last, missing: [] })?.reportedTokens).toBe(expected);
+	}
+	const result = restoreUsage({
+		last: { promptTokens: 20, completionTokens: 10 },
+		totals: { promptTokens: 100, completionTokens: 40 },
+		missing: ['INPUT', 'OUTPUT']
+	});
+	expect(result?.totalTokens).toBe(30);
+	expect(result?.reportedTokens).toBe(140);
+	expect(result?.partial?.promptTokens).toBe(true);
+	expect(restoreUsage(undefined)).toBeUndefined();
 });

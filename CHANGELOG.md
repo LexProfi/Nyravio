@@ -10,6 +10,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Security
 
+- [Unavailable project memories](docs/PROJECTS.md#personal-memory) now expose one count. Confirm the group to forget it. Changes to its records or permissions require a fresh review. Upgrade clients using the previous list endpoint.
+
 - Administrative settings require an explicit revision for every save, reset and deletion. Administrators can compare conflicting edits and explicitly save against the reviewed revision. Saving a reviewed draft preserves the current voice prompt, inactive download timeout and hidden SearXNG URL. Upgrade API clients together with the server.
 - Conversation permissions for personal tools now expire independently of saved trust. Legacy conversation preferences reset to Ask. Settings counts each tool with permissions once and distinguishes temporary and persistent access. Approval prompts show the server deadline, and Cancel all stops the remaining sequence. See [tool permissions](docs/MODEL_TOOLS.md#tool-permissions).
 
@@ -67,6 +69,8 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 - Model and permission forms reflect registry changes. Administrators can restore deleted models. Retired connection identifiers cannot silently bind existing models to another provider.
 
 ### Fixed
+
+- Saved partial responses distinguish unknown action timing from unknown outcomes. The context meter restores known token counts across calls after reload and marks incomplete totals as lower bounds.
 
 - Canvas keeps the generation animation visible until the sandbox confirms that a page or interactive preview is ready. Interrupted HTML can be inspected as source without running it. Rejected diagrams and charts show their source only on request.
 
