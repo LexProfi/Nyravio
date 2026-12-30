@@ -564,8 +564,43 @@ test.describe('Admin — config sections checkbox interaction', () => {
 		const limit = page.locator('#pts-max-servers');
 		await expect(limit).toHaveValue('10');
 		await limit.fill('11');
-		await page.locator('.config-panel').getByRole('button', { name: /save/i }).click();
+		await page
+			.locator('.config-panel')
+			.getByRole('button', { name: 'Save changes', exact: true })
+			.click();
 		await expect.poll(() => saved).toEqual({ maxServersPerUser: 11 });
+	});
+	test('reviewing a concurrent change preserves the draft and original revision', async ({
+		page
+	}) => {
+		const revisions: string[] = [];
+		const original = '1'.repeat(8) + '-1234-4567-8901-123456789abc';
+		await page.route('**/api/admin/config/background-tasks**', (route) => {
+			if (route.request().method() === 'PUT') {
+				revisions.push(route.request().postDataJSON().expectedVersion);
+				return route.fulfill({ status: 409, json: { message: 'Changed elsewhere' } });
+			}
+			return route.fulfill({
+				json: {
+					version: revisions.length ? original.replace('1', '2') : original,
+					value: { syncTimeoutSeconds: revisions.length ? 51 : 44 }
+				}
+			});
+		});
+		await goToAdminAndExpand(page, 'Background Tasks');
+		const input = page.locator('#bt-timeout');
+		await expect(input).toHaveValue('44');
+		await input.fill('49');
+		const save = page
+			.locator('.config-panel')
+			.getByRole('button', { name: 'Save changes', exact: true });
+		await save.click();
+		await page.getByRole('button', { name: 'Review saved settings' }).click();
+		await expect(page.locator('.config-panel pre')).toContainText('51');
+		await expect(input).toHaveValue('49');
+		await save.click();
+		await expect.poll(() => revisions).toEqual([original, original]);
+		await expect(input).toHaveValue('49');
 	});
 	test('retains a conflicting second draft and retries only outstanding edits', async ({
 		page
