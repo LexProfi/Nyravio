@@ -346,4 +346,12 @@ public class CorpusController {
             return null;
         }
     }
+
+    @GetMapping("/{corpusId}/project-access")
+    public ResponseEntity<Page<ProjectGrantView>> grants(@PathVariable String corpusId,
+            Pageable page, HttpServletRequest request) {
+        TokenClaims claims = requireClaims(request);
+        if (claims == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        return ResponseEntity.ok(corpusService.grants(claims.tenantId(), claims.subject(), corpusId, page));
+    }
 }

@@ -486,9 +486,14 @@ class SharedThreadPostgresTest extends PostgresIntegrationTestBase {
         var project = projects.createProject(tenant, other, "Budget", null, null);
         projects.addMember(project.getId(), tenant, other, owner);
         thread = service.createThread(tenant, owner, "Report", project.getId(), null, null).getId();
+        question();
+        question();
         String scoped = publish(owner, 1);
         shared.getSharedThread(scoped, request);
+        assertThat(shared.getSharedMessages(scoped, PageRequest.of(0, 1), request).getBody().hasNext()).isTrue();
         projects.removeMember(project.getId(), tenant, other, owner);
+        assertThatThrownBy(() -> shared.getSharedMessages(scoped, PageRequest.of(1, 1), request))
+                .isInstanceOf(ThreadNotFoundException.class);
         inaccessible(scoped);
         projects.addMember(project.getId(), tenant, other, owner);
         inaccessible(scoped);

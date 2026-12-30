@@ -29,10 +29,12 @@ public class ConversationExportService {
                     .withZone(ZoneOffset.UTC);
 
     private final MessageRepository messageRepository;
+    private final PublicationAccess access;
     private final int maxExportMessages;
 
     public ConversationExportService(MessageRepository messageRepository,
-                                     ChatProperties properties) {
+                                     ChatProperties properties, PublicationAccess access) {
+        this.access = access;
         this.messageRepository = messageRepository;
         this.maxExportMessages = properties.maxExportMessages();
     }
@@ -48,6 +50,15 @@ public class ConversationExportService {
                     .findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
                             thread.getId(), PageRequest.of(0, maxExportMessages))
                     .getContent();
+        }
+
+        var dependencies = messages.stream()
+                .filter(m -> m.getMetadata() != null && m.getMetadata().contains("\"privateReferences\""))
+                .flatMap(m -> access.dependencies(m.getMetadata(), thread.getProjectId()).stream())
+                .distinct().limit(501).toList();
+        if (dependencies.size() > 500 || !dependencies.isEmpty()
+                && !access.permitted(thread.getTenantId(), thread.getOwnerId(), thread.getProjectId(), dependencies)) {
+            throw new ThreadNotFoundException();
         }
 
         StringBuilder sb = new StringBuilder();

@@ -79,7 +79,7 @@ class PostgresKeywordSearchStrategy implements KeywordSearchStrategy {
                 + "JOIN chat_threads ct ON ct.id = cm.thread_id "
                 + "WHERE cm.thread_id = :threadId "
                 + "AND ct.tenant_id = :tenantId "
-                + "AND ct.owner_id = :userId "
+                + "AND ct.owner_id = :userId " + ai.evacortex.nyravio.chat.ThreadRepository.SEARCH_SCOPE
                 + "AND cm.search_vector @@ (plainto_tsquery('english', :query) "
                 + "|| plainto_tsquery('simple', :query)) "
                 + "ORDER BY cm.created_at ASC "

@@ -502,6 +502,11 @@ public class VectorSearchService {
 
     List<DocumentChunkRepository.LiveChunk> revalidateEvidence(
             String tenantId, String userId, String projectId, Set<String> ids) {
+        return revalidateEvidence(tenantId, userId, projectId, ids, false);
+    }
+
+    List<DocumentChunkRepository.LiveChunk> revalidateEvidence(
+            String tenantId, String userId, String projectId, Set<String> ids, boolean publication) {
         if (userId == null || ids.isEmpty()) {
             return List.of();
         }
@@ -513,8 +518,12 @@ public class VectorSearchService {
                 return List.of();
             }
             Set<String> allowed = resolveAccessibleCorpora(tenantId, userId, projectId, corpora)
-                    .stream().map(Corpus::getId).collect(Collectors.toSet());
-            return chunks.stream().filter(chunk -> allowed.contains(chunk.getCorpusId())).toList();
+                    .stream()
+                    // A project-use grant never delegates publication rights.
+                    .filter(c -> !publication || userId.equals(c.getOwnerId()))
+                    .map(Corpus::getId).collect(Collectors.toSet());
+            return chunks.stream().filter(chunk -> allowed.contains(chunk.getCorpusId()))
+                    .filter(chunk -> !publication || userId.equals(chunk.getUploader())).toList();
         });
     }
 
@@ -573,26 +582,8 @@ public class VectorSearchService {
                     projectId, tenantId, possibleBindings.stream().map(Corpus::getId).toList());
         }
 
-        Map<String, String> creators = bindings.stream().collect(Collectors.toMap(
-                CorpusBinding::getCorpusId, CorpusBinding::getCreatedBy));
-        List<ProjectAccessPolicy.ProjectGrant> grants = possibleBindings.stream()
-                .filter(c -> c.getScope() == CorpusScope.PROJECT_PRIVATE
-                        && c.getProjectId() != null && creators.containsKey(c.getId()))
-                .map(c -> new ProjectAccessPolicy.ProjectGrant(c.getProjectId(), creators.get(c.getId())))
-                .distinct().toList();
-        Set<ProjectAccessPolicy.ProjectGrant> allowedGrants = grants.isEmpty()
-                ? Set.of() : projectAccessPolicy.filterAccessible(tenantId, grants);
-        for (Corpus corpus : possibleBindings) {
-            String creator = creators.get(corpus.getId());
-            if (creator == null) continue;
-            boolean allowed = switch (corpus.getScope()) {
-                case TENANT_SHARED -> true;
-                case USER_PRIVATE -> creator.equals(corpus.getOwnerId());
-                case PROJECT_PRIVATE -> allowedGrants.contains(
-                        new ProjectAccessPolicy.ProjectGrant(corpus.getProjectId(), creator));
-            };
-            if (allowed) direct.add(corpus);
-        }
+        var eligible = corpusAccessPolicy.eligibleBindings(tenantId, userId, projectId, bindings, possibleBindings);
+        possibleBindings.stream().filter(c -> eligible.contains(c.getId())).forEach(direct::add);
         return direct.stream().distinct().toList();
     }
 }

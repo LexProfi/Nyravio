@@ -39,4 +39,15 @@ public interface CorpusBindingRepository extends JpaRepository<CorpusBinding, St
     @Query("DELETE FROM CorpusBinding b WHERE b.corpusId = :corpusId AND b.tenantId = :tenantId")
     int deleteAllByCorpusIdBulk(@Param("corpusId") String corpusId,
                                 @Param("tenantId") String tenantId);
+
+
+    @Query("""
+            select p.id as id, p.name as name, p.archived as archived
+              from CorpusBinding b join Project p on p.id=b.projectId and p.tenantId=b.tenantId
+              join Corpus c on c.id=b.corpusId and c.tenantId=b.tenantId
+              where b.tenantId=:tenant and b.corpusId=:corpus and b.grantedBy=:owner and c.ownerId=:owner
+              order by p.name, p.id
+            """)
+    org.springframework.data.domain.Page<ProjectGrantView> grants(@Param("tenant") String tenant,
+            @Param("owner") String owner, @Param("corpus") String corpus, org.springframework.data.domain.Pageable page);
 }

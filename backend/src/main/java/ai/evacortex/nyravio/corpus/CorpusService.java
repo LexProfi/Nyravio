@@ -542,7 +542,8 @@ public class CorpusService {
         if (corpus == null) {
             throw new EntityNotFoundException("Collection", corpusId);
         }
-        if (!hasReadAccess(corpus, userId, role)) {
+        if (!corpus.isEnabled() || !hasReadAccess(corpus, userId, role)
+                || corpus.getScope() == CorpusScope.PROJECT_PRIVATE && !hasWriteAccess(corpus, userId, role)) {
             throw new ForbiddenOperationException("Cannot bind a collection without read access");
         }
 
@@ -553,10 +554,9 @@ public class CorpusService {
                     "A project-private collection is already accessible within its own project");
         }
 
-        if (corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(
-                projectId, corpusId, tenantId).isPresent()) {
-            throw new ConflictException("This collection is already bound to the project");
-        }
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
+        var existing = corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(projectId, corpusId, tenantId);
+        if (existing.isPresent()) return existing.get();
 
         CorpusBinding binding = new CorpusBinding(tenantId, projectId, corpusId, userId);
         binding = corpusBindingRepository.save(binding);
@@ -583,7 +583,7 @@ public class CorpusService {
         CorpusBinding binding = corpusBindingRepository
                 .findByProjectIdAndCorpusIdAndTenantId(projectId, corpusId, tenantId)
                 .orElse(null);
-        if (binding == null) {
+        if (binding == null || !userId.equals(binding.getCreatedBy())) {
             throw new EntityNotFoundException("Binding", corpusId);
         }
 
@@ -601,12 +601,34 @@ public class CorpusService {
     }
 
     @Transactional(readOnly = true)
-    public List<CorpusBinding> listBindings(String tenantId, String userId, Role role,
+    public List<CorpusBindingResponse> listBindings(String tenantId, String userId, Role role,
                                              String projectId) {
         if (!projectAccessPolicy.canAccess(tenantId, userId, projectId)) {
             throw new ForbiddenOperationException("Not authorized for this project");
         }
-        return corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, tenantId);
+        var bindings = corpusBindingRepository.findAllByProjectIdAndTenantId(projectId, tenantId);
+        if (bindings.isEmpty()) return List.of();
+        var sources = corpusRepository.findAllByTenantIdAndEnabledTrueAndIdIn(tenantId,
+                bindings.stream().map(CorpusBinding::getCorpusId).toList());
+        var eligible = corpusAccessPolicy.eligibleBindings(tenantId, userId, projectId, bindings, sources);
+        var byId = sources.stream().collect(java.util.stream.Collectors.toMap(Corpus::getId, c -> c));
+        return bindings.stream().filter(b -> eligible.contains(b.getCorpusId()))
+                .map(b -> CorpusBindingResponse.from(b, byId.get(b.getCorpusId()), userId)).toList();
+    }
+
+    @Transactional
+    public void setProjectUse(String tenant, String owner, String project, String corpusId, boolean allow) {
+        advisoryLockService.acquireLock("corpus_doc", corpusId);
+        var corpus = personalCollection(tenant, owner, corpusId);
+        if (allow && (!corpus.isEnabled() || !projectAccessPolicy.canCreateThread(tenant, owner, project))) {
+            throw new ForbiddenOperationException("Project unavailable");
+        }
+        var binding = corpusBindingRepository.findByProjectIdAndCorpusIdAndTenantId(project, corpusId, tenant)
+                .orElseThrow(() -> new EntityNotFoundException("Binding", corpusId));
+        binding.setGrantedBy(allow ? owner : null);
+        auditService.record(AuditEntry.builder(tenant, AuditAction.CORPUS_UPDATED, AuditResourceType.CORPUS)
+                .actorId(owner).resourceId(corpusId).details("projectUse=" + allow + ", projectId=" + project)
+                .build());
     }
 
     private Page<CorpusResponse> enrichWithStats(Page<Corpus> page, String tenantId) {
@@ -675,5 +697,17 @@ public class CorpusService {
             size = DEFAULT_PAGE_SIZE;
         }
         return PageRequest.of(pageable.getPageNumber(), size);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<ProjectGrantView> grants(String tenant, String owner, String corpusId, Pageable page) {
+        personalCollection(tenant, owner, corpusId);
+        return corpusBindingRepository.grants(tenant, owner, corpusId, capPageSize(page));
+    }
+
+    private Corpus personalCollection(String tenant, String owner, String corpusId) {
+        return corpusRepository.findByIdAndTenantId(corpusId, tenant)
+                .filter(c -> c.getScope() == CorpusScope.USER_PRIVATE && owner.equals(c.getOwnerId()))
+                .orElseThrow(() -> new EntityNotFoundException("Collection", corpusId));
     }
 }

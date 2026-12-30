@@ -41,6 +41,7 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
         int getChunkIndex();
         String getTextContent();
         String getFileName();
+        String getUploader();
         String getEmbeddingSpaceKey();
         String getExtractionVersion();
         Integer getSourceCodePointOffset();
@@ -49,7 +50,7 @@ public interface DocumentChunkRepository extends JpaRepository<DocumentChunk, St
     @Query("""
             SELECT c.id AS chunkId, c.corpusId AS corpusId, c.fileId AS fileId,
                    c.chunkIndex AS chunkIndex, c.textContent AS textContent,
-                   f.originalFilename AS fileName, c.extractionVersion AS extractionVersion,
+                   f.originalFilename AS fileName, f.ownerId AS uploader, c.extractionVersion AS extractionVersion,
                    c.sourceCodePointOffset AS sourceCodePointOffset,
                    CASE WHEN c.embedding IS NOT NULL THEN c.embeddingSpaceKey ELSE null END AS embeddingSpaceKey
             FROM DocumentChunk c

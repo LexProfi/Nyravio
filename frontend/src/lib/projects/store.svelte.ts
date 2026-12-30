@@ -19,7 +19,7 @@ import { authService } from '#lib/auth/service.svelte.ts';
 import { HttpError, type PageResponse } from '#lib/api/types.ts';
 import type { ThreadSummary } from '#lib/chat/types.ts';
 import type { Corpus } from '#lib/corpus/types.ts';
-import { listCorpora, getCorpus } from '#lib/corpus/api.ts';
+import { listCorpora } from '#lib/corpus/api.ts';
 import type {
 	ProjectSummary,
 	ProjectMember,
@@ -44,7 +44,7 @@ let projectCorpora: Corpus[] = $state([]);
 let isLoadingProjectCorpora: boolean = $state(false);
 let projectCorporaTotalElements = $state(0);
 let projectCorporaId: string | null = $state(null);
-let boundCorpora: Corpus[] = $state([]);
+let boundCorpora: (CorpusBinding & { id: string })[] = $state([]);
 let isLoadingBoundCorpora: boolean = $state(false);
 let boundCorporaProjectId: string | null = $state(null);
 const membersCache: SvelteMap<string, ProjectMember[]> = new SvelteMap();
@@ -94,7 +94,7 @@ async function loadProject(id: string): Promise<ProjectSummary | null> {
 		const project = await api.get<ProjectSummary>(`/api/projects/${encodeURIComponent(id)}`);
 		if (!guard.isValid() || gen !== generation || project.id !== id) return null;
 		projects = [...projects.filter((p) => p.id !== id), project];
-		if (project.archived) leaveProject(id);
+		if (project.archived || project.managementOnly) leaveProject(id);
 		return project;
 	} catch (error) {
 		if (
@@ -175,13 +175,20 @@ async function updateProject(id: string, payload: UpdateProjectPayload): Promise
 	return updated;
 }
 
-async function archiveProject(id: string): Promise<ProjectSummary> {
+async function archiveProject(id: string) {
+	return changeLifecycle(id, 'archive');
+}
+
+async function changeLifecycle(
+	id: string,
+	action: 'archive' | 'restore' | 'deletion-request'
+): Promise<ProjectSummary> {
 	const guard = authService.createSessionGuard();
 	generation++;
-	const archived = await api.post<ProjectSummary>(`/api/projects/${id}/archive`);
+	const archived = await api.post<ProjectSummary>(`/api/projects/${id}/${action}`);
 	if (!guard.isValid()) return archived;
 	projects = projects.map((p) => (p.id === id ? archived : p));
-	leaveProject(id);
+	if (archived.archived) leaveProject(id);
 	return archived;
 }
 
@@ -212,7 +219,7 @@ async function loadProjectThreads(projectId: string): Promise<void> {
 			projectThreads = response.content;
 		}
 	} catch {
-		// non-fatal
+		if (guard.isValid() && projectThreadsId === projectId) projectThreads = [];
 	} finally {
 		if (guard.isValid() && projectThreadsId === projectId) {
 			isLoadingProjectThreads = false;
@@ -283,16 +290,7 @@ async function loadBoundCorpora(projectId: string): Promise<void> {
 		);
 		if (!guard.isValid()) return;
 		if (boundCorporaProjectId !== projectId) return;
-		if (bindings.length === 0) {
-			boundCorpora = [];
-			return;
-		}
-		const results = await Promise.allSettled(bindings.map((b) => getCorpus(b.corpusId)));
-		if (!guard.isValid()) return;
-		if (boundCorporaProjectId !== projectId) return;
-		boundCorpora = results
-			.filter((r): r is PromiseFulfilledResult<Corpus> => r.status === 'fulfilled')
-			.map((r) => r.value);
+		boundCorpora = bindings.filter((b) => b.name && b.scope).map((b) => ({ ...b, id: b.corpusId }));
 	} catch {
 		if (guard.isValid() && boundCorporaProjectId === projectId) {
 			boundCorpora = [];
@@ -302,6 +300,14 @@ async function loadBoundCorpora(projectId: string): Promise<void> {
 			isLoadingBoundCorpora = false;
 		}
 	}
+}
+
+async function projectUse(id: string, corpusId: string, allow: boolean) {
+	const guard = authService.createSessionGuard();
+	const path = `/api/projects/${encodeURIComponent(id)}/corpus-bindings/${encodeURIComponent(corpusId)}/project-use`;
+	if (allow) await api.post(path);
+	else await api.delete(path);
+	if (guard.isValid() && boundCorporaProjectId === id) await loadBoundCorpora(id);
 }
 
 async function bindCorpus(projectId: string, corpusId: string): Promise<boolean> {
@@ -359,7 +365,11 @@ async function removeMember(projectId: string, userId: string): Promise<void> {
 }
 
 function setContext(ctx: WorkspaceContext): void {
-	if (ctx.type === 'project' && projects.some((p) => p.id === ctx.projectId && p.archived)) return;
+	if (
+		ctx.type === 'project' &&
+		projects.some((p) => p.id === ctx.projectId && (p.archived || p.managementOnly))
+	)
+		return;
 	activeContext = ctx;
 	persistContext(ctx);
 }
@@ -441,6 +451,8 @@ export const projectStore = {
 	createProject,
 	updateProject,
 	archiveProject,
+	changeLifecycle,
+	projectUse,
 	deleteProject,
 	loadMembers,
 	loadProjectCorpora,

@@ -33,6 +33,8 @@ import ai.evacortex.nyravio.identity.Role;
 import ai.evacortex.nyravio.context.ContextEnginePipelineStage;
 import ai.evacortex.nyravio.llm.ChatCompletionRequest;
 import ai.evacortex.nyravio.chat.ChatThread;
+import ai.evacortex.nyravio.chat.ChatMessage;
+import ai.evacortex.nyravio.chat.MessageRole;
 import ai.evacortex.nyravio.chat.ThreadRepository;
 import ai.evacortex.nyravio.memory.MemoryFactVectorRepository;
 import ai.evacortex.nyravio.memory.MemoryVectorService;
@@ -163,8 +165,49 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         return fact;
     }
 
+    @Autowired private ai.evacortex.nyravio.memory.PersonalMemoryService memory;
+
     @Test
-    void hardDeleteRetainsPrivateDocumentsAndThreadsAndForgetsOnlyProjectFacts() {
+    void archivedGrantCanBeWithdrawnAndUnavailableFactsExposeOnlyRemovalHandles() {
+        var page = org.springframework.data.domain.PageRequest.of(0, 10);
+        String owner = participant("USER");
+        String admin = participant("ADMIN");
+        String id = projects.save(new Project(tenant, owner, "Expedition", null)).getId();
+        var membership = members.save(new ProjectMember(id, user));
+        var personal = privateCorpus();
+        var fact = indexedFact("Classified forecast", id);
+        indexedFact("Independent", null);
+        corpusService.createBinding(tenant, user, Role.USER, id, personal.getId());
+        corpusService.setProjectUse(tenant, user, id, personal.getId(), true);
+        projectService.requestDeletion(id, tenant, owner);
+        personal.setEnabled(false);
+        corpora.saveAndFlush(personal);
+        assertThat(projectService.archived(tenant, user, page)).extracting(ProjectService.Listing::id).containsExactly(id);
+        assertThat(projectService.archived(tenant, admin, page)).isEmpty();
+        assertThat(projectService.pendingDeletion(tenant, admin, Role.ADMIN, page)).hasSize(1);
+        assertThatThrownBy(() -> projectService.pendingDeletion(tenant, user, Role.USER, page))
+                .isInstanceOf(RuntimeException.class);
+        assertThat(corpusService.grants(tenant, user, personal.getId(), page))
+                .extracting(ProjectGrantView::getId).containsExactly(id);
+        assertThatThrownBy(() -> corpusService.grants(tenant, owner, personal.getId(), page))
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+        corpusService.setProjectUse(tenant, user, id, personal.getId(), false);
+        projectService.restoreProject(id, tenant, owner);
+        personal.setEnabled(true);
+        corpora.saveAndFlush(personal);
+        assertThat(projectService.pendingDeletion(tenant, admin, Role.ADMIN, page)).isEmpty();
+        assertThat(corpusService.grants(tenant, user, personal.getId(), page)).isEmpty();
+        assertThat(memory.unavailable(tenant, user, page)).isEmpty();
+        members.delete(membership);
+        var hidden = memory.unavailable(tenant, user, page).getContent();
+        assertThat(hidden).hasSize(1);
+        assertThat(hidden.getFirst().id()).isEqualTo(fact.getId());
+        assertThat(objectMapper.writeValueAsString(hidden)).doesNotContain("Classified", id, "Independent");
+        assertThat(memory.unavailable(tenant, admin, page)).isEmpty();
+    }
+
+    @Test
+    void hardDeleteWithdrawsProjectContentWithoutPromotingItToPersonalScope() {
         String id = projects.save(new Project(tenant, user, "Project", null)).getId();
         var member = members.save(new ProjectMember(id, user));
         var thread = threads.save(new ChatThread(tenant, user, "Chat", id, null, null));
@@ -179,17 +222,27 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         assertThatThrownBy(() -> projectService.deleteProject(id, "foreign", user, Role.ADMIN))
                 .isInstanceOf(ProjectNotFoundException.class);
         assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isEqualTo(id);
-        projectService.deleteProject(id, tenant, "admin", Role.ADMIN);
+        String admin = participant("ADMIN");
+        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, admin, Role.ADMIN))
+                .isInstanceOf(ProjectNotFoundException.class);
+        projectService.requestDeletion(id, tenant, user);
+        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, user, Role.ADMIN))
+                .isInstanceOf(ProjectNotFoundException.class);
+        projectService.deleteProject(id, tenant, admin, Role.ADMIN);
         assertThat(projects.existsById(id)).isFalse();
         assertThat(members.existsById(member.getId())).isFalse();
         assertThat(bindings.existsById(binding.getId())).isFalse();
-        assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isNull();
+        assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isEqualTo(id);
+        assertThat(threads.findByIdAndTenantIdAndOwnerId(thread.getId(), tenant, user)).isEmpty();
+        assertThat(corpora.findById(binding.getCorpusId())).isPresent();
         var retained = corpora.findById(corpus.getId()).orElseThrow();
-        assertThat(retained.getScope()).isEqualTo(CorpusScope.USER_PRIVATE);
+        assertThat(retained.getScope()).isEqualTo(CorpusScope.PROJECT_PRIVATE);
+        assertThat(retained.isEnabled()).isFalse();
         assertThat(retained.getOwnerId()).isEqualTo(user);
         assertThat(retained.getProjectId()).isNull();
-        assertThat(chunks.existsById(chunk.getId())).isTrue();
-        assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).hasSize(1);
+        assertThat(chunks.existsById(chunk.getId())).isFalse();
+        assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
+        assertThat(files.findById(chunk.getFileId()).orElseThrow().getDeletedAt()).isNotNull();
         assertThat(facts.findById(fact.getId()).orElseThrow().isForgotten()).isTrue();
         assertThat(facts.findById(global.getId()).orElseThrow().isForgotten()).isFalse();
         assertThat(factVectors.existsById(global.getId())).isTrue();
@@ -207,9 +260,11 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         var thread = threads.save(new ChatThread(tenant, user, "Chat", id, null, null));
         var fact = indexedFact("Scoped", id);
         var corpus = corpora.save(new Corpus(tenant, user, id, "Docs", null, CorpusScope.PROJECT_PRIVATE));
+        String admin = participant("SYSTEM_ADMIN");
+        projectService.requestDeletion(id, tenant, user);
         doThrow(new IllegalStateException("membership failure")).when(members).deleteAllByProjectId(id);
 
-        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, "admin", Role.SYSTEM_ADMIN))
+        assertThatThrownBy(() -> projectService.deleteProject(id, tenant, admin, Role.SYSTEM_ADMIN))
                 .isInstanceOf(IllegalStateException.class).hasMessage("membership failure");
         assertThat(projects.existsById(id)).isTrue();
         assertThat(threads.findById(thread.getId()).orElseThrow().getProjectId()).isEqualTo(id);
@@ -218,16 +273,21 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         var restored = corpora.findById(corpus.getId()).orElseThrow();
         assertThat(restored.getProjectId()).isEqualTo(id);
         assertThat(restored.getScope()).isEqualTo(CorpusScope.PROJECT_PRIVATE);
+        org.mockito.Mockito.reset(members);
+        projectService.deleteProject(id, tenant, admin, Role.SYSTEM_ADMIN);
+        assertThat(projects.existsById(id)).isFalse();
     }
 
     @Test
     void simultaneousProjectDeletionsHaveOneWinner() throws Exception {
         String id = projects.save(new Project(tenant, user, "Project", null)).getId();
+        projectService.requestDeletion(id, tenant, user);
+        String admin = participant("ADMIN");
         var barrier = new CyclicBarrier(2);
         Callable<Boolean> delete = inTenant(() -> {
             barrier.await(10, TimeUnit.SECONDS);
             try {
-                projectService.deleteProject(id, tenant, "admin", Role.ADMIN);
+                projectService.deleteProject(id, tenant, admin, Role.ADMIN);
                 return true;
             } catch (ProjectNotFoundException missing) {
                 return false;
@@ -271,6 +331,148 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         assertThat(search.openCitation(locator)).isEmpty();
         assertThat(citations.open(token, tenant, user)).isEmpty();
         assertThat(citations.sources(tenant, user, null, refs)).isEmpty();
+    }
+    @Autowired private ai.evacortex.nyravio.llm.ManagedConversationHistoryService managed;
+    @Autowired private ai.evacortex.nyravio.chat.MessageRepository chatMessages;
+    @Autowired private ai.evacortex.nyravio.artifact.ArtifactService canvas;
+
+    @Test
+    void recheckDerivedHistoryAtTheWireBoundary() throws Exception {
+        verifyDerivedWithdrawal(null);
+    }
+
+    @Test
+    void recheckSelectedCanvasAtTheWireBoundary() throws Exception {
+        verifyDerivedWithdrawal("2");
+    }
+
+    @Test
+    void recheckHistoricalCanvasAtTheWireBoundary() throws Exception {
+        verifyDerivedWithdrawal("1");
+    }
+
+    private void verifyDerivedWithdrawal(String version) throws Exception {
+        String reader = participant("USER");
+        String target = projects.save(new Project(tenant, reader, "Expedition", null)).getId();
+        members.save(new ProjectMember(target, user));
+        Corpus source = privateCorpus();
+        String marker = "GLACIER-539";
+        var chunk = indexedDocument(source, marker, "test-embedding-v1", vector);
+        chunk.setSourceProvenance("edition", 0);
+        chunks.saveAndFlush(chunk);
+        corpusService.createBinding(tenant, user, Role.USER, target, source.getId());
+        corpusService.setProjectUse(tenant, user, target, source.getId(), true);
+        var thread = threads.save(new ChatThread(tenant, reader, "Notes", target, null, null));
+        String id = thread.getId();
+        var question = chatMessages.save(new ChatMessage(id, tenant, MessageRole.USER, "question", "text"));
+        var answer = new ChatMessage(id, tenant, MessageRole.ASSISTANT, version == null ? marker : "Done", "text");
+        answer.setParentMessageId(question.getId());
+        answer.setMetadata(objectMapper.writeValueAsString(java.util.Map.of("privateReferences",
+                new ai.evacortex.nyravio.llm.ResponseProvenance.References(target,
+                        List.of(new ai.evacortex.nyravio.llm.ResponseProvenance.Document(
+                                chunk.getId(), "edition", 7, List.of(1), true)), List.of()))));
+        chatMessages.save(answer);
+        thread.setActiveHeadMessageId(answer.getId());
+        threads.saveAndFlush(thread);
+        String handle = UUID.randomUUID().toString();
+        if (version != null) {
+            var base = canvas.saveGenerated(id, tenant, reader, answer.getId(), handle,
+                    "notes", "formatted_document", "Notes", "markdown", marker);
+            canvas.saveEdit(base, reader, marker + " revised");
+        }
+        var entries = managed.prepareTurn(id, tenant, reader, "continue", UUID.randomUUID().toString(),
+                null, null, answer.getId(), List.of(), version == null ? null : handle, version).messages();
+        var route = new ProviderRoute(null, tenant, "derived");
+        var pipeline = new PromptPipeline(List.of(contextStage, new DocumentEvidenceDispatchStage(search, modeResolver)));
+        var request = new ChatCompletionRequest("provider-model", entries, true, null, null, null, null, null, null,
+                new RequestMetadata(reader, target, "derived", Role.USER), java.util.Map.of());
+        var assembled = pipeline.applyPreDispatch(request, route);
+        var adapter = new OpenAiAdapter(objectMapper);
+        var captured = new java.util.ArrayList<String>();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                captured.add(new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                exchange.sendResponseHeaders(204, -1);
+            }
+        });
+        server.start();
+        try (var http = java.net.http.HttpClient.newHttpClient()) {
+            for (var payload : List.of(assembled, assembled, request)) {
+                var wire = adapter.translateRequest(pipeline.validateFinalRequest(payload, route), route);
+                http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:"
+                                + server.getAddress().getPort())).POST(java.net.http.HttpRequest.BodyPublishers.ofString(wire))
+                        .build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+                if (captured.size() == 1) corpusService.setProjectUse(tenant, user, target, source.getId(), false);
+            }
+        } finally {
+            server.stop(0);
+        }
+        assertThat(captured.getFirst()).contains(marker);
+        assertThat(captured.subList(1, captured.size())).allSatisfy(body ->
+                assertThat(body).contains("continue").doesNotContain(marker));
+    }
+
+
+    @Test
+    void finalDispatchDropsAlreadySelectedEvidenceWhenAnotherTransactionWithdrawsConsent() throws Exception {
+        String reader = participant("USER");
+        String target = projects.save(new Project(tenant, reader, "Expedition", null)).getId();
+        members.save(new ProjectMember(target, user));
+        Corpus source = privateCorpus();
+        String marker = "Project reserve ALPINE-511";
+        indexedDocument(source, marker, "test-embedding-v1", vector);
+        corpusService.createBinding(tenant, user, Role.USER, target, source.getId());
+        corpusService.setProjectUse(tenant, user, target, source.getId(), true);
+        var request = new ChatCompletionRequest("provider-model",
+                List.of(new MessageEntry(LlmRole.USER, "query", null, null)), true,
+                null, null, null, null, null, null,
+                new RequestMetadata(reader, target, "withdrawal", Role.USER), java.util.Map.of());
+        var route = new ProviderRoute(null, tenant, "withdrawal");
+        var pipeline = new PromptPipeline(List.of(contextStage, new DocumentEvidenceDispatchStage(search, modeResolver)));
+        var assembled = pipeline.applyPreDispatch(request, route);
+        var adapter = new OpenAiAdapter(objectMapper);
+        assertThat(adapter.translateRequest(pipeline.validateFinalRequest(assembled, route), route)).contains(marker);
+        try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+            executor.submit(() -> {
+                TenantContext.set(tenant);
+                try {
+                    corpusService.setProjectUse(tenant, user, target, source.getId(), false);
+                } finally {
+                    TenantContext.clear();
+                }
+            }).get(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+        assertThat(adapter.translateRequest(pipeline.validateFinalRequest(assembled, route), route))
+                .contains("query").doesNotContain(marker, source.getName());
+    }
+
+    @Test
+    void aSecondTenantWithMatchingProjectNameCannotResolveTheFirstTenantsSourcesOrHistory() {
+        String first = tenant;
+        String id = projects.save(new Project(first, user, "Expedition", null)).getId();
+        Corpus source = privateCorpus();
+        var chunk = indexedDocument(source);
+        var thread = threads.save(new ChatThread(first, user, "Notes", id, null, null));
+        String other = "second-" + UUID.randomUUID();
+        jdbc.update("insert into tenants (id,display_name) values (?,?)", other, "Expedition");
+        TenantContext.set(other);
+        try {
+            String outsider = UUID.randomUUID().toString();
+            jdbc.update("insert into users (id,tenant_id,email,display_name,password_hash,role) values (?,?,?,?,?,?)",
+                    outsider, other, outsider + "@example.test", "Admin", "test-hash", "ADMIN");
+            var second = projects.save(new Project(other, outsider, "Expedition", null));
+            assertThat(projectAccess.canAccess(other, outsider, second.getId())).isTrue();
+            assertThat(projectAccess.canAccess(other, outsider, id)).isFalse();
+            assertThat(threads.findByIdAndTenantIdAndOwnerId(thread.getId(), other, outsider)).isEmpty();
+            assertThat(search.revalidateEvidence(other, outsider, second.getId(), java.util.Set.of(chunk.getId())))
+                    .isEmpty();
+            assertThatThrownBy(() -> corpusService.createBinding(other, outsider, Role.ADMIN,
+                    second.getId(), source.getId())).isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+            assertThat(bindings.findAllByProjectIdAndTenantId(second.getId(), other)).isEmpty();
+        } finally {
+            TenantContext.set(first);
+        }
     }
 
     @Test
@@ -408,6 +610,91 @@ class DocumentLifecyclePostgresTest extends PostgresIntegrationTestBase {
         jdbc.update("UPDATE file_uploads SET corpus_id = NULL WHERE id = ?", chunk.getFileId());
         assertThat(pgvector.findSimilar(tenant, List.of(corpus.getId()), vector, "test-embedding-v1", 10)).isEmpty();
         assertThat(search.search(tenant, user, "query", corpus.getId(), 10)).isEmpty();
+    }
+
+    private String participant(String role) {
+        String id = UUID.randomUUID().toString();
+        jdbc.update("insert into users (id,tenant_id,email,display_name,password_hash,role) values (?,?,?,?,?,?)",
+                id, tenant, id + "@example.test", "Participant", "test-hash", role);
+        return id;
+    }
+
+    @Test
+    void boundPersonalCollectionNeverInheritsTheCreatorsAuthority() {
+        String reader = participant("USER");
+        String target = projects.save(new Project(tenant, reader, "Target", null)).getId();
+        members.save(new ProjectMember(target, user));
+        Corpus source = privateCorpus();
+        DocumentChunk chunk = indexedDocument(source);
+        chunk.setSourceProvenance("edition", 0);
+        chunks.saveAndFlush(chunk);
+        var refs = List.of(new ai.evacortex.nyravio.llm.ResponseProvenance.Document(
+                chunk.getId(), "edition", 7, List.of(1), true));
+        bindings.save(new CorpusBinding(tenant, target, source.getId(), user));
+        assertThat(search.search(tenant, user, target, "query", source.getId(), 10)).hasSize(1);
+        assertThat(search.search(tenant, reader, target, "query", source.getId(), 10)).isEmpty();
+        assertThat(search.resolveAccessibleCorpora(tenant, reader, target)).isEmpty();
+        assertThat(corpusService.listBindings(tenant, reader, Role.USER, target)).isEmpty();
+        assertThatThrownBy(() -> corpusService.setProjectUse(tenant, reader, target, source.getId(), true))
+                .isInstanceOf(ai.evacortex.nyravio.error.EntityNotFoundException.class);
+        corpusService.setProjectUse(tenant, user, target, source.getId(), true);
+        assertThat(search.search(tenant, reader, target, "query", source.getId(), 10)).hasSize(1);
+        assertThat(search.search(tenant, reader, "query", source.getId(), 10)).isEmpty();
+        assertThat(corpusAccess.canWrite(source, reader, Role.USER)).isFalse();
+        assertThat(citations.sources(tenant, reader, target, refs)).hasSize(1);
+        assertThat(citations.sources(tenant, reader, target, refs, true)).isEmpty();
+        assertThat(citations.sources(tenant, user, target, refs, true)).hasSize(1);
+        corpusService.setProjectUse(tenant, user, target, source.getId(), false);
+        assertThat(citations.currentEvidence(tenant, reader, target, java.util.Set.copyOf(refs))).isEmpty();
+        assertThat(search.search(tenant, reader, target, "query", source.getId(), 10)).isEmpty();
+    }
+
+    @Test
+    void bothProjectMembershipsMustBeCurrentForBoundKnowledge() {
+        String reader = participant("USER");
+        String target = projects.save(new Project(tenant, user, "Target", null)).getId();
+        String source = projects.save(new Project(tenant, user, "Source", null)).getId();
+        members.save(new ProjectMember(target, reader));
+        var access = members.save(new ProjectMember(source, reader));
+        Corpus corpus = corpora.save(new Corpus(tenant, user, source, "Shared", null, CorpusScope.PROJECT_PRIVATE));
+        indexedDocument(corpus);
+        bindings.save(new CorpusBinding(tenant, target, corpus.getId(), user));
+        assertThat(search.search(tenant, reader, target, "query", corpus.getId(), 10)).hasSize(1);
+        members.delete(access);
+        assertThat(search.search(tenant, reader, target, "query", corpus.getId(), 10)).isEmpty();
+    }
+
+    @Test
+    void administratorOutsideProjectCannotUseProjectKnowledge() {
+        String admin = participant("ADMIN");
+        String id = projects.save(new Project(tenant, user, "Target", null)).getId();
+        Corpus corpus = corpora.save(new Corpus(tenant, user, id, "Shared", null, CorpusScope.PROJECT_PRIVATE));
+        assertThat(corpusAccess.canRead(corpus, admin, Role.ADMIN)).isTrue();
+        assertThat(corpusAccess.canWrite(corpus, admin, Role.ADMIN)).isFalse();
+        assertThat(search.resolveAccessibleCorpora(tenant, admin, id)).isEmpty();
+    }
+
+    @Test
+    void archivedKnowledgeIsUnavailableUntilRestored() {
+        String id = projects.save(new Project(tenant, user, "Target", null)).getId();
+        Corpus corpus = corpora.save(new Corpus(tenant, user, id, "Shared", null, CorpusScope.PROJECT_PRIVATE));
+        projectService.updateProject(id, tenant, user, null, null, "{\"tools\":[]}", null);
+        projectService.archiveProject(id, tenant, user);
+        assertThat(search.resolveAccessibleCorpora(tenant, user, id)).isEmpty();
+        assertThat(corpusAccess.canWrite(corpus, user, Role.USER)).isFalse();
+        var restored = projectService.restoreProject(id, tenant, user);
+        assertThat(restored.getSettings()).isEqualTo("{\"tools\":[]}");
+        assertThat(search.resolveAccessibleCorpora(tenant, user, id)).containsExactly(corpus);
+    }
+
+    @Test
+    void losingMembershipWithdrawsPrivateThreadFromOwnerLookups() {
+        String id = projects.save(new Project(tenant, participant("USER"), "Target", null)).getId();
+        var membership = members.save(new ProjectMember(id, user));
+        var thread = threads.save(new ChatThread(tenant, user, "Chat", id, null, null));
+        assertThat(threads.findByIdAndTenantIdAndOwnerId(thread.getId(), tenant, user)).isPresent();
+        members.delete(membership);
+        assertThat(threads.findByIdAndTenantIdAndOwnerId(thread.getId(), tenant, user)).isEmpty();
     }
 
     @Test

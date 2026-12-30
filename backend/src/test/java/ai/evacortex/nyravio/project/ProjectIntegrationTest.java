@@ -178,7 +178,8 @@ class ProjectIntegrationTest {
         mockMvc.perform(get("/api/projects/" + projectId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.name").value("Delta"));
+                .andExpect(jsonPath("$.name").value("Delta"))
+                .andExpect(jsonPath("$.managementOnly").value(true));
     }
 
     @Test
@@ -325,6 +326,13 @@ class ProjectIntegrationTest {
 
         mockMvc.perform(delete("/api/projects/" + projectId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/projects/" + projectId + "/deletion-request")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletionRequested").value(true));
+        mockMvc.perform(delete("/api/projects/" + projectId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isNoContent());
 
         mockMvc.perform(get("/api/projects/" + projectId)
@@ -348,6 +356,13 @@ class ProjectIntegrationTest {
 
         assertThat(memberRepository.countByProjectId(projectId)).isEqualTo(1);
 
+        mockMvc.perform(delete("/api/projects/" + projectId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/projects/" + projectId + "/deletion-request")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deletionRequested").value(true));
         mockMvc.perform(delete("/api/projects/" + projectId)
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminToken))
                 .andExpect(status().isNoContent());

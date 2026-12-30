@@ -172,9 +172,10 @@ class WorkspaceTools implements PipelineStage {
         var replacements = new HashMap<String, List<MemoryHit>>();
         var selection = request.messages().stream().filter(m -> m.origin() == MessageEntry.InstructionOrigin.CANVAS)
                 .flatMap(m -> m.canvas().stream()).findFirst().orElse(null);
-        boolean verifiedHit = !prior.isEmpty() && revalidate(scope, allowed, prior, replacements, selection);
+        var dependencies = new HashMap<String, String>();
+        boolean verifiedHit = !prior.isEmpty() && revalidate(scope, allowed, prior, replacements, selection, dependencies);
         var messages = replacements.isEmpty() ? request.messages() : refreshMemory(request, scope, replacements);
-        if (!prior.isEmpty()) messages = markCanvasPages(messages, selection);
+        if (!prior.isEmpty()) messages = markWorkspaceSources(messages, selection, dependencies, scope.project());
         if (messages == request.messages() && allowed.size() == tools.size() && !verifiedHit
                 && (aux == null || !aux.containsKey(PipelineRequestKeys.CONVERSATION_HIT))) return request;
         var verified = new HashMap<String, String>(aux == null ? Map.of() : aux);
@@ -185,14 +186,22 @@ class WorkspaceTools implements PipelineStage {
                 request.thinkingBudget(), request.routingHints(), request.metadata(), Map.copyOf(verified));
     }
 
-    private List<MessageEntry> markCanvasPages(List<MessageEntry> messages, MessageEntry.CanvasRange selection) {
+    private List<MessageEntry> markWorkspaceSources(List<MessageEntry> messages, MessageEntry.CanvasRange selection,
+                                                     Map<String, String> dependencies, String project) {
         var result = new ArrayList<>(messages);
         for (int i = 0; i < result.size(); i++) {
             var message = result.get(i);
             if (message.role() != LlmRole.TOOL || message.name() == null || !message.name().startsWith(PREFIX)
                     || !message.content().startsWith(WARNING)) continue;
             var proof = mapper.readValue(message.name().substring(PREFIX.length()), Provenance.class);
-            if (!ARTIFACT.equals(proof.tool())) continue;
+            if (MEMORY.equals(proof.tool())) continue;
+            var refs = proof.revisions().keySet().stream()
+                    .flatMap(key -> ai.evacortex.nyravio.llm.ResponseProvenance.dependencies(
+                            dependencies.get(proof.tool() + ":" + key), project).stream()).distinct().toList();
+            if (!ARTIFACT.equals(proof.tool())) {
+                result.set(i, message.withDependencies(refs));
+                continue;
+            }
             var page = mapper.readTree(message.content().substring(WARNING.length()));
             String id = page.path("identifier").asString("");
             int version = page.path("version").asInt();
@@ -203,7 +212,7 @@ class WorkspaceTools implements PipelineStage {
                     offset + text.codePointCount(0, text.length()), page.path("length").asInt(),
                     selection != null && selection.historical() && selection.identifier().equals(id));
             result.set(i, new MessageEntry(message.role(), message.content(), message.toolCallId(), null,
-                    null, message.name(), null, null, List.of(range)));
+                    null, message.name(), null, null, List.of(range)).withDependencies(refs));
         }
         return List.copyOf(result);
     }
@@ -259,7 +268,8 @@ class WorkspaceTools implements PipelineStage {
 
     // Recheck in batches, including results of earlier iterations still in the prompt.
     private boolean revalidate(Scope scope, List<ToolDefinition> allowed, List<String> tags,
-                               Map<String, List<MemoryHit>> snapshots, MessageEntry.CanvasRange selection) {
+                               Map<String, List<MemoryHit>> snapshots, MessageEntry.CanvasRange selection,
+                               Map<String, String> dependencies) {
         Map<String, Integer> messages = new HashMap<>(), artifacts = new HashMap<>();
         boolean verifiedHit = false;
         for (String tag : tags) {
@@ -285,17 +295,21 @@ class WorkspaceTools implements PipelineStage {
         }
         for (var hit : reads.hits(scope, List.copyOf(messages.keySet()))) {
             messages.remove(hit.messageId(), hit.revision());
+            dependencies.put(SEARCH + ":" + hit.messageId(), hit.metadata());
+            dependencies.put(READ + ":" + hit.messageId(), hit.metadata());
         }
         if (selection != null && artifacts.containsKey(selection.identifier())
                 && artifacts.get(selection.identifier()) != selection.version()) throw revoked();
         if (selection != null && selection.historical() && artifacts.containsKey(selection.identifier())) {
             for (var page : reads.revisions(scope, List.of(selection.identifier()), selection.version())) {
                 artifacts.remove(page.identifier(), page.version());
+                dependencies.put(ARTIFACT + ":" + page.identifier(), page.metadata());
             }
         }
         if (!artifacts.isEmpty()) {
             for (var page : reads.revisions(scope, List.copyOf(artifacts.keySet()), null)) {
                 artifacts.remove(page.identifier(), page.version());
+                dependencies.put(ARTIFACT + ":" + page.identifier(), page.metadata());
             }
         }
         if (!messages.isEmpty() || !artifacts.isEmpty()) throw revoked();

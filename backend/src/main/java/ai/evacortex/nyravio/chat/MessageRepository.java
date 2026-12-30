@@ -179,23 +179,24 @@ public interface MessageRepository extends JpaRepository<ChatMessage, String> {
     @Query(value = """
             SELECT thread_id, title, project_id, updated_at, similarity, message_id, content
             FROM (
-                SELECT DISTINCT ON (t.id)
-                       t.id AS thread_id, m.id AS message_id, m.content,
-                       t.title,
-                       t.project_id,
-                       t.updated_at,
+                SELECT DISTINCT ON (ct.id)
+                       ct.id AS thread_id, m.id AS message_id, m.content,
+                       ct.title,
+                       ct.project_id,
+                       ct.updated_at,
                        1 - (m.embedding::vector <=> cast(:queryVector AS vector)) AS similarity
                 FROM chat_messages m
-                JOIN chat_threads t ON t.id = m.thread_id
+                JOIN chat_threads ct ON ct.id = m.thread_id
                 WHERE m.tenant_id = :tenantId
-                  AND t.tenant_id = :tenantId
-                  AND t.owner_id = :userId
+                  AND ct.tenant_id = :tenantId
+                  AND ct.owner_id = :userId
+                  """ + ThreadRepository.SEARCH_SCOPE + """
                   AND m.embedding IS NOT NULL
                   AND m.role IN ('USER', 'ASSISTANT')
                   AND m.truncated = false
-                  AND t.archived = false
-                  AND (:projectId IS NULL OR t.project_id = :projectId)
-                ORDER BY t.id, m.embedding::vector <=> cast(:queryVector AS vector), m.created_at, m.id
+                  AND ct.archived = false
+                  AND (:projectId IS NULL OR ct.project_id = :projectId)
+                ORDER BY ct.id, m.embedding::vector <=> cast(:queryVector AS vector), m.created_at, m.id
             ) sub
             ORDER BY similarity DESC
             LIMIT :maxResults

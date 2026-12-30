@@ -27,10 +27,18 @@ class ProjectAccessPolicyTest {
         policy = new ProjectAccessPolicy(projects, members, users);
     }
 
+    private void enabled(String id) {
+        var user = org.mockito.Mockito.mock(ai.evacortex.nyravio.identity.User.class);
+        when(user.getTenantId()).thenReturn("tenant-1");
+        when(user.isEnabled()).thenReturn(true);
+        when(users.findById(id)).thenReturn(Optional.of(user));
+    }
+
     @Test void ownerAlwaysHasAccessWithoutMembershipRow() {
         Project project = new Project("tenant-1", "owner", "My project", "notes");
         when(projects.findByIdAndTenantId(project.getId(), "tenant-1"))
                 .thenReturn(Optional.of(project));
+        enabled("owner");
         assertThat(policy.canAccess("tenant-1", "owner", project.getId())).isTrue();
     }
 
@@ -46,6 +54,7 @@ class ProjectAccessPolicyTest {
         when(projects.findByIdAndTenantId(project.getId(), "tenant-1"))
                 .thenReturn(Optional.of(project));
         when(members.existsByProjectIdAndUserId(project.getId(), "member")).thenReturn(true);
+        enabled("member");
         assertThat(policy.canAccess("tenant-1", "member", project.getId())).isTrue();
     }
 

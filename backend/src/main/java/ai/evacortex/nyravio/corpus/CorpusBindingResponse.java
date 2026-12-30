@@ -21,16 +21,28 @@ public record CorpusBindingResponse(
         String projectId,
         String corpusId,
         String createdBy,
-        Instant createdAt
+        Instant createdAt,
+        boolean projectUse,
+        String name,
+        CorpusScope scope,
+        boolean owned
 ) {
 
     public static CorpusBindingResponse from(CorpusBinding binding) {
+        return from(binding, null, null);
+    }
+
+    static CorpusBindingResponse from(CorpusBinding binding, Corpus source, String reader) {
         return new CorpusBindingResponse(
                 binding.getId(),
                 binding.getProjectId(),
                 binding.getCorpusId(),
                 binding.getCreatedBy(),
-                binding.getCreatedAt()
+                binding.getCreatedAt(),
+                binding.getGrantedBy() != null && source != null && binding.getGrantedBy().equals(source.getOwnerId()),
+                source == null ? null : source.getName(),
+                source == null ? null : source.getScope(),
+                source != null && reader.equals(source.getOwnerId())
         );
     }
 }

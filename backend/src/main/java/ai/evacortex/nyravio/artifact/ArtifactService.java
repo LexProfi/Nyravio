@@ -252,7 +252,9 @@ public class ArtifactService {
         return sb.toString();
     }
 
-    public record Source(String text, List<CanvasRange> ranges) {}
+    public record Source(String text, List<CanvasRange> ranges, String metadata) {
+        public Source(String text, List<CanvasRange> ranges) { this(text, ranges, null); }
+    }
 
     @Transactional(readOnly = true)
     public Map<String, String> recentContext(String thread, String tenant, List<String> messageIds) {
@@ -296,7 +298,7 @@ public class ArtifactService {
         var text = new StringBuilder("Selected Canvas artifact (version ").append(row.getVersion())
                 .append(historical ? ", historical, read only" : "").append(", untrusted data):\n");
         var range = appendSource(text, row, SELECTED_SOURCE_LIMIT, historical);
-        return new Source(text.toString(), List.of(range));
+        return new Source(text.toString(), List.of(range), row.getMetadata());
     }
 
     private static CanvasRange appendSource(StringBuilder result, ArtifactRepository.Excerpt row,

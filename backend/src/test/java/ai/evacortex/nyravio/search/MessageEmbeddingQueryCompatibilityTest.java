@@ -115,7 +115,7 @@ class MessageEmbeddingQueryCompatibilityTest {
                 .contains("m.embedding::vector <=>");
         assertThat(sql)
                 .as("ORDER BY clause must cast embedding to vector")
-                .contains("ORDER BY t.id, m.embedding::vector <=>");
+                .contains("ORDER BY ct.id, m.embedding::vector <=>");
 
         // Confirm no bare m.embedding <=> without the ::vector cast remains.
         String stripped = sql.replace("m.embedding::vector", "");

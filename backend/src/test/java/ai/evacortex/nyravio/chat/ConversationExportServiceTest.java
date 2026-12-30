@@ -33,6 +33,7 @@ import org.springframework.data.domain.Pageable;
 @ExtendWith(MockitoExtension.class)
 class ConversationExportServiceTest {
 
+    @Mock private PublicationAccess access;
     @Mock private MessageRepository messageRepository;
 
     private ConversationExportService exportService;
@@ -40,7 +41,7 @@ class ConversationExportServiceTest {
     @BeforeEach
     void setUp() {
         exportService = new ConversationExportService(messageRepository,
-                new ChatProperties(0, 0, 0, 0, false, 0, 0, 0));
+                new ChatProperties(0, 0, 0, 0, false, 0, 0, 0), access);
     }
 
     private ChatThread makeThread(String title, String modelId) {
@@ -53,6 +54,22 @@ class ConversationExportServiceTest {
             msg.setModelId(modelId);
         }
         return msg;
+    }
+
+    @Test
+    void readPermissionDoesNotAuthorizeExportOfBoundMaterial() {
+        var thread = makeThread("Research", null);
+        var reply = makeMessage(thread.getId(), MessageRole.ASSISTANT, "Private", null);
+        String metadata = "{\"privateReferences\":{}}";
+        reply.setMetadata(metadata);
+        when(messageRepository.findAllByThreadIdAndTruncatedFalseOrderByCreatedAtAscIdAsc(
+                        eq(thread.getId()), any(Pageable.class))).thenReturn(new PageImpl<>(List.of(reply)));
+        var refs = List.of(new PublicationAccess.Document("excerpt", "edition", 4));
+        when(access.dependencies(metadata, null)).thenReturn(refs);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> exportService.exportAsMarkdown(thread))
+                .isInstanceOf(ThreadNotFoundException.class);
+        when(access.permitted("tenant-1", "user-1", null, refs)).thenReturn(true);
+        assertThat(exportService.exportAsMarkdown(thread)).contains("Private");
     }
 
     @Test

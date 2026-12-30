@@ -83,10 +83,6 @@ public interface CorpusRepository extends JpaRepository<Corpus, String> {
     List<Corpus> findAllByTenantIdAndProjectIdAndScopeAndEnabledTrue(
             String tenantId, String projectId, CorpusScope scope);
 
-    @Modifying
-    @Query("UPDATE Corpus c SET c.scope = 'USER_PRIVATE', c.projectId = null "
-            + "WHERE c.projectId = :projectId AND c.tenantId = :tenantId AND c.scope = 'PROJECT_PRIVATE'")
-    int reclaimProjectCorpora(@Param("projectId") String projectId, @Param("tenantId") String tenantId);
 
     @Query("SELECT c FROM Corpus c WHERE c.tenantId = :tenantId AND c.scope = :scope "
             + "AND LOWER(c.name) LIKE LOWER(CONCAT('%', :search, '%')) "

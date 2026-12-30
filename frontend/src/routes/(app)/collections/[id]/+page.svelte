@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import AccessList from '#lib/components/AccessList.svelte';
 	import { untrack } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -335,6 +336,9 @@
 		{/if}
 	</div>
 
+	{#if corpusStore.currentCorpus?.id === corpusId && corpusStore.currentCorpus?.scope === 'USER_PRIVATE' && corpusStore.currentCorpus.ownerId === authService.user?.id}
+		{#key corpusId}<AccessList collection={corpusId} />{/key}
+	{/if}
 	{#if corpusStore.isLoading && !corpusStore.currentCorpus}
 		<div class="collection-loading">
 			<Spinner size="md" />

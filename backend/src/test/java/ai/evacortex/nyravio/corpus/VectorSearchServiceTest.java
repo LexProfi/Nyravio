@@ -698,6 +698,7 @@ class VectorSearchServiceTest {
     private static DocumentChunkRepository.LiveChunk liveChunk(
             String chunkId, String fileId, String corpusId, String text) {
         return new DocumentChunkRepository.LiveChunk() {
+            @Override public String getUploader() { return "owner"; }
             @Override public String getExtractionVersion() { return null; }
             @Override public Integer getSourceCodePointOffset() { return null; }
             public String getChunkId() { return chunkId; }

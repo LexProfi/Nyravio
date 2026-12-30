@@ -47,6 +47,12 @@ public class Project {
     @Column(nullable = false)
     private boolean archived;
 
+    @Column(name = "deletion_requested", nullable = false)
+    private boolean deletionRequested;
+
+    public boolean isDeletionRequested() { return deletionRequested; }
+    void setDeletionRequested(boolean requested) { this.deletionRequested = requested; }
+
     @Column(columnDefinition = "TEXT")
     private String settings;
 

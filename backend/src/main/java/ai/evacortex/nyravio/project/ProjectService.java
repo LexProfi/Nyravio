@@ -95,8 +95,9 @@ public class ProjectService {
     public Project updateProject(String id, String tenantId, String userId,
                                  String name, String description, String settings,
                                  String systemPrompt) {
-        Project project = requireProject(id, tenantId);
+        Project project = lockProject(id, tenantId);
         requireOwner(project, userId);
+        if (project.isArchived()) throw new ProjectNotFoundException();
         if (name != null && !name.isBlank()) {
             project.setName(name);
         }
@@ -120,12 +121,13 @@ public class ProjectService {
 
     @Transactional
     public Project archiveProject(String id, String tenantId, String userId) {
-        Project project = requireProject(id, tenantId);
+        Project project = lockProject(id, tenantId);
         requireOwner(project, userId);
         if (project.isArchived()) {
             return project;
         }
         project.setArchived(true);
+        references.archived(project);
         projectRepository.save(project);
         log.info("Project archived: id={}, tenant={}", id, tenantId);
         auditService.record(AuditEntry.builder(tenantId, AuditAction.ARCHIVED, AuditResourceType.PROJECT)
@@ -136,10 +138,44 @@ public class ProjectService {
     }
 
     @Transactional
+    public Project requestDeletion(String id, String tenant, String owner) {
+        Project project = lockProject(id, tenant);
+        requireOwner(project, owner);
+        if (!project.isDeletionRequested()) {
+            project.setArchived(true);
+            project.setDeletionRequested(true);
+            references.archived(project);
+            auditService.record(AuditEntry.builder(tenant, AuditAction.UPDATED, AuditResourceType.PROJECT)
+                    .actorId(owner).resourceId(id).details("deletionRequested=true").build());
+        }
+        return project;
+    }
+
+    @Transactional
+    public Project restoreProject(String id, String tenant, String owner) {
+        Project project = lockProject(id, tenant);
+        requireOwner(project, owner);
+        if (project.isArchived()) {
+            project.setArchived(false);
+            project.setDeletionRequested(false);
+            auditService.record(AuditEntry.builder(tenant, AuditAction.RESTORED, AuditResourceType.PROJECT)
+                    .actorId(owner).resourceId(id).build());
+        }
+        return project;
+    }
+
+    private Project lockProject(String id, String tenant) {
+        return projectRepository.findForUpdateByIdAndTenantId(id, tenant)
+                .orElseThrow(ProjectNotFoundException::new);
+    }
+
+    @Transactional
     public void deleteProject(String id, String tenantId, String actorId, Role role) {
         requireAdmin(role);
-        Project project = projectRepository.findForDeletionByIdAndTenantId(id, tenantId)
-                .orElseThrow(ProjectNotFoundException::new);
+        Project project = lockProject(id, tenantId);
+        if (!project.isArchived() || !project.isDeletionRequested() || !currentAdmin(tenantId, actorId)) {
+            throw new ProjectNotFoundException();
+        }
         references.release(project);
         memberRepository.deleteAllByProjectId(id);
         projectRepository.delete(project);
@@ -157,6 +193,7 @@ public class ProjectService {
         Project project = requireProject(projectId, tenantId);
         requireOwner(project, actorId);
 
+        if (project.isArchived()) throw new ProjectNotFoundException();
         if (project.getOwnerId().equals(targetUserId)) {
             throw new IllegalArgumentException("Owner is already an implicit member");
         }
@@ -193,7 +230,7 @@ public class ProjectService {
     @Transactional
     public void removeMember(String projectId, String tenantId,
                              String actorId, String targetUserId) {
-        Project project = requireProject(projectId, tenantId);
+        Project project = lockProject(projectId, tenantId);
 
         boolean isOwner = project.getOwnerId().equals(actorId);
         boolean isSelfRemove = actorId.equals(targetUserId);
@@ -230,6 +267,14 @@ public class ProjectService {
     }
 
     @Transactional(readOnly = true)
+    public java.util.Map<String, Long> memberCounts(String tenant, Page<Project> page) {
+        if (page.isEmpty()) return java.util.Map.of();
+        return memberRepository.counts(tenant, page.stream().map(Project::getId).toList()).stream()
+                .collect(java.util.stream.Collectors.toMap(ProjectMemberRepository.MemberCount::getProjectId,
+                        ProjectMemberRepository.MemberCount::getTotal));
+    }
+
+    @Transactional(readOnly = true)
     public long countMembers(String projectId) {
         return memberRepository.countByProjectId(projectId);
     }
@@ -251,7 +296,7 @@ public class ProjectService {
         }
     }
 
-    private boolean hasAccess(Project project, String userId) {
+    boolean hasAccess(Project project, String userId) {
         return project.getOwnerId().equals(userId)
                 || memberRepository.existsByProjectIdAndUserId(project.getId(), userId);
     }
@@ -293,5 +338,31 @@ public class ProjectService {
             }
         }
         return sb.toString();
+    }
+
+    private boolean currentAdmin(String tenant, String user) {
+        return userRepository.findById(user)
+                .filter(u -> u.isEnabled() && tenant.equals(u.getTenantId()) && isAdmin(u.getRole())).isPresent();
+    }
+
+    public record Listing(String id, String name, boolean archived, boolean deletionRequested) {
+        static Listing from(Project project) {
+            return new Listing(project.getId(), project.getName(), project.isArchived(), project.isDeletionRequested());
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Listing> archived(String tenant, String user, Pageable pageable) {
+        return projectRepository.archived(tenant, user, capPageSize(pageable)).map(Listing::from);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Listing> pendingDeletion(String tenant, String user, Role role, Pageable pageable) {
+        requireAdmin(role);
+        if (!currentAdmin(tenant, user)) {
+            throw new ProjectNotFoundException();
+        }
+        return projectRepository.findByTenantIdAndArchivedTrueAndDeletionRequestedTrueOrderByUpdatedAtAscIdAsc(
+                tenant, capPageSize(pageable)).map(Listing::from);
     }
 }

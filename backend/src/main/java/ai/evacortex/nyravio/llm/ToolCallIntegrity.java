@@ -180,7 +180,7 @@ public final class ToolCallIntegrity {
             fn.put("arguments", args.isBlank() ? "{}" : args);
         }
         if (retained.isEmpty()) return;
-        clean.add(new MessageEntry(LlmRole.ASSISTANT, assistant.content(), null, retained.toString()));
+        clean.add(new MessageEntry(LlmRole.ASSISTANT, assistant.content(), null, retained.toString()).withDependencies(assistant.dependencies()));
         for (var result : results) {
             if (ids.contains(result.toolCallId())) clean.add(normalizeToolMetadata(result));
         }
@@ -195,6 +195,6 @@ public final class ToolCallIntegrity {
             return message;
         }
         return new MessageEntry(message.role(), message.content(), callId, calls,
-                message.richToolContent(), message.name(), message.evidence(), message.origin(), message.canvas());
+                message.richToolContent(), message.name(), message.evidence(), message.origin(), message.canvas()).withDependencies(message.dependencies());
     }
 }

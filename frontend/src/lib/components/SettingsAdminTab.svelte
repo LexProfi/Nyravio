@@ -13,6 +13,7 @@
  * SPDX-License-Identifier: Apache-2.0
  -->
 <script lang="ts">
+	import { goto } from '$app/navigation';
 	import { authService } from '#lib/auth/service.svelte.ts';
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { AdminCatalogs } from '#lib/admin/catalogs.ts';
@@ -81,6 +82,9 @@
 		<span>These settings affect all users on this instance.</span>
 	</div>
 
+	<button class="section-header" onclick={() => goto('/projects?view=pending')}
+		><span class="section-title">Project deletion requests</span></button
+	>
 	<div class="admin-section">
 		<button
 			type="button"

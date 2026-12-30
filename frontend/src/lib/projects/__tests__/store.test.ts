@@ -270,79 +270,22 @@ describe('projectStore', () => {
 	});
 
 	describe('loadBoundCorpora', () => {
-		it('loads bindings and fetches corpus details', async () => {
-			const bindings = [
-				{
-					id: 'b1',
-					projectId: 'proj-1',
-					corpusId: 'c1',
-					createdBy: 'u1',
-					createdAt: '2026-10-01T00:00:00Z'
-				},
-				{
-					id: 'b2',
-					projectId: 'proj-1',
-					corpusId: 'c2',
-					createdBy: 'u1',
-					createdAt: '2026-10-02T00:00:00Z'
-				}
-			];
-			const corpus1 = {
-				id: 'c1',
-				ownerId: 'u1',
-				projectId: null,
-				name: 'Shared KB',
-				description: '',
-				scope: 'TENANT_SHARED' as const,
-				enabled: true,
-				createdAt: '2026-10-01T00:00:00Z',
-				updatedAt: '2026-10-01T00:00:00Z',
-				fileCount: 5,
-				totalSizeBytes: 2048,
-				chunkCount: 20
-			};
-			const corpus2 = {
-				id: 'c2',
-				ownerId: 'u1',
-				projectId: null,
-				name: 'Another KB',
-				description: '',
-				scope: 'TENANT_SHARED' as const,
-				enabled: true,
-				createdAt: '2026-10-02T00:00:00Z',
-				updatedAt: '2026-10-02T00:00:00Z',
-				fileCount: 3,
-				totalSizeBytes: 1024,
-				chunkCount: 10
-			};
-
-			vi.mocked(api.get).mockResolvedValueOnce(bindings);
-			vi.mocked(getCorpus).mockResolvedValueOnce(corpus1);
-			vi.mocked(getCorpus).mockResolvedValueOnce(corpus2);
-
+		it('loads authorized binding summaries without per-source requests', async () => {
+			vi.mocked(api.get).mockResolvedValueOnce([
+				{ corpusId: 'c1', name: 'One', scope: 'USER_PRIVATE', owned: false, projectUse: true },
+				{ corpusId: 'c2', name: 'Two', scope: 'TENANT_SHARED' }
+			]);
 			await projectStore.loadBoundCorpora('proj-1');
 
 			expect(api.get).toHaveBeenCalledWith('/api/projects/proj-1/corpus-bindings');
-			expect(getCorpus).toHaveBeenCalledWith('c1');
-			expect(getCorpus).toHaveBeenCalledWith('c2');
+			expect(getCorpus).not.toHaveBeenCalled();
+			expect(projectStore.boundCorpora.map((c) => c.id)).toEqual(['c1', 'c2']);
 			expect(projectStore.boundCorpora).toHaveLength(2);
 			expect(projectStore.isLoadingBoundCorpora).toBe(false);
 		});
 
 		it('handles inaccessible corpus gracefully', async () => {
-			const bindings = [
-				{
-					id: 'b1',
-					projectId: 'proj-1',
-					corpusId: 'c-private',
-					createdBy: 'u2',
-					createdAt: '2026-10-01T00:00:00Z'
-				}
-			];
-
-			vi.mocked(api.get).mockResolvedValueOnce(bindings);
-			vi.mocked(getCorpus).mockRejectedValueOnce(new Error('Forbidden'));
-
+			vi.mocked(api.get).mockRejectedValueOnce(new Error('Forbidden'));
 			await projectStore.loadBoundCorpora('proj-1');
 
 			expect(projectStore.boundCorpora).toEqual([]);
@@ -364,32 +307,9 @@ describe('projectStore', () => {
 
 	describe('boundCorpora clearOnLogout', () => {
 		it('resets bound corpora state', async () => {
-			const bindings = [
-				{
-					id: 'b1',
-					projectId: 'proj-1',
-					corpusId: 'c1',
-					createdBy: 'u1',
-					createdAt: '2026-10-01T00:00:00Z'
-				}
-			];
-			const corpus1 = {
-				id: 'c1',
-				ownerId: 'u1',
-				projectId: null,
-				name: 'KB',
-				description: '',
-				scope: 'TENANT_SHARED' as const,
-				enabled: true,
-				createdAt: '2026-10-01T00:00:00Z',
-				updatedAt: '2026-10-01T00:00:00Z',
-				fileCount: 1,
-				totalSizeBytes: 512,
-				chunkCount: 5
-			};
-
-			vi.mocked(api.get).mockResolvedValueOnce(bindings);
-			vi.mocked(getCorpus).mockResolvedValueOnce(corpus1);
+			vi.mocked(api.get).mockResolvedValueOnce([
+				{ corpusId: 'c1', name: 'One', scope: 'USER_PRIVATE' }
+			]);
 			await projectStore.loadBoundCorpora('proj-1');
 			expect(projectStore.boundCorpora).toHaveLength(1);
 

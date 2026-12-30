@@ -43,6 +43,15 @@ public interface ProjectMemberRepository extends JpaRepository<ProjectMember, St
 
     boolean existsByProjectIdAndUserId(String projectId, String userId);
 
+    interface MemberCount {
+        String getProjectId();
+        long getTotal();
+    }
+
+    @Query("select m.projectId as projectId, count(m) as total from ProjectMember m "
+            + "join Project p on p.id=m.projectId where p.tenantId=:tenant and m.projectId in :ids group by m.projectId")
+    List<MemberCount> counts(String tenant, List<String> ids);
+
     long countByProjectId(String projectId);
 
     @Query("SELECT pm.userId FROM ProjectMember pm WHERE pm.projectId = :projectId")

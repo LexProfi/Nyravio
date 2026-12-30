@@ -28,8 +28,25 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
+    String SEARCH_SCOPE = """
+            AND (ct.project_id IS NULL OR EXISTS (
+                SELECT 1 FROM projects p JOIN users u ON u.id=ct.owner_id AND u.tenant_id=p.tenant_id
+                WHERE p.id=ct.project_id AND p.tenant_id=ct.tenant_id AND u.enabled AND NOT p.archived
+                AND (p.owner_id=ct.owner_id OR EXISTS (
+                    SELECT 1 FROM project_members pm WHERE pm.project_id=p.id AND pm.user_id=ct.owner_id))))
+            """;
+
+    String VISIBLE = " (t.projectId is null or exists (select p.id from Project p "
+            + "where p.id=t.projectId and p.tenantId=t.tenantId "
+            + "and (p.ownerId=t.ownerId or exists (select m.id from ProjectMember m "
+            + "where m.projectId=p.id and m.userId=t.ownerId)) "
+            + "and exists (select u.id from User u where u.tenantId=t.tenantId and u.id=t.ownerId and u.enabled=true))) ";
+    String OWNED = "select t from ChatThread t where t.tenantId=:tenantId and t.ownerId=:ownerId and " + VISIBLE;
+
+    @Query("select t from ChatThread t where t.id=:id and t.tenantId=:tenantId and " + VISIBLE)
     Optional<ChatThread> findByIdAndTenantId(String id, String tenantId);
 
+    @Query(OWNED + "and t.id=:id")
     Optional<ChatThread> findByIdAndTenantIdAndOwnerId(String id, String tenantId, String ownerId);
 
     // A receipt is not a conversation edit. Avoid the entity's updatedAt callback.
@@ -41,24 +58,25 @@ public interface ThreadRepository extends JpaRepository<ChatThread, String> {
 
     /** Serialize managed turns for a thread across browser tabs and servers. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("SELECT t FROM ChatThread t WHERE t.id = :id AND t.tenantId = :tenantId AND t.ownerId = :ownerId")
+    @Query(OWNED + "and t.id=:id and (t.projectId is null or exists "
+            + "(select p.id from Project p where p.id=t.projectId and p.archived=false))")
     Optional<ChatThread> lockOwned(@Param("id") String id,
             @Param("tenantId") String tenantId, @Param("ownerId") String ownerId);
 
+    @Query(OWNED + "and t.archived=false order by t.updatedAt desc")
     Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);
 
+    @Query(OWNED + "and t.projectId=:projectId and t.archived=false order by t.updatedAt desc")
     Page<ChatThread> findAllByProjectIdAndTenantIdAndOwnerIdAndArchivedFalseOrderByUpdatedAtDesc(
             String projectId, String tenantId, String ownerId, Pageable pageable);
 
+    @Query(OWNED + "and t.archived=true order by t.updatedAt desc")
     Page<ChatThread> findAllByTenantIdAndOwnerIdAndArchivedTrueOrderByUpdatedAtDesc(
             String tenantId, String ownerId, Pageable pageable);
 
+    @Query(OWNED + "and t.id in :ids")
     List<ChatThread> findAllByIdInAndTenantIdAndOwnerId(
             Collection<String> ids, String tenantId, String ownerId);
 
-    @Modifying
-    @Query("UPDATE ChatThread t SET t.projectId = null WHERE t.projectId = :projectId AND t.tenantId = :tenantId")
-    int clearProjectId(@Param("projectId") String projectId,
-                       @Param("tenantId") String tenantId);
 }

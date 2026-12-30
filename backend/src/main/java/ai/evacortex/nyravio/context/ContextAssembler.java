@@ -719,7 +719,7 @@ public class ContextAssembler {
                     + "</antArtifact>\n" + MessageEntry.CanvasRange.notice(count, range.length());
             var partial = new MessageEntry(selected.role(), body, null, null, null, selected.name(), null,
                     selected.origin(), List.of(new MessageEntry.CanvasRange(range.identifier(), range.version(),
-                            0, count, range.length(), range.historical())));
+                            0, count, range.length(), range.historical()))).withDependencies(selected.dependencies());
             cost = TokenEstimator.estimateMessage(partial);
             if (cost <= available || count == 0) {
                 messages.set(messages.indexOf(selected), partial);
@@ -807,7 +807,7 @@ public class ContextAssembler {
                         entry.content(), desired);
                 messages.set(i, new MessageEntry(entry.role(), shortened,
                         entry.toolCallId(), entry.toolCalls(),
-                        null, entry.name()));
+                        null, entry.name()).withDependencies(entry.dependencies()));
                 used = TokenEstimator.estimate(messages) + toolTokens;
             }
         }

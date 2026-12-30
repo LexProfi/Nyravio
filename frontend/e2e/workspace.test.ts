@@ -230,7 +230,9 @@ test('first shared collection can be linked, reopened, unlinked and linked again
 		const method = r.request().method();
 		if (method === 'POST') linked = true;
 		if (method === 'DELETE') linked = false;
-		return r.fulfill({ json: linked ? [{ corpusId: 'notes' }] : [] });
+		return r.fulfill({
+			json: linked ? [{ ...corpus, corpusId: 'notes', createdBy: 'e2e-user' }] : []
+		});
 	});
 	await page.goto('/projects/bay');
 	const tab = page.getByRole('tab', { name: 'Collections' });
@@ -384,4 +386,144 @@ test('setup distinguishes a saved connection from verified credentials', async (
 		'Not applicable',
 		'Unknown'
 	]);
+});
+
+test('personal collection use needs a separate decision and can be withdrawn', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	const project = { id: 'island', name: 'Island', ownerId: 'e2e-user', archived: false };
+	await page.route('**/api/projects/island', (r) => r.fulfill({ json: project }));
+	let projectUse = false;
+	const changes: string[] = [];
+	await page.route('**/api/projects/island/corpus-bindings', (r) =>
+		r.fulfill({
+			json: [
+				{
+					name: 'Private plan',
+					scope: 'USER_PRIVATE',
+					owned: true,
+					projectUse,
+					corpusId: 'plan',
+					createdBy: 'e2e-user'
+				}
+			]
+		})
+	);
+	await page.route('**/api/projects/island/corpus-bindings/plan/project-use', (r) => {
+		changes.push(r.request().method());
+		projectUse = r.request().method() === 'POST';
+		return r.fulfill({ status: 204 });
+	});
+	await page.goto('/projects/island');
+	await page.getByRole('tab', { name: 'Collections' }).click();
+	const allow = page.getByRole('button', { name: 'Allow project use' });
+	page.once('dialog', (d) => d.dismiss());
+	await allow.click();
+	expect(changes).toEqual([]);
+	page.once('dialog', (d) => d.accept());
+	await allow.click();
+	await page.getByRole('button', { name: 'Revoke access' }).click();
+	await expect(allow).toBeVisible();
+	expect(changes).toEqual(['POST', 'DELETE']);
+});
+
+test('archived projects can be found without a saved link', async ({ page }) => {
+	await mockAuthenticatedApi(page);
+	await page.route('**/api/projects/archived?*', (r) =>
+		r.fulfill({
+			json: {
+				content: [{ id: 'old', name: 'Winter plan', deletionRequested: true }],
+				totalPages: 1
+			}
+		})
+	);
+	await page.goto('/projects');
+	await page.getByRole('button', { name: 'Archived', exact: true }).click();
+	await expect(page.getByRole('link', { name: /Winter plan/ })).toHaveAttribute(
+		'href',
+		'/projects/old'
+	);
+	await expect(page.getByText('Deletion pending')).toBeVisible();
+});
+
+test('unavailable personal facts can be forgotten without exposing their content', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page);
+	let forgotten = false;
+	await page.route('**/api/memory/facts/unavailable?*', (r) =>
+		r.fulfill({
+			json: {
+				content: forgotten
+					? []
+					: [
+							{
+								id: 'hidden',
+								version: 7,
+								createdAt: '2026-01-01T00:00:00Z',
+								content: 'PRIVATE-771'
+							}
+						],
+				totalPages: 1
+			}
+		})
+	);
+	await page.route('**/api/memory/facts/hidden?version=7', (r) => {
+		forgotten = r.request().method() === 'DELETE';
+		return r.fulfill({ status: 204 });
+	});
+	await page.setViewportSize({ width: 360, height: 800 });
+	await page.goto('/memory');
+	await expect(page.getByRole('heading', { name: 'Memory' })).toBeVisible();
+	const title = await page.getByRole('heading', { name: 'Memory' }).boundingBox();
+	const action = await page.getByRole('button', { name: 'Export', exact: true }).boundingBox();
+	expect(action!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+	await page.getByText('Unavailable project memories', { exact: true }).click();
+	await expect(page.getByText('PRIVATE-771')).toHaveCount(0);
+	page.once('dialog', (d) => d.accept());
+	await page.getByRole('button', { name: 'Forget', exact: true }).click();
+	await expect(page.getByText('No unavailable memories.')).toBeVisible();
+	expect(forgotten).toBe(true);
+});
+
+test('a disabled personal collection still exposes revocation for archived projects', async ({
+	page
+}) => {
+	await mockAuthenticatedApi(page);
+	let withdrawn = false;
+	await page.route('**/api/corpora/notes/files?*', (r) =>
+		r.fulfill({ json: { content: [], totalPages: 0, totalElements: 0, number: 0 } })
+	);
+	await page.route('**/api/corpora/notes', (r) =>
+		r.fulfill({
+			json: {
+				id: 'notes',
+				name: 'Notes',
+				fileCount: 0,
+				chunkCount: 0,
+				totalSizeBytes: 0,
+				createdAt: '2026-01-01T00:00:00Z',
+				updatedAt: '2026-01-01T00:00:00Z',
+				enabled: false,
+				scope: 'USER_PRIVATE',
+				ownerId: 'e2e-user'
+			}
+		})
+	);
+	await page.route('**/api/corpora/notes/project-access?*', (r) =>
+		r.fulfill({
+			json: {
+				content: withdrawn ? [] : [{ id: 'old', name: 'Winter plan', archived: true }],
+				totalPages: 1
+			}
+		})
+	);
+	await page.route('**/api/projects/old/corpus-bindings/notes/project-use', (r) => {
+		withdrawn = r.request().method() === 'DELETE';
+		return r.fulfill({ status: 204 });
+	});
+	await page.goto('/collections/notes');
+	await page.getByText('Project access', { exact: true }).click();
+	await page.getByRole('button', { name: 'Revoke access' }).click();
+	await expect(page.getByText('No project permissions.')).toBeVisible();
+	expect(withdrawn).toBe(true);
 });
