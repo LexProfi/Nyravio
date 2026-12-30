@@ -36,6 +36,23 @@ public interface ChatTurnRequestRepository extends JpaRepository<ChatTurnRequest
             """)
     int retainProvenance(String id, String tenant, String owner, String metadata);
 
+    interface RecordedAction {
+        String getCallId();
+        String getOperation();
+        String getState();
+        String getChange();
+    }
+
+    @org.springframework.data.jpa.repository.Query(value = """
+            SELECT t.tool_call_id AS "callId", t.tool_name AS operation, t.state, m.outcome_type AS change
+            FROM tool_execution_ledger t
+            LEFT JOIN memory_operation_outcomes m ON m.operation_id = t.id
+              AND m.tenant_id = t.tenant_id AND m.user_id = t.actor_id
+            WHERE t.tenant_id = :tenant AND t.actor_id = :owner AND t.execution_id = :id
+            ORDER BY t.finished_at NULLS LAST, t.created_at, t.id
+            """, nativeQuery = true)
+    List<RecordedAction> recordedActions(String id, String tenant, String owner);
+
     Optional<ChatTurnRequest> findFirstByThreadIdOrderByCreatedAtDesc(String threadId);
 
     List<ChatTurnRequest> findAllByStatus(String status);

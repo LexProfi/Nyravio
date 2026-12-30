@@ -27,7 +27,11 @@ import tools.jackson.databind.ObjectMapper;
 /** One generation only. Evidence is admitted after the provider accepts a filtered request. */
 public final class ResponseProvenance {
     public record Web(int index, String url, String title, String content) {}
-    public record Activity(String operation, String outcome, int round, Long durationMs, int found) {}
+    public record Activity(String operation, String outcome, Integer round, Long durationMs, int found, boolean afterPrefix) {
+        public Activity(String operation, String outcome, int round, Long durationMs, int found) {
+            this(operation, outcome, round, durationMs, found, false);
+        }
+    }
     public record Round(int number, List<Integer> web, int memory, int recalled, int conversations, int documents) {}
     public record Summary(List<Web> web, List<Round> rounds, List<Activity> activity, boolean limited) {}
     public record Document(String chunk, String version, int length, List<Integer> rounds, boolean cited) {}
@@ -54,16 +58,21 @@ public final class ResponseProvenance {
 
     // Indirect dependencies restrict reuse without creating citations or direct retrieval rounds.
     private final Set<Document> inherited = new java.util.LinkedHashSet<>();
-    public record Snapshot(Summary summary, References references) {}
+    public record Snapshot(Summary summary, References references, Map<String, Integer> recordedCalls) {
+        public Snapshot(Summary summary, References references) {
+            this(summary, references, Map.of());
+        }
+    }
 
+    static final int MAX_ROUNDS = 32;
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final Set<String> OPERATIONS = Set.of("read_skill", "read_artifact", "search_conversations",
             "read_conversation", "search_memory", "remember", "forget", "web_search", "generate_image",
-            "file_search", "code_execution", "retrieval");
+            "file_search", "search_knowledge", "code_execution", "retrieval");
     private static final java.util.regex.Pattern SERVER = java.util.regex.Pattern.compile(
             "personal::([\\p{L}][\\p{L} .-]{0,31})::[\\w-]+");
 
-    private static String operation(String name) {
+    static String operation(String name) {
         if (name == null) return "action";
         if (OPERATIONS.contains(name)) return name;
         var server = SERVER.matcher(name);
@@ -76,6 +85,7 @@ public final class ResponseProvenance {
     private final Map<String, SearchFailure.Kind> searchFailures = new LinkedHashMap<>();
     private final Map<String, Document> documents = new LinkedHashMap<>();
     private final Map<String, Conversation> conversations = new LinkedHashMap<>();
+    private final Map<String, Integer> recordedCalls = new java.util.HashMap<>();
     private final List<Activity> operations = new ArrayList<>();
     private final List<Round> rounds = new ArrayList<>();
     private boolean limited;
@@ -153,9 +163,24 @@ public final class ResponseProvenance {
                 outcome = "empty";
             }
         }
+        if ("completed".equals(outcome) && ("remember".equals(result.toolName()) || "forget".equals(result.toolName()))) {
+            String content = result instanceof ToolCallResult.Success success ? success.content()
+                    : result instanceof ToolCallResult.SideEffectAck ack ? ack.content() : null;
+            outcome = memoryOutcome(content);
+        }
+        if (operations.size() < 128 && result.toolCallId() != null) recordedCalls.putIfAbsent(result.toolCallId(), operations.size());
         long elapsed = (System.nanoTime() - start) / 1_000_000;
         activity(result.toolName(), outcome, approval || result instanceof ToolCallResult.Denied ? null : elapsed,
                 searches.getOrDefault(result.toolCallId(), List.of()).size());
+    }
+
+    private static String memoryOutcome(String content) {
+        if (content == null) return "unknown";
+        return switch (content) {
+            case "stored", "superseded", "forgotten" -> "completed";
+            case "already_forgotten", "no_matches", "needs_clarification", "no_change", "conservative_skip" -> "unchanged";
+            default -> "unknown";
+        };
     }
 
     public synchronized void workspace(Map<String, Integer> messages) {
@@ -168,7 +193,7 @@ public final class ResponseProvenance {
     synchronized void accepted(ChatCompletionRequest request, int memory) {
         if (request.messages() == null) return;
         number++;
-        if (rounds.size() >= 32) {
+        if (rounds.size() >= MAX_ROUNDS) {
             limited = true;
             Integer evicted = rounds.removeLast().number();
             documents.values().forEach(d -> d.rounds().remove(evicted));
@@ -236,7 +261,7 @@ public final class ResponseProvenance {
         var chats = conversations.values().stream().filter(c -> !c.rounds().isEmpty()).map(c -> new Conversation(c.message(), c.revision(),
                 List.copyOf(c.rounds()))).toList();
         return new Snapshot(new Summary(List.copyOf(sources.values()), List.copyOf(rounds), List.copyOf(operations), limited),
-                new References(project, docs, chats, List.copyOf(inherited)));
+                new References(project, docs, chats, List.copyOf(inherited)), Map.copyOf(recordedCalls));
     }
 
     // Filter only at the SSE boundary. Citation-only changes must still reach persistence.
@@ -253,29 +278,9 @@ public final class ResponseProvenance {
         };
     }
 
-    static String checkpoint(Snapshot snapshot, Map<String, Integer> starts) {
-        var root = JSON.createObjectNode();
-        root.set("citationStarts", JSON.valueToTree(starts));
-        return write(root, snapshot);
-    }
-
     static References references(String metadata) {
         if (metadata == null || !metadata.contains("\"privateReferences\"")) return null;
         return JSON.treeToValue(JSON.readTree(metadata).get("privateReferences"), References.class);
-    }
-
-    static String forPrefix(String metadata, int characters) {
-        if (metadata == null) return null;
-        var root = (tools.jackson.databind.node.ObjectNode) JSON.readTree(metadata);
-        var starts = root.get("citationStarts");
-        root.remove("citationStarts");
-        for (var doc : root.path("privateReferences").path("documents")) {
-            if (doc.path("cited").asBoolean() && (starts == null
-                    || starts.path(doc.path("chunk").asString()).asInt(Integer.MAX_VALUE) >= characters)) {
-                ((tools.jackson.databind.node.ObjectNode) doc).put("cited", false);
-            }
-        }
-        return JSON.writeValueAsString(root);
     }
 
     static String store(String existing, Snapshot snapshot) {
@@ -284,7 +289,7 @@ public final class ResponseProvenance {
         return write(root, snapshot);
     }
 
-    private static String write(tools.jackson.databind.node.ObjectNode root, Snapshot snapshot) {
+    static String write(tools.jackson.databind.node.ObjectNode root, Snapshot snapshot) {
         root.set("provenance", JSON.valueToTree(snapshot.summary()));
         root.set("privateReferences", JSON.valueToTree(snapshot.references()));
         return JSON.writeValueAsString(root);

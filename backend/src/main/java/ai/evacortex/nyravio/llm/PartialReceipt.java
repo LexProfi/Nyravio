@@ -25,15 +25,10 @@ import javax.crypto.spec.SecretKeySpec;
 public final class PartialReceipt {
     private final Mac prefix;
     private int characters;
-    private final java.util.Map<String, Integer> citationStarts = new java.util.HashMap<>();
+    private final PartialEvidence evidence = new PartialEvidence();
 
-    // Receipts cover whole deltas. The first delta following a new citation
-    // checkpoint contains the complete verified link, never just its opening.
     public String checkpoint(ResponseProvenance.Snapshot snapshot) {
-        for (var doc : snapshot.references().documents()) {
-            if (doc.cited()) citationStarts.putIfAbsent(doc.chunk(), characters);
-        }
-        return ResponseProvenance.checkpoint(snapshot, citationStarts);
+        return evidence.checkpoint(snapshot, characters);
     }
 
     PartialReceipt(byte[] key, int parentRevision) {

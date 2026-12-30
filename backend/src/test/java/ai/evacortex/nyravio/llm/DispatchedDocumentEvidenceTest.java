@@ -101,6 +101,18 @@ class DispatchedDocumentEvidenceTest {
                 .extracting(MessageEntry::evidence).containsExactly((DocumentEvidence) null);
     }
 
+    @Test
+    void continuationCannotWidenAnAlreadyAdmittedChunk() {
+        var full = evidenceMessage("same");
+        var original = full.evidence();
+        var shorter = new DocumentEvidence(original.tenantId(), original.hits(), true, original.rejected(),
+                java.util.Map.of("same", 3), original.template(), original.diagnostic());
+        var first = new MessageEntry(LlmRole.TOOL, "exc", "same", null, null, null, shorter);
+        var registry = new DispatchedDocumentEvidence();
+        registry.record(registry.admit(request(first), request(first)));
+        assertThat(registry.admit(request(full), request(full)).messages().getFirst().evidence()).isNull();
+    }
+
     private MessageEntry evidenceMessage(String id) {
         var hit = new VectorSearchResult(id, id, "corpus", 0, "excerpt", null,
                 "Docs", "file.txt", 1, null, "version", 1);

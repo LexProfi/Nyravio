@@ -320,6 +320,44 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         assertThat(answer.getToolCalls()).isNull();
     }
 
+    @Test
+    void earlyReceiptKeepsOnlyApplicableEvidenceAndSeparatesSubsequentActions() {
+        var thread = fixture();
+        String tenant = thread.getTenantId(), owner = thread.getOwnerId(), chat = thread.getId();
+        String id = UUID.randomUUID().toString();
+        var prefix = history.prepareTurn(chat, tenant, owner, "Question", id, null, null,
+                thread.getActiveHeadMessageId()).receipt();
+        var first = new ResponseProvenance.Round(1, java.util.List.of(), 1, 0, 0, 1);
+        var x = new ResponseProvenance.Document("first", "v", 5, java.util.List.of(1), true);
+        var early = new ResponseProvenance.Snapshot(
+                new ResponseProvenance.Summary(java.util.List.of(), java.util.List.of(first), java.util.List.of(), false),
+                new ResponseProvenance.References(null, java.util.List.of(x), java.util.List.of()));
+        history.checkpointProvenance(id, tenant, owner, prefix.checkpoint(early));
+        String text = "Бюджет 🌍\n[Document source](/verified)";
+        var receipt = prefix.append(text);
+        var second = new ResponseProvenance.Round(2, java.util.List.of(1), 3, 1, 1, 3);
+        var late = new ResponseProvenance.Snapshot(
+                new ResponseProvenance.Summary(java.util.List.of(new ResponseProvenance.Web(1, "https://late.example", "Late", "")),
+                        java.util.List.of(first, second), java.util.List.of(
+                                new ResponseProvenance.Activity("remember", "completed", 1, 17L, 0)), false),
+                new ResponseProvenance.References(null, java.util.List.of(
+                        new ResponseProvenance.Document("first", "v", 5, java.util.List.of(1, 2), true),
+                        new ResponseProvenance.Document("extension", "v", 10, java.util.List.of(2), false),
+                        new ResponseProvenance.Document("second", "v", 9, java.util.List.of(2), true)),
+                        java.util.List.of(new ResponseProvenance.Conversation("neighbor", 1, java.util.List.of(2))),
+                        java.util.List.of(new ResponseProvenance.Document("derived", "v", 9, java.util.List.of(), false))));
+        history.checkpointProvenance(id, tenant, owner, prefix.checkpoint(late));
+        var later = prefix.append(" More [Document source](/second)");
+        assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isTrue();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text, receipt)).isTrue();
+        assertThat(history.keepPartial(id, chat, tenant, owner, text + " More [Document source](/second)", later)).isFalse();
+        var saved = messages.findById(turns.findById(id).orElseThrow().keptMessageId()).orElseThrow();
+        assertThat(saved.getContent()).isEqualTo(text);
+        assertThat(saved.getMetadata()).doesNotContain("second", "extension", "derived", "neighbor", "late.example", "\"number\":2")
+                .contains("\"cited\":true", "\"rounds\":[1]", "remember", "\"afterPrefix\":true");
+    }
+
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
     void cancellationWithStaleEntitySealsEvidenceBeforeImmediateKeep(boolean includeLink) throws Exception {
@@ -903,5 +941,47 @@ class ResponsePersistencePostgresTest extends PostgresIntegrationTestBase {
         StepVerifier.create(generate(thread, "  " + block("plot", " \n "))).thenConsumeWhile(e -> true)
                 .expectError().verify();
         assertThat(artifacts.listByThread(thread.getId(), thread.getTenantId()).getFirst().getVersion()).isOne();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void simultaneousKeepsConvergeAndRecoverAnUnreportedDispatch(boolean same) throws Exception {
+        var thread = fixture();
+        String tenant = thread.getTenantId(), owner = thread.getOwnerId(), chat = thread.getId();
+        String id = UUID.randomUUID().toString();
+        var prefix = history.prepareTurn(chat, tenant, owner, "Question", id, null, null,
+                thread.getActiveHeadMessageId()).receipt();
+        var early = prefix.append("First");
+        var late = prefix.append(" second");
+        for (String state : java.util.List.of("UNKNOWN", "SUCCEEDED", "CANCELLED")) {
+            jdbc.update("""
+                    INSERT INTO tool_execution_ledger
+                    (id,tenant_id,actor_id,execution_id,tool_call_id,tool_name,payload_hash,state,created_at,updated_at)
+                    VALUES (?,?,?,?,?,'external',?,?,now(),now())
+                    """, UUID.randomUUID().toString(), tenant, owner, id, state, "synthetic-" + state, state);
+        }
+        assertThat(history.cancelTurn(id, tenant, owner)).isTrue();
+        var barrier = new CyclicBarrier(2);
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            java.util.function.Function<Boolean, Boolean> keep = longer -> {
+                TenantContext.set(tenant);
+                try {
+                    barrier.await(10, TimeUnit.SECONDS);
+                    return history.keepPartial(id, chat, tenant, owner,
+                            longer ? "First second" : "First", longer ? late : early);
+                } catch (Exception failure) {
+                    throw new IllegalStateException(failure);
+                } finally {
+                    TenantContext.clear();
+                }
+            };
+            var one = pool.submit(() -> keep.apply(false));
+            var two = pool.submit(() -> keep.apply(!same));
+            assertThat(java.util.List.of(one.get(), two.get())).containsExactlyInAnyOrder(true, same);
+        }
+        var saved = messages.findById(turns.findById(id).orElseThrow().keptMessageId()).orElseThrow();
+        assertThat(saved.getMetadata()).contains("unknown", "completed", "cancelled").doesNotContain("synthetic");
+        assertThat(jdbc.queryForObject("select count(*) from chat_messages where thread_id=? and finish_reason='partial'",
+                Integer.class, chat)).isOne();
     }
 }
