@@ -68,7 +68,7 @@ The [0.0.1-alpha technical changelog](docs/CHANGELOG-0.0.1-alpha-technical.md) p
 
 ### Fixed
 
-- Canvas keeps the generation animation visible until the sandbox confirms that a page or interactive preview is ready. Interrupted HTML can be inspected as source without running it.
+- Canvas keeps the generation animation visible until the sandbox confirms that a page or interactive preview is ready. Interrupted HTML can be inspected as source without running it. Rejected diagrams and charts show their source only on request.
 
 - Markdown export handles conversation titles that become shorter or empty during filename sanitization.
 

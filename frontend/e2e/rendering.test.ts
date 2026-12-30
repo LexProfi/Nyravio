@@ -500,6 +500,8 @@ test.describe('Canvas previews', () => {
 		await expect(page.locator('.canvas-content')).toContainText('Diagram render failed', {
 			timeout: 15000
 		});
+		await expect(page.locator('.canvas-content')).not.toContainText('invalid graph text');
+		await page.getByRole('button', { name: 'View source', exact: true }).click();
 		await expect(page.locator('.canvas-content')).toContainText('invalid graph text');
 		await expect(page.locator('body > div[id^="dmermaid"]')).toHaveCount(0);
 	});

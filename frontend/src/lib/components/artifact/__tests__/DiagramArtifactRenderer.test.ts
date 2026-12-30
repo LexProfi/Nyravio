@@ -111,7 +111,8 @@ describe('DiagramArtifactRenderer', () => {
 		});
 		await waitFor(() => expect(container.querySelector('.diagram-svg-wrapper img')).toBeTruthy());
 		await rerender({ content: source, isStreaming: false, onrepair, onhistory });
-		await screen.findByText(source);
+		await screen.findByText(/Diagram render failed/);
+		expect(screen.queryByText(source)).toBeNull();
 		expect(container.querySelector('img')).toBeNull();
 		await fireEvent.click(screen.getByLabelText('Copy source'));
 		expect(navigator.clipboard.writeText).toHaveBeenCalledWith(source);
@@ -119,14 +120,18 @@ describe('DiagramArtifactRenderer', () => {
 		await fireEvent.click(screen.getByText('Browse earlier versions'));
 		expect(onrepair).toHaveBeenCalledOnce();
 		expect(onhistory).toHaveBeenCalledOnce();
+		await fireEvent.click(screen.getByLabelText('View source'));
+		expect(screen.getByText(source)).toBeTruthy();
+		expect(container.querySelector('img')).toBeNull();
 	});
 
-	it('shows raw source in error fallback', async () => {
+	it('keeps rejected syntax behind the source toggle', async () => {
 		mockRenderDiagram.mockResolvedValue({ svg: null, error: 'Bad syntax' });
 		render(DiagramArtifactRenderer, { content: 'invalid mermaid code', isStreaming: false });
-		await waitFor(() => {
-			expect(screen.getByText('invalid mermaid code')).toBeTruthy();
-		});
+		await screen.findByText(/Diagram render failed/);
+		expect(screen.queryByText('invalid mermaid code')).toBeNull();
+		await fireEvent.click(screen.getByLabelText('View source'));
+		expect(screen.getByText('invalid mermaid code')).toBeTruthy();
 	});
 
 	it('has source/preview toggle button', () => {

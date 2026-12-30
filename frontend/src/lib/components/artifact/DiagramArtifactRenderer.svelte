@@ -505,7 +505,7 @@
 				<span>Diagram render failed: {renderError}</span>
 			</div>
 			{#if renderError === 'Parse error'}
-				<p>Check the Mermaid arrows and quote node labels. The source is available below.</p>
+				<p>Check the Mermaid arrows and quote node labels. Select Source to inspect the diagram.</p>
 			{/if}
 			{#if onrepair}
 				<button type="button" class="header-action-btn" onclick={onrepair}
@@ -517,7 +517,6 @@
 					>Browse earlier versions</button
 				>
 			{/if}
-			<pre class="error-source"><code>{content}</code></pre>
 		</div>
 	{:else if svgHtml}
 		<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -671,19 +670,6 @@
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
-	}
-
-	.error-source {
-		margin: 0;
-		padding: var(--space-3);
-		font-family: var(--font-mono);
-		font-size: var(--font-size-sm);
-		line-height: var(--line-height-relaxed);
-		color: var(--color-text-secondary);
-		white-space: pre-wrap;
-		word-break: break-word;
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
 	}
 
 	.diagram-viewport {

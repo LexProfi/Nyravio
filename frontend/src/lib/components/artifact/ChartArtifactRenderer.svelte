@@ -394,7 +394,6 @@
 				</svg>
 				<span>{parsed?.payload ? 'Preview unavailable' : 'Invalid chart'} — {renderError}</span>
 			</div>
-			<pre class="error-source"><code>{content}</code></pre>
 		</div>
 	{:else if parsed?.payload}
 		<div class="chart-viewport">
@@ -604,19 +603,6 @@
 		border-radius: var(--radius-md);
 		font-size: var(--font-size-sm);
 		margin-bottom: var(--space-3);
-	}
-
-	.error-source {
-		margin: 0;
-		padding: var(--space-3);
-		font-family: var(--font-mono);
-		font-size: var(--font-size-sm);
-		line-height: var(--line-height-relaxed);
-		color: var(--color-text-secondary);
-		white-space: pre-wrap;
-		word-break: break-word;
-		background: var(--color-surface-sunken);
-		border-radius: var(--radius-md);
 	}
 
 	.chart-viewport {
